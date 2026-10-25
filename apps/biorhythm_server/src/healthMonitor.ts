@@ -12,6 +12,7 @@ import {
   safeFetch,
   ollamaNativeUrl,
   ollamaTextContextLength,
+  fetchPlcDocument,
 } from "@bsky-affirmative-bot/shared-configs";
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import { statfs } from "node:fs/promises";
@@ -177,9 +178,11 @@ async function probeRepoRelay(): Promise<ProbeResult> {
 
   try {
     if (!did.startsWith("did:plc:")) throw new Error("unsupported monitored DID method");
-    const document = await fetchJson<DidDocument>(
-      new URL(`https://plc.directory/${encodeURIComponent(did)}`),
-    );
+    const plcResponse = await fetchPlcDocument(did, {
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+    if (!plcResponse.ok) throw new Error(`HTTP ${plcResponse.status}`);
+    const document = (await plcResponse.json()) as DidDocument;
     const pds = document.service?.find(
       (entry) => entry.id === "#atproto_pds" || entry.type === "AtprotoPersonalDataServer",
     )?.serviceEndpoint;

@@ -1,6 +1,6 @@
-import { IdResolver } from "@atproto/identity";
 import { db, nagiActors } from "@bsky-affirmative-bot/database";
 import { sql } from "drizzle-orm";
+import { idResolver } from "../util/idResolver.js";
 
 // 一度に解決する did 数（各 did で DID ドキュメント取得の network 呼びが発生するので控えめに）。
 const BATCH_SIZE = 8;
@@ -14,7 +14,6 @@ const STALE_AFTER_HOURS = 24;
 const RETRY_COOLDOWN_MS = 10 * 60_000;
 
 let running = false;
-const resolver = new IdResolver();
 /** 直近で解決に失敗した did → 失敗時刻。永続化不要（失敗は次回起動で再挑戦してよい）。 */
 const failedAt = new Map<string, number>();
 
@@ -26,7 +25,7 @@ async function resolveActor(
   did: string,
 ): Promise<{ handle: string; pdsUrl: string } | null> {
   try {
-    const doc = await resolver.did.resolve(did);
+    const doc = await idResolver().did.resolve(did);
     if (!doc) return null;
     const aka = doc.alsoKnownAs?.find((u) => u.startsWith("at://"));
     const handle = aka ? aka.slice("at://".length) : did;

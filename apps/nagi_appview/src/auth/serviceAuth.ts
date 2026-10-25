@@ -1,8 +1,8 @@
-import { IdResolver } from "@atproto/identity";
 import { verifyJwt } from "@atproto/xrpc-server";
 import type { RequestHandler } from "express";
 import { appviewAudience, config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
+import { idResolver } from "../util/idResolver.js";
 
 declare global {
   namespace Express {
@@ -11,9 +11,8 @@ declare global {
     }
   }
 }
-const resolver = new IdResolver();
 const key = (did: string, forceRefresh: boolean) =>
-  resolver.did.resolveAtprotoKey(did, forceRefresh);
+  idResolver().did.resolveAtprotoKey(did, forceRefresh);
 const bearer = (header?: string) => header?.match(/^Bearer (.+)$/i)?.[1];
 // atproto-proxy 経由（PDS がトークンを発行）と自前 getServiceAuth 経由の双方を受け付ける。
 // Spring 2026 以降の PDS は full service reference (`did#service`) を aud に載せるが、
