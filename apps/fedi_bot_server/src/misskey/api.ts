@@ -1,0 +1,169 @@
+import { assertExternalAccountAccessAllowed } from "@bsky-affirmative-bot/shared-configs/externalAccountAccess";
+import type {
+  MisskeyFollowing,
+  MisskeyNote,
+  MisskeyUserDetailed,
+  MisskeyVisibility,
+} from "./types.js";
+
+/** 429 を受けたとき。`retryAfterMs` だけ待ってから次を送る。 */
+export class MisskeyRateLimitError extends Error {
+  constructor(
+    readonly endpoint: string,
+    readonly retryAfterMs: number,
+  ) {
+    super(`Misskey rate limit on ${endpoint}; retry after ${retryAfterMs}ms`);
+    this.name = "MisskeyRateLimitError";
+  }
+}
+
+export class MisskeyApiError extends Error {
+  constructor(
+    readonly endpoint: string,
+    readonly status: number,
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(`Misskey ${endpoint} failed (${status} ${code ?? "unknown"}): ${message}`);
+    this.name = "MisskeyApiError";
+  }
+}
+
+/** Retry-After が無い・読めないときの待ち時間 */
+const DEFAULT_RETRY_AFTER_MS = 60_000;
+
+export function parseRetryAfterMs(header: string | null): number {
+  if (!header) return DEFAULT_RETRY_AFTER_MS;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
+  const date = Date.parse(header);
+  if (Number.isFinite(date)) return Math.max(0, date - Date.now());
+  return DEFAULT_RETRY_AFTER_MS;
+}
+
+export interface MisskeyApiOptions {
+  origin: string;
+  token: string;
+  /** true なら書き込み系を送らずログに出す */
+  dryRun: boolean;
+  fetch?: typeof fetch;
+  env?: Record<string, string | undefined>;
+}
+
+export interface CreateNoteInput {
+  text: string;
+  replyId?: string;
+  visibility: MisskeyVisibility;
+}
+
+export class MisskeyApi {
+  private readonly fetchImpl: typeof fetch;
+  private readonly env: Record<string, string | undefined>;
+
+  constructor(private readonly options: MisskeyApiOptions) {
+    this.fetchImpl = options.fetch ?? fetch;
+    this.env = options.env ?? process.env;
+  }
+
+  get dryRun() {
+    return this.options.dryRun;
+  }
+
+  async request<T>(endpoint: string, body: Record<string, unknown> = {}): Promise<T> {
+    const response = await this.fetchImpl(new URL(`/api/${endpoint}`, this.options.origin), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...body, i: this.options.token }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (response.status === 429) {
+      throw new MisskeyRateLimitError(endpoint, parseRetryAfterMs(response.headers.get("retry-after")));
+    }
+    if (response.status === 204) return undefined as T;
+    const payload = (await response.json().catch(() => undefined)) as
+      | { error?: { code?: string; message?: string } }
+      | undefined;
+    if (!response.ok) {
+      throw new MisskeyApiError(
+        endpoint,
+        response.status,
+        payload?.error?.code,
+        payload?.error?.message ?? response.statusText,
+      );
+    }
+    return payload as T;
+  }
+
+  /**
+   * 書き込み系。ドライランなら送らない。本番以外で実アカウントへ書かないよう、
+   * Bluesky と同じガード（ALLOW_DEV_FEDI_WRITES）を掛ける。
+   */
+  private async write<T>(endpoint: string, body: Record<string, unknown>): Promise<T | undefined> {
+    if (this.options.dryRun) {
+      console.log(`[INFO][FEDI][DRY_RUN] ${endpoint}`, JSON.stringify(body));
+      return undefined;
+    }
+    assertExternalAccountAccessAllowed("Misskey write", "ALLOW_DEV_FEDI_WRITES", this.env);
+    return this.request<T>(endpoint, body);
+  }
+
+  me() {
+    return this.request<{ id: string; username: string }>("i");
+  }
+
+  showUser(userId: string) {
+    return this.request<MisskeyUserDetailed>("users/show", { userId });
+  }
+
+  /** 全フォロワーを100件ずつたどる */
+  async listAllFollowers(userId: string): Promise<MisskeyFollowing[]> {
+    const all: MisskeyFollowing[] = [];
+    let untilId: string | undefined;
+    for (;;) {
+      const page = await this.request<MisskeyFollowing[]>("users/followers", {
+        userId,
+        limit: 100,
+        ...(untilId ? { untilId } : {}),
+      });
+      all.push(...page);
+      if (page.length < 100) return all;
+      untilId = page[page.length - 1]!.id;
+    }
+  }
+
+  timeline(sinceId?: string) {
+    return this.request<MisskeyNote[]>("notes/timeline", {
+      limit: 100,
+      ...(sinceId ? { sinceId } : {}),
+    });
+  }
+
+  mentions(sinceId?: string) {
+    return this.request<MisskeyNote[]>("notes/mentions", {
+      limit: 100,
+      ...(sinceId ? { sinceId } : {}),
+    });
+  }
+
+  createNote(input: CreateNoteInput) {
+    return this.write<{ createdNote: { id: string } }>("notes/create", { ...input });
+  }
+
+  async follow(userId: string) {
+    try {
+      await this.write("following/create", { userId });
+    } catch (error) {
+      if (error instanceof MisskeyApiError && error.code === "ALREADY_FOLLOWING") return;
+      throw error;
+    }
+  }
+
+  async unfollow(userId: string) {
+    try {
+      await this.write("following/delete", { userId });
+    } catch (error) {
+      if (error instanceof MisskeyApiError && error.code === "NOT_FOLLOWING") return;
+      throw error;
+    }
+  }
+}

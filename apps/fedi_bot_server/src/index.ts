@@ -1,0 +1,119 @@
+import { resolveFeatureIntents } from "@bsky-affirmative-bot/bot-brain/feature-intent";
+import { createPredefinedReply } from "@bsky-affirmative-bot/bot-brain/predefined-reply-pipeline";
+import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
+import {
+  claimFediReplySlot,
+  client as databaseClient,
+  deleteFediFollower,
+  getFediFollower,
+  listFediFollowerIds,
+  setFediReplyFrequency,
+  upsertFediFollower,
+} from "@bsky-affirmative-bot/database";
+import { loadFediConfig } from "./config.js";
+import { FollowerManager } from "./followers.js";
+import { MisskeyApi } from "./misskey/api.js";
+import { MisskeyStream, NoteDeduper } from "./misskey/stream.js";
+import type { MisskeyNote } from "./misskey/types.js";
+import { handleNote, REPLY_INTERVAL_MS } from "./noteHandler.js";
+import { SendQueue } from "./sendQueue.js";
+
+/** 定型文リプライは2分以上待たされたら捨てる（遅れて届くと不自然） */
+const MAX_REPLY_WAIT_MS = 2 * 60 * 1000;
+
+async function main() {
+  const config = loadFediConfig();
+  const api = new MisskeyApi({ origin: config.origin, token: config.token, dryRun: config.dryRun });
+  const me = await api.me();
+  console.log(
+    `[INFO][FEDI] signed in as @${me.username}@${config.host}${config.dryRun ? " (dry run)" : ""}`,
+  );
+
+  const queue = new SendQueue({
+    maxPerMinute: config.maxNotesPerMinute,
+    maxWaitMs: MAX_REPLY_WAIT_MS,
+  });
+  const followers = new FollowerManager({
+    api,
+    queue,
+    host: config.host,
+    botUserId: me.id,
+    store: {
+      upsert: upsertFediFollower,
+      delete: deleteFediFollower,
+      listIds: listFediFollowerIds,
+    },
+  });
+  await followers.load();
+  console.log(`[INFO][FEDI] loaded ${followers.count} followers`);
+
+  const deduper = new NoteDeduper();
+  let lastNoteId: string | undefined;
+  // ノートは1件ずつ処理する（Ollama を並列で叩かない）
+  let chain: Promise<unknown> = Promise.resolve();
+
+  const processNote = (note: MisskeyNote) => {
+    if (!deduper.firstSeen(note.id)) return;
+    if (!lastNoteId || note.id > lastNoteId) lastNoteId = note.id;
+    chain = chain
+      .then(() =>
+        handleNote(note, {
+          host: config.host,
+          botUserId: me.id,
+          isFollower: (id) => followers.isFollower(id),
+          getReplyFrequency: async (userId) => (await getFediFollower(userId))?.reply_freq,
+          setReplyFrequency: setFediReplyFrequency,
+          claimReplySlot: (userId, now) =>
+            claimFediReplySlot(userId, { now, intervalMs: REPLY_INTERVAL_MS }),
+          resolveIntents: (input) => resolveFeatureIntents(input),
+          createPredefinedReply: (input) => createPredefinedReply(input, { surface: "fedi" }),
+          enqueue: (job) => queue.enqueue(job),
+          // 返信は常に home。パブリックを返信で埋めない（misskey.io 規約、docs/fedi-bot.md）
+          createReply: (target, text) =>
+            api.createNote({ text, replyId: target.id, visibility: "home" }),
+        }),
+      )
+      .catch((error) => console.error(`[ERROR][FEDI] note ${note.id} failed:`, error));
+  };
+
+  const backfill = async () => {
+    const sinceId = lastNoteId;
+    const notes = [...(await api.timeline(sinceId)), ...(await api.mentions(sinceId))];
+    notes.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    console.log(`[INFO][FEDI][STREAM] backfilled ${notes.length} notes since ${sinceId ?? "start"}`);
+    for (const note of notes) processNote(note);
+  };
+
+  const stream = new MisskeyStream(config.origin, config.token, {
+    onNote: processNote,
+    onFollowed: (user) => {
+      void followers
+        .onFollowed(user)
+        .catch((error) => console.error(`[ERROR][FEDI][FOLLOW] ${user.id} failed:`, error));
+    },
+    onReconnect: () => {
+      void backfill().catch((error) => console.error("[ERROR][FEDI][STREAM] backfill failed:", error));
+    },
+  });
+  stream.start();
+
+  startWorkerLoop({
+    name: "FEDI_FOLLOWER_SYNC",
+    intervalMs: config.followerSyncIntervalMs,
+    tick: () => followers.sync(),
+    immediate: true,
+  });
+
+  const shutdown = async () => {
+    stream.close();
+    await databaseClient.end({ timeout: 5 });
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => void shutdown());
+  process.on("SIGINT", () => void shutdown());
+}
+
+main().catch((error) => {
+  console.error("[ERROR][FEDI] failed to start:", error);
+  process.exit(1);
+});

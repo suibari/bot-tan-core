@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { decideFollowBack, detectLanguageName, hasNoBotTag, isTooOld, routeNote } from "../src/filters.js";
+import { BOT_ID, note, user } from "./helpers.js";
+
+test("#nobot / #nobots を書いた人を見分ける", () => {
+  assert.equal(hasNoBotTag("絵を描いています #nobot"), true);
+  assert.equal(hasNoBotTag("#NoBots お願いします"), true);
+  assert.equal(hasNoBotTag("#nobotanical"), false);
+  assert.equal(hasNoBotTag("mail#nobot"), false);
+  assert.equal(hasNoBotTag(null), false);
+});
+
+test("フォロー返しは bot・凍結・#nobot を除く", () => {
+  assert.deepEqual(decideFollowBack(user()), { followBack: true });
+  assert.deepEqual(decideFollowBack(user({ isBot: true })), { followBack: false, reason: "bot" });
+  assert.deepEqual(decideFollowBack(user({ isSuspended: true })), { followBack: false, reason: "suspended" });
+  assert.deepEqual(decideFollowBack(user({ description: "#nobot" })), { followBack: false, reason: "nobot" });
+});
+
+test("普通の投稿は定型文リプライの対象", () => {
+  assert.deepEqual(routeNote(note(), BOT_ID), { kind: "top-level", calledBot: false });
+  assert.deepEqual(routeNote(note({ visibility: "home" }), BOT_ID), { kind: "top-level", calledBot: false });
+  assert.deepEqual(routeNote(note({ mentions: [BOT_ID] }), BOT_ID), { kind: "top-level", calledBot: true });
+});
+
+test("フォロワー限定・ダイレクトの投稿には返さない", () => {
+  assert.deepEqual(routeNote(note({ visibility: "followers" }), BOT_ID), { kind: "skip", reason: "visibility" });
+  assert.deepEqual(routeNote(note({ visibility: "specified" }), BOT_ID), { kind: "skip", reason: "visibility" });
+});
+
+test("CW・bot・NG語・空・本文なしリノート・自分のノートには返さない", () => {
+  assert.equal(routeNote(note({ cw: "ネタバレ" }), BOT_ID).kind, "skip");
+  assert.equal(routeNote(note({ cw: "" }), BOT_ID).kind, "skip");
+  assert.equal(routeNote(note({ user: { ...note().user, isBot: true } }), BOT_ID).kind, "skip");
+  assert.deepEqual(routeNote(note({ text: "I hate mondays" }), BOT_ID), { kind: "skip", reason: "ng-word" });
+  assert.deepEqual(routeNote(note({ text: "  " }), BOT_ID), { kind: "skip", reason: "empty" });
+  assert.deepEqual(routeNote(note({ text: null, renoteId: "r1" }), BOT_ID), { kind: "skip", reason: "renote" });
+  assert.deepEqual(routeNote(note({ userId: BOT_ID }), BOT_ID), { kind: "skip", reason: "own-note" });
+});
+
+test("引用リノート（本文あり）は普通の投稿として扱う", () => {
+  assert.equal(routeNote(note({ renoteId: "r1" }), BOT_ID).kind, "top-level");
+});
+
+test("他人への返信・他人だけへのメンションには割り込まない", () => {
+  assert.deepEqual(
+    routeNote(note({ replyId: "p1", reply: { userId: "bob" } }), BOT_ID),
+    { kind: "skip", reason: "reply-to-other" },
+  );
+  assert.deepEqual(routeNote(note({ mentions: ["bob"] }), BOT_ID), { kind: "skip", reason: "mentions-other" });
+  assert.deepEqual(
+    routeNote(note({ replyId: "p1", reply: { userId: BOT_ID } }), BOT_ID),
+    { kind: "reply-to-bot" },
+  );
+});
+
+test("10分より古いノートは古い扱い", () => {
+  const now = new Date("2026-11-22T00:11:00.000Z");
+  assert.equal(isTooOld(note(), now, 10 * 60 * 1000), true);
+  assert.equal(isTooOld(note({ createdAt: "2026-11-22T00:05:00.000Z" }), now, 10 * 60 * 1000), false);
+  assert.equal(isTooOld(note({ createdAt: "broken" }), now, 10 * 60 * 1000), true);
+});
+
+test("言語はかな・漢字の有無で決める", () => {
+  assert.equal(detectLanguageName("おはよう"), "日本語");
+  assert.equal(detectLanguageName("漢字だけ"), "日本語");
+  assert.equal(detectLanguageName("good morning"), "English");
+});

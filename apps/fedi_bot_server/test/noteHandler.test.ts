@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { FeatureIntentResult } from "@bsky-affirmative-bot/bot-brain/feature-intent";
+import { handleNote, type NoteHandlerDeps } from "../src/noteHandler.js";
+import type { SendJob } from "../src/sendQueue.js";
+import { BOT_ID, note } from "./helpers.js";
+
+const NOW = new Date("2026-11-22T00:01:00.000Z");
+const none: FeatureIntentResult = { detector: "llm", intents: new Set() };
+
+function setup(overrides: Partial<NoteHandlerDeps> = {}) {
+  const jobs: SendJob[] = [];
+  const replies: { noteId: string; text: string }[] = [];
+  const frequencies: [string, number][] = [];
+  const intentInputs: unknown[] = [];
+  const deps: NoteHandlerDeps = {
+    host: "misskey.io",
+    botUserId: BOT_ID,
+    isFollower: () => true,
+    getReplyFrequency: async () => 100,
+    setReplyFrequency: async (userId, frequency) => {
+      frequencies.push([userId, frequency]);
+    },
+    claimReplySlot: async () => true,
+    resolveIntents: async (input) => {
+      intentInputs.push(input);
+      return none;
+    },
+    createPredefinedReply: async ({ displayName }) => `${displayName}さん、えらい！ #えらい`,
+    enqueue: (job) => jobs.push(job),
+    createReply: async (target, text) => {
+      replies.push({ noteId: target.id, text });
+    },
+    now: () => NOW,
+    random: () => 0,
+    ...overrides,
+  };
+  const flush = async () => {
+    for (const job of jobs) await job.run();
+  };
+  return { deps, jobs, replies, frequencies, intentInputs, flush };
+}
+
+test("フォロワーの普通の投稿に定型文を返す（本文は無害化してから）", async () => {
+  const { deps, jobs, replies, flush } = setup();
+  assert.equal(await handleNote(note(), deps), "replied");
+  assert.equal(jobs[0]?.droppable, true);
+  await flush();
+  assert.deepEqual(replies, [{ noteId: "n1", text: "アリスさん、えらい！ ＃えらい" }]);
+});
+
+test("フォロワーでなければ何もしない", async () => {
+  const { deps, jobs } = setup({ isFollower: () => false });
+  assert.equal(await handleNote(note(), deps), "not-follower");
+  assert.equal(jobs.length, 0);
+});
+
+test("10分以内なら返さない", async () => {
+  const { deps, jobs } = setup({ claimReplySlot: async () => false });
+  assert.equal(await handleNote(note(), deps), "interval");
+  assert.equal(jobs.length, 0);
+});
+
+test("返信頻度0なら返さず、返信枠も取らない", async () => {
+  let claimed = false;
+  const { deps } = setup({
+    getReplyFrequency: async () => 0,
+    claimReplySlot: async () => {
+      claimed = true;
+      return true;
+    },
+  });
+  assert.equal(await handleNote(note(), deps), "frequency-dropped");
+  assert.equal(claimed, false);
+});
+
+test("返信頻度は確率で効く", async () => {
+  const { deps } = setup({ getReplyFrequency: async () => 30, random: () => 0.5 });
+  assert.equal(await handleNote(note(), deps), "frequency-dropped");
+  const { deps: deps2 } = setup({ getReplyFrequency: async () => 30, random: () => 0.29 });
+  assert.equal(await handleNote(note(), deps2), "replied");
+});
+
+test("返信頻度コマンドを保存して確認を返す", async () => {
+  const { deps, frequencies, replies, jobs, intentInputs, flush } = setup({
+    resolveIntents: async (input) => {
+      intentInputs.push(input);
+      return { detector: "llm", intents: new Set(["reply_frequency"]), replyFrequency: 30 };
+    },
+  });
+  const outcome = await handleNote(note({ text: "@bot freq30", mentions: [BOT_ID] }), deps);
+  assert.equal(outcome, "frequency-set");
+  assert.deepEqual(frequencies, [["misskey.io:alice", 30]]);
+  assert.equal(jobs[0]?.droppable, false);
+  await flush();
+  assert.match(replies[0]!.text, /30%/);
+  // 意図判定には呼ばれたこと・許可する機能を渡す
+  assert.deepEqual(intentInputs[0], {
+    text: "@bot freq30",
+    isReplyOrMentionToMe: true,
+    isCommunityMember: false,
+    allowedIntents: ["reply_frequency"],
+  });
+});
+
+test("botへの返信はコマンド以外は扱わない（段階1）", async () => {
+  const { deps, jobs } = setup();
+  const outcome = await handleNote(note({ replyId: "p1", reply: { userId: BOT_ID } }), deps);
+  assert.equal(outcome, "ignored-reply");
+  assert.equal(jobs.length, 0);
+});
+
+test("古いノートと対象外のノートは意図判定も呼ばない", async () => {
+  const { deps, intentInputs } = setup({ now: () => new Date("2026-11-22T01:00:00.000Z") });
+  assert.equal(await handleNote(note(), deps), "too-old");
+  assert.equal(await handleNote(note({ visibility: "followers" }), deps), "skipped");
+  assert.equal(intentInputs.length, 0);
+});

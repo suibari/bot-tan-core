@@ -34,6 +34,11 @@
       "types": "./dist/predefinedReplyPipeline.d.ts",
       "import": "./dist/predefinedReplyPipeline.js",
       "default": "./dist/predefinedReplyPipeline.js"
+    },
+    "./feature-intent": {
+      "types": "./dist/featureIntent.d.ts",
+      "import": "./dist/featureIntent.js",
+      "default": "./dist/featureIntent.js"
     }
   },
   "scripts": {
