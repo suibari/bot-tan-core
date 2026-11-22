@@ -15,9 +15,11 @@
     "@bsky-affirmative-bot/bot-runtime": "workspace:*",
     "@bsky-affirmative-bot/database": "workspace:*",
     "@bsky-affirmative-bot/shared-configs": "workspace:*",
+    "express": "^5.3.0",
     "ws": "^8.22.0"
   },
   "devDependencies": {
+    "@types/express": "^5.0.0",
     "@types/node": "^25.2.3",
     "@types/ws": "^8.5.10",
     "typescript": "^5.9.3"

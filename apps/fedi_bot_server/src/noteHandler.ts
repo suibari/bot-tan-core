@@ -1,8 +1,9 @@
 import type { FeatureIntentResult } from "@bsky-affirmative-bot/bot-brain/feature-intent";
-import { fediUserId } from "./config.js";
+import { acctOf, fediUserId } from "./config.js";
 import { detectLanguageName, isTooOld, routeNote } from "./filters.js";
 import type { MisskeyNote } from "./misskey/types.js";
 import { sanitizeMisskeyText } from "./misskeyText.js";
+import type { ScheduledReplyInput, ScheduledReplyOutcome } from "./scheduledReply.js";
 import type { SendJob } from "./sendQueue.js";
 
 /** Bluesky の非サブスクと同じ（NormalReplyFeature の MINUTES_THRD_RESPONSE） */
@@ -30,6 +31,8 @@ export interface NoteHandlerDeps {
   }) => Promise<string>;
   enqueue: (job: SendJob) => void;
   createReply: (note: MisskeyNote, text: string) => Promise<unknown>;
+  /** botの定期ポストへの返信に答える（段階2）。未指定なら botへの返信は扱わない */
+  handleScheduledReply?: (input: ScheduledReplyInput) => Promise<ScheduledReplyOutcome>;
   now?: () => Date;
   random?: () => number;
 }
@@ -42,7 +45,8 @@ export type NoteOutcome =
   | "frequency-dropped"
   | "interval"
   | "replied"
-  | "ignored-reply";
+  | "ignored-reply"
+  | ScheduledReplyOutcome;
 
 const ALLOWED_INTENTS = ["reply_frequency"] as const;
 
@@ -91,8 +95,19 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
     return "frequency-set";
   }
 
-  // 段階1では botへの返信（会話・定期ポストへの返答）は扱わない
-  if (route.kind === "reply-to-bot") return "ignored-reply";
+  // botへの返信は定期ポストへの返答だけ扱う（会話機能は無い）
+  if (route.kind === "reply-to-bot") {
+    if (!deps.handleScheduledReply) return "ignored-reply";
+    const outcome = await deps.handleScheduledReply({
+      note,
+      userId,
+      acct: acctOf(note.user),
+      text,
+      languageName,
+      displayName,
+    });
+    return outcome === "not-scheduled" ? "ignored-reply" : outcome;
+  }
 
   const frequency = (await deps.getReplyFrequency(userId)) ?? 100;
   if ((deps.random ?? Math.random)() * 100 >= frequency) return "frequency-dropped";

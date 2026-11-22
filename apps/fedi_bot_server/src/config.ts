@@ -6,6 +6,8 @@ export interface FediConfig {
   dryRun: boolean;
   maxNotesPerMinute: number;
   followerSyncIntervalMs: number;
+  /** biorhythm_server から定期ポストを受ける口（FEDI_BOT_SERVER_URL と合わせる） */
+  serverPort: number;
 }
 
 const positiveInt = (raw: string | undefined, fallback: number, name: string) => {
@@ -33,6 +35,7 @@ export function loadFediConfig(env: Record<string, string | undefined> = process
       60 * 60 * 1000,
       "FEDI_FOLLOWER_SYNC_INTERVAL_MS",
     ),
+    serverPort: positiveInt(env.FEDI_BOT_SERVER_PORT, 3005, "FEDI_BOT_SERVER_PORT"),
   };
 }
 

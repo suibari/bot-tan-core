@@ -59,3 +59,31 @@ test("再フォローでは返信頻度を引き継ぐ", { skip: !databaseUrl },
   assert.equal(row?.acct, "bob@example.com");
   await assert.rejects(database!.setFediReplyFrequency("misskey.io:bob", 101), RangeError);
 });
+
+test("定期ポストへの返答枠は同じノートに1回だけ取れ、失敗時に戻せる", { skip: !databaseUrl }, async () => {
+  await setup!`truncate affirmative_bot.fedi_followers`;
+  await database!.upsertFediFollower("misskey.io:alice", "alice");
+  const both = await Promise.all([
+    database!.claimFediScheduledReply("misskey.io:alice", "question_note_id", "q1"),
+    database!.claimFediScheduledReply("misskey.io:alice", "question_note_id", "q1"),
+  ]);
+  assert.equal(both.filter(Boolean).length, 1);
+  // 別のノート（翌日の質問）ならまた取れる
+  assert.equal(await database!.claimFediScheduledReply("misskey.io:alice", "question_note_id", "q2"), true);
+  // 失敗したら戻すと、同じノートでもう一度取れる
+  await database!.releaseFediScheduledReply("misskey.io:alice", "question_note_id", "q2");
+  assert.equal(await database!.claimFediScheduledReply("misskey.io:alice", "question_note_id", "q2"), true);
+  // 列は独立している
+  assert.equal(await database!.claimFediScheduledReply("misskey.io:alice", "last_whimsical_note_id", "q2"), true);
+  // 未登録の相手には出さない
+  assert.equal(await database!.claimFediScheduledReply("misskey.io:nobody", "question_note_id", "q1"), false);
+});
+
+test("Fedi の定期ポストの状態を読み書きできる", { skip: !databaseUrl }, async () => {
+  await setup!`delete from affirmative_bot.bot_state where key in ('fedi_question_state', 'fedi_scheduled_post_context')`;
+  assert.equal(await database!.getFediQuestionState(), undefined);
+  await database!.setFediQuestionState({ noteId: "q1", theme: "犬派？猫派？" });
+  assert.deepEqual(await database!.getFediQuestionState(), { noteId: "q1", theme: "犬派？猫派？" });
+  await database!.setFediScheduledPostContext({ noteId: "w1", text: "今日はいい天気" });
+  assert.deepEqual(await database!.getFediScheduledPostContext(), { noteId: "w1", text: "今日はいい天気" });
+});

@@ -114,29 +114,44 @@ Misskey のストリーミングは「フォローを外された」ことを知
 
 ### 3. 定期ポスト
 
-- `ScheduledPostNetwork`（`packages/clients/src/ScheduledPostService.ts`）に `"fedi"` を追加する。
+- `ScheduledPostNetwork`（`packages/clients/src/ScheduledPostService.ts`）に `"fedi"` を足した。
+  送り先は `FEDI_BOT_SERVER_URL`（既定 `http://localhost:3005`）、受け口は fedi_bot_server の
+  `POST /posts/scheduled`（`FEDI_BOT_SERVER_PORT`、127.0.0.1 だけで待つ）。
 - `SCHEDULED_POST_TARGETS=bsky,nagi,fedi` で配信する。種類は morning / whimsical / good-night（monologue は Nagi 専用のまま）。
-- 本文は Bluesky 向けと同じ内容を使う。Misskey は 3,000 字まで1ノートで出せるので分割しない。
-- 公開範囲は `public`。リンクは本文の URL だけ（Misskey が自動でプレビューを付ける）。
-- 画像の扱いは Bluesky と同じ（おやすみの絵は出さない）。
+- 本文は Bluesky と同じ1つの言語（`scheduledPostRequests.ts` の `fediScheduledText`）。Bluesky は別の言語を
+  Nagi の投稿へのリンクにし、300字に収まらなければ本文を切って末尾（ハッシュタグ・曲）だけ残すが、Fedi は
+  Misskey が 3,000 字まで1ノートで出せるので切らずに末尾を続け、Nagi へのリンクは付けない。
+  配信も Nagi を待たない（Bluesky だけが Nagi の投稿を待つ）。
+  - 気まぐれの Nagi ニュースは、Bluesky のリンクカードの代わりに本文の末尾へニュースページの URL を置く（OGP からプレビューが付く）。
+  - おやすみには絵も夜の動画も付けない。
+- 公開範囲は `public`。ハッシュタグは残し（`#全肯定質問コーナー` で見つけてもらうため）、メンションと MFM 関数は無効にする。
+- Misskey には URI と CID が無いので、応答の `uri` と `cid` のどちらにもノート ID を入れる。
+- ドライランでは `dry-run-<時刻>` を返す（返答の照合には一致しない）。
 
 ### 4. 定期ポストへの返答
 
-- Bluesky の `postReplyOfAnswer`（朝の質問）と `doWhimsicalPostReply`（気まぐれ・おやすみ）に相当。
-- 対象となるノート ID は Bluesky と別のキーで `bot_state` に保存する。
+- Bluesky の `postReplyOfAnswer`（朝の質問）と `doWhimsicalPostReply`（気まぐれ・おやすみ）に相当（`src/scheduledReply.ts`）。
+- 照合するノート ID は、Bluesky と別のキーで `bot_state` に置く。書き込みは `ScheduledPostCoordinator` が
+  `results.fedi` のあるときだけ行う。Bluesky 側の後処理（`clearReplies`・`incrementLang` など）は今までどおり
+  `results.bsky` だけに連動させる。
 
 | キー | 中身 |
 |---|---|
-| `fedi_question_note_id` | 朝の質問ノートの ID（テーマは既存の `question_theme` を共有） |
-| `fedi_whimsical_note_ids` | 最新の気まぐれ・おやすみノートの ID |
-| `fedi_scheduled_post_context` | 返答生成に渡す、定期ポストの全文 |
+| `fedi_question_state` | 朝の質問ノートの ID とテーマ。テーマも持つのは、Bluesky への投稿が失敗した日に古いテーマで答えないため |
+| `fedi_scheduled_post_context` | 最新の気まぐれ・おやすみノートの ID と、返答生成に渡す全文（とニュースの見出し） |
 
-- 書き込みは `ScheduledPostCoordinator` で `results.fedi` があるときだけ行う。Bluesky 側の後処理
-  （`clearReplies`・`incrementLang` など）は今までどおり `results.bsky` だけに連動させる。
-- 1人1回の制限は `fedi_followers.question_note_id` / `last_whimsical_note_id` で判定する。
+- 照合はノートへの**直接の返信**だけ。Misskey のノートにはスレッドの根が載らないので、Bluesky のように孫返信までは追わない。
+- 1人1回。`claimFediScheduledReply` で `fedi_followers.question_note_id` / `last_whimsical_note_id` を先に書き換えて枠を取り、
+  日次上限・生成失敗・投稿失敗のときは `releaseFediScheduledReply` で戻す。429 のときはキューが送り直すので戻さない。
+- 朝の質問への返答は `generateQuestionsAnswer(..., { badge: false })`。Bluesky 版はバッジとラベラー（Bluesky の URL）の
+  案内を含めるが、Fediverse にはラベラーが無い。案内が無いぶん `assertSourcedUrls` を通し、3回まで作り直す。
+- 気まぐれ・おやすみへの返答は `generateWhimsicalReply`（ガードと再試行は中にある）。
+- 生成は Bluesky と同じルート（既定は Ollama）。Gemini の日次上限（`checkRPD`）は Bluesky と共有する。
+- 閲覧注意でない画像は4枚まで材料に渡す。
 - 朝の質問への答えの要約（`appendQuestionAnswerSummary`）には Fedi 側の答えを入れない。
   入れると、おやすみポストで Bluesky に公開されるため（「記憶に入れない」決定に合わせる）。
-- `conv_history` には保存しない（Fedi に会話機能はない）。
+- `conv_history` にも利用統計（`logUsage`）にも残さない。botたんの状況（botContext）も段階2では渡さない
+  （読むだけだが clients パッケージへの依存が増えるため）。
 - Bluesky の実績は7日間で気まぐれ返答14件・質問回答36件。AI 生成だが件数は少ない。
 
 ### 5. 占い
@@ -207,7 +222,7 @@ Gemini の日次上限（`checkRPD`）と biorhythm のカウンタは Bluesky �
 |---|---|---|
 | 0. 準備 | misskey.io アカウント作成、Botフラグ、プロフィール、トークン発行 | 規約の項目をすべて満たす |
 | 1. 定型文リプライ | 受信・フォロー返し・除外判定・送信キュー・`sanitizeMisskeyText`・返信頻度コマンド（`featureIntent` の移動を含む）。開発用 Misskey（`scripts/fedi-dev/`）で確認済み。本番は置き先が決まってから `FEDI_DRY_RUN=1` で数日 | ドライランのログで誤反応がない |
-| 2. 定期ポストと返答 | `"fedi"` 宛先の追加、`bot_state` の Fedi 用キー | 朝の質問への回答に返せる |
+| 2. 定期ポストと返答 | `"fedi"` 宛先の追加、`bot_state` の Fedi 用キー。開発用 Misskey で確認済み | 朝の質問への回答に返せる |
 | 3. 占い・性格分析 | 画像合成（`fortuneImage.ts`・`canvas.ts`）を共有パッケージへ移す | Bluesky 側のテストが通ったまま Fedi で動く |
 
 ## テスト

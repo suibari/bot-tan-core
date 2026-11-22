@@ -3,20 +3,32 @@ import { createPredefinedReply } from "@bsky-affirmative-bot/bot-brain/predefine
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import {
   claimFediReplySlot,
+  claimFediScheduledReply,
   client as databaseClient,
   deleteFediFollower,
   getFediFollower,
+  getFediQuestionState,
+  getFediScheduledPostContext,
   listFediFollowerIds,
+  MemoryService,
+  releaseFediScheduledReply,
   setFediReplyFrequency,
   upsertFediFollower,
 } from "@bsky-affirmative-bot/database";
+import express from "express";
 import { loadFediConfig } from "./config.js";
 import { FollowerManager } from "./followers.js";
 import { MisskeyApi } from "./misskey/api.js";
 import { MisskeyStream, NoteDeduper } from "./misskey/stream.js";
 import type { MisskeyNote } from "./misskey/types.js";
 import { handleNote, REPLY_INTERVAL_MS } from "./noteHandler.js";
+import { publishFediScheduledPost, type ScheduledPostWire } from "./scheduledPost.js";
+import { handleScheduledReply } from "./scheduledReply.js";
+import { answerFediQuestion, replyToFediScheduledPost } from "./scheduledReplyGeneration.js";
 import { SendQueue } from "./sendQueue.js";
+
+/** @types/express の型が pnpm の配置で解決しきれないので、使う形だけを書く */
+type JsonResponse = { status(code: number): { json(body: unknown): void } };
 
 /** 定型文リプライは2分以上待たされたら捨てる（遅れて届くと不自然） */
 const MAX_REPLY_WAIT_MS = 2 * 60 * 1000;
@@ -47,6 +59,10 @@ async function main() {
   await followers.load();
   console.log(`[INFO][FEDI] loaded ${followers.count} followers`);
 
+  // 返信は常に home。パブリックを返信で埋めない（misskey.io 規約、docs/fedi-bot.md）
+  const createReply = (target: MisskeyNote, text: string) =>
+    api.createNote({ text, replyId: target.id, visibility: "home" });
+
   const deduper = new NoteDeduper();
   let lastNoteId: string | undefined;
   // ノートは1件ずつ処理する（Ollama を並列で叩かない）
@@ -68,9 +84,19 @@ async function main() {
           resolveIntents: (input) => resolveFeatureIntents(input),
           createPredefinedReply: (input) => createPredefinedReply(input, { surface: "fedi" }),
           enqueue: (job) => queue.enqueue(job),
-          // 返信は常に home。パブリックを返信で埋めない（misskey.io 規約、docs/fedi-bot.md）
-          createReply: (target, text) =>
-            api.createNote({ text, replyId: target.id, visibility: "home" }),
+          createReply,
+          handleScheduledReply: (input) =>
+            handleScheduledReply(input, {
+              getQuestionState: getFediQuestionState,
+              getScheduledPostContext: getFediScheduledPostContext,
+              claim: claimFediScheduledReply,
+              release: releaseFediScheduledReply,
+              checkRPD: () => MemoryService.checkRPD(),
+              answerQuestion: (userinfo, theme) => answerFediQuestion(userinfo, theme),
+              replyToScheduledPost: (userinfo, botPost) => replyToFediScheduledPost(userinfo, botPost),
+              enqueue: (job) => queue.enqueue(job),
+              createReply,
+            }),
         }),
       )
       .catch((error) => console.error(`[ERROR][FEDI] note ${note.id} failed:`, error));
@@ -104,7 +130,30 @@ async function main() {
     immediate: true,
   });
 
+  // biorhythm_server からの定期ポスト。サービス間の口なので loopback だけで待つ
+  const app = express();
+  app.post("/posts/scheduled", express.json({ limit: "256kb" }), async (req: { body?: unknown }, res: JsonResponse) => {
+    try {
+      const outcome = await publishFediScheduledPost((req.body ?? {}) as ScheduledPostWire, {
+        createPublicNote: async (text) =>
+          (
+            await queue.enqueueAndWait("scheduled post", () =>
+              api.createNote({ text, visibility: "public" }),
+            )
+          )?.createdNote.id,
+      });
+      res.status(outcome.status).json(outcome.body);
+    } catch (error) {
+      console.error("[ERROR][FEDI][SCHEDULED] failed:", error);
+      res.status(500).json({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  const server = app.listen(config.serverPort, "127.0.0.1", () => {
+    console.log(`[INFO][FEDI] scheduled-post endpoint on 127.0.0.1:${config.serverPort}`);
+  });
+
   const shutdown = async () => {
+    server.close();
     stream.close();
     await databaseClient.end({ timeout: 5 });
     process.exit(0);

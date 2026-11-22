@@ -103,7 +103,7 @@ test("返信頻度コマンドを保存して確認を返す", async () => {
   });
 });
 
-test("botへの返信はコマンド以外は扱わない（段階1）", async () => {
+test("定期ポストの返答処理が無ければ botへの返信は扱わない", async () => {
   const { deps, jobs } = setup();
   const outcome = await handleNote(note({ replyId: "p1", reply: { userId: BOT_ID } }), deps);
   assert.equal(outcome, "ignored-reply");
@@ -115,4 +115,26 @@ test("古いノートと対象外のノートは意図判定も呼ばない", as
   assert.equal(await handleNote(note(), deps), "too-old");
   assert.equal(await handleNote(note({ visibility: "followers" }), deps), "skipped");
   assert.equal(intentInputs.length, 0);
+});
+
+test("botへの返信は定期ポストの返答処理へ渡し、照合しなければ無視する", async () => {
+  const inputs: unknown[] = [];
+  const { deps } = setup({
+    handleScheduledReply: async (input) => {
+      inputs.push(input);
+      return input.note.replyId === "q1" ? "answered-question" : "not-scheduled";
+    },
+  });
+  const answer = note({ id: "a1", replyId: "q1", reply: { userId: BOT_ID }, text: "猫派！" });
+  assert.equal(await handleNote(answer, deps), "answered-question");
+  assert.deepEqual(inputs[0], {
+    note: answer,
+    userId: "misskey.io:alice",
+    acct: "alice",
+    text: "猫派！",
+    languageName: "日本語",
+    displayName: "アリス",
+  });
+  const other = note({ id: "a2", replyId: "x", reply: { userId: BOT_ID } });
+  assert.equal(await handleNote(other, deps), "ignored-reply");
 });

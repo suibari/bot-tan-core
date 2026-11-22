@@ -25,3 +25,10 @@ test("普通の文は変えない", () => {
   const text = "今日もえらい！がんばったね✨";
   assert.equal(sanitizeMisskeyText(text), text);
 });
+
+test("定期ポスト用はハッシュタグを残し、メンションと MFM は無効にする", () => {
+  assert.equal(
+    sanitizeMisskeyText("おはよう @bob $[x2 ね]\n\n#全肯定質問コーナー #BottansQuestion", { keepHashtags: true }),
+    "おはよう ＠bob $\u200b[x2 ね]\n\n#全肯定質問コーナー #BottansQuestion",
+  );
+});

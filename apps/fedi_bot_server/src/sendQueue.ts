@@ -53,6 +53,28 @@ export class SendQueue {
     void this.drain();
   }
 
+  /**
+   * 並べて、送り終わるまで待つ。定期ポストのように結果（ノート ID）が要るとき用。
+   * 捨てない扱いで並べ、失敗はそのまま投げ返す。
+   */
+  enqueueAndWait<T>(label: string, run: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.enqueue({
+        label,
+        droppable: false,
+        run: async () => {
+          try {
+            resolve(await run());
+          } catch (error) {
+            // 429 はキューが並べ直して再送するので、ここでは決着させない
+            if (error instanceof MisskeyRateLimitError) throw error;
+            reject(error);
+          }
+        },
+      });
+    });
+  }
+
   /** テスト用: キューが空になるまで待つ */
   whenIdle(): Promise<void> {
     if (!this.running && this.queue.length === 0) return Promise.resolve();

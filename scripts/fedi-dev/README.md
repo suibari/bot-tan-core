@@ -48,6 +48,25 @@ FEDI_MISSKEY_ORIGIN=http://127.0.0.1:3390 FEDI_MISSKEY_TOKEN=<bottan token> \
 テスト用ユーザーで botたん をフォローすると、フォローが返り、そのユーザーのノートに定型文が返る
 （1人10分に1回）。
 
+## 定期ポストと返答を試す
+
+botたんを起動すると `127.0.0.1:3005` で定期ポストを受ける。biorhythm_server を動かさずに試すなら、
+受け口へ直接送り、返ってきたノート ID を biorhythm_server と同じ形で記録する。
+
+```sh
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"kind":"morning","text":"犬派？猫派？\n\n#全肯定質問コーナー"}' http://127.0.0.1:3005/posts/scheduled
+# => {"uri":"<note id>","cid":"<note id>"}
+cd apps/fedi_bot_server
+node --env-file=../../.env --input-type=module -e '
+import { setFediQuestionState, client } from "@bsky-affirmative-bot/database";
+await setFediQuestionState({ noteId: "<note id>", theme: "犬派？猫派？" });
+await client.end();'
+```
+
+テスト用ユーザーでそのノートに返信すると、botたんが1回だけ答える。気まぐれは `kind: "whimsical"` で送り、
+`setFediScheduledPostContext({ noteId, text })` で記録する。
+
 ## 片付け
 
 ```sh

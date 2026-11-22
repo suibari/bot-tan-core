@@ -58,3 +58,22 @@ test("失敗したジョブがあっても後続は送る", async () => {
   await queue.whenIdle();
   assert.deepEqual(ran, ["good"]);
 });
+
+test("enqueueAndWait は結果を返し、429 のあとは送り直して決着する", async () => {
+  const clock = fakeClock();
+  const queue = new SendQueue({ maxPerMinute: 10, maxWaitMs: 1_000, ...clock });
+  let calls = 0;
+  const result = await queue.enqueueAndWait("scheduled", async () => {
+    calls += 1;
+    if (calls === 1) throw new MisskeyRateLimitError("notes/create", 30_000);
+    return "note-1";
+  });
+  assert.equal(result, "note-1");
+  assert.equal(calls, 2);
+  await assert.rejects(
+    queue.enqueueAndWait("broken", async () => {
+      throw new Error("boom");
+    }),
+    /boom/,
+  );
+});

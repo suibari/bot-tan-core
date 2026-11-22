@@ -34,6 +34,13 @@ export interface MisskeyNote {
   /** メンション先のユーザーID */
   mentions?: string[];
   reply?: { userId: string } | null;
+  files?: MisskeyDriveFile[];
+}
+
+export interface MisskeyDriveFile {
+  url: string;
+  type: string;
+  isSensitive: boolean;
 }
 
 export interface MisskeyFollowing {
