@@ -54,7 +54,19 @@ export interface CreateNoteInput {
   text: string;
   replyId?: string;
   visibility: MisskeyVisibility;
+  fileIds?: string[];
 }
+
+export interface UploadFileInput {
+  data: Buffer;
+  name: string;
+  mimeType: string;
+  /** 代替テキスト（Misskey の上限は512字） */
+  comment?: string;
+}
+
+/** Misskey のファイルのコメント（代替テキスト）の上限 */
+export const MAX_FILE_COMMENT_LENGTH = 512;
 
 export class MisskeyApi {
   private readonly fetchImpl: typeof fetch;
@@ -105,6 +117,53 @@ export class MisskeyApi {
     }
     assertExternalAccountAccessAllowed("Misskey write", "ALLOW_DEV_FEDI_WRITES", this.env);
     return this.request<T>(endpoint, body);
+  }
+
+  /**
+   * ドライブへファイルを上げる。drive/files/create だけは multipart で送る。
+   * ドライランなら送らずに undefined を返す。
+   */
+  async uploadFile(input: UploadFileInput): Promise<{ id: string } | undefined> {
+    if (this.options.dryRun) {
+      console.log(`[INFO][FEDI][DRY_RUN] drive/files/create ${input.name} (${input.data.length} bytes)`);
+      return undefined;
+    }
+    assertExternalAccountAccessAllowed("Misskey write", "ALLOW_DEV_FEDI_WRITES", this.env);
+    const form = new FormData();
+    form.set("i", this.options.token);
+    form.set("name", input.name);
+    if (input.comment) form.set("comment", input.comment.slice(0, MAX_FILE_COMMENT_LENGTH));
+    form.set("file", new Blob([new Uint8Array(input.data)], { type: input.mimeType }), input.name);
+    const response = await this.fetchImpl(new URL("/api/drive/files/create", this.options.origin), {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(60_000),
+    });
+    if (response.status === 429) {
+      throw new MisskeyRateLimitError("drive/files/create", parseRetryAfterMs(response.headers.get("retry-after")));
+    }
+    const payload = (await response.json().catch(() => undefined)) as
+      | { id?: string; error?: { code?: string; message?: string } }
+      | undefined;
+    if (!response.ok || !payload?.id) {
+      throw new MisskeyApiError(
+        "drive/files/create",
+        response.status,
+        payload?.error?.code,
+        payload?.error?.message ?? response.statusText,
+      );
+    }
+    return { id: payload.id };
+  }
+
+  /** 本人のノート（返信・リノートを除く）。botたんから見えるものだけが返る */
+  userNotes(userId: string, limit = 100) {
+    return this.request<MisskeyNote[]>("users/notes", {
+      userId,
+      limit,
+      withReplies: false,
+      withRenotes: false,
+    });
   }
 
   me() {

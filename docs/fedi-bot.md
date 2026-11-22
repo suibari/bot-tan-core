@@ -57,8 +57,8 @@ biorhythm_server ──POST /posts/scheduled──▶ apps/fedi_bot_server ─�
 |---|---|---|
 | `bsky_bot_server/src/features/featureIntent.ts` | `bot-brain/feature-intent`（済） | 意図判定を Fedi でも使う。Ollama 呼び出しを持つので `bot-runtime` ではなく `bot-brain` に置いた。`allowedIntents` で経路ごとに受け付ける機能を絞る |
 | `bsky_bot_server/src/bsky/util.ts` の `NG_WORDS` / `hasNGWord` | `shared-configs`（済） | NG 語判定を共有する |
-| `bsky_bot_server/src/features/fortuneImage.ts` | `bot-runtime` | 占い画像の合成 |
-| `bsky_bot_server/src/util/canvas.ts`（`textToImageBufferWithBackground`） | `bot-runtime` | 性格分析画像の合成 |
+| `bsky_bot_server/src/features/fortuneImage.ts` | `bot-brain/post-image`（済） | 占い画像の合成 |
+| `bsky_bot_server/src/util/canvas.ts`（`textToImageBufferWithBackground`） | `bot-brain/post-image`（済） | 性格分析画像の合成。読み込むとフォントを登録する副作用があるので、bot-brain の本体（index）からは出さず別の入口にした |
 
 `UserInfoGemini.follower` は Bluesky の `ProfileView` 型なので、Misskey のユーザーから
 `{ did: <内部ID>, handle: "user@host", displayName }` を詰めた互換オブジェクトを作って渡す。
@@ -156,20 +156,33 @@ Misskey のストリーミングは「フォローを外された」ことを知
 
 ### 5. 占い
 
-- 意図判定は `bot-brain/feature-intent` を使い、`allowedIntents` に `fortune` を足す（botが呼ばれたかトリガーワードを含むときだけ LLM を叩く既存の挙動のまま）。
-- 間隔は Bluesky と同じ8時間（`fedi_followers.last_fortune_at`）。
-- 画像は `drive/files/create` でアップロードし、`fileIds` で添付する。
-- ラベラーのバッジは付けられないので、Bluesky の称号付与部分は省く。
+- 実装は `src/imageFeatures.ts`（`handleFortune`）と `src/imageFeatureGeneration.ts`。
+- 意図判定は `bot-brain/feature-intent` に `allowedIntents: [..., "fortune"]` を渡す（botが呼ばれたか
+  トリガーワードを含むときだけ LLM を叩く既存の挙動のまま）。
+- 間隔は Bluesky と同じ8時間（`fedi_followers.last_fortune_at`）。枠は `claimFediTimedSlot` で取り、
+  日次上限・生成失敗・送信失敗のときは `releaseFediTimedSlot` で戻す（429 はキューが送り直すので戻さない）。
+  間隔が空いていなければ Bluesky と同じく次の処理（定型文・定期ポストへの返答）へ流す。
+- 画像は Bluesky と同じ固定背景（`bot-brain/post-image` の `composeFortuneImage`）。`drive/files/create`
+  （multipart）で上げ、`fileIds` で添付する。占い本文を代替テキスト（`comment`、512字まで）に入れる。
+- ラッキーバッジ（ラベラー）は付けない。案内の文も入れない。
 
 ### 6. 性格分析
 
-- `users/notes` で本人のノートを最大100件取る。公開範囲 `public` / `home` のものだけを使う。いいねは使わない。
-- 間隔は Bluesky と同じ6日（`fedi_followers.last_analyze_at`）。
+- 実装は `src/imageFeatures.ts`（`handleAnalyze`）。
+- `users/notes`（返信・リノートを除く）で本人のノートを最大100件取り、公開範囲 `public` / `home`・CW 無し・
+  本文ありのものだけを材料にする。いいねは使わない。
+- 間隔は Bluesky と同じ6日（`fedi_followers.last_analyze_at`）。枠の扱いは占いと同じ。
 - **ノートが少ないときの扱い**: misskey.io 以外のサーバの人については、misskey.io に届いたノート
   （誰かがフォローしてから後のもの）しか取れない。20件に満たなければ分析せず、
-  「もう少しノートが溜まってからまた呼んでね」と定型文で返す。
-- 称号はバッジの代わりに返信本文へ書く。
-- 生成文は `assertSourcedUrls` を通す。
+  「もう少しノートが溜まってからまた呼んでね」と定型文で返し、枠は戻す（溜まったらすぐ呼べるように）。
+- 背景は Bluesky と同じ `img/bot-tan-analyze.png`。分析本文が空なら3回まで作り直す。
+- 称号はバッジの代わりに返信本文へ書く。称号は `assertSourcedUrls` を通し、材料に無い URL を含むなら載せない。
+- 分析本文を代替テキストに入れる。
+
+### ドライブの容量
+
+占い・性格分析の画像はbotたんのドライブに溜まる（1枚200KB前後）。添付中のファイルを消すとノートからも
+消えるので、自動では消さない。misskey.io の容量の上限が近づいたら古いものから手で消す（未決）。
 
 ## 投稿前の処理
 
@@ -223,7 +236,7 @@ Gemini の日次上限（`checkRPD`）と biorhythm のカウンタは Bluesky �
 | 0. 準備 | misskey.io アカウント作成、Botフラグ、プロフィール、トークン発行 | 規約の項目をすべて満たす |
 | 1. 定型文リプライ | 受信・フォロー返し・除外判定・送信キュー・`sanitizeMisskeyText`・返信頻度コマンド（`featureIntent` の移動を含む）。開発用 Misskey（`scripts/fedi-dev/`）で確認済み。本番は置き先が決まってから `FEDI_DRY_RUN=1` で数日 | ドライランのログで誤反応がない |
 | 2. 定期ポストと返答 | `"fedi"` 宛先の追加、`bot_state` の Fedi 用キー。開発用 Misskey で確認済み | 朝の質問への回答に返せる |
-| 3. 占い・性格分析 | 画像合成（`fortuneImage.ts`・`canvas.ts`）を共有パッケージへ移す | Bluesky 側のテストが通ったまま Fedi で動く |
+| 3. 占い・性格分析 | 画像合成（`fortuneImage.ts`・`canvas.ts`）を `bot-brain/post-image` へ移す。開発用 Misskey で確認済み | Bluesky 側のテストが通ったまま Fedi で動く |
 
 ## テスト
 

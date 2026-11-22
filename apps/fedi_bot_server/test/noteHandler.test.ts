@@ -138,3 +138,37 @@ test("botへの返信は定期ポストの返答処理へ渡し、照合しな�
   const other = note({ id: "a2", replyId: "x", reply: { userId: BOT_ID } });
   assert.equal(await handleNote(other, deps), "ignored-reply");
 });
+
+test("占いを頼まれたら占いへ渡し、間隔が空いていなければ定型文へ流す", async () => {
+  const fortuneIntent: FeatureIntentResult = { detector: "llm", intents: new Set(["fortune"]) };
+  const contexts: unknown[] = [];
+  const { deps, intentInputs } = setup({
+    resolveIntents: async (input) => {
+      intentInputs.push(input);
+      return fortuneIntent;
+    },
+    handleFortune: async (context) => {
+      contexts.push(context);
+      return "fortune";
+    },
+    handleAnalyze: async () => "analyze",
+  });
+  const called = note({ text: "@bot 占って", mentions: [BOT_ID] });
+  assert.equal(await handleNote(called, deps), "fortune");
+  assert.deepEqual((intentInputs[0] as any).allowedIntents, ["reply_frequency", "fortune", "analyze"]);
+  assert.equal((contexts[0] as any).userId, "misskey.io:alice");
+
+  const { deps: busy } = setup({
+    resolveIntents: async () => fortuneIntent,
+    handleFortune: async () => "unavailable",
+  });
+  assert.equal(await handleNote(called, busy), "replied");
+});
+
+test("性格分析を頼まれたら性格分析へ渡す", async () => {
+  const { deps } = setup({
+    resolveIntents: async () => ({ detector: "llm", intents: new Set(["analyze"]) }),
+    handleAnalyze: async () => "analyze-too-few",
+  });
+  assert.equal(await handleNote(note({ text: "@bot 性格分析して", mentions: [BOT_ID] }), deps), "analyze-too-few");
+});

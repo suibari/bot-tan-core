@@ -1,8 +1,10 @@
-import type { FeatureIntentResult } from "@bsky-affirmative-bot/bot-brain/feature-intent";
+import type { FeatureIntent, FeatureIntentResult } from "@bsky-affirmative-bot/bot-brain/feature-intent";
 import { acctOf, fediUserId } from "./config.js";
 import { detectLanguageName, isTooOld, routeNote } from "./filters.js";
 import type { MisskeyNote } from "./misskey/types.js";
+import type { ImageFeatureOutcome } from "./imageFeatures.js";
 import { sanitizeMisskeyText } from "./misskeyText.js";
+import type { FediNoteContext } from "./noteContext.js";
 import type { ScheduledReplyInput, ScheduledReplyOutcome } from "./scheduledReply.js";
 import type { SendJob } from "./sendQueue.js";
 
@@ -22,7 +24,7 @@ export interface NoteHandlerDeps {
     text: string;
     isReplyOrMentionToMe: boolean;
     isCommunityMember: boolean;
-    allowedIntents: readonly ["reply_frequency"];
+    allowedIntents: readonly FeatureIntent[];
   }) => Promise<FeatureIntentResult>;
   createPredefinedReply: (input: {
     text: string;
@@ -33,6 +35,9 @@ export interface NoteHandlerDeps {
   createReply: (note: MisskeyNote, text: string) => Promise<unknown>;
   /** botの定期ポストへの返信に答える（段階2）。未指定なら botへの返信は扱わない */
   handleScheduledReply?: (input: ScheduledReplyInput) => Promise<ScheduledReplyOutcome>;
+  /** 占い・性格分析（段階3）。未指定ならその機能は意図判定の候補にも出さない */
+  handleFortune?: (context: FediNoteContext) => Promise<ImageFeatureOutcome>;
+  handleAnalyze?: (context: FediNoteContext) => Promise<ImageFeatureOutcome>;
   now?: () => Date;
   random?: () => number;
 }
@@ -46,9 +51,17 @@ export type NoteOutcome =
   | "interval"
   | "replied"
   | "ignored-reply"
-  | ScheduledReplyOutcome;
+  | ScheduledReplyOutcome
+  | Exclude<ImageFeatureOutcome, "unavailable">;
 
-const ALLOWED_INTENTS = ["reply_frequency"] as const;
+/** 実装している機能だけを意図判定に出す（呼ばれていない投稿では LLM を呼ばない） */
+function allowedIntentsOf(deps: NoteHandlerDeps): FeatureIntent[] {
+  return [
+    "reply_frequency",
+    ...(deps.handleFortune ? (["fortune"] as const) : []),
+    ...(deps.handleAnalyze ? (["analyze"] as const) : []),
+  ];
+}
 
 const displayNameOf = (note: MisskeyNote) => note.user.name?.trim() || note.user.username;
 
@@ -80,8 +93,16 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
     text,
     isReplyOrMentionToMe: called,
     isCommunityMember: false,
-    allowedIntents: ALLOWED_INTENTS,
+    allowedIntents: allowedIntentsOf(deps),
   });
+  const context: FediNoteContext = {
+    note,
+    userId,
+    acct: acctOf(note.user),
+    text,
+    languageName,
+    displayName,
+  };
   if (intents.intents.has("reply_frequency") && intents.replyFrequency !== undefined) {
     const frequency = intents.replyFrequency;
     await deps.setReplyFrequency(userId, frequency);
@@ -95,17 +116,20 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
     return "frequency-set";
   }
 
+  // 占い・性格分析。間隔が空いていなければ（unavailable）次の処理へ流す（Bluesky と同じ）
+  for (const [intent, handler] of [
+    ["fortune", deps.handleFortune],
+    ["analyze", deps.handleAnalyze],
+  ] as const) {
+    if (!handler || !intents.intents.has(intent)) continue;
+    const outcome = await handler(context);
+    if (outcome !== "unavailable") return outcome;
+  }
+
   // botへの返信は定期ポストへの返答だけ扱う（会話機能は無い）
   if (route.kind === "reply-to-bot") {
     if (!deps.handleScheduledReply) return "ignored-reply";
-    const outcome = await deps.handleScheduledReply({
-      note,
-      userId,
-      acct: acctOf(note.user),
-      text,
-      languageName,
-      displayName,
-    });
+    const outcome = await deps.handleScheduledReply(context);
     return outcome === "not-scheduled" ? "ignored-reply" : outcome;
   }
 

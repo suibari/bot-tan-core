@@ -39,6 +39,11 @@
       "types": "./dist/featureIntent.d.ts",
       "import": "./dist/featureIntent.js",
       "default": "./dist/featureIntent.js"
+    },
+    "./post-image": {
+      "types": "./dist/postImage/index.d.ts",
+      "import": "./dist/postImage/index.js",
+      "default": "./dist/postImage/index.js"
     }
   },
   "scripts": {

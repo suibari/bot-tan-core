@@ -89,3 +89,44 @@ test("Retry-After の読み取り", () => {
   assert.equal(parseRetryAfterMs(null), 60_000);
   assert.equal(parseRetryAfterMs("garbage"), 60_000);
 });
+
+test("ファイルは multipart で上げ、代替テキストは512字に切る", async () => {
+  const requests: { url: string; body: FormData }[] = [];
+  const client = new MisskeyApi({
+    origin: "https://misskey.example",
+    token: "secret",
+    dryRun: false,
+    env: { NODE_ENV: "production" },
+    fetch: (async (url: URL, init: RequestInit) => {
+      requests.push({ url: String(url), body: init.body as FormData });
+      return json({ id: "file1" });
+    }) as typeof fetch,
+  });
+  const file = await client.uploadFile({
+    data: Buffer.from("png"),
+    name: "fortune.png",
+    mimeType: "image/png",
+    comment: "あ".repeat(600),
+  });
+  assert.deepEqual(file, { id: "file1" });
+  assert.equal(requests[0]!.url, "https://misskey.example/api/drive/files/create");
+  const form = requests[0]!.body;
+  assert.equal(form.get("i"), "secret");
+  assert.equal(String(form.get("comment")).length, 512);
+  assert.equal((form.get("file") as File).type, "image/png");
+});
+
+test("ドライランではファイルを上げない", async () => {
+  const { client, requests } = api(json({}), { dryRun: true });
+  assert.equal(await client.uploadFile({ data: Buffer.from("x"), name: "a.png", mimeType: "image/png" }), undefined);
+  assert.equal(requests.length, 0);
+});
+
+test("本人のノートは返信とリノートを除いて頼む", async () => {
+  const { client, requests } = api(json([]));
+  await client.userNotes("alice");
+  assert.deepEqual(
+    { ...requests[0]!.body, i: undefined },
+    { userId: "alice", limit: 100, withReplies: false, withRenotes: false, i: undefined },
+  );
+});

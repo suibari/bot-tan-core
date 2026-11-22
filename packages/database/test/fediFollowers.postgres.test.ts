@@ -87,3 +87,23 @@ test("Fedi の定期ポストの状態を読み書きできる", { skip: !databa
   await database!.setFediScheduledPostContext({ noteId: "w1", text: "今日はいい天気" });
   assert.deepEqual(await database!.getFediScheduledPostContext(), { noteId: "w1", text: "今日はいい天気" });
 });
+
+test("占い・性格分析の枠は列ごとに独立し、失敗時に戻せる", { skip: !databaseUrl }, async () => {
+  await setup!`truncate affirmative_bot.fedi_followers`;
+  await database!.upsertFediFollower("misskey.io:alice", "alice");
+  const now = new Date("2026-11-22T00:00:00.000Z");
+  const EIGHT_HOURS = 8 * 60 * 60 * 1000;
+  assert.equal(await database!.claimFediTimedSlot("misskey.io:alice", "last_fortune_at", { now, intervalMs: EIGHT_HOURS }), true);
+  assert.equal(await database!.claimFediTimedSlot("misskey.io:alice", "last_fortune_at", { now, intervalMs: EIGHT_HOURS }), false);
+  // 列は独立している
+  assert.equal(await database!.claimFediTimedSlot("misskey.io:alice", "last_analyze_at", { now, intervalMs: EIGHT_HOURS }), true);
+  // 戻せばすぐまた取れる
+  await database!.releaseFediTimedSlot("misskey.io:alice", "last_fortune_at", now);
+  assert.equal(await database!.claimFediTimedSlot("misskey.io:alice", "last_fortune_at", { now, intervalMs: EIGHT_HOURS }), true);
+  // 別の時刻で取り直された枠は、古い claimedAt では消えない
+  const later = new Date(now.getTime() + EIGHT_HOURS);
+  assert.equal(await database!.claimFediTimedSlot("misskey.io:alice", "last_fortune_at", { now: later, intervalMs: EIGHT_HOURS }), true);
+  await database!.releaseFediTimedSlot("misskey.io:alice", "last_fortune_at", now);
+  const row = await database!.getFediFollower("misskey.io:alice");
+  assert.equal(row?.last_fortune_at?.toISOString(), later.toISOString());
+});

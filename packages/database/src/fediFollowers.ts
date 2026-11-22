@@ -29,36 +29,73 @@ export async function listFediFollowerIds(): Promise<string[]> {
   return rows.map((row) => row.userId);
 }
 
+/** 時刻で間隔を決める機能の列。定型文リプライ10分・占い8時間・性格分析6日 */
+export type FediTimedColumn = "last_replied_at" | "last_fortune_at" | "last_analyze_at";
+
 /**
- * 定型文リプライの枠を1つ取る。前回の返信から `intervalMs` 以上たっていれば
- * `last_replied_at` を `now` に進めて true を返す。判定と更新を1文で行うので、
- * 同じ人の投稿が続けて届いても返信は1件にしかならない。
+ * 時刻で間隔を決める機能の枠を1つ取る。前回から `intervalMs` 以上たっていれば
+ * 列を `now` に進めて true を返す。判定と更新を1文で行うので、同じ人の投稿が続けて
+ * 届いても1件にしかならない。
  *
  * 日時は型付き演算子（lte）で比較する（AGENTS.md「Database timestamp parameters」）。
  */
+export function buildClaimFediTimedSlotQuery(
+  userId: string,
+  column: FediTimedColumn,
+  options: { now: Date; intervalMs: number },
+) {
+  const target = fedi_followers[column];
+  const threshold = new Date(options.now.getTime() - options.intervalMs);
+  return db
+    .update(fedi_followers)
+    .set({ [column]: options.now })
+    .where(
+      and(
+        eq(fedi_followers.user_id, userId),
+        or(isNull(target), lte(target, threshold)),
+      ),
+    )
+    .returning({ userId: fedi_followers.user_id });
+}
+
+export async function claimFediTimedSlot(
+  userId: string,
+  column: FediTimedColumn,
+  options: { now: Date; intervalMs: number },
+): Promise<boolean> {
+  const rows = await buildClaimFediTimedSlotQuery(userId, column, options);
+  return rows.length > 0;
+}
+
+/**
+ * 取った枠を戻す（生成や投稿に失敗したとき）。`claimedAt` で取った枠のままのときだけ消すので、
+ * 間に別の成功が挟まっていたらそちらは残る。
+ */
+export async function releaseFediTimedSlot(
+  userId: string,
+  column: FediTimedColumn,
+  claimedAt: Date,
+): Promise<void> {
+  const target = fedi_followers[column];
+  await db
+    .update(fedi_followers)
+    .set({ [column]: null })
+    .where(and(eq(fedi_followers.user_id, userId), eq(target, claimedAt)));
+}
+
+/** 定型文リプライの枠（1人10分に1回） */
 export function buildClaimFediReplySlotQuery(
   userId: string,
   options: { now: Date; intervalMs: number },
 ) {
-  const threshold = new Date(options.now.getTime() - options.intervalMs);
-  return db
-    .update(fedi_followers)
-    .set({ last_replied_at: options.now })
-    .where(
-      and(
-        eq(fedi_followers.user_id, userId),
-        or(isNull(fedi_followers.last_replied_at), lte(fedi_followers.last_replied_at, threshold)),
-      ),
-    )
-    .returning({ userId: fedi_followers.user_id });
+  return buildClaimFediTimedSlotQuery(userId, "last_replied_at", options);
 }
 
 export async function claimFediReplySlot(
   userId: string,
   options: { now: Date; intervalMs: number },
 ): Promise<boolean> {
-  const rows = await buildClaimFediReplySlotQuery(userId, options);
-  return rows.length > 0;
+  return claimFediTimedSlot(userId, "last_replied_at", options);
 }
 
 export async function setFediReplyFrequency(userId: string, frequency: number): Promise<void> {

@@ -1,7 +1,8 @@
-import type { ImageRef, LanguageName, UserInfoGemini } from "@bsky-affirmative-bot/shared-configs";
+import type { ImageRef, UserInfoGemini } from "@bsky-affirmative-bot/shared-configs";
 import { MisskeyRateLimitError } from "./misskey/api.js";
 import type { MisskeyNote } from "./misskey/types.js";
 import { sanitizeMisskeyText } from "./misskeyText.js";
+import { toUserInfo, type FediNoteContext } from "./noteContext.js";
 import type { SendJob } from "./sendQueue.js";
 
 export type ScheduledReplyKind = "question" | "whimsical";
@@ -30,14 +31,7 @@ export interface ScheduledReplyDeps {
   createReply: (note: MisskeyNote, text: string) => Promise<unknown>;
 }
 
-export interface ScheduledReplyInput {
-  note: MisskeyNote;
-  userId: string;
-  acct: string;
-  text: string;
-  languageName: LanguageName;
-  displayName: string;
-}
+export type ScheduledReplyInput = FediNoteContext;
 
 export type ScheduledReplyOutcome =
   | "answered-question"
@@ -85,17 +79,7 @@ export async function handleScheduledReply(
   try {
     if (!(await deps.checkRPD())) return "rpd";
 
-    const userinfo: UserInfoGemini = {
-      // Bluesky の ProfileView 互換。生成側が読むのは表示名とハンドルだけ
-      follower: {
-        did: input.userId,
-        handle: input.acct,
-        displayName: input.displayName,
-      } as UserInfoGemini["follower"],
-      langStr: input.languageName,
-      posts: [input.text],
-      image: noteImages(input.note),
-    };
+    const userinfo = toUserInfo(input, { posts: [input.text], image: noteImages(input.note) });
     const reply =
       kind === "question"
         ? await deps.answerQuestion(userinfo, question!.theme)

@@ -4,6 +4,7 @@ import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import {
   claimFediReplySlot,
   claimFediScheduledReply,
+  claimFediTimedSlot,
   client as databaseClient,
   deleteFediFollower,
   getFediFollower,
@@ -12,6 +13,7 @@ import {
   listFediFollowerIds,
   MemoryService,
   releaseFediScheduledReply,
+  releaseFediTimedSlot,
   setFediReplyFrequency,
   upsertFediFollower,
 } from "@bsky-affirmative-bot/database";
@@ -21,6 +23,16 @@ import { FollowerManager } from "./followers.js";
 import { MisskeyApi } from "./misskey/api.js";
 import { MisskeyStream, NoteDeduper } from "./misskey/stream.js";
 import type { MisskeyNote } from "./misskey/types.js";
+import { createAnalysisImage, createFortuneImage, isTitleUsable } from "./imageFeatureGeneration.js";
+import {
+  ANALYZE_INTERVAL_MS,
+  FORTUNE_INTERVAL_MS,
+  handleAnalyze,
+  handleFortune,
+  type ImageFeatureDeps,
+  type ImageReply,
+  type TimedColumn,
+} from "./imageFeatures.js";
 import { handleNote, REPLY_INTERVAL_MS } from "./noteHandler.js";
 import { publishFediScheduledPost, type ScheduledPostWire } from "./scheduledPost.js";
 import { handleScheduledReply } from "./scheduledReply.js";
@@ -63,6 +75,34 @@ async function main() {
   const createReply = (target: MisskeyNote, text: string) =>
     api.createNote({ text, replyId: target.id, visibility: "home" });
 
+  // 画像を上げてから、それを付けた返信を出す（同じジョブの中で。ドライランならどちらも送らない）
+  const replyWithImage = async (target: MisskeyNote, reply: ImageReply) => {
+    const file = await api.uploadFile({
+      data: reply.image.data,
+      name: reply.image.name,
+      mimeType: reply.image.mimeType,
+      comment: reply.image.alt,
+    });
+    return api.createNote({
+      text: reply.text,
+      replyId: target.id,
+      visibility: "home",
+      ...(file ? { fileIds: [file.id] } : {}),
+    });
+  };
+  const intervalOf: Record<TimedColumn, number> = {
+    last_fortune_at: FORTUNE_INTERVAL_MS,
+    last_analyze_at: ANALYZE_INTERVAL_MS,
+  };
+  const imageFeatureDeps: ImageFeatureDeps = {
+    claim: (userId, column, now) => claimFediTimedSlot(userId, column, { now, intervalMs: intervalOf[column] }),
+    release: releaseFediTimedSlot,
+    checkRPD: () => MemoryService.checkRPD(),
+    enqueue: (job) => queue.enqueue(job),
+    replyWithImage,
+    replyText: createReply,
+  };
+
   const deduper = new NoteDeduper();
   let lastNoteId: string | undefined;
   // ノートは1件ずつ処理する（Ollama を並列で叩かない）
@@ -96,6 +136,15 @@ async function main() {
               replyToScheduledPost: (userinfo, botPost) => replyToFediScheduledPost(userinfo, botPost),
               enqueue: (job) => queue.enqueue(job),
               createReply,
+            }),
+          handleFortune: (context) =>
+            handleFortune(context, { ...imageFeatureDeps, createFortune: createFortuneImage }),
+          handleAnalyze: (context) =>
+            handleAnalyze(context, {
+              ...imageFeatureDeps,
+              fetchNotes: (misskeyUserId) => api.userNotes(misskeyUserId),
+              createAnalysis: (userinfo) => createAnalysisImage(userinfo),
+              isTitleUsable,
             }),
         }),
       )

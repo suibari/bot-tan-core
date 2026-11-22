@@ -67,6 +67,14 @@ await client.end();'
 テスト用ユーザーでそのノートに返信すると、botたんが1回だけ答える。気まぐれは `kind: "whimsical"` で送り、
 `setFediScheduledPostContext({ noteId, text })` で記録する。
 
+## 占い・性格分析を試す
+
+テスト用ユーザーで botたん にメンションして「占って」「性格分析して」と頼む。性格分析は、使えるノート
+（公開範囲 public / home、CW 無し）が20件無いと「もう少し溜まってから」と返す。
+
+ドライブの置き場所（`/misskey/files`）は `files-permissions` が起動前に Misskey の uid（991）へ合わせる。
+これが無いとアップロードが EACCES（API は 500）になる。
+
 ## 片付け
 
 ```sh

@@ -9,11 +9,20 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      files-permissions:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:${FEDI_DEV_MISSKEY_PORT:-3390}:3000"
     volumes:
       - ./default.yml:/misskey/.config/default.yml:ro
       - misskey_files:/misskey/files
+  # 名前付きボリュームは root の持ち物で作られるが、Misskey は uid 991 で動くので
+  # ドライブへのアップロードが EACCES になる。起動前に持ち主を合わせる。
+  files-permissions:
+    image: alpine:3.20
+    command: ["chown", "-R", "991:991", "/files"]
+    volumes:
+      - misskey_files:/files
   db:
     image: postgres:15-alpine
     environment:
