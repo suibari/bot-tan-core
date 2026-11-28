@@ -169,8 +169,8 @@ Misskey のストリーミングは「フォローを外された」ことを知
 ### 6. 性格分析
 
 - 実装は `src/imageFeatures.ts`（`handleAnalyze`）。
-- `users/notes`（返信・リノートを除く）で本人のノートを最大100件取り、公開範囲 `public` / `home`・CW 無し・
-  本文ありのものだけを材料にする。いいねは使わない。
+- `users/notes`（返信・リノートを除く）で本人のノートを最大100件取り、公開範囲 `public` / `home`、
+  `localOnly: false`、CW 無し、本文ありのものだけを材料にする。いいねは使わない。
 - 間隔は Bluesky と同じ6日（`fedi_followers.last_analyze_at`）。枠の扱いは占いと同じ。
 - **ノートが少ないときの扱い**: misskey.io 以外のサーバの人については、misskey.io に届いたノート
   （誰かがフォローしてから後のもの）しか取れない。20件に満たなければ分析せず、

@@ -157,7 +157,10 @@ test("性格分析: ノートが20件に満たなければ分析せず、枠を�
   const outcome = await handleAnalyze(
     context(),
     analyzeDeps(b, {
-      fetchNotes: async () => manyNotes(MIN_ANALYZE_NOTES - 1),
+      fetchNotes: async () => [
+        ...manyNotes(MIN_ANALYZE_NOTES - 1),
+        note({ id: "local", text: "ローカル限定", localOnly: true }),
+      ],
       createAnalysis: async () => {
         analyzed = true;
         throw new Error("never");
@@ -171,7 +174,7 @@ test("性格分析: ノートが20件に満たなければ分析せず、枠を�
   assert.match(b.textReplies[0]!, /もう少しノートが溜まってから/);
 });
 
-test("性格分析の材料はフォロワー限定・ダイレクト・CW・空のノートを除く", () => {
+test("性格分析の材料はフォロワー限定・ダイレクト・ローカル限定・CW・空のノートを除く", () => {
   const texts = analyzableTexts([
     note({ id: "1", text: "公開", visibility: "public" }),
     note({ id: "2", text: "ホーム", visibility: "home" }),
@@ -180,6 +183,8 @@ test("性格分析の材料はフォロワー限定・ダイレクト・CW・空
     note({ id: "5", text: "ネタバレ", cw: "注意" }),
     note({ id: "6", text: "  " }),
     note({ id: "7", text: null }),
+    note({ id: "8", text: "ローカル公開", visibility: "public", localOnly: true }),
+    note({ id: "9", text: "ローカルのホーム", visibility: "home", localOnly: true }),
   ]);
   assert.deepEqual(texts, ["公開", "ホーム"]);
 });

@@ -77,12 +77,13 @@ export function tooFewNotesMessage(context: FediNoteContext) {
 }
 
 /**
- * 性格分析の材料にするノート。公開範囲が public / home で、CW の無いものだけ。
- * botたんはフォローを返しているのでフォロワー限定のノートも読めるが、使わない。
+ * 性格分析の材料にするノート。公開範囲が public / home で、CW が無く連合できるものだけ。
+ * 分析結果を載せる返信の連合可否は、分析を依頼したノートに従う。
  */
 export function analyzableTexts(notes: MisskeyNote[]): string[] {
   return notes
     .filter((note) => note.visibility === "public" || note.visibility === "home")
+    .filter((note) => note.localOnly === false)
     .filter((note) => note.cw === null || note.cw === undefined)
     .map((note) => note.text?.trim() ?? "")
     .filter((text) => text.length > 0);

@@ -29,6 +29,8 @@ export interface MisskeyNote {
   text: string | null;
   cw: string | null;
   visibility: MisskeyVisibility;
+  /** 公開範囲とは別に、投稿をローカルインスタンス内に制限する。 */
+  localOnly: boolean;
   replyId: string | null;
   renoteId: string | null;
   /** メンション先のユーザーID */
