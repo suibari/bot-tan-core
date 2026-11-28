@@ -249,11 +249,44 @@ Gemini の日次上限（`checkRPD`）と biorhythm のカウンタは Bluesky �
 - `fedi_followers` のクエリの `params` に `Date` インスタンスが残らないこと（AGENTS.md）
 - Ollama を呼ぶ新しい経路があれば、`options` に `num_ctx` が無く `temperature` があること
 
+## 本番のデプロイ
+
+deploy.sh は `apps/fedi_bot_server/` か `packages/` が変わると `fedi-bot.service` を再起動する。
+初回のマージで既に再起動がかかるので、**サービスと `.env` はマージ前に入れておく**
+（unit が無いと deploy.sh が `set -e` で止まり、`.env` が無いと起動直後に落ちて再起動を繰り返す）。
+
+1. 本番の `.env` に `FEDI_MISSKEY_ORIGIN=https://misskey.io`・`FEDI_MISSKEY_TOKEN`・`FEDI_DRY_RUN=1` を足す。
+2. サービスを入れて、読み込ませる（起動はまだしない。コードが main に入っていないため）。
+
+```ini
+# /etc/systemd/system/fedi-bot.service
+[Unit]
+Description=Fediverse (Misskey) Bot Server
+After=docker.service biorhythm-server.service
+
+[Service]
+EnvironmentFile=/home/suibari/work/bsky-affirmative-bot/.env
+ExecStart=/usr/local/bin/pnpm --filter fedi-bot-server run start
+WorkingDirectory=/home/suibari/work/bsky-affirmative-bot/
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable fedi-bot   # 起動時に立ち上がるように。--now は付けない
+```
+
+3. main にマージして deploy.sh を回す。`schema.ts` が変わるので `drizzle:push` が走って `fedi_followers` が作られ
+   （`0107_fedi_followers.sql` は手動適用用の記録）、その後 fedi-bot が起動する。
+4. `journalctl -u fedi-bot -f` で数日ドライランのログ（`[DRY_RUN]` / `queued` / `[FOLLOW]` / `ERROR`）を見て、
+   問題なければ `FEDI_DRY_RUN` を外し、`SCHEDULED_POST_TARGETS` に `fedi` を足して biorhythm-server と fedi-bot を再起動する。
+
 ## 未決事項
 
 - ~~置き先のサーバ~~: 2026-11-28 に misskey.io が登録を再開し、**`@bottan@misskey.io`** で登録した。
   （それまでは登録停止中で、mk-juice.dev などから始めて後で引っ越す案も検討していた）
-- 本番の準備: 本番の `.env`（`FEDI_MISSKEY_ORIGIN=https://misskey.io`・`FEDI_MISSKEY_TOKEN`・
-  `SCHEDULED_POST_TARGETS` に `fedi`）、systemd のユニット、`0107_fedi_followers.sql` の適用。
-  まず `FEDI_DRY_RUN=1` で数日動かす。
+- 本番のデプロイ（「本番のデプロイ」の節）
 - ドライブの容量の運用（「ドライブの容量」の節）
