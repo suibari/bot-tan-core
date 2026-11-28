@@ -5,7 +5,13 @@ import type { MisskeyFollowing, MisskeyUserDetailed } from "../src/misskey/types
 import type { SendJob } from "../src/sendQueue.js";
 import { BOT_ID, user } from "./helpers.js";
 
-function setup(options: { stored?: string[]; followers?: MisskeyFollowing[]; users?: Record<string, MisskeyUserDetailed> }) {
+function setup(options: {
+  stored?: string[];
+  followers?: MisskeyFollowing[];
+  users?: Record<string, MisskeyUserDetailed>;
+  /** botたんが実際にフォローしている相手 */
+  followedByBot?: string[];
+}) {
   const stored = new Set(options.stored ?? []);
   const calls: string[] = [];
   const jobs: SendJob[] = [];
@@ -28,6 +34,8 @@ function setup(options: { stored?: string[]; followers?: MisskeyFollowing[]; use
         return options.users?.[id] ?? user({ id, username: id });
       },
       listAllFollowers: async () => options.followers ?? [],
+      listAllFollowing: async () =>
+        (options.followedByBot ?? []).map((id) => ({ id: `g-${id}`, followeeId: id })),
       follow: async (id) => {
         calls.push(`follow ${id}`);
       },
@@ -71,6 +79,7 @@ test("同期: 外した人はフォローも登録も外し、取りこぼした
   const { manager, stored, calls, flush } = setup({
     stored: ["misskey.io:alice", "misskey.io:gone"],
     followers: [following(user({ id: "alice" })), following(user({ id: "dave", username: "dave" }))],
+    followedByBot: ["alice", "gone"],
   });
   await manager.load();
   await manager.sync();
@@ -84,6 +93,7 @@ test("同期: 後から #nobot を書いた人は外す", async () => {
   const { manager, stored, calls, flush } = setup({
     stored: ["misskey.io:alice"],
     followers: [following(user({ id: "alice", description: "もう bot はいいや #nobot" }))],
+    followedByBot: ["alice"],
   });
   await manager.load();
   await manager.sync();
@@ -105,4 +115,37 @@ test("別サーバの登録は読み込まない", async () => {
   const { manager } = setup({ stored: ["misskey.io:alice", "example.com:bob"] });
   await manager.load();
   assert.equal(manager.count, 1);
+});
+
+test("同期: 登録済みでもフォローが届いていない人はフォローする（ドライラン明けの取りこぼし）", async () => {
+  const { manager, calls, flush } = setup({
+    stored: ["misskey.io:alice"],
+    followers: [following(user({ id: "alice" }))],
+    followedByBot: [],
+  });
+  await manager.load();
+  await manager.sync();
+  await flush();
+  assert.deepEqual(calls, ["follow alice"]);
+});
+
+test("同期: 既にフォローしている人へはフォローを送り直さない", async () => {
+  const { manager, calls, flush } = setup({
+    stored: ["misskey.io:alice"],
+    followers: [following(user({ id: "alice" }))],
+    followedByBot: ["alice"],
+  });
+  await manager.load();
+  await manager.sync();
+  await flush();
+  assert.deepEqual(calls, []);
+});
+
+test("登録済みの人がフォローし直したら、改めてフォローを送る", async () => {
+  const { manager, stored, calls, flush } = setup({ stored: ["misskey.io:alice"] });
+  await manager.load();
+  await manager.onFollowed({ id: "alice", username: "alice", host: null, name: null });
+  await flush();
+  assert.deepEqual(calls, ["show alice", "follow alice"]);
+  assert.deepEqual([...stored], ["misskey.io:alice"]);
 });

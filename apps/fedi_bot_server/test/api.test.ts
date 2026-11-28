@@ -130,3 +130,16 @@ test("本人のノートは返信とリノートを除いて頼む", async () =>
     { userId: "alice", limit: 100, withReplies: false, withRenotes: false, i: undefined },
   );
 });
+
+test("フォロー中の一覧も100件ずつたどる", async () => {
+  const pages = [
+    Array.from({ length: 100 }, (_, i) => ({ id: `g${String(i).padStart(3, "0")}`, followeeId: `u${i}` })),
+    [{ id: "g100", followeeId: "u100" }],
+  ];
+  let call = 0;
+  const { client, requests } = api(() => json(pages[call++]));
+  const all = await client.listAllFollowing("bot0");
+  assert.equal(all.length, 101);
+  assert.equal(requests[0]!.url, "https://misskey.example/api/users/following");
+  assert.equal(requests[1]!.body.untilId, "g099");
+});
