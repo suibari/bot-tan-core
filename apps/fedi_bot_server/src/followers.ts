@@ -11,7 +11,7 @@ export interface FollowerStore {
 }
 
 export interface FollowerManagerDeps {
-  api: Pick<MisskeyApi, "showUser" | "listAllFollowers" | "follow" | "unfollow">;
+  api: Pick<MisskeyApi, "showUser" | "listAllFollowers" | "listAllFollowing" | "follow" | "unfollow">;
   queue: Pick<SendQueue, "enqueue">;
   store: FollowerStore;
   host: string;
@@ -25,6 +25,12 @@ export interface FollowerManagerDeps {
  * 定期同期（`sync`）でしか拾えない。外された人への返信は、同期までの最長1時間だけ続きうる。
  * ただし外した人の投稿はホームタイムラインに流れ続ける（こちらがフォローしたまま）ので、
  * 同期で必ずフォローも外す。
+ *
+ * 「登録済み（fedi_followers にいる）」と「botたんが実際にフォローしている」は別物として扱う。
+ * ドライラン中・送信失敗・429 の取りこぼしで、登録だけ済んでフォローが届いていないことがある
+ * （2026-11-29、ドライラン中にフォローした人へ解除後もフォローが返らなかった）。
+ * フォローの通知では毎回フォローを送り（フォロー済みなら ALREADY_FOLLOWING で無害）、
+ * 同期では実際のフォロー一覧と突き合わせて、足りない分をフォローする。
  */
 export class FollowerManager {
   /** Misskey のユーザーID（接頭辞なし）。返信判定でホットに引くのでメモリに持つ */
@@ -53,10 +59,14 @@ export class FollowerManager {
   async onFollowed(user: MisskeyUserLite) {
     if (user.id === this.deps.botUserId) return;
     const detailed = await this.deps.api.showUser(user.id);
-    await this.accept(detailed);
+    // フォローし直しの通知でも必ずフォローを送る（登録済みかどうかで判断しない）
+    await this.accept(detailed, { followedByBot: false });
   }
 
-  private async accept(user: MisskeyUserDetailed) {
+  /**
+   * @param followedByBot botたんが既にフォローしているか。同期では実際のフォロー一覧から決める
+   */
+  private async accept(user: MisskeyUserDetailed, state: { followedByBot: boolean }) {
     const decision = decideFollowBack(user);
     const acct = acctOf(user);
     if (!decision.followBack) {
@@ -68,9 +78,11 @@ export class FollowerManager {
       return;
     }
     this.declinedLogged.delete(user.id);
-    if (this.followerIds.has(user.id)) return;
-    this.followerIds.add(user.id);
-    await this.deps.store.upsert(fediUserId(this.deps.host, user.id), acct);
+    if (!this.followerIds.has(user.id)) {
+      this.followerIds.add(user.id);
+      await this.deps.store.upsert(fediUserId(this.deps.host, user.id), acct);
+    }
+    if (state.followedByBot) return;
     this.deps.queue.enqueue({
       label: `follow ${acct}`,
       droppable: false,
@@ -95,6 +107,10 @@ export class FollowerManager {
     const followings = await this.deps.api.listAllFollowers(this.deps.botUserId);
     const current = new Map<string, MisskeyFollowing>();
     for (const following of followings) current.set(following.followerId, following);
+    // botたんが実際にフォローしている相手。登録済みでもフォローが届いていない人を拾う
+    const followedByBot = new Set(
+      (await this.deps.api.listAllFollowing(this.deps.botUserId)).map((following) => following.followeeId),
+    );
 
     // API の不調で空が返ったとき、全員のフォローを外さない
     if (current.size === 0 && this.followerIds.size > 5) {
@@ -108,7 +124,7 @@ export class FollowerManager {
           ? following.follower
           : await this.deps.api.showUser(userId);
       // 登録済みでも #nobot を後から書いた人は外す（accept が判定する）
-      await this.accept(user);
+      await this.accept(user, { followedByBot: followedByBot.has(userId) });
     }
     for (const userId of [...this.followerIds]) {
       if (!current.has(userId)) await this.release(userId, userId);

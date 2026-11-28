@@ -190,6 +190,22 @@ export class MisskeyApi {
     }
   }
 
+  /** botたんがフォローしている相手を100件ずつたどる */
+  async listAllFollowing(userId: string): Promise<{ id: string; followeeId: string }[]> {
+    const all: { id: string; followeeId: string }[] = [];
+    let untilId: string | undefined;
+    for (;;) {
+      const page = await this.request<{ id: string; followeeId: string }[]>("users/following", {
+        userId,
+        limit: 100,
+        ...(untilId ? { untilId } : {}),
+      });
+      all.push(...page);
+      if (page.length < 100) return all;
+      untilId = page[page.length - 1]!.id;
+    }
+  }
+
   timeline(sinceId?: string) {
     return this.request<MisskeyNote[]>("notes/timeline", {
       limit: 100,
