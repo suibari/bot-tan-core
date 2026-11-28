@@ -60,43 +60,6 @@ export const IGNORE_LABELS = [
   "toxic"
 ];
 
-/**
- * フィルター対象となるNGワードのリスト
- */
-export const NG_WORDS = [
-  // 寄付系のワード
-  "donate",
-  "donation",
-  "donating",
-  "gofund.me",
-  "paypal.me",
-  // 広告
-  "ご案内状況",
-  // bot投稿
-  "【AUTO】",
-  // 暴力系のワード
-  "kill",
-  "die",
-  "death",
-  "hurt",
-  "harm",
-  "murder",
-  "suicide",
-  "stab",
-  "shoot",
-  // 攻撃的なワード
-  "hate",
-  "disgusting",
-  "trash",
-  "garbage",
-  "ugly",
-  // 暴言
-  "shut up",
-  "stfu",
-  "fuck off",
-  "go away",
-  "stop replying",
-];
 
 /**
  * 無視対象ラベルが含まれているか判定する
@@ -108,16 +71,6 @@ export function isIgnoreTarget(labels?: { val: string }[] | null): boolean {
   return labels.some(label => IGNORE_LABELS.includes(label.val));
 }
 
-/**
- * テキストにNGワードが含まれているか判定する（大文字小文字区別なし、部分一致）
- * @param text 対象のテキスト
- * @returns 含まれていれば true
- */
-export function hasNGWord(text?: string | null): boolean {
-  if (!text) return false;
-  const lowerText = text.toLowerCase();
-  return NG_WORDS.some(word => lowerText.includes(word.toLowerCase()));
-}
 
 /**
  * ポスト（およびその投稿者）が無視対象ラベルを持っているか判定する
@@ -169,6 +122,9 @@ export function uniteDidNsidRkey(did: string, nsid: string, rkey: string) {
  * Nagi 側の日記でも使うので実体は clients に置いてある。
  */
 export { getLangStr } from "@bsky-affirmative-bot/clients";
+// NG語は Fediverse 版と共有するため shared-configs へ移した。
+import { NG_WORDS, hasNGWord } from "@bsky-affirmative-bot/shared-configs";
+export { NG_WORDS, hasNGWord };
 
 /**
  * 画像URLを取得

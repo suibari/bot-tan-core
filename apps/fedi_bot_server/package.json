@@ -1,0 +1,27 @@
+{
+  "name": "fedi-bot-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test test/*.test.ts",
+    "start": "node --env-file=../../.env dist/index.js",
+    "dev": "tsx watch --env-file=../../.env src/index.ts"
+  },
+  "dependencies": {
+    "@bsky-affirmative-bot/bot-brain": "workspace:*",
+    "@bsky-affirmative-bot/bot-runtime": "workspace:*",
+    "@bsky-affirmative-bot/database": "workspace:*",
+    "@bsky-affirmative-bot/shared-configs": "workspace:*",
+    "express": "^5.3.0",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^25.2.3",
+    "@types/ws": "^8.5.10",
+    "typescript": "^5.9.3"
+  }
+}

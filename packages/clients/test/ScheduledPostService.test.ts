@@ -125,3 +125,38 @@ test("Nagi への投稿が失敗しても、Bluesky へはリンク無しで出�
   assert.equal(bskyBodies[0].nagiPost, undefined);
   assert.deepEqual(Object.keys(results), ["bsky"]);
 });
+
+test("fedi を配信先に入れると Fedi のサーバへ送る", async (t) => {
+  withTargets(t, "bsky,fedi,unknown");
+  const urls: string[] = [];
+  t.mock.method(axios, "post", async (url: string) => {
+    urls.push(url);
+    return { data: { uri: "note1", cid: "note1" } };
+  });
+  const results = await ScheduledPostService.publish({
+    kind: "morning",
+    contentByTarget: { bsky: { text: "おはよう" }, fedi: { text: "おはよう" } },
+  });
+  assert.deepEqual(urls.sort(), ["http://localhost:3001/posts/scheduled", "http://localhost:3005/posts/scheduled"]);
+  assert.deepEqual(results.fedi, { uri: "note1", cid: "note1" });
+});
+
+test("Fedi は Nagi を待たず、Nagi の投稿も渡さない（Nagi が失敗しても出す）", async (t) => {
+  withTargets(t, "bsky,nagi,fedi");
+  t.mock.method(console, "error", () => {});
+  const fediBodies: any[] = [];
+  t.mock.method(axios, "post", async (url: string, body: any) => {
+    if (url.startsWith(NAGI_SERVER)) {
+      throw Object.assign(new Error("down"), { isAxiosError: true, response: { status: 500 } });
+    }
+    if (url.startsWith("http://localhost:3005")) fediBodies.push(body);
+    return { data: { uri: "x", cid: "x" } };
+  });
+  const results = await ScheduledPostService.publish({
+    kind: "morning",
+    contentByTarget: { bsky: { text: "おはよう", nagiLink }, nagi: { text: "おはよう" }, fedi: { text: "おはよう" } },
+  });
+  assert.equal(fediBodies.length, 1);
+  assert.equal(fediBodies[0].nagiPost, undefined);
+  assert.deepEqual(Object.keys(results).sort(), ["bsky", "fedi"]);
+});

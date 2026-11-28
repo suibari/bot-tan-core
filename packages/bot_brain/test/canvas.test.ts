@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { textToImageBufferWithBackground } from '../src/util/canvas.js';
+import { textToImageBufferWithBackground } from '../src/postImage/canvas.js';
 
 test('diary images render accented and stylized display names with fallback fonts', async () => {
   const [accented, combining, plain, stylized, missing] = await Promise.all(

@@ -3,6 +3,7 @@ import {
   ScheduledPostService,
   type ScheduledPostImage,
   type ScheduledPostPublishRequest,
+  type ScheduledPostNetwork,
   type ScheduledPostResult,
 } from "@bsky-affirmative-bot/clients";
 import {
@@ -36,6 +37,8 @@ import {
   releaseBotSongSelection,
   releaseDailyDrawing,
   SCHEDULED_POST_SONG_SCOPE,
+  setFediQuestionState,
+  setFediScheduledPostContext,
 } from "@bsky-affirmative-bot/database";
 import { fetchDisplayName } from "./displayName.js";
 import { loadQuestionThemeHistory, rememberQuestionTheme } from "./questionThemeHistory.js";
@@ -284,6 +287,18 @@ async function publish(request: ScheduledPostPublishRequest) {
   return ScheduledPostService.publish(request);
 }
 
+/**
+ * Fediverse に出せたときだけ、返答の照合に使うノート ID を残す。Bluesky の状態とは
+ * 別のキーなので、どちらか片方だけ成功しても混ざらない。失敗しても投稿の後処理は止めない。
+ */
+async function recordFediScheduledPost(label: string, write: () => Promise<void>) {
+  try {
+    await write();
+  } catch (error) {
+    console.error(`[ERROR][SCHEDULED_POST] Failed to record fedi ${label} state:`, error);
+  }
+}
+
 export async function settleScheduledSongReservation(
   reservedSong: ReservedMoodSong,
   results: Partial<Record<"bsky" | "nagi", ScheduledPostResult>>,
@@ -343,6 +358,10 @@ export async function postMorning(botContext?: BotContext) {
   }
   if (results.bsky) {
     await MemoryService.setQuestionState(results.bsky.uri, theme);
+  }
+  const fedi = results.fedi;
+  if (fedi) {
+    await recordFediScheduledPost("question", () => setFediQuestionState({ noteId: fedi.uri, theme }));
   }
 }
 
@@ -437,7 +456,9 @@ export async function postWhimsical(currentMood: string, botContext?: BotContext
   }
   const song = reservedSong?.song ?? null;
 
-  let results: Partial<Record<"bsky" | "nagi", ScheduledPostResult>>;
+  // Bluesky に出せると isJapanesePost が反転するので、Fedi の記録用に今回の言語を控える
+  const postedJapanese = isJapanesePost;
+  let results: Partial<Record<ScheduledPostNetwork, ScheduledPostResult>>;
   try {
     results = await publish(buildWhimsicalPostRequest({
       generated,
@@ -494,6 +515,16 @@ export async function postWhimsical(currentMood: string, botContext?: BotContext
     await MemoryService.clearReplies();
     await MemoryService.incrementLang(langStr as any);
     isJapanesePost = !isJapanesePost;
+  }
+  const fedi = results.fedi;
+  if (fedi) {
+    await recordFediScheduledPost("whimsical", () => setFediScheduledPostContext({
+      noteId: fedi.uri,
+      text: postedJapanese ? generated.textJa : generated.textEn,
+      ...(nagiNews && generated.usedNagiNews
+        ? { linkTitle: postedJapanese ? nagiNews.titleJa : nagiNews.titleEn ?? nagiNews.titleJa }
+        : {}),
+    }));
   }
 }
 
@@ -634,6 +665,13 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
         uri: results.bsky.uri,
         text: `${generated.textJa}\n\n${generated.textEn}`,
       });
+    }
+    const fedi = results.fedi;
+    if (fedi) {
+      await recordFediScheduledPost("good-night", () => setFediScheduledPostContext({
+        noteId: fedi.uri,
+        text: `${generated.textJa}\n\n${generated.textEn}`,
+      }));
     }
     if (nightVideo && results.bsky?.nightVideoRepost) {
       await MemoryService.markNightVideoIntroduced(nightVideo.id, results.bsky.nightVideoRepost.uri)

@@ -73,6 +73,7 @@ export * from './songSelections.js';
 export * from './polaritySamples.js';
 export * from './diaryDay.js';
 export * from './diaryJobs.js';
+export * from './fediFollowers.js';
 export { embedSearchQuery, filterRelatedHistory, generateEmbedding, generateEmbeddings, isEmbeddingAvailable, searchQueryPrefix, splitEmbeddingBatches, type EmbeddingRequestOptions } from './ollamaEmbed.js';
 export { createEmbeddingRetryBackoff, type EmbeddingRetryBackoff } from './embeddingRetryBackoff.js';
 export { expandSearchQuery, filterAliases, queryExpansionEnabled, resetQueryExpansionState } from './queryExpansion.js';

@@ -276,7 +276,7 @@ export async function createPredefinedReply(
     displayName: string;
   },
   options: {
-    surface: "bsky" | "nagi";
+    surface: "bsky" | "nagi" | "fedi";
     selectorMode?: PredefinedReplySelectorMode;
   },
   dependencies: ProductionPredefinedReplyDependencies = {},

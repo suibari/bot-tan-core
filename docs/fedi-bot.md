@@ -1,0 +1,292 @@
+# Fediverse 版botたん 仕様（misskey.io）
+
+2026-11-22 時点の決定事項。Bluesky 版（`apps/bsky_bot_server`）の体験を、misskey.io 上の
+専用アカウントへ最小構成で移す。
+
+## 決定事項
+
+| 項目 | 決定 |
+|---|---|
+| 展開方法 | Misskey 系サーバに専用アカウントを作り、Misskey API で動かす（Bridgy Fed は採らない）。第一候補は misskey.io。接続先は `FEDI_MISSKEY_ORIGIN` で切り替えられるようにする |
+| 返信対象 | botたんをフォローした人。フォローされたらフォローを返し、ホームタイムラインの投稿へ返信する |
+| 記憶 | Fediverse の投稿は記憶・公開メモリグラフ・未読リプライ（`replies`）に**入れない** |
+| 返信の種類 | 定型文のみ、1人10分に1回（Bluesky の非サブスクと同じ） |
+| 機能 | 定型文リプライ / 返信頻度コマンド / 定期ポスト / 定期ポストへの返答 / 占い / 性格分析（ノートのみ） |
+| 管理者アカウント | `@suibari@misskey.io`（プロフィールに記載） |
+
+## misskey.io の規約への対応
+
+規約「Botの運用について」（https://go.misskey.io/tos ）の各項目と対応。
+
+| 規約 | 対応 |
+|---|---|
+| 自動投稿が主ならBotフラグ | アカウント設定で「これはBotアカウントです」を有効にする |
+| 概要欄かピン留めに管理者のアカウント | プロフィールに `@suibari@misskey.io` を書く |
+| ユーザー操作で返信するbotはレートリミット | 1人10分に1回 ＋ アカウント全体の送信キュー（後述） |
+| 不適切な単語に反応しない | NG 語（`hasNGWord`、shared-configs）を含むノートには返信しない |
+| 連続した投稿をパブリックで行わない | 返信は常に `home`。パブリックは定期ポスト（1日数本）だけ |
+
+プロフィールには次も書く: AI 生成であること、フォローすると返信が始まること、返信を減らしたいときは
+返信頻度コマンド、止めたいときはフォロー解除でよいこと。
+
+## Fediverse の慣習として守ること
+
+- プロフィールに `#nobot` / `#nobots` がある人には、フォローされても返信しない（フォロー返しもしない）。
+- `isBot` が立っているアカウントには返信しない（bot 同士の無限応答を防ぐ。Bluesky の「handle に bot を含む人」除外の置き換え）。
+- 返信は元の投稿より公開範囲を広げない。
+
+## 構成
+
+```
+biorhythm_server ──POST /posts/scheduled──▶ apps/fedi_bot_server ──Misskey API──▶ misskey.io
+                                              │
+                                              ├ bot-brain（定型文・占い・性格分析・定期ポスト返答の生成）
+                                              └ database（fedi_followers ほか）
+```
+
+- 新規アプリ `apps/fedi_bot_server`。systemd ユニット `fedi-bot`（置き先が決まってから作る）。
+  Misskey クライアントは `fetch` と `ws` の自前実装（`src/misskey/`）。使う API が数本で、429 の扱いを
+  自分で持ちたいので `misskey-js` は使わない。
+- `features/` の `BotFeature` は AT Protocol の型（`CommitCreateEvent`・`ProfileView`）に縛られているので
+  **共通化しない**。Fedi 側は薄い専用パイプラインから `bot-brain` を直接呼ぶ。
+- アクセストークンの権限: `read:account` `write:notes` `read:following` `write:following` `write:drive`。
+
+### 共通化のために移すもの
+
+| 現在地 | 移動先 | 理由 |
+|---|---|---|
+| `bsky_bot_server/src/features/featureIntent.ts` | `bot-brain/feature-intent`（済） | 意図判定を Fedi でも使う。Ollama 呼び出しを持つので `bot-runtime` ではなく `bot-brain` に置いた。`allowedIntents` で経路ごとに受け付ける機能を絞る |
+| `bsky_bot_server/src/bsky/util.ts` の `NG_WORDS` / `hasNGWord` | `shared-configs`（済） | NG 語判定を共有する |
+| `bsky_bot_server/src/features/fortuneImage.ts` | `bot-brain/post-image`（済） | 占い画像の合成 |
+| `bsky_bot_server/src/util/canvas.ts`（`textToImageBufferWithBackground`） | `bot-brain/post-image`（済） | 性格分析画像の合成。読み込むとフォントを登録する副作用があるので、bot-brain の本体（index）からは出さず別の入口にした |
+
+`UserInfoGemini.follower` は Bluesky の `ProfileView` 型なので、Misskey のユーザーから
+`{ did: <内部ID>, handle: "user@host", displayName }` を詰めた互換オブジェクトを作って渡す。
+
+## 受信
+
+- ストリーミング `main`（`followed` / `mention` / `reply`）と `homeTimeline` を購読する。
+- 再接続したら `notes/timeline` と `notes/mentions` を `sinceId` で読み、切断中の取りこぼしを埋める。
+  10分より古いノートには返さない。
+  Bluesky の Jetstream と違い、フォローしている人の投稿しか届かない。
+- 定期的な処理（フォロワー同期など）は `startWorkerLoop` で回す（AGENTS.md）。
+
+### フォローの扱い
+
+| イベント | 処理 |
+|---|---|
+| フォローされた | 除外条件を確認し、問題なければフォローを返して `fedi_followers` に登録 |
+| 1時間ごとの同期 | `users/followers` と突き合わせ、増減を直す。後から `#nobot` を書いた人も外す |
+
+Misskey のストリーミングは「フォローを外された」ことを知らせない（`main` の `unfollow` は自分が外したとき）。
+そのため解除は同期でしか拾えず、外された人への返信は最長1時間続きうる。同期では必ずこちらのフォローも外す。
+フォロワー一覧が空で返ったとき（5人より多く登録があるのに0件）は、API の不調とみなして誰も外さない。
+
+相手が鍵アカウントでフォロー承認待ちになった場合は、承認されるまで投稿が届かないだけなので何もしない。
+
+### 返信しない投稿
+
+- 公開範囲が `followers` / `specified` の投稿（botたんはフォローを返すので読めてしまうが、返信やデータ利用で漏らさない）
+- CW 付きの投稿（Bluesky のラベル付き投稿除外に相当）
+- 本文のないリノート
+- 他人への返信、他人だけへのメンション（割り込まない）
+- NG 語を含む投稿
+
+## 機能
+
+### 1. 定型文リプライ
+
+- 既存の `createPredefinedReply`（bot-brain）をそのまま使う。
+- 10分制限は `fedi_followers.last_replied_at` で判定する。
+- 返信の公開範囲は `home` 固定。`localOnly` は付けない。
+- 言語は Misskey のノートに情報が無いので、かな・漢字の有無で日本語か英語かを決める。
+- 分類結果を教師データ（`recordPolaritySample`）に積まない。投稿の本文を残さないため。
+- 実測（Bluesky、2026-11-21〜22）は1日約3,100件、1件あたり Ollama 1回・約0.4秒。
+  同じ `OLLAMA_MODEL` なので runner の作り直しは起きない。
+
+### 2. 返信頻度コマンド
+
+- Bluesky の `FrequencyFeature` に相当。botたん宛ての投稿から 0〜100 の整数が取れたら
+  `fedi_followers.reply_freq` に保存する（意図判定は `bot-brain/feature-intent` の `reply_frequency`。
+  `allowedIntents: ["reply_frequency"]` で絞るので、呼ばれていない投稿では LLM を呼ばない）。
+- 定型文リプライの前に `reply_freq`% の確率で返すかを決める。既定は100。0 なら返さない。
+- 確認の返信は定型文（LLM を使わない）。botのノートへの返信でも受け付ける。
+
+### 3. 定期ポスト
+
+- `ScheduledPostNetwork`（`packages/clients/src/ScheduledPostService.ts`）に `"fedi"` を足した。
+  送り先は `FEDI_BOT_SERVER_URL`（既定 `http://localhost:3005`）、受け口は fedi_bot_server の
+  `POST /posts/scheduled`（`FEDI_BOT_SERVER_PORT`、127.0.0.1 だけで待つ）。
+- `SCHEDULED_POST_TARGETS=bsky,nagi,fedi` で配信する。種類は morning / whimsical / good-night（monologue は Nagi 専用のまま）。
+- 本文は Bluesky と同じ1つの言語（`scheduledPostRequests.ts` の `fediScheduledText`）。Bluesky は別の言語を
+  Nagi の投稿へのリンクにし、300字に収まらなければ本文を切って末尾（ハッシュタグ・曲）だけ残すが、Fedi は
+  Misskey が 3,000 字まで1ノートで出せるので切らずに末尾を続け、Nagi へのリンクは付けない。
+  配信も Nagi を待たない（Bluesky だけが Nagi の投稿を待つ）。
+  - 気まぐれの Nagi ニュースは、Bluesky のリンクカードの代わりに本文の末尾へニュースページの URL を置く（OGP からプレビューが付く）。
+  - おやすみには絵も夜の動画も付けない。
+- 公開範囲は `public`。ハッシュタグは残し（`#全肯定質問コーナー` で見つけてもらうため）、メンションと MFM 関数は無効にする。
+- Misskey には URI と CID が無いので、応答の `uri` と `cid` のどちらにもノート ID を入れる。
+- ドライランでは `dry-run-<時刻>` を返す（返答の照合には一致しない）。
+
+### 4. 定期ポストへの返答
+
+- Bluesky の `postReplyOfAnswer`（朝の質問）と `doWhimsicalPostReply`（気まぐれ・おやすみ）に相当（`src/scheduledReply.ts`）。
+- 照合するノート ID は、Bluesky と別のキーで `bot_state` に置く。書き込みは `ScheduledPostCoordinator` が
+  `results.fedi` のあるときだけ行う。Bluesky 側の後処理（`clearReplies`・`incrementLang` など）は今までどおり
+  `results.bsky` だけに連動させる。
+
+| キー | 中身 |
+|---|---|
+| `fedi_question_state` | 朝の質問ノートの ID とテーマ。テーマも持つのは、Bluesky への投稿が失敗した日に古いテーマで答えないため |
+| `fedi_scheduled_post_context` | 最新の気まぐれ・おやすみノートの ID と、返答生成に渡す全文（とニュースの見出し） |
+
+- 照合はノートへの**直接の返信**だけ。Misskey のノートにはスレッドの根が載らないので、Bluesky のように孫返信までは追わない。
+- 1人1回。`claimFediScheduledReply` で `fedi_followers.question_note_id` / `last_whimsical_note_id` を先に書き換えて枠を取り、
+  日次上限・生成失敗・投稿失敗のときは `releaseFediScheduledReply` で戻す。429 のときはキューが送り直すので戻さない。
+- 朝の質問への返答は `generateQuestionsAnswer(..., { badge: false })`。Bluesky 版はバッジとラベラー（Bluesky の URL）の
+  案内を含めるが、Fediverse にはラベラーが無い。案内が無いぶん `assertSourcedUrls` を通し、3回まで作り直す。
+- 気まぐれ・おやすみへの返答は `generateWhimsicalReply`（ガードと再試行は中にある）。
+- 生成は Bluesky と同じルート（既定は Ollama）。Gemini の日次上限（`checkRPD`）は Bluesky と共有する。
+- 閲覧注意でない画像は4枚まで材料に渡す。
+- 朝の質問への答えの要約（`appendQuestionAnswerSummary`）には Fedi 側の答えを入れない。
+  入れると、おやすみポストで Bluesky に公開されるため（「記憶に入れない」決定に合わせる）。
+- `conv_history` にも利用統計（`logUsage`）にも残さない。botたんの状況（botContext）も段階2では渡さない
+  （読むだけだが clients パッケージへの依存が増えるため）。
+- Bluesky の実績は7日間で気まぐれ返答14件・質問回答36件。AI 生成だが件数は少ない。
+
+### 5. 占い
+
+- 実装は `src/imageFeatures.ts`（`handleFortune`）と `src/imageFeatureGeneration.ts`。
+- 意図判定は `bot-brain/feature-intent` に `allowedIntents: [..., "fortune"]` を渡す（botが呼ばれたか
+  トリガーワードを含むときだけ LLM を叩く既存の挙動のまま）。
+- 間隔は Bluesky と同じ8時間（`fedi_followers.last_fortune_at`）。枠は `claimFediTimedSlot` で取り、
+  日次上限・生成失敗・送信失敗のときは `releaseFediTimedSlot` で戻す（429 はキューが送り直すので戻さない）。
+  間隔が空いていなければ Bluesky と同じく次の処理（定型文・定期ポストへの返答）へ流す。
+- 画像は Bluesky と同じ固定背景（`bot-brain/post-image` の `composeFortuneImage`）。`drive/files/create`
+  （multipart）で上げ、`fileIds` で添付する。占い本文を代替テキスト（`comment`、512字まで）に入れる。
+- ラッキーバッジ（ラベラー）は付けない。案内の文も入れない。
+
+### 6. 性格分析
+
+- 実装は `src/imageFeatures.ts`（`handleAnalyze`）。
+- `users/notes`（返信・リノートを除く）で本人のノートを最大100件取り、公開範囲 `public` / `home`・CW 無し・
+  本文ありのものだけを材料にする。いいねは使わない。
+- 間隔は Bluesky と同じ6日（`fedi_followers.last_analyze_at`）。枠の扱いは占いと同じ。
+- **ノートが少ないときの扱い**: misskey.io 以外のサーバの人については、misskey.io に届いたノート
+  （誰かがフォローしてから後のもの）しか取れない。20件に満たなければ分析せず、
+  「もう少しノートが溜まってからまた呼んでね」と定型文で返し、枠は戻す（溜まったらすぐ呼べるように）。
+- 背景は Bluesky と同じ `img/bot-tan-analyze.png`。分析本文が空なら3回まで作り直す。
+- 称号はバッジの代わりに返信本文へ書く。称号は `assertSourcedUrls` を通し、材料に無い URL を含むなら載せない。
+- 分析本文を代替テキストに入れる。
+
+### ドライブの容量
+
+占い・性格分析の画像はbotたんのドライブに溜まる（1枚200KB前後）。添付中のファイルを消すとノートからも
+消えるので、自動では消さない。misskey.io の容量の上限が近づいたら古いものから手で消す（未決）。
+
+## 投稿前の処理
+
+Misskey は本文中の `@user` / `@user@host` を自動でメンションに、`#tag` をハッシュタグにする。
+Bluesky の `sanitizeBotPostFacets` に相当する処理が効かないので、`sanitizeMisskeyText`
+（`apps/fedi_bot_server/src/misskeyText.ts`）で次を行う。
+
+- `@` メンションはすべて全角の `＠` にして無効にする。返信先への通知は `replyId` で届くので本文には要らない。
+- `#` タグも全角の `＃` にする（返信がハッシュタグのタイムラインに出ないように）。ゼロ幅スペースでは
+  ハッシュタグが切れない（タグ名の一部になる）。
+- MFM の関数構文（`$[`）は `$` と `[` の間をゼロ幅スペースで切る。
+
+## 送信の制御
+
+- 1人10分に1回に加えて、アカウント全体の送信をキューで直列化し、毎分の上限を環境変数
+  `FEDI_MAX_NOTES_PER_MINUTE` で決める。初期値は控えめにし、試験運用で misskey.io の API 制限
+  （429）を見て調整する。
+- 429 を受けたら `Retry-After` に従う。定型文リプライは2分以上待たされたら捨てる（遅れて返さない）。
+  フォロー操作と返信頻度の確認は捨てずに並べ直す。
+- 本番以外での書き込みは `ALLOW_DEV_FEDI_WRITES=true` が無いと拒否する（Bluesky の `ALLOW_DEV_BOT_PDS_WRITES` と同じ）。
+- `FEDI_DRY_RUN=1` のときは生成までしてログに出し、投稿しない。
+
+## DB
+
+Bluesky の `followers` には入れず、新しいテーブル `fedi_followers` を作る。`followers` は
+フォロワー数の集計や Bluesky API を叩く一括処理が全行を前提にしているので、混ぜると
+Bluesky 側を壊す。
+
+| 列 | 型 | 用途 |
+|---|---|---|
+| `user_id` (PK) | text | `<FEDI_MISSKEY_ORIGIN のホスト>:<Misskey のユーザーID>` |
+| `acct` | text | 表示・ログ用（`user@host`、変わりうる） |
+| `reply_freq` | integer | 返信頻度（0〜100、既定100） |
+| `last_replied_at` | timestamptz | 定型文の10分制限 |
+| `last_fortune_at` | timestamptz | 占いの8時間制限 |
+| `last_analyze_at` | timestamptz | 性格分析の6日制限 |
+| `question_note_id` | text | 朝の質問への回答済み判定 |
+| `last_whimsical_note_id` | text | 定期ポストへの返答済み判定 |
+| `created_at` | timestamptz | 登録日時 |
+
+日時の比較は AGENTS.md に従い、型付き演算子で書く（`claimFediReplySlot` は `lte` で判定と更新を1文で行う）。
+NG 語は返信しないだけで足りるので、Bluesky の24時間ブラックリストに当たる列は持たない（Fedi は常に定型文）。
+手動適用用の SQL は `packages/database/drizzle/0107_fedi_followers.sql`。
+
+Gemini の日次上限（`checkRPD`）と biorhythm のカウンタは Bluesky と共有する。
+
+## 段階
+
+| 段階 | 内容 | 完了の目安 |
+|---|---|---|
+| 0. 準備 | misskey.io アカウント作成、Botフラグ、プロフィール、トークン発行 | 規約の項目をすべて満たす |
+| 1. 定型文リプライ | 受信・フォロー返し・除外判定・送信キュー・`sanitizeMisskeyText`・返信頻度コマンド（`featureIntent` の移動を含む）。開発用 Misskey（`scripts/fedi-dev/`）で確認済み。本番は置き先が決まってから `FEDI_DRY_RUN=1` で数日 | ドライランのログで誤反応がない |
+| 2. 定期ポストと返答 | `"fedi"` 宛先の追加、`bot_state` の Fedi 用キー。開発用 Misskey で確認済み | 朝の質問への回答に返せる |
+| 3. 占い・性格分析 | 画像合成（`fortuneImage.ts`・`canvas.ts`）を `bot-brain/post-image` へ移す。開発用 Misskey で確認済み | Bluesky 側のテストが通ったまま Fedi で動く |
+
+## テスト
+
+- 返信しない投稿の判定（公開範囲・CW・`#nobot`・`isBot`・他人への返信）
+- `sanitizeMisskeyText`（第三者メンション・ハッシュタグ・MFM）
+- 返信の公開範囲が `home` になること
+- `reply_freq` が 0 のとき返信せず、範囲外の値を保存しないこと
+- 性格分析がノート20件未満で分析を呼ばないこと、`followers` 公開のノートを使わないこと
+- `ScheduledPostCoordinator` が `results.fedi` だけ成功したときに Bluesky 側の状態を進めないこと
+- `fedi_followers` のクエリの `params` に `Date` インスタンスが残らないこと（AGENTS.md）
+- Ollama を呼ぶ新しい経路があれば、`options` に `num_ctx` が無く `temperature` があること
+
+## 本番のデプロイ
+
+deploy.sh は `apps/fedi_bot_server/` か `packages/` が変わると `fedi-bot.service` を再起動する。
+初回のマージで既に再起動がかかるので、**サービスと `.env` はマージ前に入れておく**
+（unit が無いと deploy.sh が `set -e` で止まり、`.env` が無いと起動直後に落ちて再起動を繰り返す）。
+
+1. 本番の `.env` に `FEDI_MISSKEY_ORIGIN=https://misskey.io`・`FEDI_MISSKEY_TOKEN`・`FEDI_DRY_RUN=1` を足す。
+2. サービスを入れて、読み込ませる（起動はまだしない。コードが main に入っていないため）。
+
+```ini
+# /etc/systemd/system/fedi-bot.service
+[Unit]
+Description=Fediverse (Misskey) Bot Server
+After=docker.service biorhythm-server.service
+
+[Service]
+EnvironmentFile=/home/suibari/work/bsky-affirmative-bot/.env
+ExecStart=/usr/local/bin/pnpm --filter fedi-bot-server run start
+WorkingDirectory=/home/suibari/work/bsky-affirmative-bot/
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable fedi-bot   # 起動時に立ち上がるように。--now は付けない
+```
+
+3. main にマージして deploy.sh を回す。`schema.ts` が変わるので `drizzle:push` が走って `fedi_followers` が作られ
+   （`0107_fedi_followers.sql` は手動適用用の記録）、その後 fedi-bot が起動する。
+4. `journalctl -u fedi-bot -f` で数日ドライランのログ（`[DRY_RUN]` / `queued` / `[FOLLOW]` / `ERROR`）を見て、
+   問題なければ `FEDI_DRY_RUN` を外し、`SCHEDULED_POST_TARGETS` に `fedi` を足して biorhythm-server と fedi-bot を再起動する。
+
+## 未決事項
+
+- ~~置き先のサーバ~~: 2026-11-28 に misskey.io が登録を再開し、**`@bottan@misskey.io`** で登録した。
+  （それまでは登録停止中で、mk-juice.dev などから始めて後で引っ越す案も検討していた）
+- 本番のデプロイ（「本番のデプロイ」の節）
+- ドライブの容量の運用（「ドライブの容量」の節）

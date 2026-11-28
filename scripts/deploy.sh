@@ -24,6 +24,7 @@ RESTART_BIO=false
 RESTART_LABELER=false
 RESTART_DISCORD=false
 RESTART_NAGI_APPVIEW=false
+RESTART_FEDI=false
 RESTART_SEARXNG=false
 SEARXNG_FAILED=false
 PUSH_DB=false
@@ -38,6 +39,7 @@ if echo "$DIFF_FILES" | grep -q "packages/"; then
     RESTART_LABELER=true
     RESTART_DISCORD=true
     RESTART_NAGI_APPVIEW=true
+    RESTART_FEDI=true
 fi
 
 if echo "$DIFF_FILES" | grep -q "apps/bsky_bot_server/"; then
@@ -62,6 +64,10 @@ fi
 
 if echo "$DIFF_FILES" | grep -q "apps/nagi_appview/"; then
     RESTART_NAGI_APPVIEW=true
+fi
+
+if echo "$DIFF_FILES" | grep -q "apps/fedi_bot_server/"; then
+    RESTART_FEDI=true
 fi
 
 # 検索 gateway（searxng/）。唯一 systemd ではなく Docker で動かしている。
@@ -126,6 +132,11 @@ fi
 if [ "$RESTART_NAGI_APPVIEW" = true ]; then
     echo "♻️  Restarting Nagi AppView..."
     sudo systemctl restart nagi-appview.service
+fi
+
+if [ "$RESTART_FEDI" = true ]; then
+    echo "♻️  Restarting Fedi Bot..."
+    sudo systemctl restart fedi-bot.service
 fi
 
 if [ "$PUBLISH_LEXICON" = true ]; then
