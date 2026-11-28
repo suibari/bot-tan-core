@@ -251,8 +251,9 @@ Gemini の日次上限（`checkRPD`）と biorhythm のカウンタは Bluesky �
 
 ## 未決事項
 
-- **置き先のサーバ**: misskey.io は 2026-11-22 時点で新規登録を停止（`disableRegistration: true`、
-  一般ユーザーの `canInvite: false`）。段階1は開発機の Docker 上の Misskey で進め、段階1の完了時点で
-  misskey.io の再開・運営への相談・別の Misskey 系サーバ・自前サーバから決める。
-  どのサーバに置いても連合で misskey.io の人からフォローできるので、返信機能は成り立つ。
-- botたんのアカウント名
+- ~~置き先のサーバ~~: 2026-11-28 に misskey.io が登録を再開し、**`@bottan@misskey.io`** で登録した。
+  （それまでは登録停止中で、mk-juice.dev などから始めて後で引っ越す案も検討していた）
+- 本番の準備: 本番の `.env`（`FEDI_MISSKEY_ORIGIN=https://misskey.io`・`FEDI_MISSKEY_TOKEN`・
+  `SCHEDULED_POST_TARGETS` に `fedi`）、systemd のユニット、`0107_fedi_followers.sql` の適用。
+  まず `FEDI_DRY_RUN=1` で数日動かす。
+- ドライブの容量の運用（「ドライブの容量」の節）
