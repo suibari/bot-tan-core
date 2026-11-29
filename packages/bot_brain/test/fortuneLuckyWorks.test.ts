@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { pickLuckyMusic, pickVerifiedLuckies, pickVerifiedWork } from "../src/ai/fortuneLuckyWorks.js";
 
+process.env.SEARXNG_BASE_URL = "https://search.example.test";
+
 type FakePage = { title: string; extract?: string; missing?: boolean; disambiguation?: boolean };
 
 /**
@@ -12,6 +14,8 @@ function fakeWikipedia(pages: Record<string, FakePage>, redirects: Record<string
   const requests: string[][] = [];
   const fetchImpl = (async (input: string | URL) => {
     const url = new URL(String(input));
+    assert.equal(url.origin, "https://search.example.test");
+    assert.equal(url.pathname, "/wikipedia/ja");
     const titles = url.searchParams.get("titles")!.split("|");
     requests.push(titles);
     const redirectList = titles.filter((title) => redirects[title]).map((from) => ({ from, to: redirects[from] }));
@@ -24,6 +28,7 @@ function fakeWikipedia(pages: Record<string, FakePage>, redirects: Record<string
           if (!page || page.missing) return { title, missing: true };
           return {
             title: page.title,
+            ns: 0,
             extract: page.extract ?? "",
             ...(page.disambiguation ? { pageprops: { disambiguation: "" } } : {}),
           };
@@ -80,10 +85,18 @@ test("種別付きの記事を素の題名より先に見る（原作の記事�
 });
 
 test("通信に失敗したら1件も通さない", async () => {
-  const fetchImpl = (async () => new Response("", { status: 429 })) as unknown as typeof fetch;
+  const fetchImpl = test.mock.fn<typeof fetch>(async () => new Response("", { status: 429 }));
   const { work, rejected } = await pickVerifiedWork(["葬送のフリーレン"], "anime", "ja", fetchImpl);
   assert.equal(work, undefined);
   assert.deepEqual(rejected, ["葬送のフリーレン"]);
+  assert.equal(fetchImpl.mock.callCount(), 1);
+});
+
+test("1種別の候補数を8件に収める", async () => {
+  const { fetchImpl, requests } = fakeWikipedia({});
+  await pickVerifiedWork(Array.from({ length: 12 }, (_, index) => `映画候補${index + 1}`), "movie", "ja", fetchImpl);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].length, 16);
 });
 
 test("ラッキーミュージックは Last.fm の曲名とアーティストをそのまま使い、タグ名は理由の材料に渡さない", async () => {

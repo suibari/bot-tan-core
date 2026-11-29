@@ -1,6 +1,7 @@
 import { Type } from "@google/genai";
 import { generateContentWithRetry } from "./util.js";
 import { getLastFmTopTracks, type LastFmTopTracksOptions } from "../api/lastfm/index.js";
+import { gatewayWikipediaQuery } from "../api/searxng/index.js";
 
 /**
  * 占いのラッキー項目を、実在が確かめられたものに限って選ぶ。
@@ -32,10 +33,7 @@ export type VerifiedLucky = {
 
 type FetchLike = typeof fetch;
 
-const WIKIPEDIA_TIMEOUT_MS = 8_000;
 const SUMMARY_MAX_CHARS = 240;
-/** 外部サービスへは汎用のクライアント名だけを名乗る。 */
-const USER_AGENT = "bot-tan-fortune/0.1";
 
 /**
  * 記事の冒頭にこれが無ければ、同名の別物（戯曲・一般名詞など）とみなす。
@@ -89,6 +87,7 @@ function sameName(a: string, b: string): boolean {
 
 type WikipediaPage = {
   title?: string;
+  ns?: number;
   missing?: boolean;
   invalid?: boolean;
   extract?: string;
@@ -98,29 +97,11 @@ type WikipediaPage = {
 /** TextExtracts が冒頭を返せるのは1リクエスト20ページまで。冒頭が要らなければ50まで。 */
 const WIKIPEDIA_EXTRACT_BATCH = 20;
 const WIKIPEDIA_TITLE_BATCH = 50;
+// gateway のクエリ全体の上限は12,000文字。ほかのパラメータの余裕を残す。
+const WIKIPEDIA_ENCODED_TITLES_LIMIT = 10_000;
+const WIKIPEDIA_TITLE_MAX_CHARS = 100;
 /** 本文を取りに行くのは、存在が確かめられた候補のうち種別ごとにこの件数まで。 */
 const EXTRACTS_PER_KIND = 4;
-const RETRY_AFTER_CAP_MS = 5_000;
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function requestWikipedia(url: string, fetchImpl: FetchLike): Promise<Response> {
-  const request = () => fetchImpl(url, {
-    headers: { "User-Agent": USER_AGENT },
-    signal: AbortSignal.timeout(WIKIPEDIA_TIMEOUT_MS),
-  });
-  // タイムアウトと 429 は1度だけ取り直す。429 は Retry-After を待つ（無ければ5秒。上限5秒）。
-  // 連絡先の無い User-Agent は Wikimedia で「Unidentified」扱いになり、1分あたり10リクエストに
-  // 制限される（https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits）。占いは1回2リクエスト
-  // なので通常は届かないが、短時間に占いが重なると当たる。
-  const first = await request().catch(() => undefined);
-  if (first && first.status !== 429) return first;
-  if (first) {
-    const retryAfter = Number(first.headers.get("retry-after"));
-    await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, RETRY_AFTER_CAP_MS) : RETRY_AFTER_CAP_MS);
-  }
-  return request();
-}
 
 /**
  * 複数の記事名をまとめて引き、「問い合わせた名前 → 記事」の対応にして返す。
@@ -137,20 +118,29 @@ async function fetchWikipediaPages(
   const result = new Map<string, WikipediaPage>();
   const batch = withExtracts ? WIKIPEDIA_EXTRACT_BATCH : WIKIPEDIA_TITLE_BATCH;
   const unique = [...new Set(titles)];
-  for (let offset = 0; offset < unique.length; offset += batch) {
-    const chunk = unique.slice(offset, offset + batch);
-    const params = new URLSearchParams({
-      action: "query",
-      format: "json",
+  for (let offset = 0; offset < unique.length;) {
+    const chunk: string[] = [];
+    let encodedLength = 0;
+    while (offset < unique.length && chunk.length < batch) {
+      const title = unique[offset];
+      const added = new URLSearchParams({ titles: title }).toString().length;
+      if (added > WIKIPEDIA_ENCODED_TITLES_LIMIT) {
+        offset++;
+        continue;
+      }
+      if (encodedLength + added > WIKIPEDIA_ENCODED_TITLES_LIMIT) break;
+      chunk.push(title);
+      encodedLength += added;
+      offset++;
+    }
+    if (chunk.length === 0) continue;
+    const body = await gatewayWikipediaQuery(lang, {
       formatversion: "2",
       redirects: "1",
       prop: withExtracts ? "extracts|pageprops" : "pageprops",
-      ...(withExtracts ? { exintro: "1", explaintext: "1", exlimit: "max" } : {}),
+      ...(withExtracts ? { exintro: "1", explaintext: "1", exlimit: String(chunk.length) } : {}),
       titles: chunk.join("|"),
-    });
-    const response = await requestWikipedia(`https://${lang}.wikipedia.org/w/api.php?${params}`, fetchImpl);
-    if (!response.ok) throw new Error(`Wikipedia HTTP ${response.status}`);
-    const body = await response.json() as {
+    }, { source: "fortune", fetchImpl }) as {
       query?: {
         normalized?: Array<{ from: string; to: string }>;
         redirects?: Array<{ from: string; to: string }>;
@@ -199,15 +189,14 @@ function variantsOf(title: string, kind: LuckyKind, lang: "ja" | "en"): string[]
 }
 
 function acceptPage(page: WikipediaPage | undefined, kind: LuckyKind, lang: "ja" | "en"): VerifiedLucky | undefined {
-  if (!page || page.missing || page.invalid || !page.title) return undefined;
-  if (page.pageprops?.disambiguation !== undefined) return undefined;
+  if (!existingPage(page)) return undefined;
   const extract = page.extract ?? "";
   if (!mentionsKind(extract, kind, lang)) return undefined;
   return { name: displayTitle(page.title), summary: trimSummary(extract) };
 }
 
 function existingPage(page: WikipediaPage | undefined): page is WikipediaPage & { title: string } {
-  return Boolean(page && !page.missing && !page.invalid && page.title && page.pageprops?.disambiguation === undefined);
+  return Boolean(page && page.ns === 0 && !page.missing && !page.invalid && page.title && page.pageprops?.disambiguation === undefined);
 }
 
 export type VerifyGroup = { kind: LuckyKind; candidates: string[]; avoid?: string[] };
@@ -216,8 +205,7 @@ export type VerifyResult = { work?: VerifiedLucky; rejected: string[] };
 /**
  * 複数の種別の候補をまとめて確かめ、種別ごとに1件ずつ選ぶ。
  *
- * Wikipedia へは2リクエストだけ: 全候補の存在確認（冒頭なし・50件まで）と、
- * 存在した候補のうち上位の冒頭取得。枠ごとに並列で引くと 429 が出た。
+ * 一覧で存在を確認し、上位候補の冒頭を取得する。共通 gateway へ順番に依頼する。
  *
  * - 候補は順不同。直近に選んだもの（avoid）は後ろへ回し、他が全部だめなときだけ使う。
  * - 「(映画)」などを付けた記事を素の題名より先に見る。素の題名だと原作の記事へ転送されて、
@@ -231,7 +219,9 @@ export async function pickVerifiedLuckies(
 ): Promise<VerifyResult[]> {
   const ordered = groups.map(({ kind, candidates, avoid = [] }) => {
     const isRecent = (title: string) => avoid.some((name) => sameName(name, title));
-    const unique = [...new Set(candidates.map(cleanTitle).filter(Boolean))].sort(() => Math.random() - 0.5);
+    const unique = [...new Set(candidates.map(cleanTitle).filter((title) =>
+      title.length > 0 && title.length <= WIKIPEDIA_TITLE_MAX_CHARS && !title.includes("|"),
+    ))].slice(0, CANDIDATE_COUNT).sort(() => Math.random() - 0.5);
     return { kind, isRecent, titles: [...unique.filter((title) => !isRecent(title)), ...unique.filter(isRecent)] };
   });
   const allVariants = ordered.flatMap(({ kind, titles }) => titles.flatMap((title) => variantsOf(title, kind, lang)));
