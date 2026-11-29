@@ -41,6 +41,7 @@ export function startBotMemoryInternalServer(options: {
     getPresence: options.getPresence,
     getDailyPlan: options.getDailyPlan,
     getActivities: options.getActivities,
+    getSeasonalWorks: options.getSeasonalWorks,
   }));
   const { host, port } = options.config;
   server.listen(port, host, () => {

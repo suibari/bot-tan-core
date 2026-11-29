@@ -230,6 +230,34 @@ async function loadState(): Promise<SeasonalWorksState | undefined> {
  * 取得に失敗しても投げない。前回の works があればそれを、無ければ空配列を返し、
  * 呼び出し側（日次予定表）は作品セクションごと省く。「無い日を語らせない」方針。
  */
+/** Bot Memory API（GET /bot/seasonal-works）で返す形。声の会話に要る種類・題名・短い事実だけにする */
+export type SeasonalWorksSummary = {
+  season: string | null;
+  fetchedAt: string | null;
+  works: Array<{ kind: WorkKind; title: string; hookJa?: string }>;
+};
+
+export function serializeSeasonalWorks(state: SeasonalWorksState | undefined): SeasonalWorksSummary {
+  if (!state) return { season: null, fetchedAt: null, works: [] };
+  return {
+    season: state.season,
+    fetchedAt: state.fetchedAt,
+    works: state.works.map((work) => ({
+      kind: work.kind,
+      title: work.title,
+      ...(work.hookJa ? { hookJa: work.hookJa } : {}),
+    })),
+  };
+}
+
+/**
+ * いまの一覧を読むだけ（bot-tan-convo の声の会話が、作品の好みを聞かれたときに使う）。
+ * ensureSeasonalWorks と違って古くても作り直さない。外から何度呼ばれても AI を呼ばないため。
+ */
+export async function readSeasonalWorks(): Promise<SeasonalWorksSummary> {
+  return serializeSeasonalWorks(await loadState());
+}
+
 export async function ensureSeasonalWorks(
   now: Date = new Date(),
 ): Promise<SeasonalWork[]> {
