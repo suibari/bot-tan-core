@@ -1,10 +1,10 @@
 import type { FeatureIntent, FeatureIntentResult } from "@bsky-affirmative-bot/bot-brain/feature-intent";
 import { acctOf, fediUserId } from "./config.js";
-import { detectLanguageName, isTooOld, routeNote } from "./filters.js";
+import { isTooOld, routeNote } from "./filters.js";
 import type { MisskeyNote } from "./misskey/types.js";
 import type { ImageFeatureOutcome } from "./imageFeatures.js";
 import { sanitizeMisskeyText } from "./misskeyText.js";
-import type { FediNoteContext } from "./noteContext.js";
+import { FEDI_LANGUAGE, type FediNoteContext } from "./noteContext.js";
 import type { ScheduledReplyInput, ScheduledReplyOutcome } from "./scheduledReply.js";
 import type { SendJob } from "./sendQueue.js";
 
@@ -65,10 +65,8 @@ function allowedIntentsOf(deps: NoteHandlerDeps): FeatureIntent[] {
 
 const displayNameOf = (note: MisskeyNote) => note.user.name?.trim() || note.user.username;
 
-export function frequencyConfirmation(displayName: string, frequency: number, languageName: string) {
-  return languageName === "日本語"
-    ? `了解! ${displayName}さんへのリプライする頻度を${frequency}%にするね!`
-    : `Got it! I'll reply to ${displayName} ${frequency}% of the time!`;
+export function frequencyConfirmation(displayName: string, frequency: number) {
+  return `了解! ${displayName}さんへのリプライする頻度を${frequency}%にするね!`;
 }
 
 /**
@@ -85,7 +83,6 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
 
   const userId = fediUserId(deps.host, note.userId);
   const text = note.text!.trim();
-  const languageName = detectLanguageName(text);
   const displayName = displayNameOf(note);
   const called = route.kind === "reply-to-bot" || route.calledBot;
 
@@ -100,13 +97,12 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
     userId,
     acct: acctOf(note.user),
     text,
-    languageName,
     displayName,
   };
   if (intents.intents.has("reply_frequency") && intents.replyFrequency !== undefined) {
     const frequency = intents.replyFrequency;
     await deps.setReplyFrequency(userId, frequency);
-    const reply = sanitizeMisskeyText(frequencyConfirmation(displayName, frequency, languageName));
+    const reply = sanitizeMisskeyText(frequencyConfirmation(displayName, frequency));
     deps.enqueue({
       label: `frequency ${note.id}`,
       droppable: false,
@@ -139,7 +135,7 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
   if (!(await deps.claimReplySlot(userId, now))) return "interval";
 
   const reply = sanitizeMisskeyText(
-    await deps.createPredefinedReply({ text, languageName, displayName }),
+    await deps.createPredefinedReply({ text, languageName: FEDI_LANGUAGE, displayName }),
   );
   deps.enqueue({
     label: `reply ${note.id}`,

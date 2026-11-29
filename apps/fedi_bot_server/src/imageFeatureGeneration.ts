@@ -39,7 +39,6 @@ export async function createAnalysisImage(userinfo: UserInfoGemini, deps: Analys
     return {
       analysis: result.analysis,
       titleJa: result.title_ja,
-      titleEn: result.title_en,
       data,
       mimeType: "image/png",
     };

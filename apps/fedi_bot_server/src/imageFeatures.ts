@@ -40,7 +40,7 @@ export interface AnalyzeDeps extends ImageFeatureDeps {
   /** 分析して画像にする（bot-brain の generateAnalyzeResult + textToImageBufferWithBackground） */
   createAnalysis: (
     userinfo: UserInfoGemini,
-  ) => Promise<{ analysis: string; titleJa: string; titleEn: string; data: Buffer; mimeType: string }>;
+  ) => Promise<{ analysis: string; titleJa: string; data: Buffer; mimeType: string }>;
   /** 称号を本文に載せてよいか（材料に無い URL などを弾く） */
   isTitleUsable: (title: string, userinfo: UserInfoGemini) => boolean;
 }
@@ -51,29 +51,18 @@ export interface AnalyzeDeps extends ImageFeatureDeps {
  */
 export type ImageFeatureOutcome = "fortune" | "analyze" | "analyze-too-few" | "unavailable" | "rpd";
 
-const isJapanese = (context: FediNoteContext) => context.languageName === "日本語";
-
 export function fortuneIntro(context: FediNoteContext) {
-  return isJapanese(context)
-    ? `${context.displayName}さんを占ったよ！ 画像を貼るので見てみてね。占いは1日に1回までしかできないので、明日またやってみてね！`
-    : `${context.displayName}, I did a fortune reading for you! Check the image. You can only do fortune reading once a day, so try again tomorrow!`;
+  return `${context.displayName}さんを占ったよ！ 画像を貼るので見てみてね。占いは1日に1回までしかできないので、明日またやってみてね！`;
 }
 
 export function analyzeIntro(context: FediNoteContext, title: string | undefined) {
-  const intro = isJapanese(context)
-    ? `${context.displayName}さんのノートから、あなたの性格を分析したよ！ 画像を貼るので見てみてね。性格分析は1週間に1回までしかできないので、時間がたったらまたやってみてね！`
-    : `${context.displayName}, I analyzed your personality from your notes! Check the image. You can only do personality analysis once a week, so try again after some time!`;
-  if (!title) return intro;
+  const intro = `${context.displayName}さんのノートから、あなたの性格を分析したよ！ 画像を貼るので見てみてね。性格分析は1週間に1回までしかできないので、時間がたったらまたやってみてね！`;
   // Bluesky はラベラーの称号バッジを付けるが、Fediverse には無いので本文で伝える
-  return isJapanese(context)
-    ? `${intro}\n\n🎉 あなたの称号は「${title}」だよ！`
-    : `${intro}\n\n🎉 Your title is "${title}"!`;
+  return title ? `${intro}\n\n🎉 あなたの称号は「${title}」だよ！` : intro;
 }
 
 export function tooFewNotesMessage(context: FediNoteContext) {
-  return isJapanese(context)
-    ? `${context.displayName}さんのノートがまだ少ないみたい。もう少しノートが溜まってからまた呼んでね！`
-    : `${context.displayName}, I don't have enough of your notes yet. Please call me again after you've posted a bit more!`;
+  return `${context.displayName}さんのノートがまだ少ないみたい。もう少しノートが溜まってからまた呼んでね！`;
 }
 
 /**
@@ -170,7 +159,7 @@ export async function handleAnalyze(context: FediNoteContext, deps: AnalyzeDeps)
 
     const userinfo = toUserInfo(context, { posts });
     const result = await deps.createAnalysis(userinfo);
-    const title = isJapanese(context) ? result.titleJa : result.titleEn;
+    const title = result.titleJa;
     const usableTitle = title?.trim() && deps.isTitleUsable(title, userinfo) ? title.trim() : undefined;
     const reply: ImageReply = {
       text: sanitizeMisskeyText(analyzeIntro(context, usableTitle)),

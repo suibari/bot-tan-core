@@ -83,9 +83,9 @@ for (const isJapanesePost of [true, false]) {
             thumbUrl: "https://image.example/news.jpg",
           },
         },
-        // Fedi はカードの代わりに本文の末尾へニュースページの URL を置く
+        // Fedi はカードの代わりに本文の末尾へニュースページの URL を置く。英語の回でも日本語
         fedi: {
-          text: (isJapanesePost ? "日本語の生成本文" : "Generated English text") +
+          text: "日本語の生成本文" +
             "\n\nMyMoodSong:\nagain - YUI\nhttps://www.youtube.com/watch?v=stub\n\nhttps://nagi.suibari.com/news/3newsrkey",
         },
         nagi: {

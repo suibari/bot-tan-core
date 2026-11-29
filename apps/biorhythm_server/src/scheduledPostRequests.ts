@@ -84,9 +84,10 @@ export function buildWhimsicalPostRequest(params: {
         ...(news ? { external: buildNagiNewsExternal(news, isJapanesePost) } : {}),
       },
       // Misskey にリンクカードの指定は無い。本文に URL を置けば OGP からプレビューが付く。
+      // Misskey のユーザーは大半が日本語話者なので、Bluesky が英語の回でも日本語で出す。
       fedi: {
         text: fediScheduledText(
-          isJapanesePost ? generated.textJa : generated.textEn,
+          generated.textJa,
           moodSong,
           news ? nagiNewsPageUrl(news.rkey) : undefined,
         ),

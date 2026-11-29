@@ -43,7 +43,6 @@ function setup(overrides: Partial<ScheduledReplyDeps> = {}) {
     userId: "misskey.io:alice",
     acct: "alice",
     text: "猫派です",
-    languageName: "日本語" as const,
     displayName: "アリス",
   });
   const flush = async () => {

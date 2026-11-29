@@ -99,7 +99,7 @@ Misskey のストリーミングは「フォローを外された」ことを知
 - 既存の `createPredefinedReply`（bot-brain）をそのまま使う。
 - 10分制限は `fedi_followers.last_replied_at` で判定する。
 - 返信の公開範囲は `home` 固定。`localOnly` は付けない。
-- 言語は Misskey のノートに情報が無いので、かな・漢字の有無で日本語か英語かを決める。
+- 返答は日本語に統一する（`FEDI_LANGUAGE`）。Misskey のユーザーは大半が日本語話者で、ノートには言語の情報も無い。
 - 分類結果を教師データ（`recordPolaritySample`）に積まない。投稿の本文を残さないため。
 - 実測（Bluesky、2026-11-21〜22）は1日約3,100件、1件あたり Ollama 1回・約0.4秒。
   同じ `OLLAMA_MODEL` なので runner の作り直しは起きない。
@@ -118,7 +118,7 @@ Misskey のストリーミングは「フォローを外された」ことを知
   送り先は `FEDI_BOT_SERVER_URL`（既定 `http://localhost:3005`）、受け口は fedi_bot_server の
   `POST /posts/scheduled`（`FEDI_BOT_SERVER_PORT`、127.0.0.1 だけで待つ）。
 - `SCHEDULED_POST_TARGETS=bsky,nagi,fedi` で配信する。種類は morning / whimsical / good-night（monologue は Nagi 専用のまま）。
-- 本文は Bluesky と同じ1つの言語（`scheduledPostRequests.ts` の `fediScheduledText`）。Bluesky は別の言語を
+- 本文は日本語だけ（`scheduledPostRequests.ts` の `fediScheduledText`）。気まぐれで Bluesky が英語の回も Fedi は日本語。Bluesky は別の言語を
   Nagi の投稿へのリンクにし、300字に収まらなければ本文を切って末尾（ハッシュタグ・曲）だけ残すが、Fedi は
   Misskey が 3,000 字まで1ノートで出せるので切らずに末尾を続け、Nagi へのリンクは付けない。
   配信も Nagi を待たない（Bluesky だけが Nagi の投稿を待つ）。
