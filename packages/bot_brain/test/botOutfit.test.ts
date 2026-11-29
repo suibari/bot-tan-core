@@ -12,10 +12,27 @@ import {
 } from "../src/ai/botOutfit.js";
 import { buildImagePrompt, normalizeScenePlan, type ImageScenePlan } from "../src/ai/buildImagePrompt.js";
 
-const cues = (patch: Partial<SceneCues> = {}): SceneCues => ({ place: "home", swimming: false, stated: "", ...patch });
+const cues = (patch: Partial<SceneCues> = {}): SceneCues => ({ place: "home", swimming: false, bathing: false, stated: "", ...patch });
 // 2026-10-22（木）と 2026-10-25（日）。時刻は JST。
 const weekday = (hm: string) => new Date(`2026-10-22T${hm}:00+09:00`);
 const sunday = (hm: string) => new Date(`2026-10-25T${hm}:00+09:00`);
+
+test("お風呂に入っている場面はバスタオル。パジャマの時刻でも、本文がパジャマと言っても服のまま湯船に入らない", () => {
+  assert.equal(chooseBotOutfit({ cues: cues({ bathing: true }), now: weekday("22:00") }), "towel");
+  assert.equal(chooseBotOutfit({ cues: cues({ bathing: true, stated: "pajamas" }), now: weekday("19:30") }), "towel");
+  assert.equal(chooseBotOutfit({ cues: cues({ place: "outing", bathing: true }), now: sunday("15:00") }), "towel");
+  // 泳いでいるなら水着が先。
+  assert.equal(chooseBotOutfit({ cues: cues({ place: "outing", swimming: true, bathing: true }), now: sunday("13:00") }), "swimsuit");
+  assert.deepEqual(parseSceneCues({ bathing: true }), cues({ bathing: true }));
+  assert.deepEqual(parseSceneCues({ bathing: "true" }), cues());
+});
+
+test("バスタオルの絵は裸をネガティブで止める", () => {
+  const built = buildImagePrompt(plan, "suibari", [], { outfit: botOutfitSpec("towel") })!;
+  assert.match(built.prompt, /white bath towel, towel wrapped around body/);
+  assert.doesNotMatch(built.prompt, /school uniform|pajamas/);
+  assert.match(built.negativePrompt, /nude/);
+});
 
 test("学校は制服、家は昼が私服で21時以降と寝起きはパジャマ", () => {
   assert.equal(chooseBotOutfit({ cues: cues({ place: "school" }), now: weekday("10:00") }), "uniform");

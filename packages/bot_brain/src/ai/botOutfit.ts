@@ -13,7 +13,11 @@ import { ollamaChat } from "../ollamaChat.js";
  * 起こせなかった日は既定の私服を着せる。黙って制服に戻すより私服の日らしく見える。
  */
 
-export type BotOutfit = "uniform" | "casual" | "pajamas" | "swimsuit";
+/**
+ * towel はお風呂（湯船・温泉・シャワー）に入っている場面のバスタオル。裸は描かない。
+ * 以前は家の場面として私服やパジャマのまま湯船に入っていた（2026-11-29）。
+ */
+export type BotOutfit = "uniform" | "casual" | "pajamas" | "swimsuit" | "towel";
 
 export type ScenePlace = "school" | "home" | "outing";
 
@@ -21,11 +25,13 @@ export type ScenePlace = "school" | "home" | "outing";
 export type SceneCues = {
   place: ScenePlace;
   swimming: boolean;
+  /** お風呂（湯船・温泉・シャワー）に入っている最中か。お風呂上がりは false。 */
+  bathing: boolean;
   /** 本文が服をはっきり書いているときだけ入る。 */
   stated: "" | "uniform" | "casual" | "pajamas";
 };
 
-export const DEFAULT_SCENE_CUES: SceneCues = { place: "home", swimming: false, stated: "" };
+export const DEFAULT_SCENE_CUES: SceneCues = { place: "home", swimming: false, bathing: false, stated: "" };
 
 type OutfitSpec = { tags: string; negative: string };
 
@@ -50,6 +56,10 @@ export const BOT_TAN_OUTFITS: Record<BotOutfit, OutfitSpec> = {
   swimsuit: {
     tags: "light blue one-piece swimsuit, frilled swimsuit",
     negative: "bikini, micro bikini, school swimsuit, competition swimsuit, slingshot swimsuit, tan, tanlines",
+  },
+  towel: {
+    tags: "white bath towel, towel wrapped around body",
+    negative: "nude, nudity, naked, nipples, cleavage, see-through, nsfw, school uniform, sweater, skirt, pajamas",
   },
 };
 
@@ -79,13 +89,17 @@ export function isBotDayOff(now: Date): boolean {
 /**
  * 場面に合う服を選ぶ。
  *
- * 水着は泳いでいる場面だけ。本文が服を明記していればそれに合わせる（「制服に着替えている」の
+ * 水着は泳いでいる場面だけ。お風呂に入っている場面はバスタオルを巻く（服のまま湯船に入らせない、
+ * 裸にもしない）。本文が服を明記していればそれに合わせる（「制服に着替えている」の
  * WakeUp など）。status はバイオリズムの状態で、分からない呼び出し（お絵描き・おやすみの絵）は
  * 渡さない。おやすみの絵は「その日の場面」を描くので、Sleep を渡すとパジャマになってしまう。
  */
 export function chooseBotOutfit(args: { cues: SceneCues; status?: string; now: Date }): BotOutfit {
   const { cues, status, now } = args;
   if (cues.swimming) return "swimsuit";
+  // 服の明記より先に見る。「お風呂に入った」はシーン変換が clothing=pajamas を返すので、
+  // 入浴中の場面でもパジャマのまま湯船に入ってしまう。
+  if (cues.bathing) return "towel";
   if (cues.stated) return cues.stated;
   if (status === "Sleep") return "pajamas";
   if (cues.place === "school") return "uniform";
@@ -96,7 +110,7 @@ export function chooseBotOutfit(args: { cues: SceneCues; status?: string; now: D
   return isBotDayOff(now) ? "casual" : "uniform";
 }
 
-/** シーン変換の出力から手がかりを読む。読めなかった項目は「家・泳いでいない・書かれていない」に倒す。 */
+/** シーン変換の出力から手がかりを読む。読めなかった項目は「家・泳いでいない・お風呂でない・書かれていない」に倒す。 */
 export function parseSceneCues(value: Record<string, unknown>): SceneCues {
   const place = typeof value.place === "string" ? value.place.trim().toLowerCase() : "";
   const clothing = typeof value.clothing === "string" ? value.clothing.trim().toLowerCase() : "";
@@ -105,6 +119,7 @@ export function parseSceneCues(value: Record<string, unknown>): SceneCues {
   return {
     place: place === "school" || place === "outing" ? place : "home",
     swimming: value.swimming === true,
+    bathing: value.bathing === true,
     stated,
   };
 }

@@ -559,6 +559,9 @@ test("MOSS: 服の種類と予定表の私服を文にする", () => {
     outfit: { kind: "casual", casualTags: "white dress, sandals" },
   });
   assert.match(casual!.prompt, /Bot-tan wears white dress, sandals\./);
+  const towel = buildMossImagePrompt(plan({ prose }), "anime", [], { outfit: { kind: "towel" } });
+  assert.match(towel!.prompt, /Bot-tan wears a white bath towel wrapped snugly around her body/);
+  assert.doesNotMatch(towel!.prompt, /sweater|pajamas/);
 });
 
 test("MOSS: 仲間の女の子もモルフォも同じ1本の文に書き、横長にする", () => {

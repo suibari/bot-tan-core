@@ -6,7 +6,8 @@
  * 見た目（look）と服（outfits）を分けて持つ（bot は Raspberry Pi で動き、あちらのファイルを
  * 読めないので写して持つ）。服を分けておくと、「パジャマのbotたん」のような指定で服だけ差し替えられる。
  */
-export type MossOutfitKind = "uniform" | "casual" | "pajamas" | "swimsuit";
+/** towel はお風呂に入っている場面のバスタオル（botたんだけ）。裸は描かない。 */
+export type MossOutfitKind = "uniform" | "casual" | "pajamas" | "swimsuit" | "towel";
 
 export type MossCharacter = {
   look: string;
@@ -29,6 +30,7 @@ export const MOSS_CHARACTERS = {
       casual: { wear: "an open mint-green cardigan over a white frilled shirt with long sleeves, and a blue skirt" },
       pajamas: { wear: "light-blue long-sleeved pajamas with long pants" },
       swimsuit: { wear: "a light-blue frilled one-piece swimsuit" },
+      towel: { wear: "a white bath towel wrapped snugly around her body from her chest down to her knees" },
     },
     defaultOutfit: "uniform",
   },
@@ -65,6 +67,7 @@ export const MOSS_BOT_TAN_OUTFITS: Record<MossOutfitKind, { wear: string; feet: 
   casual: { wear: MOSS_CHARACTERS["bot-tan"].outfits.casual.wear, feet: "" },
   pajamas: { wear: MOSS_CHARACTERS["bot-tan"].outfits.pajamas.wear, feet: "" },
   swimsuit: { wear: MOSS_CHARACTERS["bot-tan"].outfits.swimsuit.wear, feet: "" },
+  towel: { wear: MOSS_CHARACTERS["bot-tan"].outfits.towel.wear, feet: "" },
 };
 /** 仲間の服は署名の1着で固定する（ことみちゃんはアイドル衣装）。 */
 export const MOSS_COMPANIONS: Record<"latte-chan" | "kotomi-chan", string> = {
