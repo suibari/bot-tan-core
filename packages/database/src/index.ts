@@ -169,17 +169,19 @@ export class MemoryService {
     try {
       const result = await db.select().from(bot_state).where(eq(bot_state.key, key)).limit(1);
       const row = result[0];
-      if (row && typeof row.value === 'string') {
-        try {
-          return JSON.parse(row.value);
-        } catch {
-          return row.value;
-        }
-      }
-      return row ? row.value : null;
+      return this.parseBotStateValue(row?.value ?? null);
     } catch (e) {
       console.error(`Failed to get bot state for ${key}`, e);
       return null;
+    }
+  }
+
+  private static parseBotStateValue(value: unknown) {
+    if (typeof value !== 'string') return value;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return value;
     }
   }
 
@@ -700,59 +702,69 @@ static async getPost(did: string): Promise<any> {
     }
   }
 
-  private static async getStatsWithMap(key: string): Promise<Stats> {
-    const stored = (await this.getBotState(key)) as Stats | null;
+  private static statsWithMap(stored: unknown): Stats {
     // 既定値で埋めてから重ねる。指標を足したとき、保存済みの行にはそのキーが無いので、
     // そのまま返すと `undefined += 1` で NaN が永続化される。
-    const stats = { ...this.getEmptyStats(), ...(stored ?? {}) } as Stats;
+    const stats = { ...this.getEmptyStats(), ...((stored ?? {}) as Partial<Stats>) };
     if (!(stats.lang instanceof Map)) {
       stats.lang = new Map<LanguageName, number>(Object.entries(stats.lang || {}) as [LanguageName, number][]);
     }
     return stats;
   }
 
-  private static async saveStatsWithMap(key: string, stats: Stats) {
-    // Convert Map to Object for storage if needed, but we modify the stats object in place usually
-    // Let's ensure we don't mutate the Map in a way that breaks JSON if we just rely on default serialization?
-    // Drizzle jsonb handles objects. Maps serialize to {} by default in JSON.stringify.
-    // So we MUST convert Map to Object before saving.
-    const statsToSave = { ...stats };
-    if (stats.lang instanceof Map) {
-      statsToSave.lang = Object.fromEntries(stats.lang) as any;
-    }
-    await this.setBotState(key, statsToSave);
+  private static async getStatsWithMap(key: string): Promise<Stats> {
+    return this.statsWithMap(await this.getBotState(key));
+  }
+
+  private static serializeStats(stats: Stats) {
+    return { ...stats, lang: Object.fromEntries(stats.lang) };
+  }
+
+  private static async updateTotalStats(update: (stats: Stats) => void) {
+    const key = 'totalStats';
+    await db.transaction(async (tx) => {
+      await tx.insert(bot_state)
+        .values({ key, value: {} })
+        .onConflictDoNothing({ target: bot_state.key });
+      const [row] = await tx.select({ value: bot_state.value })
+        .from(bot_state)
+        .where(eq(bot_state.key, key))
+        .for('update');
+      const stats = this.statsWithMap(this.parseBotStateValue(row.value));
+      update(stats);
+      await tx.update(bot_state)
+        .set({ value: this.serializeStats(stats), updated_at: new Date() })
+        .where(eq(bot_state.key, key));
+    });
   }
 
   static async incrementStats(type: string, amount: number = 1) {
     try {
-      const currentStats = await this.getStatsWithMap('totalStats');
-
-      // Update specific stat
-      if (type === 'followers') currentStats.followers += amount;
-      else if (type === 'like') currentStats.likes += amount;
-      else if (type === 'reply') currentStats.reply += amount;
-      else if (type === 'affirmation') currentStats.affirmationCount += amount;
-      else if (type === 'conversation') currentStats.conversation += amount;
-      else if (type === 'fortune') currentStats.fortune += amount;
-      else if (type === 'cheer') currentStats.cheer += amount;
-      else if (type === 'analysis') currentStats.analysis += amount;
-      else if (type === 'dj') currentStats.dj += amount;
-      else if (type === 'anniversary') currentStats.anniversary += amount;
-      else if (type === 'answer') currentStats.answer += amount;
-      else if (type === 'recap') currentStats.recap += amount;
-      else if (type === 'rpd') currentStats.rpd += amount;
-      else if (type === 'rpdError') currentStats.rpdError += amount;
-      else if (type === 'localRpd') currentStats.localRpd += amount;
-      else if (type === 'localRpdError') currentStats.localRpdError += amount;
-      else if (type === 'searchRpd') currentStats.searchRpd += amount;
-      else if (type === 'searchRpdError') currentStats.searchRpdError += amount;
-      else if (type === 'bskyrate') currentStats.bskyrate += amount;
-      else if (type === 'fediFortune') currentStats.fediFortune += amount;
-      else if (type === 'fediAnalysis') currentStats.fediAnalysis += amount;
-      else if (type === 'fediAffirmation') currentStats.fediAffirmation += amount;
-      else if (type === 'fediReaction') currentStats.fediReaction += amount;
-
-      await this.saveStatsWithMap('totalStats', currentStats);
+      await this.updateTotalStats((currentStats) => {
+        if (type === 'followers') currentStats.followers += amount;
+        else if (type === 'like') currentStats.likes += amount;
+        else if (type === 'reply') currentStats.reply += amount;
+        else if (type === 'affirmation') currentStats.affirmationCount += amount;
+        else if (type === 'conversation') currentStats.conversation += amount;
+        else if (type === 'fortune') currentStats.fortune += amount;
+        else if (type === 'cheer') currentStats.cheer += amount;
+        else if (type === 'analysis') currentStats.analysis += amount;
+        else if (type === 'dj') currentStats.dj += amount;
+        else if (type === 'anniversary') currentStats.anniversary += amount;
+        else if (type === 'answer') currentStats.answer += amount;
+        else if (type === 'recap') currentStats.recap += amount;
+        else if (type === 'rpd') currentStats.rpd += amount;
+        else if (type === 'rpdError') currentStats.rpdError += amount;
+        else if (type === 'localRpd') currentStats.localRpd += amount;
+        else if (type === 'localRpdError') currentStats.localRpdError += amount;
+        else if (type === 'searchRpd') currentStats.searchRpd += amount;
+        else if (type === 'searchRpdError') currentStats.searchRpdError += amount;
+        else if (type === 'bskyrate') currentStats.bskyrate += amount;
+        else if (type === 'fediFortune') currentStats.fediFortune += amount;
+        else if (type === 'fediAnalysis') currentStats.fediAnalysis += amount;
+        else if (type === 'fediAffirmation') currentStats.fediAffirmation += amount;
+        else if (type === 'fediReaction') currentStats.fediReaction += amount;
+      });
     } catch (e) {
       console.error(`Failed to increment stats for ${type}:`, e);
     }
@@ -760,12 +772,10 @@ static async getPost(did: string): Promise<any> {
 
   static async incrementLang(langName: LanguageName) {
     try {
-      const currentStats = await this.getStatsWithMap('totalStats');
-
-      const count = currentStats.lang.get(langName) || 0;
-      currentStats.lang.set(langName, count + 1);
-
-      await this.saveStatsWithMap('totalStats', currentStats);
+      await this.updateTotalStats((stats) => {
+        const count = stats.lang.get(langName) || 0;
+        stats.lang.set(langName, count + 1);
+      });
     } catch (e) {
       console.error(`Failed to increment lang for ${langName}:`, e);
     }
@@ -803,7 +813,7 @@ static async getPost(did: string): Promise<any> {
   static async resetDailyStats() {
     try {
       const totalStats = await this.getStatsWithMap('totalStats');
-      await this.saveStatsWithMap('yesterdayStats', totalStats);
+      await this.setBotState('yesterdayStats', this.serializeStats(totalStats));
       await this.setBotState('stats_last_reset_at', new Date().toISOString());
     } catch (e) {
       console.error("Failed to reset daily stats:", e);
@@ -1389,9 +1399,10 @@ static async getPost(did: string): Promise<any> {
         select to_char(day, 'YYYY-MM-DD') as date,
                sum(added) over (order by day) as count
         from daily
-        order by day
+        order by day desc
+        limit ${days}
       `);
-      return rows.slice(-days).map((row) => ({ date: row.date, count: Number(row.count) }));
+      return rows.reverse().map((row) => ({ date: row.date, count: Number(row.count) }));
     } catch (e) {
       console.error('Failed to get Fediverse follower history:', e);
       return [];
