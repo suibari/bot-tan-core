@@ -6,6 +6,7 @@ import dotenv from "dotenv";
 import { BiorhythmManager } from "./manager.js";
 import { MemoryService } from "@bsky-affirmative-bot/clients";
 import { readDailyPlanSummary } from "./dailyPlan.js";
+import { readSeasonalWorks } from "./seasonalWorks.js";
 import { startHealthMonitor } from "./healthMonitor.js";
 import { publicApi } from "./publicApi.js";
 import { logAiRouteTable } from "@bsky-affirmative-bot/shared-configs";
@@ -139,6 +140,7 @@ startBotMemoryInternalServer({
   secret: INTERNAL_SECRET,
   getPresence: () => manager.getPresence(),
   getDailyPlan: () => readDailyPlanSummary(),
+  getSeasonalWorks: () => readSeasonalWorks(),
   // biorhythm_history は古い順で返るので、新しい順に並べ替えて先頭から使う
   getActivities: async (since, limit) =>
     (await MemoryService.getBiorhythmHistorySince(since))

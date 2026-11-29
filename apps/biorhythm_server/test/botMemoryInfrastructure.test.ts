@@ -11,6 +11,7 @@ import {
 } from "../src/botMemoryRouter.js";
 import { createEmbeddingRetryBackoff } from "@bsky-affirmative-bot/database";
 import { processBotMemoryEmbeddingBatch } from "../src/botMemoryEmbeddingWorker.js";
+import { serializeSeasonalWorks } from "../src/seasonalWorks.js";
 import {
   createBotMemoryInternalApp,
   readBotMemoryInternalServerConfig,
@@ -346,4 +347,37 @@ test("activities endpoint validates hours and limit and returns newest first", a
 
   assert.equal((await fetch(`${url}/bot/activities?hours=100`, auth)).status, 400);
   assert.equal((await fetch(`${url}/bot/activities?limit=0`, auth)).status, 400);
+});
+
+test("seasonal works endpoint requires auth and returns only kind, title and hook", async (t) => {
+  let summary = serializeSeasonalWorks({
+    season: "2026-autumn",
+    fetchedAt: "2026-11-28T19:34:14.448Z",
+    works: [
+      { kind: "anime", title: "作品A", titleEn: "Work A", hookJa: "主人公が旅に出る", lastUsedAt: "2026-11-28T00:00:00.000Z" },
+      { kind: "game", title: "作品B" },
+    ],
+  });
+  const { server, url } = await listen(createBotMemoryInternalApp("secret", { getSeasonalWorks: async () => summary }));
+  t.after(() => server.close());
+  const auth = { headers: { authorization: "Bearer secret" } };
+
+  assert.equal((await fetch(`${url}/bot/seasonal-works`)).status, 401);
+  const response = await fetch(`${url}/bot/seasonal-works`, auth);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    season: "2026-autumn",
+    fetchedAt: "2026-11-28T19:34:14.448Z",
+    works: [{ kind: "anime", title: "作品A", hookJa: "主人公が旅に出る" }, { kind: "game", title: "作品B" }],
+  });
+
+  summary = serializeSeasonalWorks(undefined);
+  assert.deepEqual(await (await fetch(`${url}/bot/seasonal-works`, auth)).json(), { season: null, fetchedAt: null, works: [] });
+});
+
+test("seasonal works endpoint is unavailable when no source is wired", async (t) => {
+  const { server, url } = await listen(createBotMemoryInternalApp("secret"));
+  t.after(() => server.close());
+  const response = await fetch(`${url}/bot/seasonal-works`, { headers: { authorization: "Bearer secret" } });
+  assert.equal(response.status, 503);
 });

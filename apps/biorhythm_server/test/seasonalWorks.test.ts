@@ -315,3 +315,23 @@ test("避ける候補が無ければ、その行は出さない", () => {
   const section = buildSeasonalWorksSection([{ kind: "music", title: "べつの曲" }]);
   assert.doesNotMatch(section, /今日は次の候補を避けてください/);
 });
+
+test("readSeasonalWorks only reads the stored list and never refreshes it", async (t) => {
+  const { MemoryService } = await import("@bsky-affirmative-bot/clients");
+  const { readSeasonalWorks } = await import("../src/seasonalWorks.js");
+  const original = { get: MemoryService.getBotState, set: MemoryService.setBotState };
+  const writes: unknown[] = [];
+  // 古い一覧（作り直しの時期を過ぎている）でも、読むだけで作り直さない
+  MemoryService.getBotState = async () => ({
+    season: "2026-summer", fetchedAt: "2026-01-01T00:00:00.000Z",
+    works: [{ kind: "anime", title: "作品A", hookJa: "短い事実", lastUsedAt: "2026-01-02T00:00:00.000Z" }],
+  });
+  MemoryService.setBotState = async (key: string, value: unknown) => { writes.push([key, value]); };
+  t.after(() => { MemoryService.getBotState = original.get; MemoryService.setBotState = original.set; });
+
+  assert.deepEqual(await readSeasonalWorks(), {
+    season: "2026-summer", fetchedAt: "2026-01-01T00:00:00.000Z",
+    works: [{ kind: "anime", title: "作品A", hookJa: "短い事実" }],
+  });
+  assert.deepEqual(writes, []);
+});
