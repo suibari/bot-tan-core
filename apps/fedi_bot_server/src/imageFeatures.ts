@@ -26,8 +26,15 @@ export interface ImageFeatureDeps {
   /** 画像を上げて、それを付けた返信を出す。ドライランならどちらも送らない */
   replyWithImage: (note: MisskeyNote, reply: ImageReply) => Promise<unknown>;
   replyText: (note: MisskeyNote, text: string) => Promise<unknown>;
+  /**
+   * 占い・分析の返信を送り終えたら呼ぶ。bot-tan.com のダッシュボードの回数になる。
+   * 失敗しても返信は済んでいるので、枠は戻さない。
+   */
+  recordSent?: (feature: SentFeature) => Promise<void>;
   now?: () => Date;
 }
+
+export type SentFeature = "fortune" | "analyze";
 
 export interface FortuneDeps extends ImageFeatureDeps {
   /** 占い結果を作って画像にする（bot-brain の generateFortuneResult + composeFortuneImage） */
@@ -103,6 +110,7 @@ async function withTimedSlot<T extends ImageFeatureOutcome>(
 
 function enqueueReleasingOnFailure(
   deps: ImageFeatureDeps,
+  feature: SentFeature,
   label: string,
   run: () => Promise<unknown>,
   release: () => Promise<void>,
@@ -117,6 +125,9 @@ function enqueueReleasingOnFailure(
         if (!(error instanceof MisskeyRateLimitError)) await release();
         throw error;
       }
+      await deps.recordSent?.(feature).catch((error) =>
+        console.error(`[ERROR][FEDI][STATS] ${feature} count failed:`, error),
+      );
     },
   });
 }
@@ -134,7 +145,7 @@ export async function handleFortune(context: FediNoteContext, deps: FortuneDeps)
         alt: fortune.text,
       },
     };
-    enqueueReleasingOnFailure(deps, `fortune ${context.note.id}`, () => deps.replyWithImage(context.note, reply), release);
+    enqueueReleasingOnFailure(deps, "fortune", `fortune ${context.note.id}`, () => deps.replyWithImage(context.note, reply), release);
     keep();
     console.log(`[INFO][FEDI][${context.userId}] fortune queued`);
     return "fortune";
@@ -170,7 +181,7 @@ export async function handleAnalyze(context: FediNoteContext, deps: AnalyzeDeps)
         alt: result.analysis,
       },
     };
-    enqueueReleasingOnFailure(deps, `analyze ${context.note.id}`, () => deps.replyWithImage(context.note, reply), release);
+    enqueueReleasingOnFailure(deps, "analyze", `analyze ${context.note.id}`, () => deps.replyWithImage(context.note, reply), release);
     keep();
     console.log(`[INFO][FEDI][${context.userId}] analyze queued (${posts.length} notes)`);
     return "analyze";

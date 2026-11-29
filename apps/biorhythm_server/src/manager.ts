@@ -12,6 +12,7 @@ import { DailyReport, Stats } from '@bsky-affirmative-bot/shared-configs';
 import EventEmitter from "events";
 import { MemoryService } from "@bsky-affirmative-bot/clients";
 import type {
+  FediStats,
   NagiStats,
   RecentBotMemoryImpression,
   RepoWritePointUsage,
@@ -90,6 +91,7 @@ interface BotStat {
   /** bot-tan.com のダッシュボード用。既存フィールドは互換のため触らない。 */
   bsky: { currentFollowers: number };
   nagi: NagiStats;
+  fedi: FediStats;
   repoWritePoints: RepoWritePointUsage;
   health: HealthSnapshot | null;
   topPost: TopPost | null;
@@ -128,6 +130,7 @@ export class BiorhythmManager extends EventEmitter {
    * たびに呼ばれる。毎回叩かないよう短い TTL で持ち回す。
    */
   private nagiStatsCache: { at: number; value: NagiStats } | null = null;
+  private fediStatsCache: { at: number; value: FediStats } | null = null;
   private repoWritePointsCache: { at: number; value: RepoWritePointUsage } | null =
     null;
   private memoryImpressionsCache: {
@@ -382,6 +385,15 @@ export class BiorhythmManager extends EventEmitter {
     return value;
   }
 
+  private async getFediStatsCached(): Promise<FediStats> {
+    if (this.fediStatsCache && Date.now() - this.fediStatsCache.at < NAGI_STATS_TTL_MS) {
+      return this.fediStatsCache.value;
+    }
+    const value = await MemoryService.getFediStats();
+    this.fediStatsCache = { at: Date.now(), value };
+    return value;
+  }
+
   private async getRepoWritePointsCached(): Promise<RepoWritePointUsage> {
     if (
       this.repoWritePointsCache &&
@@ -416,6 +428,7 @@ export class BiorhythmManager extends EventEmitter {
     const dailyStats = await MemoryService.getDailyStats();
     const totalStats = await MemoryService.getTotalStats();
     const nagiStats = await this.getNagiStatsCached();
+    const fediStats = await this.getFediStatsCached();
     const repoWritePoints = await this.getRepoWritePointsCached();
     const topPost = await MemoryService.getTopPost();
     const memoryImpressions = await this.getMemoryImpressionsCached();
@@ -451,6 +464,7 @@ export class BiorhythmManager extends EventEmitter {
       nextStepTime: this.nextStepTime,
       bsky: { currentFollowers: this.currentFollowers },
       nagi: nagiStats,
+      fedi: fediStats,
       repoWritePoints,
       health: getCachedHealthSnapshot(),
       topPost,

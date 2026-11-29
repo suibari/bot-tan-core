@@ -10,6 +10,7 @@ import {
   replies,
   affirmations,
   interaction,
+  fedi_followers,
   subscribers,
   biorhythm_history,
   gifts,
@@ -124,6 +125,12 @@ export interface DailyTopPostCandidateRow {
   displayName?: string;
   avatarCid?: string;
   rkey?: string;
+}
+
+/** bot-tan.com のダッシュボードの Fediverse 欄。フォロワーは botたんが登録済みの人数。 */
+export interface FediStats {
+  currentFollowers: number;
+  followersAddedYesterday: number;
 }
 
 /** bot-tan.com のダッシュボードの Nagi カラムが必要とする数値。 */
@@ -740,6 +747,10 @@ static async getPost(did: string): Promise<any> {
       else if (type === 'searchRpd') currentStats.searchRpd += amount;
       else if (type === 'searchRpdError') currentStats.searchRpdError += amount;
       else if (type === 'bskyrate') currentStats.bskyrate += amount;
+      else if (type === 'fediFortune') currentStats.fediFortune += amount;
+      else if (type === 'fediAnalysis') currentStats.fediAnalysis += amount;
+      else if (type === 'fediAffirmation') currentStats.fediAffirmation += amount;
+      else if (type === 'fediReaction') currentStats.fediReaction += amount;
 
       await this.saveStatsWithMap('totalStats', currentStats);
     } catch (e) {
@@ -781,7 +792,11 @@ static async getPost(did: string): Promise<any> {
       localRpd: 0,
       localRpdError: 0,
       searchRpd: 0,
-      searchRpdError: 0
+      searchRpdError: 0,
+      fediFortune: 0,
+      fediAnalysis: 0,
+      fediAffirmation: 0,
+      fediReaction: 0
     };
   }
 
@@ -832,6 +847,18 @@ static async getPost(did: string): Promise<any> {
       console.error("Failed to get unique affirmation count:", e);
     }
 
+    // Fediverse の全肯定は affirmations（Bluesky の DID 単位）ではなく interaction に
+    // `<ホスト>:<ユーザーID>` で残している。
+    let uniqueFediAffirmationCount = 0;
+    try {
+      const result = await db.select({ count: sql`count(distinct ${interaction.did})` })
+        .from(interaction)
+        .where(and(eq(interaction.type, 'fediAffirmation'), gte(interaction.created_at, lastResetDate)));
+      uniqueFediAffirmationCount = Number(result[0]?.count || 0);
+    } catch (e) {
+      console.error("Failed to get unique Fediverse affirmation count:", e);
+    }
+
     return {
       followers: diff('followers'),
       likes: diff('likes'),
@@ -858,6 +885,11 @@ static async getPost(did: string): Promise<any> {
       localRpdError: diff('localRpdError'),
       searchRpd: diff('searchRpd'),
       searchRpdError: diff('searchRpdError'),
+      fediFortune: diff('fediFortune'),
+      fediAnalysis: diff('fediAnalysis'),
+      fediAffirmation: diff('fediAffirmation'),
+      uniqueFediAffirmationUserCount: uniqueFediAffirmationCount,
+      fediReaction: diff('fediReaction'),
       lastInitializedDate: lastResetAt || new Date().toISOString()
     } as DailyReport;
   }
@@ -1313,6 +1345,59 @@ static async getPost(did: string): Promise<any> {
    * Nagi ユーザー数の推移。profiles.created_at が残っているので、
    * daily_metrics を入れる前の期間もさかのぼって描ける。
    */
+  /**
+   * Fediverse のフォロワー数と前日の増加。fedi_followers はフォローを外されると行が消えるので、
+   * 「前日の増加」は前日に増えた人数（外された分は引かない）。Nagi のユーザー数と同じ扱い。
+   */
+  static async getFediStats(): Promise<FediStats> {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const jstOffsetMs = 9 * 60 * 60 * 1000;
+    const todayStartMs = Math.floor((Date.now() + jstOffsetMs) / dayMs) * dayMs - jstOffsetMs;
+    try {
+      const rows = await db
+        .select({
+          total: sql`count(*)`,
+          addedYesterday: sql`count(*) filter (where ${and(
+            gte(fedi_followers.created_at, new Date(todayStartMs - dayMs)),
+            lt(fedi_followers.created_at, new Date(todayStartMs)),
+          )})`,
+        })
+        .from(fedi_followers);
+      return {
+        currentFollowers: Number(rows[0]?.total ?? 0),
+        followersAddedYesterday: Number(rows[0]?.addedYesterday ?? 0),
+      };
+    } catch (e) {
+      console.error('Failed to get Fediverse stats:', e);
+      return { currentFollowers: 0, followersAddedYesterday: 0 };
+    }
+  }
+
+  /**
+   * Fediverse のフォロワー数の推移。いまのフォロワーの登録日から組み立てるので、
+   * daily_metrics を入れる前もさかのぼれる（外した人は過去分からも消える）。
+   */
+  static async getFediFollowerHistory(days: number): Promise<{ date: string; count: number }[]> {
+    try {
+      const rows = await db.execute<{ date: string; count: string }>(sql`
+        with daily as (
+          select (${fedi_followers.created_at} at time zone 'Asia/Tokyo')::date as day,
+                 count(*) as added
+          from ${fedi_followers}
+          group by 1
+        )
+        select to_char(day, 'YYYY-MM-DD') as date,
+               sum(added) over (order by day) as count
+        from daily
+        order by day
+      `);
+      return rows.slice(-days).map((row) => ({ date: row.date, count: Number(row.count) }));
+    } catch (e) {
+      console.error('Failed to get Fediverse follower history:', e);
+      return [];
+    }
+  }
+
   static async getNagiUserHistory(days: number): Promise<{ date: string; count: number }[]> {
     try {
       const rows = await db.execute<{ date: string; count: string }>(sql`

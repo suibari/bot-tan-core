@@ -696,13 +696,14 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
 }
 
 /**
- * 日次リセットの直前に呼ぶ。Bluesky / Nagi / 共通をひとまとめの jsonb で残すので、
+ * 日次リセットの直前に呼ぶ。Bluesky / Nagi / Fediverse / 共通をひとまとめの jsonb で残すので、
  * 指標が増えてもテーブル定義は変えなくてよい。
  */
 async function snapshotDailyMetrics(currentFollowers: number) {
-  const [daily, nagi] = await Promise.all([
+  const [daily, nagi, fedi] = await Promise.all([
     MemoryService.getDailyStats(),
     MemoryService.getNagiStats(),
+    MemoryService.getFediStats(),
   ]);
 
   // クラウド（Gemini）とローカル（Ollama）は別カウンタ。合算しない。
@@ -732,6 +733,14 @@ async function snapshotDailyMetrics(currentFollowers: number) {
       totalReactions: nagi.totalReactions,
       totalPosts: nagi.totalPosts,
       totalChannels: nagi.totalChannels,
+    },
+    fedi: {
+      currentFollowers: fedi.currentFollowers,
+      reactions: daily.fediReaction ?? 0,
+      affirmations: daily.fediAffirmation ?? 0,
+      affirmedUsers: daily.uniqueFediAffirmationUserCount ?? 0,
+      fortune: daily.fediFortune ?? 0,
+      analysis: daily.fediAnalysis ?? 0,
     },
     common: {
       // aiRequests は移行前からクラウド(Gemini)のみを数えている。推移の意味を変えない

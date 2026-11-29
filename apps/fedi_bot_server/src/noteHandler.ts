@@ -38,6 +38,8 @@ export interface NoteHandlerDeps {
   /** 占い・性格分析（段階3）。未指定ならその機能は意図判定の候補にも出さない */
   handleFortune?: (context: FediNoteContext) => Promise<ImageFeatureOutcome>;
   handleAnalyze?: (context: FediNoteContext) => Promise<ImageFeatureOutcome>;
+  /** 全肯定（定型文の返信）を送り終えたら呼ぶ。ダッシュボードの回数・人数になる */
+  recordAffirmation?: (userId: string) => Promise<void>;
   now?: () => Date;
   random?: () => number;
 }
@@ -140,7 +142,12 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
   deps.enqueue({
     label: `reply ${note.id}`,
     droppable: true,
-    run: () => deps.createReply(note, reply),
+    run: async () => {
+      await deps.createReply(note, reply);
+      await deps.recordAffirmation?.(userId).catch((error) =>
+        console.error(`[ERROR][FEDI][STATS] affirmation count failed:`, error),
+      );
+    },
   });
   console.log(`[INFO][FEDI][${userId}] predefined reply queued`);
   return "replied";
