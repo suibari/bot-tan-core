@@ -73,7 +73,7 @@ export function isSearxngConfigured(): boolean {
 }
 
 export type GatewaySource =
-  | "grounding" | "knowledge-card" | "radio" | "topic-song" | "character" | "probe" | "live-research" | "research-page";
+  | "grounding" | "knowledge-card" | "radio" | "topic-song" | "character" | "probe" | "live-research" | "research-page" | "fortune";
 
 /**
  * gateway 経由の Wikipedia API（action=query）。Web 検索の無料枠を使わない。
@@ -82,19 +82,20 @@ export type GatewaySource =
 export async function gatewayWikipediaQuery(
   language: string,
   params: Record<string, string>,
-  options: { source: GatewaySource; signal?: AbortSignal },
+  options: { source: GatewaySource; signal?: AbortSignal; fetchImpl?: typeof fetch },
 ): Promise<any> {
   if (!/^[a-z]{2,3}$/.test(language)) throw new Error(`Unsupported Wikipedia language: ${language}`);
   const url = new URL(`${searxngBaseUrl()}/wikipedia/${language}`);
   for (const [key, value] of Object.entries({ action: "query", format: "json", ...params })) {
     url.searchParams.set(key, value);
   }
-  const response = await fetch(url, {
+  const response = await (options.fetchImpl ?? fetch)(url, {
     headers: {
       accept: "application/json",
       "X-Search-Source": options.source,
       ...(process.env.SEARXNG_API_KEY ? { Authorization: `Bearer ${process.env.SEARXNG_API_KEY}` } : {}),
     },
+    redirect: "error",
     signal: options.signal
       ? AbortSignal.any([options.signal, AbortSignal.timeout(Number(process.env.SEARXNG_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS)])
       : AbortSignal.timeout(Number(process.env.SEARXNG_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS),

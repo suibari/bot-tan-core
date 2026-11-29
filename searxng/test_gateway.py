@@ -178,6 +178,13 @@ class GatewayTests(unittest.TestCase):
                 request_path(path)
         self.assertIn("titles=test", request_path(WIKI))
 
+    def test_fortune_wikipedia_title_and_intro_queries(self):
+        base = "/wikipedia/ja?action=query&format=json&formatversion=2&redirects=1&titles=Film+A%7CFilm+B"
+        self.assertIn("prop=pageprops", request_path(base + "&prop=pageprops"))
+        extracts = request_path(base + "&prop=extracts%7Cpageprops&exintro=1&explaintext=1&exlimit=2")
+        self.assertIn("prop=extracts%7Cpageprops", extracts)
+        self.assertIn("exlimit=2", extracts)
+
     def test_wiki_destination_and_identity_are_fixed(self):
         class Response:
             status = 200
