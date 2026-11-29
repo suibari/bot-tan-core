@@ -30,6 +30,7 @@ import {
   handleAnalyze,
   handleFortune,
   type ImageFeatureDeps,
+  type SentFeature,
   type ImageReply,
   type TimedColumn,
 } from "./imageFeatures.js";
@@ -101,6 +102,13 @@ async function main() {
     enqueue: (job) => queue.enqueue(job),
     replyWithImage,
     replyText: createReply,
+    // ドライランでは何も送っていないので数えない。
+    ...(config.dryRun
+      ? {}
+      : {
+          recordSent: (feature: SentFeature) =>
+            MemoryService.incrementStats(feature === "fortune" ? "fediFortune" : "fediAnalysis"),
+        }),
   };
 
   const deduper = new NoteDeduper();
@@ -125,6 +133,9 @@ async function main() {
           createPredefinedReply: (input) => createPredefinedReply(input, { surface: "fedi" }),
           enqueue: (job) => queue.enqueue(job),
           createReply,
+          ...(config.dryRun
+            ? {}
+            : { recordAffirmation: (userId: string) => MemoryService.logUsage("fediAffirmation", userId) }),
           handleScheduledReply: (input) =>
             handleScheduledReply(input, {
               getQuestionState: getFediQuestionState,
@@ -165,6 +176,9 @@ async function main() {
       void followers
         .onFollowed(user)
         .catch((error) => console.error(`[ERROR][FEDI][FOLLOW] ${user.id} failed:`, error));
+    },
+    onReaction: () => {
+      void MemoryService.incrementStats("fediReaction");
     },
     onReconnect: () => {
       void backfill().catch((error) => console.error("[ERROR][FEDI][STREAM] backfill failed:", error));

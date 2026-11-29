@@ -183,3 +183,26 @@ test("性格分析を頼まれたら性格分析へ渡す", async () => {
   });
   assert.equal(await handleNote(note({ text: "@bot 性格分析して", mentions: [BOT_ID] }), deps), "analyze-too-few");
 });
+
+test("全肯定は送り終えてから記録し、送信に失敗したら数えない", async () => {
+  const recorded: string[] = [];
+  const recordAffirmation = async (userId: string) => {
+    recorded.push(userId);
+  };
+  const ok = setup({ recordAffirmation });
+  await handleNote(note(), ok.deps);
+  assert.deepEqual(recorded, [], "キューに積んだだけでは数えない");
+  await ok.flush();
+  assert.equal(recorded.length, 1);
+  assert.match(recorded[0]!, /^misskey\.io:/);
+
+  const failing = setup({
+    recordAffirmation,
+    createReply: async () => {
+      throw new Error("send failed");
+    },
+  });
+  await handleNote(note(), failing.deps);
+  await assert.rejects(failing.flush());
+  assert.equal(recorded.length, 1);
+});

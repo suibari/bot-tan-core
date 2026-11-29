@@ -73,6 +73,46 @@ test("占い: 画像付きで返し、本文は無害化、代替テキストに
   assert.equal(await handleFortune(context(), fortuneDeps), "unavailable");
 });
 
+test("占い・分析は送り終えたときだけ回数を記録し、送信失敗では数えない", async () => {
+  const sent: string[] = [];
+  const ok = base();
+  const recordSent = async (feature: string) => {
+    sent.push(feature);
+  };
+  await handleFortune(context(), {
+    ...ok.deps,
+    recordSent,
+    createFortune: async () => ({ text: "運勢", data: Buffer.from("png"), mimeType: "image/png" }),
+  });
+  assert.deepEqual(sent, [], "キューに積んだだけでは数えない");
+  await ok.flush();
+  assert.deepEqual(sent, ["fortune"]);
+
+  const failing = base();
+  await handleFortune(context(), {
+    ...failing.deps,
+    recordSent,
+    replyWithImage: async () => {
+      throw new Error("upload failed");
+    },
+    createFortune: async () => ({ text: "運勢", data: Buffer.from("png"), mimeType: "image/png" }),
+  });
+  await assert.rejects(failing.flush());
+  assert.deepEqual(sent, ["fortune"]);
+
+  // 記録の失敗は返信済みの送信を失敗扱いにしない（枠も戻さない）
+  const broken = base();
+  await handleFortune(context(), {
+    ...broken.deps,
+    recordSent: async () => {
+      throw new Error("db down");
+    },
+    createFortune: async () => ({ text: "運勢", data: Buffer.from("png"), mimeType: "image/png" }),
+  });
+  await broken.flush();
+  assert.equal(broken.slots.size, 1);
+});
+
 test("占い: 日次上限・生成失敗・送信失敗では枠を戻し、429 では戻さない", async () => {
   const rpd = base();
   assert.equal(

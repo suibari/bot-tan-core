@@ -131,13 +131,14 @@ publicApi.get("/history", async (req, res) => {
 
   try {
     const payload = await cached(`history:${days}`, async () => {
-      const [daily, nagiUsers, nagiChannels, nagiHourly] = await Promise.all([
+      const [daily, nagiUsers, nagiChannels, nagiHourly, fediFollowers] = await Promise.all([
         MemoryService.getDailyMetrics(days),
         MemoryService.getNagiUserHistory(days),
         MemoryService.getNagiChannelHistory(days),
         MemoryService.getNagiHourlyActivity(168),
+        MemoryService.getFediFollowerHistory(days),
       ]);
-      return { days, daily, nagiUsers, nagiChannels, nagiHourly };
+      return { days, daily, nagiUsers, nagiChannels, nagiHourly, fediFollowers };
     });
     res.json(payload);
   } catch (error) {

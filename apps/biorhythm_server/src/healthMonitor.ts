@@ -33,9 +33,16 @@ export interface DiskUsage {
   usedPercent: number;
 }
 
+/**
+ * ダッシュボードで項目をまとめる見出し。Jetstream と botたんサーバーのタイルは
+ * Bluesky と Nagi の項目が混ざるので、どちらの話かをここで示す。無ければ共通扱い。
+ */
+export type HealthPartGroup = "bsky" | "nagi" | "shared";
+
 export interface HealthPart {
   id?: string;
   name: string;
+  group?: HealthPartGroup;
   state: HealthState;
   /** 最後に「生きている」と分かった時刻。 */
   lastOkAt?: string;
@@ -438,13 +445,20 @@ const BOT_WRITE_LAG_WARN_MS = 60_000;
 
 const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 
+/** 遅延測定が「いまの状態」として通用する期間。 */
+const BOT_WRITE_LAG_RECENT_MS = 300_000;
+
 /**
  * AppView の Jetstream が実際に追いついているか。
  *
  * 接続の生死（servicePart）だけでは「繋がっているが数十分遅れて配っている」状態を
  * 見逃す（2026-10-01 に約52分）。AppView は botたんの書き込みを目印に、取り込み依頼から
  * Jetstream 到着までの時間を測ってハートビートに載せているので、それを出す。
- * 5分以上古い測定は現在の異常判定に使わず、測定履歴として表示する。
+ *
+ * 測定は botたんが Nagi に書いたときにしか起きないので、5分で古いとみなすだけだと
+ * 書き込みの無い時間帯はほぼ「まだわからない」になる。そこで、ハートビートが新しく
+ * 未着の目印も無い（＝待たされている書き込みが1件も無い）なら、最後の測定が正常だった限り
+ * ok とする。遅延が起きれば次の書き込みが oldestPendingMs に現れ、1分で stale になる。
  */
 export function appviewDeliveryLagPart(
   record: HeartbeatRecord | undefined,
@@ -461,25 +475,40 @@ export function appviewDeliveryLagPart(
       lastError: `botたんの書き込みが${minutes(pending)}分届いていません`,
     };
   }
-  if (!Number.isFinite(lag)) return { name, state: "unknown" };
   const measuredAt = typeof detail.lastBotWriteSeenAt === "string" ? detail.lastBotWriteSeenAt : undefined;
-  const recent = measuredAt && Number.isFinite(Date.parse(measuredAt)) && now - Date.parse(measuredAt) <= 300_000;
-  if (!recent) return { name, state: "unknown", message: measuredAt
-    ? `直近の配送測定: ${measuredAt}（現在の遅延は未確認）` : "配送測定時刻が不明です" };
-  if (lag > BOT_WRITE_LAG_WARN_MS) {
+  const measuredMs = measuredAt ? Date.parse(measuredAt) : Number.NaN;
+  const recent = Number.isFinite(measuredMs) && now - measuredMs <= BOT_WRITE_LAG_RECENT_MS;
+  if (recent && Number.isFinite(lag)) {
+    if (lag > BOT_WRITE_LAG_WARN_MS) {
+      return {
+        name,
+        state: "stale",
+        lastError: `直近のbotたんの書き込みは${minutes(lag)}分遅れて届きました（測定: ${measuredAt}）`,
+      };
+    }
+    return { name, state: "ok", lastOkAt: measuredAt };
+  }
+
+  // ここからは測定が古いか、まだ無い。待ち中の目印が無いことを確かめられるときだけ ok。
+  const heartbeatFresh =
+    classifyHeartbeat(record, { freshMs: JETSTREAM_FRESH_MS, downMs: JETSTREAM_DOWN_MS, now }) === "ok";
+  // 期限切れの目印は上で stale にしている。ここで pendingBotWrites が読めれば、
+  // 待ち中のものがあっても1分以内＝まだ遅延ではない。古い AppView はこの値を出さない。
+  const watchReporting = Number.isFinite(Number(detail.pendingBotWrites));
+  const lastLagFine = !Number.isFinite(lag) || lag <= BOT_WRITE_LAG_WARN_MS;
+  if (heartbeatFresh && watchReporting && lastLagFine) {
     return {
       name,
-      state: "stale",
-      lastError: `直近のbotたんの書き込みは${minutes(lag)}分遅れて届きました（測定: ${measuredAt}）`,
+      state: "ok",
+      ...(Number.isFinite(measuredMs) ? { lastOkAt: measuredAt } : {}),
+      message: Number.isFinite(lag) && Number.isFinite(measuredMs)
+        ? `直近の測定: ${Math.round(lag / 1000)}秒で到着（${measuredAt}）。遅れている書き込みはありません`
+        : "まだ測定していませんが、遅れている書き込みはありません",
     };
   }
-  return {
-    name,
-    state: "ok",
-    ...(typeof detail.lastBotWriteSeenAt === "string"
-      ? { lastOkAt: detail.lastBotWriteSeenAt }
-      : {}),
-  };
+  if (!Number.isFinite(lag)) return { name, state: "unknown" };
+  return { name, state: "unknown", message: measuredAt
+    ? `直近の配送測定: ${measuredAt}（現在の遅延は未確認）` : "配送測定時刻が不明です" };
 }
 
 /**
@@ -510,6 +539,8 @@ export function botReplyIndexPart(
       (Number.isFinite(oldest) ? `（最古 ${minutes(oldest)}分前）` : ""),
   };
 }
+
+const inGroup = (group: HealthPartGroup, part: HealthPart): HealthPart => ({ ...part, group });
 
 const tile = (parts: HealthPart[]): HealthTileStatus => ({
   state: worstState(parts.map((part) => part.state)),
@@ -625,17 +656,17 @@ export async function buildHealthSnapshot(): Promise<HealthSnapshot> {
   const snapshot: HealthSnapshot = {
     checkedAt: new Date().toISOString(),
     jetstream: tile([
-      upstreamPart([bskyStream, nagiStream, appviewStream]),
-      jetstreamActivityPart(get("jetstream-bsky")),
-      jetstreamEndpointPart(get("jetstream-appview")),
-      appviewDeliveryLagPart(get("jetstream-appview")),
-      partFromProbe("PDS → Relay", repoRelayProbe),
+      inGroup("shared", upstreamPart([bskyStream, nagiStream, appviewStream])),
+      inGroup("shared", partFromProbe("PDS → Relay", repoRelayProbe)),
+      inGroup("bsky", jetstreamActivityPart(get("jetstream-bsky"))),
+      inGroup("nagi", jetstreamEndpointPart(get("jetstream-appview"))),
+      inGroup("nagi", appviewDeliveryLagPart(get("jetstream-appview"))),
     ]),
     botServer: tile([
-      servicePart("Bluesky botたん", get("bsky-bot"), get("jetstream-bsky")),
-      servicePart("Nagi botたん", get("nagi-bot"), get("jetstream-nagi")),
-      servicePart("Nagi AppView", get("nagi-appview"), get("jetstream-appview")),
-      botReplyIndexPart(get("nagi-appview")),
+      inGroup("bsky", servicePart("Bluesky botたん", get("bsky-bot"), get("jetstream-bsky"))),
+      inGroup("nagi", servicePart("Nagi botたん", get("nagi-bot"), get("jetstream-nagi"))),
+      inGroup("nagi", servicePart("Nagi AppView", get("nagi-appview"), get("jetstream-appview"))),
+      inGroup("nagi", botReplyIndexPart(get("nagi-appview"))),
     ]),
     localLlm: tile([partFromProbe("Ollama API", localLlmProbe), ollamaPlacementPart(get("ollama-placement"))]),
     webSearch: tile([partFromProbe("検索 gateway", searxngProbe), searchBudgetPart]),

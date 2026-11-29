@@ -136,6 +136,53 @@ test("履歴だけでJetstreamを異常にせず、古い測定は現在の遅�
   assert.equal(appviewDeliveryLagPart({ detail: { lastBotWriteLagMs: 300_000 } }).state, "unknown");
 });
 
+test("書き込みの無い時間帯でも、遅れている目印が無ければ配送遅延はokにする", () => {
+  const current = Date.parse("2026-11-29T12:00:00.000Z");
+  const fresh = new Date(current - 30_000).toISOString();
+  const hourAgo = new Date(current - 3_600_000).toISOString();
+  const quiet = appviewDeliveryLagPart({
+    at: fresh,
+    lastOkAt: fresh,
+    detail: { pendingBotWrites: 0, lastBotWriteLagMs: 2_000, lastBotWriteSeenAt: hourAgo },
+  }, current);
+  assert.equal(quiet.state, "ok");
+  assert.equal(quiet.lastOkAt, hourAgo);
+  assert.match(quiet.message ?? "", /2秒で到着/);
+
+  // 再起動直後でまだ測定が無くても、目印の監視が動いていればok。
+  assert.equal(
+    appviewDeliveryLagPart({ at: fresh, lastOkAt: fresh, detail: { pendingBotWrites: 0 } }, current).state,
+    "ok",
+  );
+
+  // 書いた直後で、まだ期限内の待ちがあるだけなら遅延ではない。
+  assert.equal(
+    appviewDeliveryLagPart({
+      at: fresh,
+      lastOkAt: fresh,
+      detail: { pendingBotWrites: 1, oldestPendingMs: 20_000 },
+    }, current).state,
+    "ok",
+  );
+
+  // ハートビートが古ければ、待ちが無いことも確かめられない。
+  const staleBeat = new Date(current - 600_000).toISOString();
+  assert.equal(
+    appviewDeliveryLagPart({ at: staleBeat, lastOkAt: staleBeat, detail: { pendingBotWrites: 0 } }, current).state,
+    "unknown",
+  );
+
+  // 最後の測定が遅延だったものは、古くなっても ok に戻さない。
+  assert.equal(
+    appviewDeliveryLagPart({
+      at: fresh,
+      lastOkAt: fresh,
+      detail: { pendingBotWrites: 0, lastBotWriteLagMs: 10 * 60_000, lastBotWriteSeenAt: hourAgo },
+    }, current).state,
+    "unknown",
+  );
+});
+
 test("LLM配置・回復・未ロード・監視停止を区別する", () => {
   const record = (detail: Record<string, unknown>) => ({ lastOkAt: now(), at: now(), detail });
   const mixed = ollamaPlacementPart(record({ placement: "mixed", gpuPercent: 64, recovery: "capacity" }));

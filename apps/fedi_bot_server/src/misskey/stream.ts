@@ -4,6 +4,8 @@ import type { MisskeyNote, MisskeyUserLite } from "./types.js";
 export interface MisskeyStreamHandlers {
   onNote: (note: MisskeyNote) => void;
   onFollowed: (user: MisskeyUserLite) => void;
+  /** botたんのノートがリアクションされた（main チャンネルの通知）。ダッシュボードの回数用 */
+  onReaction?: () => void;
   /** 2回目以降の接続が開いたとき。切れていた間の取りこぼしを埋める */
   onReconnect: () => void;
 }
@@ -103,6 +105,9 @@ export class MisskeyStream {
     } else if (id === MAIN_CHANNEL_ID) {
       if (type === "followed") this.handlers.onFollowed(body as MisskeyUserLite);
       else if (type === "mention" || type === "reply") this.handlers.onNote(body as MisskeyNote);
+      else if (type === "notification" && (body as { type?: string } | undefined)?.type === "reaction") {
+        this.handlers.onReaction?.();
+      }
     }
   }
 }
