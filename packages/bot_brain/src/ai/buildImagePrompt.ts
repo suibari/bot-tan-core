@@ -253,11 +253,12 @@ const SCENE_SCHEMA = {
     // 服を選ぶ手がかり（botOutfit.ts）。服のタグそのものは書かせない。
     place: { type: "string", enum: ["school", "home", "outing"] },
     swimming: { type: "boolean" },
+    bathing: { type: "boolean" },
     clothing: { type: "string", enum: ["not stated", "school uniform", "casual clothes", "pajamas"] },
   },
   required: [
     "pose", "expression", "action", "setting", "objects", "companions", "framing", "outdoor",
-    "place", "swimming", "clothing",
+    "place", "swimming", "bathing", "clothing",
   ],
 };
 
@@ -294,6 +295,7 @@ const SCENE_RULES = `Rules:
 * outdoor: true only if the scene is outside.
 * place: where she is. "school" (classroom, school library, schoolyard, club room), "home" (her room, kitchen, bath at home), or "outing" (anywhere else). In a dream, the place in the dream.
 * swimming: true only if she is swimming or playing in the water at the sea, a beach or a pool (海水浴, プール, 泳ぐ). Walking on a beach is false.
+* bathing: true only if she is in the bath right now: soaking in a bathtub, a hot spring or a public bath, or taking a shower (お風呂に入る, 湯船, 温泉, 銭湯, シャワー). After the bath (お風呂上がり) is false.
 * clothing: "school uniform", "casual clothes" or "pajamas" only if the text clearly says what she is wearing or changing into (制服, 私服, パジャマ). If she has just taken a bath (お風呂上がり, お風呂に入った), she is in "pajamas". Otherwise "not stated". Never put clothing in the tag fields.
 * Prefer 2-5 tags per field. Use an empty array if nothing applies.
 * Posture tags matter most: if she is on the floor, say so.
