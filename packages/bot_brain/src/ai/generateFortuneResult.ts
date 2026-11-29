@@ -1,7 +1,15 @@
 import { Type } from "@google/genai";
 import { generateContentWithRetry } from "./util.js";
 import { getRandomItems, UserInfoGemini, SYSTEM_INSTRUCTION, safeFetch } from "@bsky-affirmative-bot/shared-configs";
-import { generateWorkCandidates, pickLuckyMusic, pickVerifiedWork, type LuckyWorkKind, type VerifiedLucky } from "./fortuneLuckyWorks.js";
+import {
+  generateWorkCandidates,
+  pickLuckyMusic,
+  pickVerifiedLuckies,
+  recentLuckyNames,
+  rememberLuckyName,
+  type LuckyKind,
+  type VerifiedLucky,
+} from "./fortuneLuckyWorks.js";
 
 export interface FortuneResult {
   /** 画像へ描く占い本文。セクションごとに改行済み。 */
@@ -13,68 +21,138 @@ type LuckyCategory = {
   labelJa: string;
   labelEn: string;
   /**
-   * 作品系の項目。名称はモデルに書かせず、実在を確かめてからコードが決める（fortuneLuckyWorks.ts）。
-   * 無いものは従来どおりモデルが名称まで書く。
+   * 名称はモデルに書かせず、実在を確かめてからコードが決める（fortuneLuckyWorks.ts）。
+   * verified はモデルの候補を Wikipedia で確かめるもの、music は Last.fm から選ぶもの。
    */
-  source?: { type: "work"; kind: LuckyWorkKind; genres: string[] } | { type: "music" };
-  instruction: (place: string) => string;
+  source: { type: "verified"; kind: LuckyKind; genres: string[] } | { type: "music" };
+  /** 確認の経路が全部だめだったときだけ使う、従来どおりモデルに名称まで書かせる指示。 */
+  fallbackInstruction?: (place: string) => string;
 };
 
-const category_food = ["和食", "洋食", "中華料理", "エスニック料理", "カレー", "焼肉", "鍋", "ラーメン", "スイーツ"];
-const category_spot = ["観光地", "公共施設", "商業施設", "自然", "歴史的建造物", "テーマパーク", "文化施設", "アウトドアスポット", "イベント会場", "温泉地", "グルメスポット", "スポーツ施設", "特殊施設"];
+// 以前は2つを「あわせもつ」ものを選ばせていた。条件が狭すぎて、モデルが
+// 「焼肉のパフェ」のような存在しない組み合わせを作っていたので1つにした。
+const category_food = ["和食", "洋食", "中華料理", "エスニック料理", "カレー", "焼肉", "鍋料理", "ラーメン", "スイーツ", "郷土料理", "パン"];
+const category_spot = ["観光地", "公共施設", "商業施設", "自然", "歴史的建造物", "テーマパーク", "文化施設", "アウトドアスポット", "温泉地", "神社仏閣", "スポーツ施設", "水族館や動物園"];
 const category_game = ["アクション", "アドベンチャー", "RPG", "シミュレーション", "ストラテジー", "パズル", "FPS", "ホラー", "シューティング", "レース"];
 const category_anime = ["バトル", "恋愛", "ファンタジー", "日常系", "スポーツ", "SF", "ホラー", "コメディ", "ロボット", "歴史"];
 const category_movie = ["アクション", "コメディ", "ドラマ", "ファンタジー", "ホラー", "ミュージカル", "サスペンス", "アニメ", "恋愛"];
-const category_animal = ["肉食", "草食", "夜行性", "昼行性", "飛行", "水生", "爬虫類", "哺乳類", "昆虫", "群れで行動", "単独行動"];
+const category_animal = ["肉食", "草食", "夜行性", "飛行", "水生", "爬虫類", "哺乳類", "昆虫", "群れで行動", "単独行動", "鳥類", "両生類"];
 
 const LUCKY_CATEGORIES: LuckyCategory[] = [
-  { labelJa: "ラッキースポット", labelEn: "Lucky Spot", instruction: (place) => `${place}にある、${getRandomItems(category_spot, 2)}の中から具体的な名称をランダムに選ぶ` },
-  { labelJa: "ラッキーフード", labelEn: "Lucky Food", instruction: () => `${getRandomItems(category_food, 2)}をあわせもつ料理の具体的な名称をランダムに選ぶ` },
-  { labelJa: "ラッキーゲーム", labelEn: "Lucky Game", source: { type: "work", kind: "game", genres: category_game }, instruction: () => "" },
-  { labelJa: "ラッキーアニメ", labelEn: "Lucky Anime", source: { type: "work", kind: "anime", genres: category_anime }, instruction: () => "" },
-  { labelJa: "ラッキームービー", labelEn: "Lucky Movie", source: { type: "work", kind: "movie", genres: category_movie }, instruction: () => "" },
-  { labelJa: "ラッキーミュージック", labelEn: "Lucky Music", source: { type: "music" }, instruction: () => "" },
-  { labelJa: "ラッキーアニマル", labelEn: "Lucky Animal", instruction: () => `${getRandomItems(category_animal, 2)}の要素をあわせもつ動物の具体的な名称をランダムに選ぶ` },
+  {
+    labelJa: "ラッキースポット", labelEn: "Lucky Spot",
+    source: { type: "verified", kind: "spot", genres: category_spot },
+    fallbackInstruction: (place) => `${place}にある${getRandomItems(category_spot, 1)}の中から、実在する場所の具体的な名称を選ぶ`,
+  },
+  {
+    labelJa: "ラッキーフード", labelEn: "Lucky Food",
+    source: { type: "verified", kind: "food", genres: category_food },
+    fallbackInstruction: () => `${getRandomItems(category_food, 1)}の中から、実在する定番の料理の名称を選ぶ`,
+  },
+  { labelJa: "ラッキーゲーム", labelEn: "Lucky Game", source: { type: "verified", kind: "game", genres: category_game } },
+  { labelJa: "ラッキーアニメ", labelEn: "Lucky Anime", source: { type: "verified", kind: "anime", genres: category_anime } },
+  { labelJa: "ラッキームービー", labelEn: "Lucky Movie", source: { type: "verified", kind: "movie", genres: category_movie } },
+  { labelJa: "ラッキーミュージック", labelEn: "Lucky Music", source: { type: "music" } },
+  {
+    labelJa: "ラッキーアニマル", labelEn: "Lucky Animal",
+    source: { type: "verified", kind: "animal", genres: category_animal },
+    fallbackInstruction: () => `${getRandomItems(category_animal, 1)}の特徴を持つ、実在する動物の種名を選ぶ`,
+  },
 ];
 
 type ChosenLucky = { category: LuckyCategory; fixed?: VerifiedLucky };
 
-/**
- * ラッキー項目を3つ決める。作品系は実在を確かめた名称まで決め、確かめられなかった枠は
- * 作品以外の項目へ差し替える（作品以外は3種あるので、3枠とも作品で全滅しても埋まる）。
- */
-async function chooseLuckies(ja: boolean): Promise<ChosenLucky[]> {
-  const picked = [...LUCKY_CATEGORIES].sort(() => Math.random() - 0.5).slice(0, LUCKY_KEYS.length);
-  const lang = ja ? "ja" : "en";
+function recentKey(category: LuckyCategory): string {
+  return category.source.type === "music" ? "music" : category.source.kind;
+}
 
-  const workRequests = picked.flatMap((category) =>
-    category.source?.type === "work"
-      ? [{ kind: category.source.kind, genre: getRandomItems(category.source.genres, 1)[0] }]
+/** 指定のカテゴリについて、実在を確かめた名称を1つずつ決める。決まらなかった枠は undefined。 */
+async function resolveLuckies(categories: LuckyCategory[], ja: boolean): Promise<Array<VerifiedLucky | undefined>> {
+  const lang = ja ? "ja" : "en";
+  const requests = categories.flatMap((category) =>
+    category.source.type === "verified"
+      ? [{
+          kind: category.source.kind,
+          genre: getRandomItems(category.source.genres, 1)[0],
+          avoid: recentLuckyNames(category.source.kind),
+        }]
       : [],
   );
-  const candidatesPromise = generateWorkCandidates(workRequests, ja).catch((error) => {
-    console.warn("[WARN][FORTUNE] Work candidate generation failed:", error);
+  const candidatesPromise = generateWorkCandidates(requests, ja).catch((error) => {
+    console.warn("[WARN][FORTUNE] Lucky candidate generation failed:", error);
     return {} as Awaited<ReturnType<typeof generateWorkCandidates>>;
   });
 
-  const resolved = await Promise.all(picked.map(async (category): Promise<ChosenLucky | undefined> => {
+  const verifiedIndexes = categories.flatMap((category, index) => (category.source.type === "verified" ? [index] : []));
+  const verifiedPromise = candidatesPromise.then((candidates) =>
+    pickVerifiedLuckies(
+      verifiedIndexes.map((index) => {
+        const kind = (categories[index].source as { kind: LuckyKind }).kind;
+        return { kind, candidates: candidates[kind] ?? [], avoid: recentLuckyNames(kind) };
+      }),
+      lang,
+    ).then((results) => ({ candidates, results })),
+  );
+
+  return Promise.all(categories.map(async (category, index) => {
     const source = category.source;
-    if (!source) return { category };
     if (source.type === "music") {
       const fixed = await pickLuckyMusic(ja);
       console.log(`[INFO][FORTUNE] ${category.labelJa}: ${fixed?.name ?? "(none)"}`);
-      return fixed ? { category, fixed } : undefined;
+      return fixed;
     }
-    const candidates = (await candidatesPromise)[source.kind] ?? [];
-    const { work, rejected } = await pickVerifiedWork(candidates, source.kind, lang);
+    const { candidates, results } = await verifiedPromise;
+    const { work, rejected } = results[verifiedIndexes.indexOf(index)];
     console.log(
-      `[INFO][FORTUNE] ${category.labelJa}: ${work?.name ?? "(none)"} / candidates=${JSON.stringify(candidates)} rejected=${JSON.stringify(rejected)}`,
+      `[INFO][FORTUNE] ${category.labelJa}: ${work?.name ?? "(none)"} / candidates=${JSON.stringify(candidates[source.kind] ?? [])} rejected=${JSON.stringify(rejected)}`,
     );
-    return work ? { category, fixed: work } : undefined;
+    return work;
   }));
+}
 
-  const spares = LUCKY_CATEGORIES.filter((category) => !category.source && !picked.includes(category));
-  return resolved.map((lucky) => lucky ?? { category: spares.shift()! });
+/**
+ * ラッキー項目を3つ決める。
+ *
+ * 1. ランダムに3カテゴリ選び、まとめて確かめる。
+ * 2. 決まらなかった枠は、まだ使っていないカテゴリで1度だけやり直す（音楽は Wikipedia に
+ *    依存しないので最優先で回す）。
+ * 3. それでも空いた枠は、従来どおりモデルに名称まで書かせる（Wikipedia が落ちているときなど）。
+ */
+async function chooseLuckies(ja: boolean): Promise<ChosenLucky[]> {
+  const picked = [...LUCKY_CATEGORIES].sort(() => Math.random() - 0.5).slice(0, LUCKY_KEYS.length);
+  const chosen: Array<ChosenLucky | undefined> = (await resolveLuckies(picked, ja))
+    .map((fixed, index) => (fixed ? { category: picked[index], fixed } : undefined));
+
+  const used = new Set(picked);
+  const missing = chosen.flatMap((lucky, index) => (lucky ? [] : [index]));
+  if (missing.length > 0) {
+    const spares = LUCKY_CATEGORIES.filter((category) => !used.has(category))
+      .sort((a, b) => Number(b.source.type === "music") - Number(a.source.type === "music") || Math.random() - 0.5)
+      .slice(0, missing.length);
+    spares.forEach((category) => used.add(category));
+    const retried = await resolveLuckies(spares, ja);
+    missing.forEach((slot, index) => {
+      const category = spares[index];
+      const fixed = retried[index];
+      if (category && fixed) chosen[slot] = { category, fixed };
+    });
+  }
+
+  const fallbacks = LUCKY_CATEGORIES.filter((category) => category.fallbackInstruction);
+  const result = chosen.map((lucky, index) => {
+    if (lucky) return lucky;
+    // 他の枠と見出しが重ならないものを選ぶ。
+    const taken = new Set(chosen.flatMap((value) => (value ? [value.category] : [])));
+    const category = fallbacks.find((value) => !taken.has(value))!;
+    chosen[index] = { category };
+    console.warn(`[WARN][FORTUNE] ${category.labelJa}: unverified fallback`);
+    return chosen[index]!;
+  });
+
+  for (const { category, fixed } of result) {
+    if (fixed) rememberLuckyName(recentKey(category), fixed.name);
+  }
+  return result;
 }
 
 const LUCKY_KEYS = ["lucky_1", "lucky_2", "lucky_3"] as const;
@@ -132,7 +210,7 @@ export async function generateFortuneResult(userinfo: UserInfoGemini): Promise<F
     .map(({ category, fixed }, index) =>
       fixed
         ? `* ${LUCKY_KEYS[index]} は「${category.labelJa}」で、「${fixed.name}」に決まっている。name には「${fixed.name}」をそのまま書き、reason に、今日の占いのテーマとこの作品がどう結び付くかを書く。参考情報は事実の確認用で、説明文としてそのまま写さないこと。参考情報と矛盾すること・参考情報に無い設定や場面は書かない。参考情報: ${fixed.summary}`
-        : `* ${LUCKY_KEYS[index]} は「${category.labelJa}」。${category.instruction(place_language)}こと。name に名称、reason に選んだ理由を書く。`,
+        : `* ${LUCKY_KEYS[index]} は「${category.labelJa}」。${category.fallbackInstruction?.(place_language) ?? "実在するものを選ぶ"}こと。name に名称、reason に選んだ理由を書く。`,
     )
     .join("\n");
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pickLuckyMusic, pickVerifiedWork } from "../src/ai/fortuneLuckyWorks.js";
+import { pickLuckyMusic, pickVerifiedLuckies, pickVerifiedWork } from "../src/ai/fortuneLuckyWorks.js";
 
 type FakePage = { title: string; extract?: string; missing?: boolean; disambiguation?: boolean };
 
@@ -93,4 +93,42 @@ test("ラッキーミュージックは Last.fm の曲名とアーティスト�
   const music = await pickLuckyMusic(true, { apiKey: "test", fetchImpl });
   assert.equal(music?.name, "夜に駆ける / YOASOBI");
   assert.doesNotMatch(music!.summary, /タグ|Last\.fm/);
+});
+
+test("複数の種別をまとめて確かめても Wikipedia へは2リクエスト（存在確認と冒頭）だけ", async () => {
+  const { fetchImpl, requests } = fakeWikipedia({
+    "呪怨 (映画)": { title: "呪怨 (映画)", extract: "『呪怨』は、日本のホラー映画。" },
+    "キーマカレー": { title: "キーマカレー", extract: "キーマカレーは、挽肉を使ったカレー。" },
+    "カワウソ": { title: "カワウソ", extract: "カワウソは、イタチ科カワウソ亜科に属する動物の総称。" },
+  });
+  const results = await pickVerifiedLuckies([
+    { kind: "movie", candidates: ["呪怨", "リング・オブ・サタン"] },
+    { kind: "food", candidates: ["キーマカレー", "焼肉のパフェ"] },
+    { kind: "animal", candidates: ["カワウソ"] },
+  ], "ja", fetchImpl);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(results.map((result) => result.work?.name), ["呪怨", "キーマカレー", "カワウソ"]);
+  assert.deepEqual(results[0].rejected, ["リング・オブ・サタン"]);
+  assert.deepEqual(results[1].rejected, ["焼肉のパフェ"]);
+});
+
+test("直近に選んだものは、他に通る候補があれば選ばない", async () => {
+  const { fetchImpl } = fakeWikipedia({
+    "呪怨 (映画)": { title: "呪怨 (映画)", extract: "日本のホラー映画。" },
+    "回路 (映画)": { title: "回路 (映画)", extract: "日本のホラー映画。" },
+  });
+  for (let i = 0; i < 5; i++) {
+    const { work } = await pickVerifiedWork(["呪怨", "回路"], "movie", "ja", fetchImpl, ["呪怨"]);
+    assert.equal(work?.name, "回路");
+  }
+  const { work } = await pickVerifiedWork(["呪怨"], "movie", "ja", fetchImpl, ["呪怨"]);
+  assert.equal(work?.name, "呪怨");
+});
+
+test("動物は記事があっても生き物の記事でなければ通さない", async () => {
+  const { fetchImpl } = fakeWikipedia({
+    "ジャガー": { title: "ジャガー", extract: "ジャガーは、イギリスの自動車メーカー。" },
+  });
+  const { work } = await pickVerifiedWork(["ジャガー"], "animal", "ja", fetchImpl);
+  assert.equal(work, undefined);
 });
