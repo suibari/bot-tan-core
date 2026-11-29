@@ -1,6 +1,15 @@
 import { Type } from "@google/genai";
 import { generateContentWithRetry } from "./util.js";
 import { getRandomItems, UserInfoGemini, SYSTEM_INSTRUCTION, safeFetch } from "@bsky-affirmative-bot/shared-configs";
+import {
+  generateWorkCandidates,
+  pickLuckyMusic,
+  pickVerifiedLuckies,
+  recentLuckyNames,
+  rememberLuckyName,
+  type LuckyKind,
+  type VerifiedLucky,
+} from "./fortuneLuckyWorks.js";
 
 export interface FortuneResult {
   /** 画像へ描く占い本文。セクションごとに改行済み。 */
@@ -11,26 +20,140 @@ export interface FortuneResult {
 type LuckyCategory = {
   labelJa: string;
   labelEn: string;
-  instruction: (place: string) => string;
+  /**
+   * 名称はモデルに書かせず、実在を確かめてからコードが決める（fortuneLuckyWorks.ts）。
+   * verified はモデルの候補を Wikipedia で確かめるもの、music は Last.fm から選ぶもの。
+   */
+  source: { type: "verified"; kind: LuckyKind; genres: string[] } | { type: "music" };
+  /** 確認の経路が全部だめだったときだけ使う、従来どおりモデルに名称まで書かせる指示。 */
+  fallbackInstruction?: (place: string) => string;
 };
 
-const category_food = ["和食", "洋食", "中華料理", "エスニック料理", "カレー", "焼肉", "鍋", "ラーメン", "スイーツ"];
-const category_spot = ["観光地", "公共施設", "商業施設", "自然", "歴史的建造物", "テーマパーク", "文化施設", "アウトドアスポット", "イベント会場", "温泉地", "グルメスポット", "スポーツ施設", "特殊施設"];
+// 以前は2つを「あわせもつ」ものを選ばせていた。条件が狭すぎて、モデルが
+// 「焼肉のパフェ」のような存在しない組み合わせを作っていたので1つにした。
+const category_food = ["和食", "洋食", "中華料理", "エスニック料理", "カレー", "焼肉", "鍋料理", "ラーメン", "スイーツ", "郷土料理", "パン"];
+const category_spot = ["観光地", "公共施設", "商業施設", "自然", "歴史的建造物", "テーマパーク", "文化施設", "アウトドアスポット", "温泉地", "神社仏閣", "スポーツ施設", "水族館や動物園"];
 const category_game = ["アクション", "アドベンチャー", "RPG", "シミュレーション", "ストラテジー", "パズル", "FPS", "ホラー", "シューティング", "レース"];
 const category_anime = ["バトル", "恋愛", "ファンタジー", "日常系", "スポーツ", "SF", "ホラー", "コメディ", "ロボット", "歴史"];
-const category_movie = ["アクション", "コメディ", "ドラマ", "ファンタジー", "ホラー", "ミュージカル", "サスペンス", "アニメ", "ドキュメンタリー", "恋愛"];
-const category_music = ["ポップ", "ロック", "ジャズ", "クラシック", "EDM", "ヒップホップ", "R&B", "レゲエ", "カントリー", "インストゥルメンタル"];
-const category_animal = ["肉食", "草食", "夜行性", "昼行性", "飛行", "水生", "爬虫類", "哺乳類", "昆虫", "群れで行動", "単独行動"];
+const category_movie = ["アクション", "コメディ", "ドラマ", "ファンタジー", "ホラー", "ミュージカル", "サスペンス", "アニメ", "恋愛"];
+const category_animal = ["肉食", "草食", "夜行性", "飛行", "水生", "爬虫類", "哺乳類", "昆虫", "群れで行動", "単独行動", "鳥類", "両生類"];
 
 const LUCKY_CATEGORIES: LuckyCategory[] = [
-  { labelJa: "ラッキースポット", labelEn: "Lucky Spot", instruction: (place) => `${place}にある、${getRandomItems(category_spot, 2)}の中から具体的な名称をランダムに選ぶ` },
-  { labelJa: "ラッキーフード", labelEn: "Lucky Food", instruction: () => `${getRandomItems(category_food, 2)}をあわせもつ料理の具体的な名称をランダムに選ぶ` },
-  { labelJa: "ラッキーゲーム", labelEn: "Lucky Game", instruction: (place) => `${getRandomItems(category_game, 2)}をあわせもつ${place}のゲームの具体的な名称をランダムに選ぶ` },
-  { labelJa: "ラッキーアニメ", labelEn: "Lucky Anime", instruction: () => `${getRandomItems(category_anime, 2)}の要素をあわせもつアニメの具体的な名称をランダムに選ぶ` },
-  { labelJa: "ラッキームービー", labelEn: "Lucky Movie", instruction: () => `${getRandomItems(category_movie, 2)}の要素をあわせもつ映画の具体的な名称をランダムに選ぶ` },
-  { labelJa: "ラッキーミュージック", labelEn: "Lucky Music", instruction: (place) => `${getRandomItems(category_music, 2)}の要素をあわせもつ${place}の楽曲の具体的な名称（およびアーティスト）をランダムに選ぶ` },
-  { labelJa: "ラッキーアニマル", labelEn: "Lucky Animal", instruction: () => `${getRandomItems(category_animal, 2)}の要素をあわせもつ動物の具体的な名称をランダムに選ぶ` },
+  {
+    labelJa: "ラッキースポット", labelEn: "Lucky Spot",
+    source: { type: "verified", kind: "spot", genres: category_spot },
+    fallbackInstruction: (place) => `${place}にある${getRandomItems(category_spot, 1)}の中から、実在する場所の具体的な名称を選ぶ`,
+  },
+  {
+    labelJa: "ラッキーフード", labelEn: "Lucky Food",
+    source: { type: "verified", kind: "food", genres: category_food },
+    fallbackInstruction: () => `${getRandomItems(category_food, 1)}の中から、実在する定番の料理の名称を選ぶ`,
+  },
+  { labelJa: "ラッキーゲーム", labelEn: "Lucky Game", source: { type: "verified", kind: "game", genres: category_game } },
+  { labelJa: "ラッキーアニメ", labelEn: "Lucky Anime", source: { type: "verified", kind: "anime", genres: category_anime } },
+  { labelJa: "ラッキームービー", labelEn: "Lucky Movie", source: { type: "verified", kind: "movie", genres: category_movie } },
+  { labelJa: "ラッキーミュージック", labelEn: "Lucky Music", source: { type: "music" } },
+  {
+    labelJa: "ラッキーアニマル", labelEn: "Lucky Animal",
+    source: { type: "verified", kind: "animal", genres: category_animal },
+    fallbackInstruction: () => `${getRandomItems(category_animal, 1)}の特徴を持つ、実在する動物の種名を選ぶ`,
+  },
 ];
+
+type ChosenLucky = { category: LuckyCategory; fixed?: VerifiedLucky };
+
+function recentKey(category: LuckyCategory): string {
+  return category.source.type === "music" ? "music" : category.source.kind;
+}
+
+/** 指定のカテゴリについて、実在を確かめた名称を1つずつ決める。決まらなかった枠は undefined。 */
+async function resolveLuckies(categories: LuckyCategory[], ja: boolean): Promise<Array<VerifiedLucky | undefined>> {
+  const lang = ja ? "ja" : "en";
+  const requests = categories.flatMap((category) =>
+    category.source.type === "verified"
+      ? [{
+          kind: category.source.kind,
+          genre: getRandomItems(category.source.genres, 1)[0],
+          avoid: recentLuckyNames(category.source.kind),
+        }]
+      : [],
+  );
+  const candidatesPromise = generateWorkCandidates(requests, ja).catch((error) => {
+    console.warn("[WARN][FORTUNE] Lucky candidate generation failed:", error);
+    return {} as Awaited<ReturnType<typeof generateWorkCandidates>>;
+  });
+
+  const verifiedIndexes = categories.flatMap((category, index) => (category.source.type === "verified" ? [index] : []));
+  const verifiedPromise = candidatesPromise.then((candidates) =>
+    pickVerifiedLuckies(
+      verifiedIndexes.map((index) => {
+        const kind = (categories[index].source as { kind: LuckyKind }).kind;
+        return { kind, candidates: candidates[kind] ?? [], avoid: recentLuckyNames(kind) };
+      }),
+      lang,
+    ).then((results) => ({ candidates, results })),
+  );
+
+  return Promise.all(categories.map(async (category, index) => {
+    const source = category.source;
+    if (source.type === "music") {
+      const fixed = await pickLuckyMusic(ja);
+      console.log(`[INFO][FORTUNE] ${category.labelJa}: ${fixed?.name ?? "(none)"}`);
+      return fixed;
+    }
+    const { candidates, results } = await verifiedPromise;
+    const { work, rejected } = results[verifiedIndexes.indexOf(index)];
+    console.log(
+      `[INFO][FORTUNE] ${category.labelJa}: ${work?.name ?? "(none)"} / candidates=${JSON.stringify(candidates[source.kind] ?? [])} rejected=${JSON.stringify(rejected)}`,
+    );
+    return work;
+  }));
+}
+
+/**
+ * ラッキー項目を3つ決める。
+ *
+ * 1. ランダムに3カテゴリ選び、まとめて確かめる。
+ * 2. 決まらなかった枠は、まだ使っていないカテゴリで1度だけやり直す（音楽は Wikipedia に
+ *    依存しないので最優先で回す）。
+ * 3. それでも空いた枠は、従来どおりモデルに名称まで書かせる（Wikipedia が落ちているときなど）。
+ */
+async function chooseLuckies(ja: boolean): Promise<ChosenLucky[]> {
+  const picked = [...LUCKY_CATEGORIES].sort(() => Math.random() - 0.5).slice(0, LUCKY_KEYS.length);
+  const chosen: Array<ChosenLucky | undefined> = (await resolveLuckies(picked, ja))
+    .map((fixed, index) => (fixed ? { category: picked[index], fixed } : undefined));
+
+  const used = new Set(picked);
+  const missing = chosen.flatMap((lucky, index) => (lucky ? [] : [index]));
+  if (missing.length > 0) {
+    const spares = LUCKY_CATEGORIES.filter((category) => !used.has(category))
+      .sort((a, b) => Number(b.source.type === "music") - Number(a.source.type === "music") || Math.random() - 0.5)
+      .slice(0, missing.length);
+    spares.forEach((category) => used.add(category));
+    const retried = await resolveLuckies(spares, ja);
+    missing.forEach((slot, index) => {
+      const category = spares[index];
+      const fixed = retried[index];
+      if (category && fixed) chosen[slot] = { category, fixed };
+    });
+  }
+
+  const fallbacks = LUCKY_CATEGORIES.filter((category) => category.fallbackInstruction);
+  const result = chosen.map((lucky, index) => {
+    if (lucky) return lucky;
+    // 他の枠と見出しが重ならないものを選ぶ。
+    const taken = new Set(chosen.flatMap((value) => (value ? [value.category] : [])));
+    const category = fallbacks.find((value) => !taken.has(value))!;
+    chosen[index] = { category };
+    console.warn(`[WARN][FORTUNE] ${category.labelJa}: unverified fallback`);
+    return chosen[index]!;
+  });
+
+  for (const { category, fixed } of result) {
+    if (fixed) rememberLuckyName(recentKey(category), fixed.name);
+  }
+  return result;
+}
 
 const LUCKY_KEYS = ["lucky_1", "lucky_2", "lucky_3"] as const;
 
@@ -82,10 +205,12 @@ export async function generateFortuneResult(userinfo: UserInfoGemini): Promise<F
   const category_action_subject = ["経験したことないもの", "期間や季節の限定品", "動いているもの", "最初に目に入ったもの", "ちょっと苦手なもの", "昨日見た夢", "最近の目標", "最近の推し"];
 
   // 3カテゴリはコードで選ぶ。見出しをモデルに書かせると表記が揺れる。
-  const luckies = [...LUCKY_CATEGORIES].sort(() => Math.random() - 0.5).slice(0, LUCKY_KEYS.length);
+  const luckies = await chooseLuckies(ja);
   const part_luckies = luckies
-    .map((lucky, index) =>
-      `* ${LUCKY_KEYS[index]} は「${lucky.labelJa}」。${lucky.instruction(place_language)}こと。name に名称、reason に選んだ理由を書く。`,
+    .map(({ category, fixed }, index) =>
+      fixed
+        ? `* ${LUCKY_KEYS[index]} は「${category.labelJa}」で、「${fixed.name}」に決まっている。name には「${fixed.name}」をそのまま書き、reason に、今日の占いのテーマとこの作品がどう結び付くかを書く。参考情報は事実の確認用で、説明文としてそのまま写さないこと。参考情報と矛盾すること・参考情報に無い設定や場面は書かない。参考情報: ${fixed.summary}`
+        : `* ${LUCKY_KEYS[index]} は「${category.labelJa}」。${category.fallbackInstruction?.(place_language) ?? "実在するものを選ぶ"}こと。name に名称、reason に選んだ理由を書く。`,
     )
     .join("\n");
 
@@ -171,9 +296,10 @@ emojis: この占い結果を総括（サマリー）する絵文字を【必ず
     const fortune = formatFortuneText({
       advice: oneLine(json.advice),
       action: oneLine(json.lucky_action),
-      luckies: luckies.map((lucky, index) => ({
-        label: ja ? lucky.labelJa : lucky.labelEn,
-        name: oneLine(json[LUCKY_KEYS[index]]?.name),
+      luckies: luckies.map(({ category, fixed }, index) => ({
+        label: ja ? category.labelJa : category.labelEn,
+        // 作品系は確かめた名称を使う。モデルが書き換えていても採らない。
+        name: fixed?.name ?? oneLine(json[LUCKY_KEYS[index]]?.name),
         reason: oneLine(json[LUCKY_KEYS[index]]?.reason),
       })),
     }, userinfo.langStr ?? "");
