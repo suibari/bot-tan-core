@@ -78,11 +78,3 @@ export function isTooOld(note: MisskeyNote, now: Date, maxAgeMs: number): boolea
   const created = Date.parse(note.createdAt);
   return !Number.isFinite(created) || now.getTime() - created > maxAgeMs;
 }
-
-/**
- * Misskey のノートには言語の情報が無いので、かなと漢字の有無で決める。
- * 定型文は日本語と英語しか持たないので（他言語は翻訳になる）、この2値で足りる。
- */
-export function detectLanguageName(text: string): "日本語" | "English" {
-  return /[぀-ヿ㐀-鿿]/u.test(text) ? "日本語" : "English";
-}

@@ -49,6 +49,18 @@ test("フォロワーの普通の投稿に定型文を返す（本文は無害�
   assert.deepEqual(replies, [{ noteId: "n1", text: "アリスさん、えらい！ ＃えらい" }]);
 });
 
+test("英語のノートにも日本語の定型文を返す", async () => {
+  const languages: string[] = [];
+  const { deps } = setup({
+    createPredefinedReply: async ({ languageName, displayName }) => {
+      languages.push(languageName);
+      return `${displayName}さん、えらい！`;
+    },
+  });
+  assert.equal(await handleNote(note({ text: "I finished my homework!" }), deps), "replied");
+  assert.deepEqual(languages, ["日本語"]);
+});
+
 test("フォロワーでなければ何もしない", async () => {
   const { deps, jobs } = setup({ isFollower: () => false });
   assert.equal(await handleNote(note(), deps), "not-follower");
@@ -132,8 +144,7 @@ test("botへの返信は定期ポストの返答処理へ渡し、照合しな�
     userId: "misskey.io:alice",
     acct: "alice",
     text: "猫派！",
-    languageName: "日本語",
-    displayName: "アリス",
+      displayName: "アリス",
   });
   const other = note({ id: "a2", replyId: "x", reply: { userId: BOT_ID } });
   assert.equal(await handleNote(other, deps), "ignored-reply");

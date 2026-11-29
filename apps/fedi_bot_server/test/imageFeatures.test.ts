@@ -21,7 +21,6 @@ const context = (overrides: Partial<FediNoteContext> = {}): FediNoteContext => (
   userId: "misskey.io:alice",
   acct: "alice",
   text: "占って！",
-  languageName: "日本語",
   displayName: "アリス @someone",
   ...overrides,
 });
@@ -115,7 +114,6 @@ function analyzeDeps(b: ReturnType<typeof base>, overrides: Partial<AnalyzeDeps>
     createAnalysis: async () => ({
       analysis: "やさしい人",
       titleJa: "癒やしの哲学者",
-      titleEn: "Philosopher of Healing",
       data: Buffer.from("png"),
       mimeType: "image/png",
     }),
@@ -133,7 +131,7 @@ test("性格分析: ノートだけを渡し、称号は本文で伝える", asy
       createAnalysis: async (userinfo) => {
         posts = userinfo.posts ?? [];
         assert.equal(userinfo.likedByFollower, undefined);
-        return { analysis: "やさしい人", titleJa: "癒やしの哲学者", titleEn: "x", data: Buffer.from("png"), mimeType: "image/png" };
+        return { analysis: "やさしい人", titleJa: "癒やしの哲学者", data: Buffer.from("png"), mimeType: "image/png" };
       },
     }),
   );

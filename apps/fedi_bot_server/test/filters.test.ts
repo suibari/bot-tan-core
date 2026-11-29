@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decideFollowBack, detectLanguageName, hasNoBotTag, isTooOld, routeNote } from "../src/filters.js";
+import { decideFollowBack, hasNoBotTag, isTooOld, routeNote } from "../src/filters.js";
 import { BOT_ID, note, user } from "./helpers.js";
 
 test("#nobot / #nobots を書いた人を見分ける", () => {
@@ -60,10 +60,4 @@ test("10分より古いノートは古い扱い", () => {
   assert.equal(isTooOld(note(), now, 10 * 60 * 1000), true);
   assert.equal(isTooOld(note({ createdAt: "2026-11-22T00:05:00.000Z" }), now, 10 * 60 * 1000), false);
   assert.equal(isTooOld(note({ createdAt: "broken" }), now, 10 * 60 * 1000), true);
-});
-
-test("言語はかな・漢字の有無で決める", () => {
-  assert.equal(detectLanguageName("おはよう"), "日本語");
-  assert.equal(detectLanguageName("漢字だけ"), "日本語");
-  assert.equal(detectLanguageName("good morning"), "English");
 });
