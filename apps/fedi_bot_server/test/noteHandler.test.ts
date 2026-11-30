@@ -150,6 +150,20 @@ test("botへの返信は定期ポストの返答処理へ渡し、照合しな�
   assert.equal(await handleNote(other, deps), "ignored-reply");
 });
 
+test("親ノートが省略された返信は定期ポストの ID でだけ照合する", async () => {
+  const { deps, intentInputs, jobs } = setup({
+    handleScheduledReply: async ({ note }) =>
+      note.replyId === "q1" ? "answered-question" : "not-scheduled",
+  });
+
+  assert.equal(await handleNote(note({ replyId: "q1" }), deps), "answered-question");
+  assert.equal(await handleNote(note({ replyId: "other", reply: null, mentions: [BOT_ID] }), deps), "skipped");
+  assert.equal(await handleNote(note({ replyId: "q1", reply: { userId: "bob" } }), deps), "skipped");
+  assert.equal(await handleNote(note({ replyId: "q1", visibility: "followers" }), deps), "skipped");
+  assert.equal(intentInputs.length, 0);
+  assert.equal(jobs.length, 0);
+});
+
 test("占いを頼まれたら占いへ渡し、間隔が空いていなければ定型文へ流す", async () => {
   const fortuneIntent: FeatureIntentResult = { detector: "llm", intents: new Set(["fortune"]) };
   const contexts: unknown[] = [];
