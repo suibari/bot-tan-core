@@ -80,6 +80,42 @@ AppView に残す。space に置くのは本人が選んだタイムゾーンと
 AppView の pull」になり、今の単調更新（巻き戻らない upsert）を PDS の後勝ちで再現するのも手間がかかる。
 失っても困らない情報でもあるので、本体の移行が安定してから測って決める。
 
+### 2.4 第2段：こっそり投稿と、画像付きの下書き
+
+設定類の移行（同期・credential・オプトイン・未対応 PDS の扱い）が落ち着いてから、それを使い回して入れる。
+いちばん大きい利点は、**本人の持ち物になること**と、**画像を付けられるようになること**の2つ。
+今は「参照するレコードが無いと blob が消える」ため、こっそり投稿にも下書きにも画像を付けられない。
+space のレコードは blob を参照できるので、この制約が外れる。
+
+**こっそり投稿**（本番 172件・10人。うち返信 111件。2026-11-28 時点）
+
+- 新しく書くこっそり投稿だけを space に置く。コレクションは通常の投稿と同じ `com.suibari.nagi.post`。
+  space type の `collections` に足すだけで、既存の許可も自動で広がる（ガイド 9章）ので再同意は要らない見込み。
+- 取り込みは space の同期から `applyMutation` に渡す。今もこっそり投稿は Jetstream と同じ形のイベントを
+  組み立てて渡しているので、タイムライン・スレッド・botたんの返信ジョブなどの後段はそのまま使える。
+- **botたんの返信は AppView に残す。** personalspace に書けるのは本人だけ。スレッドの最初の投稿は space、
+  botたんの返信は今どおり `appview_only` という混在スレッドになる。本人と botたんをメンバーにした
+  memberspace にすれば両方を space に置けるが、ユーザーごとに space を作ることになるので後で判断する。
+- 既存の 172件は AppView に残す。移すと URI（`at://<AppView>/com.suibari.nagi.post/<ランダム>`）が変わり、
+  リアクション・通知・ブックマーク・返信ジョブの参照を書き換えることになる。
+- 画像を解禁する。表示は AppView の `/api/blob` が space の credential で `getBlob` して返す。
+  botたんが画像を読む経路（`prepareModelImages`）も同じところから取る。
+- 暗号化はされないので、本人の PDS の運営者には読める。移行画面で、設定より丁寧に説明する。
+
+**画像付きの下書き**
+
+- 下書きは 2.1 で space へ移す。そのうえで、space に移った人の下書きにだけ画像を付けられるようにする。
+  AppView 保存の人は今までどおり画像なし（`containsBinaryRepresentation` の拒否は残す）。
+- 下書きのレコードに blob の参照を持たせる。`putDraft#draftContent` は binary を拒否する前提で
+  共有しているので、space の下書き用に別の定義を作る。
+- 投稿するときは、その blob を通常の投稿（公開 repo）やこっそり投稿（space）からそのまま参照できるか、
+  上げ直しが要るかを β で確かめる（5章 #8）。
+
+**別件：公開 repo に残っている古いこっそり投稿**
+
+完全非公開化（2026-08-18）より前のこっそり投稿 43件（7人分）は、今も本人の公開 repo にあり、
+`listRecords` で誰でも読める。Spaces とは別に、本人に知らせて非公開側へ移す導線を検討する。
+
 ---
 
 ## 3. 仕組み
@@ -217,6 +253,7 @@ authority のアカウントが消えると space も消え、AppView は fireho
 | 5 | `applyWrites` の件数・サイズ上限、レート制限 | 分割数を調整 |
 | 6 | TypeScript の参照実装（`@atproto/space`、`@atproto/pds`）が npm に出るか | LtHash・HTTP Message Signatures を自前実装する（規模 +30%） |
 | 7 | 試験 PDS で一連の流れが通るか | 試験 PDS（Tranquil）は Spaces 未対応の可能性が高く、Tranquil 本体は改変しない方針。開発機で `permissioned-data` ブランチの `@atproto/pds` か `atproto-pds`（Rust）を立てて試す |
+| 8 | space のレコードに付ける blob の上げ方。space 用の `uploadBlob` は lexicon に無く、`com.atproto.repo.uploadBlob` で上げて space のレコードから参照する形と思われる。参照されない blob はおよそ24時間で消える（atproto-pds）。下書きの blob を投稿へそのまま流用できるかも見る | 2.4 の画像の解禁を見送るか、投稿時に上げ直す |
 
 ---
 
