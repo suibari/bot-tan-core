@@ -119,8 +119,8 @@ Misskey のストリーミングは「フォローを外された」ことを知
   `POST /posts/scheduled`（`FEDI_BOT_SERVER_PORT`、127.0.0.1 だけで待つ）。
 - `SCHEDULED_POST_TARGETS=bsky,nagi,fedi` で配信する。種類は morning / whimsical / good-night（monologue は Nagi 専用のまま）。
 - 本文は日本語だけ（`scheduledPostRequests.ts` の `fediScheduledText`）。気まぐれで Bluesky が英語の回も Fedi は日本語。Bluesky は別の言語を
-  Nagi の投稿へのリンクにし、300字に収まらなければ本文を切って末尾（ハッシュタグ・曲）だけ残すが、Fedi は
-  Misskey が 3,000 字まで1ノートで出せるので切らずに末尾を続け、Nagi へのリンクは付けない。
+  Nagi の投稿へのリンクにし、本文と末尾（ハッシュタグ・曲）が300字に収まらなければスレッドに分ける。
+  Fedi は末尾まで1ノート（最大3,000字）で投稿する。
   配信も Nagi を待たない（Bluesky だけが Nagi の投稿を待つ）。
   - 気まぐれの Nagi ニュースは、Bluesky のリンクカードの代わりに本文の末尾へニュースページの URL を置く（OGP からプレビューが付く）。
   - おやすみには絵も夜の動画も付けない。

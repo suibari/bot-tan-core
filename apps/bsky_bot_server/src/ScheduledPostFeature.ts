@@ -7,7 +7,6 @@ import type {
   ScheduledPostResult,
 } from "@bsky-affirmative-bot/clients";
 import { LeafletDiaryService, MemoryService } from "@bsky-affirmative-bot/clients";
-import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
 import { shrinkImageToBytes } from "@bsky-affirmative-bot/bot-brain";
 import { safeFetch } from "@bsky-affirmative-bot/shared-configs";
 import retry from "async-retry";
@@ -126,44 +125,22 @@ export async function publishScheduledPost(request: ScheduledPostRequest): Promi
   // 「image を持っているのに使っていない」ように見えるが、使わないことが仕様。
   // カードはリトライの外で一度だけ作る（失敗のたびに孤児 blob を増やさない）。
   const external = request.external ? await buildScheduledExternal(request.external) : undefined;
-  const linked = request.nagiLink && request.nagiPost
-    ? buildNagiLinkedPost({
-        text: request.text,
-        footer: request.footer,
-        nagiLink: request.nagiLink,
-        nagiPost: request.nagiPost,
-      })
-    : undefined;
-  const publish = linked
-    ? () =>
-        post(
-          {
-            $type: "app.bsky.feed.post",
-            text: linked.text,
-            createdAt: new Date().toISOString(),
-            ...(external ? { embed: { $type: "app.bsky.embed.external", external } } : {}),
-            ...(linked.longPost ? { [NAGI.longPost]: linked.longPost } : {}),
-          },
-          undefined,
-          { linkFacets: linked.linkFacets },
-        )
-    // Nagi への投稿が失敗した回は、リンクを付けずに従来どおり出す（300字を超えれば分割）。
-    : () =>
-        postContinuous(
-          [request.text, request.footer].filter(Boolean).join("\n\n"),
-          undefined,
-          undefined,
-          undefined,
-          external,
-        );
-  const result = await retry(
-    publish,
-    {
+  const firstPostLink = buildNagiLinkedPost(request.nagiLink, request.nagiPost?.uri);
+
+  const result = await postContinuous(
+    [request.text, request.footer].filter(Boolean).join("\n\n"),
+    undefined,
+    undefined,
+    undefined,
+    external,
+    // 続きの投稿が失敗しても、投稿済みの先頭に戻らず失敗した1本を再試行する。
+    (record, embed, options) => retry(() => post(record, embed, options), {
       retries: 2,
       onRetry: (error, attempt) => {
         console.warn(`[WARN][SCHEDULED_POST] Bluesky retry ${attempt}:`, error);
       },
-    },
+    }),
+    firstPostLink,
   );
   return nightVideoRepost ? { ...result, nightVideoRepost } : result;
 }
