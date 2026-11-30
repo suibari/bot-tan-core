@@ -78,7 +78,7 @@ function withTargets(t: { after: (fn: () => void) => void }, value: string) {
   });
 }
 
-const nagiLink = { label: "🌐 English", seeMoreLabel: "もっと見る" };
+const nagiLink = { label: "🌐 English" };
 const NAGI_SERVER = process.env.NAGI_BOT_SERVER_URL || "http://localhost:3003";
 const nagiUri = "at://did:plc:bot/com.suibari.nagi.post/1";
 

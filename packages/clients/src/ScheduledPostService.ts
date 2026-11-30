@@ -46,20 +46,17 @@ export interface ScheduledPostTranslation {
 }
 
 /**
- * Bluesky の本文の後ろに置く、同じ内容の Nagi 投稿へのリンク（Bluesky だけが使う）。
- * label は別の言語で読みたい人への導線（「🌐 English」など）、seeMoreLabel は
- * 本文が 300 字に収まらず冒頭で切ったときに付ける「もっと見る」の文言。
+ * Bluesky から同じ内容の Nagi 投稿へ移動し、別の言語で読むためのリンク。
  * Nagi への投稿が失敗した回はリンクを付けずに投稿する。
  */
 export interface ScheduledPostNagiLink {
   label: string;
-  seeMoreLabel: string;
 }
 
 export interface ScheduledPostRequest {
   kind: ScheduledPostKind;
   text: string;
-  /** 本文を切っても残す末尾（ハッシュタグ・曲など）。Bluesky だけが使う。 */
+  /** 本文に続ける末尾（ハッシュタグ・曲など）。Bluesky だけが使う。 */
   footer?: string;
   nagiLink?: ScheduledPostNagiLink;
   /** nagiLink のリンク先。ScheduledPostService が Nagi へ先に投稿して埋める。 */

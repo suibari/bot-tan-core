@@ -13,11 +13,11 @@ type GeneratedTexts = { textJa: string; textEn: string };
  * Bluesky の定期ポストは1つの言語で書き、もう一方の言語は Nagi の同じ投稿へのリンクにする。
  * Nagi の投稿は日本語の原文に英訳を添えてあり、閲覧者の言語で表示される。
  */
-export const NAGI_LINK_FROM_JA: ScheduledPostNagiLink = { label: "🌐 English", seeMoreLabel: "もっと見る" };
-export const NAGI_LINK_FROM_EN: ScheduledPostNagiLink = { label: "🌐 日本語", seeMoreLabel: "See more" };
+export const NAGI_LINK_FROM_JA: ScheduledPostNagiLink = { label: "🌐 English" };
+export const NAGI_LINK_FROM_EN: ScheduledPostNagiLink = { label: "🌐 日本語" };
 
 /**
- * Fediverse（Misskey）の本文。Bluesky と同じ1つの言語の本文に、Bluesky では切らずに残す末尾
+ * Fediverse（Misskey）の本文。Bluesky と同じ1つの言語の本文に、Bluesky でも続ける末尾
  * （ハッシュタグ・曲など）をそのまま続ける。Misskey は 3,000 字まで1ノートで出せるので切らず、
  * Nagi へのリンクも付けない（docs/fedi-bot.md「定期ポスト」）。
  */
