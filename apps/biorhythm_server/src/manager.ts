@@ -29,6 +29,7 @@ import { buildBiorhythmBotContext } from "./botMemory.js";
 import { loadSelfPostMemory, rememberOwnPost, tomorrowHookFor } from "./selfPostMemory.js";
 import {
   buildPlannedEventSection,
+  dailyPlanEventSamples,
   ensureDailyPlan,
   markPlannedEventUsed,
   outingStyleOf,
@@ -528,7 +529,7 @@ export class BiorhythmManager extends EventEmitter {
     // 自分の直近の投稿と、前夜に「明日は〇〇したい」と言ったこと。予定表と定期ポストの両方へ渡す。
     const selfPosts = await loadSelfPostMemory();
     const plan = await ensureDailyPlan({
-      eventSamples: this.eventSamplesForPlan(isWeekend),
+      eventSamples: dailyPlanEventSamples(isWeekend),
       tomorrowHook: tomorrowHookFor(selfPosts, new Date()),
     }).catch((error) => {
       console.error("[ERROR][BIORHYTHM] ensureDailyPlan threw:", error);
@@ -744,17 +745,6 @@ export class BiorhythmManager extends EventEmitter {
     const dids = [...new Set(events.map((event) => event.did))];
     const names = await Promise.all(dids.map((did) => fetchDisplayName(did)));
     return toRoomEventsForPrompt(events, new Map(dids.map((did, i) => [did, names[i]!])));
-  }
-
-  /** 日次予定表を立てるときの雰囲気の参考。これまで各stepに丸ごと渡していた例文を1日1回に移した。 */
-  private eventSamplesForPlan(isWeekend: boolean): Record<string, unknown> {
-    return {
-      WakeUp: isWeekend ? eventsMorningDayoff : eventsMorningWorkday,
-      Study: isWeekend ? eventsNoonDayoff : eventsNoonWorkday,
-      FreeTime: isWeekend ? eventsEveningDayoff : eventsEveningWorkday,
-      Relax: eventsNight,
-      Sleep: eventsMidnight,
-    };
   }
 
   /**
