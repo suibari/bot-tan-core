@@ -4,7 +4,9 @@ export const DEFAULT_PLC_DIRECTORY_URL = "https://plc.directory";
 
 /**
  * did:plc を解決する PLC directory の URL。既定は本家の plc.directory。
- * 開発環境のローカル PLC や、将来の読み取りミラーへ向けるときだけ PLC_DIRECTORY_URL を設定する。
+ * PLC_DIRECTORY_URL は開発機でローカルの PLC を使うときだけ設定する。本番では設定しないこと。
+ * セルフホストの PDS（Nagi PDS を含む）の did:plc もすべて plc.directory に載るので、
+ * 向き先を変えると他の PDS のユーザーを解決できなくなる。
  *
  * dotenv より先に評価されないよう、module scope ではなく呼び出し時に読むこと。
  */
