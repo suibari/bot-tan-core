@@ -1,4 +1,4 @@
-import { safeFetch } from "@bsky-affirmative-bot/shared-configs";
+import { fetchPlcDocument, safeFetch } from "@bsky-affirmative-bot/shared-configs";
 
 interface DidDocument {
   service?: { type: string; serviceEndpoint: string }[];
@@ -15,7 +15,7 @@ export async function getPds(did: string): Promise<string> {
   let doc: DidDocument;
 
   if (did.startsWith("did:plc:")) {
-    doc = await safeFetch(`https://plc.directory/${did}`, {
+    doc = await fetchPlcDocument(did, {
       headers: { "Cache-Control": "no-cache" },
     }).then((res: any) => {
       if (!res.ok)

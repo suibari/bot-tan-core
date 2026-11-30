@@ -1,5 +1,6 @@
 import { safeFetch } from "@bsky-affirmative-bot/shared-configs/ssrf";
 import { blueskyVideoUrls } from "@bsky-affirmative-bot/shared-configs/blueskyVideo";
+import { fetchPlcDocument } from "@bsky-affirmative-bot/shared-configs/plcDirectory";
 
 export type BlobImage = {
   image?: {
@@ -15,21 +16,22 @@ export type RuntimeImageRef = {
 
 export async function resolvePdsUrl(did: string): Promise<string> {
   const decoded = did.startsWith("did:") ? did : decodeURIComponent(did);
-  let didUrl: string;
+  const init = {
+    headers: { "Cache-Control": "no-cache" },
+    signal: AbortSignal.timeout(10_000),
+  };
+  let response: Response;
   if (decoded.startsWith("did:plc:")) {
-    didUrl = `https://plc.directory/${decoded}`;
+    response = await fetchPlcDocument(decoded, init);
   } else if (decoded.startsWith("did:web:")) {
     const [host, ...path] = decoded.slice("did:web:".length).split(":");
-    didUrl = path.length
+    const didUrl = path.length
       ? `https://${decodeURIComponent(host)}/${path.map(decodeURIComponent).join("/")}/did.json`
       : `https://${decodeURIComponent(host)}/.well-known/did.json`;
+    response = await safeFetch(didUrl, init);
   } else {
     throw new Error(`Unsupported DID method: ${decoded}`);
   }
-  const response = await safeFetch(didUrl, {
-    headers: { "Cache-Control": "no-cache" },
-    signal: AbortSignal.timeout(10_000),
-  });
   if (!response.ok) {
     await response.body?.cancel();
     throw new Error(`Failed to resolve DID: HTTP ${response.status}`);
