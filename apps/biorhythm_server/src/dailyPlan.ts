@@ -1,3 +1,10 @@
+import eventsMorningWorkday from "@bsky-affirmative-bot/shared-configs/json/event_morning_workday.json" with { type: "json" };
+import eventsMorningDayoff from "@bsky-affirmative-bot/shared-configs/json/event_morning_dayoff.json" with { type: "json" };
+import eventsNoonWorkday from "@bsky-affirmative-bot/shared-configs/json/event_noon_workday.json" with { type: "json" };
+import eventsNoonDayoff from "@bsky-affirmative-bot/shared-configs/json/event_noon_dayoff.json" with { type: "json" };
+import eventsEveningWorkday from "@bsky-affirmative-bot/shared-configs/json/event_evening_workday.json" with { type: "json" };
+import eventsEveningDayoff from "@bsky-affirmative-bot/shared-configs/json/event_evening_dayoff.json" with { type: "json" };
+import eventsNight from "@bsky-affirmative-bot/shared-configs/json/event_night.json" with { type: "json" };
 import { MemoryService } from "@bsky-affirmative-bot/clients";
 import {
   getDailyPlanMemoryImpressions,
@@ -623,6 +630,25 @@ const DAILY_PLAN_SCHEMA = {
   required: ["outfit", "companion", "moodDirection", "events"],
 };
 
+/**
+ * 日次予定表を立てるときの雰囲気の参考。これまで各stepに丸ごと渡していた例文を1日1回に移した。
+ *
+ * **Sleep は渡さない。** event_midnight.json は「眠れないから日記を書いた」「寝返りしたら
+ * ペットがいた」のような眠れない深夜の行動で、夢ではない。予定表の Sleep は夢の中の出来事
+ * なので、これを参考例に置くと「寝る前に日記を書く」のような夢でない Sleep が混ざる
+ * （2026-11-30 の評価で約5〜7%。プロンプトで名指しで禁じても減らなかった）。
+ * 夢の書き方は buildSeasonalWorksSection の指示が持つ。Sleep 中の状況描写（manager.ts）は
+ * 引き続き event_midnight.json を使う。
+ */
+export function dailyPlanEventSamples(isWeekend: boolean): Record<string, unknown> {
+  return {
+    WakeUp: isWeekend ? eventsMorningDayoff : eventsMorningWorkday,
+    Study: isWeekend ? eventsNoonDayoff : eventsNoonWorkday,
+    FreeTime: isWeekend ? eventsEveningDayoff : eventsEveningWorkday,
+    Relax: eventsNight,
+  };
+}
+
 export function buildDailyPlanPrompt(input: {
   botDate: string;
   isWeekend: boolean;
@@ -838,6 +864,59 @@ export function findPlanPlaceShortfalls(
 }
 
 /**
+ * 予定表の出力枠。`maxTextLength: null` の既定（OLLAMA_LONG_OUTPUT_TOKENS = 4096）では足りない。
+ *
+ * 25件の JSON は1項目1行のインデント付きで出てきて、実測で約11,000字・4096トークンぎりぎり。
+ * 枠に当たると JSON が途中で切れ、その日は前日の予定の使い回しになる（本番で 11/06・11/18、
+ * 2026-11-30 の評価では修正後8回中3回）。上限を上げても普段の生成時間は変わらない。
+ * プロンプトは約7,500トークンなので、num_ctx 32768 に対して十分収まる。
+ */
+export const DAILY_PLAN_OUTPUT_TOKENS = 6144;
+
+/** 出力が壊れていたとき（途中で切れた JSON など）に、同じプロンプトで作り直す回数。 */
+const DAILY_PLAN_PARSE_RETRIES = 1;
+
+/**
+ * 予定表を1枚生成して読む。保存も同行者の固定もしない（呼び出し側の仕事）。
+ *
+ * 評価スクリプト（scripts/probeDailyPlanDreams.mts）も本番と同じ経路を通すため、ここに切り出している。
+ * JSON として読めなかったときだけ作り直す。中身の検査（作品名・場所のルール）による作り直しは
+ * ensureDailyPlan 側で別に1回ある。
+ */
+export async function generateDailyPlan(
+  prompt: string,
+  botDate: string,
+  generate: typeof generateContentWithRetry = generateContentWithRetry,
+): Promise<DailyPlan | undefined> {
+  for (let attempt = 0; ; attempt++) {
+    const response = await generate({
+      feature: "BIORHYTHM_DAILY_PLAN",
+      // 予定表は25件のイベントを持つ JSON なので、投稿本文用の POST_TEXT_LIMIT（2100字）を
+      // 平気で超える。これは暴走ではなく想定どおりの長さで、リトライしても縮まらないので外す。
+      maxTextLength: null,
+      contents: [prompt],
+      config: {
+        // ペルソナはシステムターンに置く。予定表は botたん自身の1日なので、口調ではなく
+        // 趣味・交友関係が効いてほしい（TONE_RULES_JA は status_text 側で当てない方針と同じ）。
+        systemInstruction: SYSTEM_INSTRUCTION,
+        responseMimeType: "application/json",
+        responseSchema: DAILY_PLAN_SCHEMA,
+        maxOutputTokens: DAILY_PLAN_OUTPUT_TOKENS,
+      },
+    });
+    const text: string = response.text || "{}";
+    try {
+      return parseDailyPlan(JSON.parse(text), botDate);
+    } catch (error) {
+      if (!(error instanceof SyntaxError) || attempt >= DAILY_PLAN_PARSE_RETRIES) throw error;
+      console.warn(
+        `[WARN][BIORHYTHM] Daily plan JSON was unreadable (${text.length} chars); regenerating: ${error.message}`,
+      );
+    }
+  }
+}
+
+/**
  * 今日の予定表。bot 日が変わっていれば作り直す。
  *
  * 生成に失敗しても投げない。前日のプランがあれば日付だけ差し替えて再利用し、
@@ -878,21 +957,7 @@ export async function ensureDailyPlan(
     });
 
     const generate = async (prompt: string) => {
-      const response = await generateContentWithRetry({
-        feature: "BIORHYTHM_DAILY_PLAN",
-        // 予定表は25件のイベントを持つ JSON なので、投稿本文用の POST_TEXT_LIMIT（2100字）を
-        // 平気で超える。これは暴走ではなく想定どおりの長さで、リトライしても縮まらないので外す。
-        maxTextLength: null,
-        contents: [prompt],
-        config: {
-          // ペルソナはシステムターンに置く。予定表は botたん自身の1日なので、口調ではなく
-          // 趣味・交友関係が効いてほしい（TONE_RULES_JA は status_text 側で当てない方針と同じ）。
-          systemInstruction: SYSTEM_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseSchema: DAILY_PLAN_SCHEMA,
-        },
-      });
-      const parsed = parseDailyPlan(JSON.parse(response.text || "{}"), botDate);
+      const parsed = await generateDailyPlan(prompt, botDate);
       // schema とプロンプトに加えてコード側でも固定し、モデルの選択バイアスを残さない。
       if (!parsed) return undefined;
       // 「ひとり」の日に同行者つきの予定が混ざると、おでかけの重みだけが上がってしまう。

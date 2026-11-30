@@ -184,6 +184,19 @@ test("夢にこそ作品名を出させ、禁止するのは勉強中だけ", ()
   assert.doesNotMatch(section, /Sleep 中の予定に作品名を入れないこと/);
 });
 
+test("夢の手本を1つの題材に寄せない", () => {
+  // 手本が「『◯◯』のロボットに乗ってる夢」だけだった頃は、ロボットの出ない作品でも
+  // 「『FX戦士くるみちゃん』のロボットが戦っている夢」のように穴埋めされていた。
+  const section = buildSeasonalWorksSection([{ kind: "anime", title: "蒼穹のカノン" }]);
+
+  assert.match(section, /夢の中身は、選んだ作品に実際にある要素/);
+  assert.doesNotMatch(section, /『◯◯』のロボット/);
+  // 完成文の手本を置くと、それも写される（「世界に迷い込む夢」が46件中8件）。
+  // 写せる形の例は置かず、何を入れるかだけを指示する。
+  assert.match(section, /その作品でしか起きない場面を1つ書く/);
+  assert.doesNotMatch(section, /『◯◯』の[^」]*夢」/);
+});
+
 test("種別は日本語で並べる（日本語プロンプトに英語キーを混ぜない）", () => {
   const section = buildSeasonalWorksSection([{ kind: "anime", title: "蒼穹のカノン" }]);
 
