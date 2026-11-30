@@ -456,19 +456,27 @@ export async function postWhimsical(currentMood: string, botContext?: BotContext
   }
   const song = reservedSong?.song ?? null;
 
-  // Bluesky に出せると isJapanesePost が反転するので、Fedi の記録用に今回の言語を控える
-  const postedJapanese = isJapanesePost;
+  const request = buildWhimsicalPostRequest({
+    generated,
+    song,
+    isJapanesePost,
+    news: generated.usedNagiNews ? nagiNews : null,
+  });
   let results: Partial<Record<ScheduledPostNetwork, ScheduledPostResult>>;
   try {
-    results = await publish(buildWhimsicalPostRequest({
-      generated,
-      song,
-      isJapanesePost,
-      news: generated.usedNagiNews ? nagiNews : null,
-    }));
+    results = await publish(request);
   } catch (error) {
     // 外部投稿の成否を断定できないため、publishing の30日保護を残す。
     throw error;
+  }
+  const fedi = results.fedi;
+  const fediText = request.contentByTarget?.fedi?.text;
+  if (fedi && fediText) {
+    await recordFediScheduledPost("whimsical", () => setFediScheduledPostContext({
+      noteId: fedi.uri,
+      text: fediText,
+      ...(nagiNews && generated.usedNagiNews ? { linkTitle: nagiNews.titleJa } : {}),
+    }));
   }
   const published = Boolean(results.bsky || results.nagi);
 
@@ -515,16 +523,6 @@ export async function postWhimsical(currentMood: string, botContext?: BotContext
     await MemoryService.clearReplies();
     await MemoryService.incrementLang(langStr as any);
     isJapanesePost = !isJapanesePost;
-  }
-  const fedi = results.fedi;
-  if (fedi) {
-    await recordFediScheduledPost("whimsical", () => setFediScheduledPostContext({
-      noteId: fedi.uri,
-      text: postedJapanese ? generated.textJa : generated.textEn,
-      ...(nagiNews && generated.usedNagiNews
-        ? { linkTitle: postedJapanese ? nagiNews.titleJa : nagiNews.titleEn ?? nagiNews.titleJa }
-        : {}),
-    }));
   }
 }
 
@@ -639,11 +637,20 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
     // 絵は1日1枚ここだけで作る。本文が確定してから作るので、絵と文がずれない。
     const image = await buildGoodNightImage(generated.textJa, botContext);
 
-    const results = await publish(buildGoodNightPostRequest({
+    const request = buildGoodNightPostRequest({
       generated,
       image,
       nightVideo: nightVideo ? { uri: nightVideo.post_uri, cid: nightVideo.post_cid } : null,
-    }));
+    });
+    const results = await publish(request);
+    const fedi = results.fedi;
+    const fediText = request.contentByTarget?.fedi?.text;
+    if (fedi && fediText) {
+      await recordFediScheduledPost("good-night", () => setFediScheduledPostContext({
+        noteId: fedi.uri,
+        text: fediText,
+      }));
+    }
     if (results.bsky || results.nagi) {
       // 振り返った答えは翌日へ持ち越さない（朝の質問が出なかった日に前日の答えを読まない）。
       if (morningQuestion) {
@@ -665,13 +672,6 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
         uri: results.bsky.uri,
         text: `${generated.textJa}\n\n${generated.textEn}`,
       });
-    }
-    const fedi = results.fedi;
-    if (fedi) {
-      await recordFediScheduledPost("good-night", () => setFediScheduledPostContext({
-        noteId: fedi.uri,
-        text: `${generated.textJa}\n\n${generated.textEn}`,
-      }));
     }
     if (nightVideo && results.bsky?.nightVideoRepost) {
       await MemoryService.markNightVideoIntroduced(nightVideo.id, results.bsky.nightVideoRepost.uri)

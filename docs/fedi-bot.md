@@ -140,7 +140,7 @@ Misskey のストリーミングは「フォローを外された」ことを知
 | `fedi_question_state` | 朝の質問ノートの ID とテーマ。テーマも持つのは、Bluesky への投稿が失敗した日に古いテーマで答えないため |
 | `fedi_scheduled_post_context` | 最新の気まぐれ・おやすみノートの ID と、返答生成に渡す全文（とニュースの見出し） |
 
-- 照合はノートへの**直接の返信**だけ。Misskey のノートにはスレッドの根が載らないので、Bluesky のように孫返信までは追わない。
+- 定期ポストへの**直接の返信**を親ノート ID で照合する。親ノートの情報が省略されても ID が一致すれば返答する。
 - 1人1回。`claimFediScheduledReply` で `fedi_followers.question_note_id` / `last_whimsical_note_id` を先に書き換えて枠を取り、
   日次上限・生成失敗・投稿失敗のときは `releaseFediScheduledReply` で戻す。429 のときはキューが送り直すので戻さない。
 - 朝の質問への返答は `generateQuestionsAnswer(..., { badge: false })`。Bluesky 版はバッジとラベラー（Bluesky の URL）の

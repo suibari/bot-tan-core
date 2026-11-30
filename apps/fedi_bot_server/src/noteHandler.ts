@@ -86,14 +86,6 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
   const userId = fediUserId(deps.host, note.userId);
   const text = note.text!.trim();
   const displayName = displayNameOf(note);
-  const called = route.kind === "reply-to-bot" || route.calledBot;
-
-  const intents = await deps.resolveIntents({
-    text,
-    isReplyOrMentionToMe: called,
-    isCommunityMember: false,
-    allowedIntents: allowedIntentsOf(deps),
-  });
   const context: FediNoteContext = {
     note,
     userId,
@@ -101,6 +93,18 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
     text,
     displayName,
   };
+
+  if (route.kind === "reply-without-parent") {
+    const outcome = await deps.handleScheduledReply?.(context);
+    return !outcome || outcome === "not-scheduled" ? "skipped" : outcome;
+  }
+
+  const intents = await deps.resolveIntents({
+    text,
+    isReplyOrMentionToMe: route.kind === "reply-to-bot" || route.calledBot,
+    isCommunityMember: false,
+    allowedIntents: allowedIntentsOf(deps),
+  });
   if (intents.intents.has("reply_frequency") && intents.replyFrequency !== undefined) {
     const frequency = intents.replyFrequency;
     await deps.setReplyFrequency(userId, frequency);

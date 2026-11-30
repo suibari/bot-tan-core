@@ -26,8 +26,10 @@ export function decideFollowBack(user: MisskeyUserDetailed): FollowBackDecision 
 export type NoteRoute =
   /** 返信でない普通の投稿。定型文リプライの対象 */
   | { kind: "top-level"; calledBot: boolean }
-  /** botのノートへの返信。段階1ではコマンドだけ受け付ける */
+  /** botのノートへの返信 */
   | { kind: "reply-to-bot" }
+  /** 親の投稿者が不明なので、定期ポストの ID でだけ照合する */
+  | { kind: "reply-without-parent" }
   | { kind: "skip"; reason: NoteSkipReason };
 
 export type NoteSkipReason =
@@ -62,7 +64,8 @@ export function routeNote(note: MisskeyNote, botUserId: string): NoteRoute {
   if (hasNGWord(text)) return { kind: "skip", reason: "ng-word" };
 
   if (note.replyId) {
-    return note.reply?.userId === botUserId
+    if (!note.reply) return { kind: "reply-without-parent" };
+    return note.reply.userId === botUserId
       ? { kind: "reply-to-bot" }
       : { kind: "skip", reason: "reply-to-other" };
   }
