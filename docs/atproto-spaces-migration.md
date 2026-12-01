@@ -386,6 +386,15 @@ NAGI_SPACE_TEST_PDS_URL=<pds> NAGI_SPACE_TEST_PLC_URL=<plc> \
   2段階の「Nagi に戻す」、戻した後の保存が AppView へ行くこと。手順は nagi_client の `openspec/changes/archive/2026-12-01-move-private-data-to-pds/tasks.md`。
 - 開発用 DB（`nagi_dev`）には `0108_nagi_private_spaces.sql` を適用済み。本番 DB には未適用（マージ時に `drizzle:push`）。
 
+### goat のバージョン（12/1）
+
+`deploy.sh` は lexicon に差分があると `goat lex publish --update lexicons/com/suibari/nagi` を実行し、失敗すると非ゼロで終わる。
+goat 0.2.9 以前は `"type": "space"` を読めず `unexpected schema type: space` で止まる。0.2.10 で読めるようになった。
+Homebrew がまだ 0.2.9 なので、本番機と開発機に公式リリースの 0.2.10 を `~/.local/opt/goat/0.2.10/goat` に置き、
+`brew unlink goat` したうえで `/home/linuxbrew/.linuxbrew/bin/goat` からシンボリックリンクを張った
+（github-webhook.service の PATH はこのディレクトリが先頭）。0.2.7 は Cellar に残っている。
+Homebrew が 0.2.10 以降を出したら、`brew upgrade goat && brew link --overwrite goat` で戻す。
+
 ### 残り
 
 - AppView とクライアントの PR。マージはオーナー。マージ時の作業は `drizzle:push`。lexicon の公開は済んでいる。
