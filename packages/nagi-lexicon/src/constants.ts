@@ -312,10 +312,11 @@ export const NAGI_INGEST_COLLECTIONS = [
   NAGI.radio,
 ] as const;
 /**
- * 利用登録で記録する利用規約の版（規約ページの最終更新日）。規約を改めたら上げる。
+ * 利用登録で記録する、利用規約・プライバシーポリシーの版。nagi_client の
+ * LEGAL_LAST_UPDATED（src/lib/legal/meta.ts、両方の最終更新日）と同じ値にする。
  * 上げても既存の登録は消えず、次に register を呼んだときに新しい版へ書き換わる。
  */
-export const NAGI_TERMS_VERSION = "2026-11-12";
+export const NAGI_TERMS_VERSION = "2026-12-01";
 export const NAGI_APPVIEW_DID =
   process.env.NAGI_APPVIEW_DID ?? "did:web:nagi-api.suibari.com";
 /**
