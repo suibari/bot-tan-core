@@ -3,6 +3,7 @@ import test from "node:test";
 import { MisskeyRateLimitError } from "../src/misskey/api.js";
 import {
   analyzableTexts,
+  fortunePostAction,
   handleAnalyze,
   handleFortune,
   MIN_ANALYZE_NOTES,
@@ -220,4 +221,28 @@ test("性格分析の材料はフォロワー限定・ダイレクト・CW・空
     note({ id: "7", text: null }),
   ]);
   assert.deepEqual(texts, ["公開", "ホーム"]);
+});
+
+test("占い: 投稿の言い方を相手のサーバのソフトに合わせる", () => {
+  assert.equal(fortunePostAction({ host: null }), "Misskeyにノートする");
+  assert.equal(fortunePostAction({ host: "misskey.example", instance: { softwareName: "Sharkey" } }), "Misskeyにノートする");
+  assert.equal(fortunePostAction({ host: "mstdn.jp", instance: { softwareName: "mastodon" } }), "Mastodonに投稿する");
+  assert.equal(fortunePostAction({ host: "gts.example", instance: { softwareName: "gotosocial" } }), "SNSに投稿する");
+  assert.equal(fortunePostAction({ host: "unknown.example" }), "SNSに投稿する");
+});
+
+test("占い: 生成側へ投稿の言い方を渡す", async () => {
+  const { deps } = base();
+  const seen: string[] = [];
+  await handleFortune(
+    context({ note: note({ id: "c9", text: "占って！", user: { id: "u", username: "bob", host: "mstdn.jp", name: null, instance: { softwareName: "mastodon" } } }) }),
+    {
+      ...deps,
+      createFortune: async (_userinfo, options) => {
+        seen.push(options.postAction);
+        return { text: "運勢", data: Buffer.from("png"), mimeType: "image/png" };
+      },
+    } satisfies FortuneDeps,
+  );
+  assert.deepEqual(seen, ["Mastodonに投稿する"]);
 });

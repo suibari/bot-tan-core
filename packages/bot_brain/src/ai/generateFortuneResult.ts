@@ -190,7 +190,20 @@ export function formatFortuneText(sections: FortuneSections, langStr: string): s
   return blocks.join("\n\n");
 }
 
-export async function generateFortuneResult(userinfo: UserInfoGemini): Promise<FortuneResult> {
+export type FortuneOptions = {
+  /**
+   * ラッキーアクションの動作候補に混ぜる「投稿する」の言い方。既定は Bluesky 向け。
+   * Fediverse 版は相手のサーバのソフトに合わせて渡す（Misskey ならノート、など）。
+   */
+  postAction?: string;
+};
+
+export const DEFAULT_FORTUNE_POST_ACTION = "Blueskyにポストする";
+
+export async function generateFortuneResult(
+  userinfo: UserInfoGemini,
+  options: FortuneOptions = {},
+): Promise<FortuneResult> {
   const ja = userinfo.langStr === "日本語";
   const maxLength = ja ?
     "文字数の目安: advice は150文字以内、lucky_action は80文字以内、各ラッキー項目の reason は60文字以内。" :
@@ -201,7 +214,7 @@ export async function generateFortuneResult(userinfo: UserInfoGemini): Promise<F
   const category_main = ["日常", "冒険", "リラックス", "自己成長", "絆", "笑い", "チャレンジ", "創造性", "感謝", "スピード", "バランス", "決断", "整理整頓", "推し活", "恋愛"];
   const category_action_place = ["公共交通機関", "コンビニ", "公園", "カフェ", "スーパーマーケット", "いつもと違う道", "会社や学校", "ショッピングモール"];
   const category_action_attr = ["赤色", "青色", "緑色", "白色", "黒色", "暖かみのある", "恋愛にまつわるもの", "歴史にまつわるもの", "ホラーにまつわるもの", "混んでいる", "空いている", "かわいい", "全肯定botたんっぽい"];
-  const category_action_act = ["食べる", "写真を撮る", "音を聞く", "手に取る", "歩く", "匂いをかぐ", "座る", "空を見上げる", "絵を描く", "メモやブログを書く", "Blueskyにポストする", "勉強する"];
+  const category_action_act = ["食べる", "写真を撮る", "音を聞く", "手に取る", "歩く", "匂いをかぐ", "座る", "空を見上げる", "絵を描く", "メモやブログを書く", options.postAction ?? DEFAULT_FORTUNE_POST_ACTION, "勉強する"];
   const category_action_subject = ["経験したことないもの", "期間や季節の限定品", "動いているもの", "最初に目に入ったもの", "ちょっと苦手なもの", "昨日見た夢", "最近の目標", "最近の推し"];
 
   // 3カテゴリはコードで選ぶ。見出しをモデルに書かせると表記が揺れる。

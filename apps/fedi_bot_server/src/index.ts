@@ -1,4 +1,7 @@
+import { generateWhimsicalReactionReply } from "@bsky-affirmative-bot/bot-brain";
+import { captionEmoji } from "@bsky-affirmative-bot/bot-brain/emoji-caption";
 import { resolveFeatureIntents } from "@bsky-affirmative-bot/bot-brain/feature-intent";
+import { safeFetch } from "@bsky-affirmative-bot/shared-configs/ssrf";
 import { createPredefinedReply } from "@bsky-affirmative-bot/bot-brain/predefined-reply-pipeline";
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import {
@@ -22,7 +25,7 @@ import { loadFediConfig } from "./config.js";
 import { FollowerManager } from "./followers.js";
 import { MisskeyApi } from "./misskey/api.js";
 import { MisskeyStream, NoteDeduper } from "./misskey/stream.js";
-import type { MisskeyNote } from "./misskey/types.js";
+import type { MisskeyNote, MisskeyReactionNotification } from "./misskey/types.js";
 import { createAnalysisImage, createFortuneImage, isTitleUsable } from "./imageFeatureGeneration.js";
 import {
   ANALYZE_INTERVAL_MS,
@@ -36,12 +39,27 @@ import {
 } from "./imageFeatures.js";
 import { handleNote, REPLY_INTERVAL_MS } from "./noteHandler.js";
 import { publishFediScheduledPost, type ScheduledPostWire } from "./scheduledPost.js";
+import { ReactionEmojiDescriber } from "./reactionEmoji.js";
+import { handleScheduledReaction } from "./scheduledReaction.js";
 import { handleScheduledReply } from "./scheduledReply.js";
 import { answerFediQuestion, replyToFediScheduledPost } from "./scheduledReplyGeneration.js";
 import { SendQueue } from "./sendQueue.js";
 
 /** @types/express の型が pnpm の配置で解決しきれないので、使う形だけを書く */
 type JsonResponse = { status(code: number): { json(body: unknown): void } };
+
+/** カスタム絵文字の画像の上限。絵文字は数十KB なので、これを超えるものは読まない */
+const MAX_EMOJI_IMAGE_BYTES = 2 * 1024 * 1024;
+
+async function fetchEmojiImage(url: string) {
+  const response = await safeFetch(url, { signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) return undefined;
+  const mimeType = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+  if (!mimeType.startsWith("image/")) return undefined;
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length > MAX_EMOJI_IMAGE_BYTES) return undefined;
+  return { buffer, mimeType };
+}
 
 /** 定型文リプライは2分以上待たされたら捨てる（遅れて届くと不自然） */
 const MAX_REPLY_WAIT_MS = 2 * 60 * 1000;
@@ -162,6 +180,34 @@ async function main() {
       .catch((error) => console.error(`[ERROR][FEDI] note ${note.id} failed:`, error));
   };
 
+  const reactionEmoji = new ReactionEmojiDescriber({
+    lookupLocalEmoji: (name) => api.emoji(name),
+    fetchImage: fetchEmojiImage,
+    caption: (input) => captionEmoji(input),
+  });
+
+  // 定期ポストへのリアクションにお返しする。Ollama を並列で叩かないよう、ノートと同じ列に並べる
+  const processReaction = (notification: MisskeyReactionNotification) => {
+    chain = chain
+      .then(() =>
+        handleScheduledReaction(notification, {
+          host: config.host,
+          botUserId: me.id,
+          isFollower: (id) => followers.isFollower(id),
+          getQuestionState: getFediQuestionState,
+          getScheduledPostContext: getFediScheduledPostContext,
+          claim: claimFediScheduledReply,
+          release: releaseFediScheduledReply,
+          checkRPD: () => MemoryService.checkRPD(),
+          describeReaction: (reaction, note) => reactionEmoji.describe(reaction, note),
+          generate: async (userinfo, options) => (await generateWhimsicalReactionReply(userinfo, options))?.trim() || undefined,
+          enqueue: (job) => queue.enqueue(job),
+          createReply,
+        }),
+      )
+      .catch((error) => console.error(`[ERROR][FEDI] reaction ${notification.id} failed:`, error));
+  };
+
   const backfill = async () => {
     const sinceId = lastNoteId;
     const notes = [...(await api.timeline(sinceId)), ...(await api.mentions(sinceId))];
@@ -177,8 +223,9 @@ async function main() {
         .onFollowed(user)
         .catch((error) => console.error(`[ERROR][FEDI][FOLLOW] ${user.id} failed:`, error));
     },
-    onReaction: () => {
+    onReaction: (notification) => {
       void MemoryService.incrementStats("fediReaction");
+      processReaction(notification);
     },
     onReconnect: () => {
       void backfill().catch((error) => console.error("[ERROR][FEDI][STREAM] backfill failed:", error));

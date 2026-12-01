@@ -1,6 +1,6 @@
 import type { UserInfoGemini } from "@bsky-affirmative-bot/shared-configs";
 import { MisskeyRateLimitError } from "./misskey/api.js";
-import type { MisskeyNote } from "./misskey/types.js";
+import type { MisskeyNote, MisskeyUserLite } from "./misskey/types.js";
 import { sanitizeMisskeyText } from "./misskeyText.js";
 import { toUserInfo, type FediNoteContext } from "./noteContext.js";
 import type { SendJob } from "./sendQueue.js";
@@ -38,7 +38,7 @@ export type SentFeature = "fortune" | "analyze";
 
 export interface FortuneDeps extends ImageFeatureDeps {
   /** 占い結果を作って画像にする（bot-brain の generateFortuneResult + composeFortuneImage） */
-  createFortune: (userinfo: UserInfoGemini) => Promise<{ text: string; data: Buffer; mimeType: string }>;
+  createFortune: (userinfo: UserInfoGemini, options: { postAction: string }) => Promise<{ text: string; data: Buffer; mimeType: string }>;
 }
 
 export interface AnalyzeDeps extends ImageFeatureDeps {
@@ -132,10 +132,29 @@ function enqueueReleasingOnFailure(
   });
 }
 
+/** Misskey から派生したソフト。どれも投稿を「ノート」と呼ぶ */
+const MISSKEY_FAMILY = new Set([
+  "misskey", "sharkey", "firefish", "calckey", "cherrypick", "iceshrimp", "foundkey", "meisskey",
+]);
+
+/**
+ * 占いのラッキーアクションに混ぜる「投稿する」の言い方。Bluesky の「Blueskyにポストする」を
+ * 相手のサーバのソフトに合わせて言い換える。同じサーバ（io）の人は instance を持たない。
+ */
+export function fortunePostAction(user: Pick<MisskeyUserLite, "host" | "instance">): string {
+  if (!user.host) return "Misskeyにノートする";
+  const software = user.instance?.softwareName?.trim().toLowerCase() ?? "";
+  if (MISSKEY_FAMILY.has(software)) return "Misskeyにノートする";
+  if (software === "mastodon") return "Mastodonに投稿する";
+  return "SNSに投稿する";
+}
+
 /** 占い（Bluesky の FortuneFeature）。ラッキーバッジは付けない */
 export async function handleFortune(context: FediNoteContext, deps: FortuneDeps): Promise<ImageFeatureOutcome> {
   return withTimedSlot(context, "last_fortune_at", deps, async (keep, release) => {
-    const fortune = await deps.createFortune(toUserInfo(context));
+    const fortune = await deps.createFortune(toUserInfo(context), {
+      postAction: fortunePostAction(context.note.user),
+    });
     const reply: ImageReply = {
       text: sanitizeMisskeyText(fortuneIntro(context)),
       image: {

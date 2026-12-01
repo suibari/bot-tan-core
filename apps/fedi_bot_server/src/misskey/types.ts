@@ -13,6 +13,8 @@ export interface MisskeyUserLite {
   host: string | null;
   name: string | null;
   isBot?: boolean;
+  /** リモートのユーザーだけに付く。同じサーバ（misskey.io）のユーザーには無い */
+  instance?: { softwareName?: string | null } | null;
 }
 
 export interface MisskeyUserDetailed extends MisskeyUserLite {
@@ -35,6 +37,30 @@ export interface MisskeyNote {
   mentions?: string[];
   reply?: { userId: string } | null;
   files?: MisskeyDriveFile[];
+  /** 他サーバのカスタム絵文字の画像。キーは `name@host`。ローカルの絵文字は載らない */
+  reactionEmojis?: Record<string, string>;
+}
+
+/**
+ * main チャンネルの通知のうち、botたんのノートへのリアクション。
+ * `reaction` は Unicode の絵文字か `:name@.:`（ローカル）/ `:name@host:`（他サーバ）。
+ */
+export interface MisskeyReactionNotification {
+  id: string;
+  type: "reaction";
+  createdAt: string;
+  userId: string;
+  user: MisskeyUserLite;
+  note: MisskeyNote;
+  reaction: string;
+}
+
+/** emoji エンドポイントの応答（ローカルのカスタム絵文字1件） */
+export interface MisskeyEmojiDetailed {
+  name: string;
+  aliases: string[];
+  url: string;
+  isSensitive?: boolean;
 }
 
 export interface MisskeyDriveFile {

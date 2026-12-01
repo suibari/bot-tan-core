@@ -1,11 +1,11 @@
 import WebSocket from "ws";
-import type { MisskeyNote, MisskeyUserLite } from "./types.js";
+import type { MisskeyNote, MisskeyReactionNotification, MisskeyUserLite } from "./types.js";
 
 export interface MisskeyStreamHandlers {
   onNote: (note: MisskeyNote) => void;
   onFollowed: (user: MisskeyUserLite) => void;
-  /** botたんのノートがリアクションされた（main チャンネルの通知）。ダッシュボードの回数用 */
-  onReaction?: () => void;
+  /** botたんのノートがリアクションされた（main チャンネルの通知）。回数と、定期ポストへのお返し用 */
+  onReaction?: (notification: MisskeyReactionNotification) => void;
   /** 2回目以降の接続が開いたとき。切れていた間の取りこぼしを埋める */
   onReconnect: () => void;
 }
@@ -106,7 +106,7 @@ export class MisskeyStream {
       if (type === "followed") this.handlers.onFollowed(body as MisskeyUserLite);
       else if (type === "mention" || type === "reply") this.handlers.onNote(body as MisskeyNote);
       else if (type === "notification" && (body as { type?: string } | undefined)?.type === "reaction") {
-        this.handlers.onReaction?.();
+        this.handlers.onReaction?.(body as MisskeyReactionNotification);
       }
     }
   }
