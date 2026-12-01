@@ -5,7 +5,7 @@ import axios from "axios";
  * Bluesky サーバの /posts/scheduled も受け付けない（二重に塞いでいる）。
  */
 export type ScheduledPostKind = "morning" | "whimsical" | "good-night" | "monologue";
-export type ScheduledPostNetwork = "bsky" | "nagi";
+export type ScheduledPostNetwork = "bsky" | "nagi" | "fedi";
 
 /**
  * おやすみポストで紹介する夜の動画（bot-tan-youtuber が 18:00 に Bluesky へ投稿したもの）。
@@ -46,20 +46,17 @@ export interface ScheduledPostTranslation {
 }
 
 /**
- * Bluesky の本文の後ろに置く、同じ内容の Nagi 投稿へのリンク（Bluesky だけが使う）。
- * label は別の言語で読みたい人への導線（「🌐 English」など）、seeMoreLabel は
- * 本文が 300 字に収まらず冒頭で切ったときに付ける「もっと見る」の文言。
+ * Bluesky から同じ内容の Nagi 投稿へ移動し、別の言語で読むためのリンク。
  * Nagi への投稿が失敗した回はリンクを付けずに投稿する。
  */
 export interface ScheduledPostNagiLink {
   label: string;
-  seeMoreLabel: string;
 }
 
 export interface ScheduledPostRequest {
   kind: ScheduledPostKind;
   text: string;
-  /** 本文を切っても残す末尾（ハッシュタグ・曲など）。Bluesky だけが使う。 */
+  /** 本文に続ける末尾（ハッシュタグ・曲など）。Bluesky だけが使う。 */
   footer?: string;
   nagiLink?: ScheduledPostNagiLink;
   /** nagiLink のリンク先。ScheduledPostService が Nagi へ先に投稿して埋める。 */
@@ -111,6 +108,10 @@ export interface ScheduledPostPublishRequest {
   contentByTarget: Partial<Record<ScheduledPostNetwork, ScheduledPostContent>>;
 }
 
+/**
+ * 投稿結果。Fediverse（Misskey）には URI と CID が無いので、`uri` と `cid` のどちらにも
+ * ノート ID を入れて返す。
+ */
 export interface ScheduledPostResult {
   uri: string;
   cid: string;
@@ -120,6 +121,16 @@ export interface ScheduledPostResult {
 
 const BSKY_BOT_SERVER_URL = process.env.BSKY_BOT_SERVER_URL || "http://localhost:3001";
 const NAGI_BOT_SERVER_URL = process.env.NAGI_BOT_SERVER_URL || "http://localhost:3003";
+const FEDI_BOT_SERVER_URL = process.env.FEDI_BOT_SERVER_URL || "http://localhost:3005";
+
+const SERVER_URL_BY_TARGET: Record<ScheduledPostNetwork, string> = {
+  bsky: BSKY_BOT_SERVER_URL,
+  nagi: NAGI_BOT_SERVER_URL,
+  fedi: FEDI_BOT_SERVER_URL,
+};
+
+const isScheduledPostNetwork = (target: string): target is ScheduledPostNetwork =>
+  target in SERVER_URL_BY_TARGET;
 const MAX_TRANSPORT_ATTEMPTS = 3;
 
 /**
@@ -155,7 +166,7 @@ function configuredTargets(): ScheduledPostNetwork[] {
   const targets = (process.env.SCHEDULED_POST_TARGETS || "bsky")
     .split(",")
     .map((target) => target.trim())
-    .filter((target): target is ScheduledPostNetwork => target === "bsky" || target === "nagi");
+    .filter(isScheduledPostNetwork);
 
   const uniqueTargets = [...new Set(targets)];
   return uniqueTargets.length > 0 ? uniqueTargets : ["bsky"];
@@ -165,7 +176,7 @@ async function deliver(
   target: ScheduledPostNetwork,
   wireRequest: ScheduledPostRequest,
 ): Promise<ScheduledPostResult> {
-  const baseUrl = target === "bsky" ? BSKY_BOT_SERVER_URL : NAGI_BOT_SERVER_URL;
+  const baseUrl = SERVER_URL_BY_TARGET[target];
   for (let attempt = 1; attempt <= MAX_TRANSPORT_ATTEMPTS; attempt++) {
     try {
       const response = await axios.post<ScheduledPostResult>(`${baseUrl}/posts/scheduled`, wireRequest);
@@ -187,12 +198,12 @@ export class ScheduledPostService {
       ...request.contentByTarget[target]!,
     });
     // Bluesky に Nagi の URL を載せる回は、Nagi の投稿を待ってから Bluesky へ出す。
-    // それ以外は従来どおり並列に出し、片方の失敗がもう片方を止めないようにする。
+    // それ以外（Fediverse を含む）は従来どおり並列に出し、片方の失敗がもう片方を止めないようにする。
     const nagiFirst = targets.includes("nagi") && Boolean(request.contentByTarget.bsky?.nagiLink);
     const nagiTask = targets.includes("nagi") ? deliver("nagi", wire("nagi")) : undefined;
     const tasks = targets.map((target) => {
       if (target === "nagi") return nagiTask!;
-      if (!nagiFirst) return deliver(target, wire(target));
+      if (target !== "bsky" || !nagiFirst) return deliver(target, wire(target));
       return nagiTask!.then(
         (nagi) => deliver(target, { ...wire(target), nagiPost: { uri: nagi.uri, cid: nagi.cid } }),
         () => deliver(target, wire(target)),

@@ -127,17 +127,18 @@ publicApi.get("/history", async (req, res) => {
     res.status(400).json({ error: "days must be a positive number" });
     return;
   }
-  const days = Math.min(Math.floor(requested), MAX_HISTORY_DAYS);
+  const days = Math.min(Math.max(1, Math.floor(requested)), MAX_HISTORY_DAYS);
 
   try {
     const payload = await cached(`history:${days}`, async () => {
-      const [daily, nagiUsers, nagiChannels, nagiHourly] = await Promise.all([
+      const [daily, nagiUsers, nagiChannels, nagiHourly, fediFollowers] = await Promise.all([
         MemoryService.getDailyMetrics(days),
         MemoryService.getNagiUserHistory(days),
         MemoryService.getNagiChannelHistory(days),
         MemoryService.getNagiHourlyActivity(168),
+        MemoryService.getFediFollowerHistory(days),
       ]);
-      return { days, daily, nagiUsers, nagiChannels, nagiHourly };
+      return { days, daily, nagiUsers, nagiChannels, nagiHourly, fediFollowers };
     });
     res.json(payload);
   } catch (error) {

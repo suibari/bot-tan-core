@@ -39,8 +39,10 @@ test("おはよう：Blueskyは日本語の質問と固定タグ、英語はNagi
       bsky: {
         text: "日本語の生成本文",
         footer: "#全肯定質問コーナー #BottansQuestion",
-        nagiLink: { label: "🌐 English", seeMoreLabel: "もっと見る" },
+        nagiLink: { label: "🌐 English" },
       },
+      // Fedi は同じ日本語の本文にタグを続ける。Nagi へのリンクは付けない
+      fedi: { text: "日本語の生成本文\n\n#全肯定質問コーナー #BottansQuestion" },
       nagi: {
         text: "日本語の生成本文\n\n#全肯定質問コーナー #BottansQuestion",
         langs: ["ja"],
@@ -72,14 +74,19 @@ for (const isJapanesePost of [true, false]) {
           text: isJapanesePost ? "日本語の生成本文" : "Generated English text",
           footer: "MyMoodSong:\nagain - YUI\nhttps://www.youtube.com/watch?v=stub",
           nagiLink: isJapanesePost
-            ? { label: "🌐 English", seeMoreLabel: "もっと見る" }
-            : { label: "🌐 日本語", seeMoreLabel: "See more" },
+            ? { label: "🌐 English" }
+            : { label: "🌐 日本語" },
           external: {
             uri: "https://nagi.suibari.com/news/3newsrkey",
             title: isJapanesePost ? "日本語の見出し" : "English headline",
             description: isJapanesePost ? "Example News · Nagi のニュース" : "Example News · News on Nagi",
             thumbUrl: "https://image.example/news.jpg",
           },
+        },
+        // Fedi はカードの代わりに本文の末尾へニュースページの URL を置く。英語の回でも日本語
+        fedi: {
+          text: "日本語の生成本文" +
+            "\n\nMyMoodSong:\nagain - YUI\nhttps://www.youtube.com/watch?v=stub\n\nhttps://nagi.suibari.com/news/3newsrkey",
         },
         nagi: {
           text: "日本語の生成本文\n\nMyMoodSong:\nagain - YUI\nhttps://www.youtube.com/watch?v=stub",
@@ -106,7 +113,8 @@ test("気まぐれ：曲なし・ニュースなしで余分な要素や空の�
   assert.deepEqual(buildWhimsicalPostRequest({ generated, song: null, isJapanesePost: true, news: null }), {
     kind: "whimsical",
     contentByTarget: {
-      bsky: { text: "日本語の生成本文", nagiLink: { label: "🌐 English", seeMoreLabel: "もっと見る" } },
+      bsky: { text: "日本語の生成本文", nagiLink: { label: "🌐 English" } },
+      fedi: { text: "日本語の生成本文" },
       nagi: {
         text: "日本語の生成本文",
         langs: ["ja"],
@@ -125,8 +133,9 @@ test("気まぐれ：ニュースなし・曲ありでもニュース枠や画�
       bsky: {
         text: "日本語の生成本文",
         footer: "MyMoodSong:\nagain - YUI\nhttps://www.youtube.com/watch?v=stub",
-        nagiLink: { label: "🌐 English", seeMoreLabel: "もっと見る" },
+        nagiLink: { label: "🌐 English" },
       },
+      fedi: { text: "日本語の生成本文\n\nMyMoodSong:\nagain - YUI\nhttps://www.youtube.com/watch?v=stub" },
       nagi: {
         text: "日本語の生成本文\n\nMyMoodSong:\nagain - YUI\nhttps://www.youtube.com/watch?v=stub",
         langs: ["ja"],
@@ -150,12 +159,14 @@ for (const withVideo of [true, false]) {
         contentByTarget: {
           bsky: {
             text: "日本語の生成本文",
-            nagiLink: { label: "🌐 English", seeMoreLabel: "もっと見る" },
+            nagiLink: { label: "🌐 English" },
             ...(withImage ? { image } : {}),
             ...(withVideo
               ? { nightVideo }
               : {}),
           },
+          // 絵も動画も付けない
+          fedi: { text: "日本語の生成本文" },
           nagi: {
             text: "日本語の生成本文",
             langs: ["ja"],

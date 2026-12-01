@@ -1,12 +1,13 @@
 import { AppBskyFeedPost } from "@atproto/api"; type Record = AppBskyFeedPost.Record;
 import { $Typed, AppBskyEmbedRecord, AppBskyEmbedExternal, BlobRef } from "@atproto/api";
-import { post } from "./post.js";
+import { post, type PostOptions } from "./post.js";
 import { ComAtprotoRepoStrongRef } from "@atproto/api"; type Main = ComAtprotoRepoStrongRef.Main;
 import { POST_TEXT_LIMIT } from "@bsky-affirmative-bot/shared-configs";
 
 /**
  * 300文字以上のポストの場合、自動で分割投稿する
  * @param embedTo 引用ポスト先のレコード。連続ポストの最初のポストで引用される
+ * @param firstPostLink コードで作った自前サービスへのリンク。収まる最初のポストに付ける
  */
 export async function postContinuous(
   text: string,
@@ -25,6 +26,7 @@ export async function postContinuous(
   },
   external?: AppBskyEmbedExternal.External,
   postImpl: typeof post = post,
+  firstPostLink?: { label: string; uri: string },
 ): Promise<{ uri: string; cid: string; }> {
   // ポスト制限文字数以上の場合は切り詰める
   if (text.length > POST_TEXT_LIMIT) {
@@ -33,7 +35,17 @@ export async function postContinuous(
   }
 
   const MAX_LENGTH = 300;
-  const parts = splitTextSmart(text, MAX_LENGTH);
+  const linkLength = firstPostLink ? `\n\n${firstPostLink.label}`.length : 0;
+  const parts = splitTextSmart(text, MAX_LENGTH, linkLength);
+  let linkPart = -1;
+  if (firstPostLink) {
+    linkPart = parts.findIndex((part) => part.length + linkLength <= MAX_LENGTH);
+    // 枠いっぱいの URL などで本文とリンクを同居させられないときは、リンクを独立させる。
+    if (linkPart === -1) {
+      linkPart = parts.length;
+      parts.push("");
+    }
+  }
 
   // 本文中のメンションは返信相手だけ残す（post.ts の sanitizeBotPostFacets）。
   // 分割した2本目以降の親は bot 自身なので、親ではなく元の返信先から決める。
@@ -123,7 +135,19 @@ export async function postContinuous(
       newRecord.embed = { $type: "app.bsky.embed.external", external };
     }
 
-    const result = await postImpl(newRecord, undefined, { mentionDids });
+    const options: PostOptions = { mentionDids };
+    if (firstPostLink && i === linkPart) {
+      const prefix = currentText ? `${currentText}\n\n` : "";
+      newRecord.text = prefix + firstPostLink.label;
+      options.linkFacets = [{
+        index: {
+          byteStart: Buffer.byteLength(prefix),
+          byteEnd: Buffer.byteLength(newRecord.text),
+        },
+        features: [{ $type: "app.bsky.richtext.facet#link", uri: firstPostLink.uri }],
+      }];
+    }
+    const result = await postImpl(newRecord, undefined, options);
     if (isFirst) {
       firstPostResult = result;
     }
@@ -147,7 +171,7 @@ type Element =
   | { type: 'url'; text: string }
   | { type: 'char'; text: string };
 
-function splitTextSmart(text: string, MAX_LENGTH: number): string[] {
+function splitTextSmart(text: string, maxLength: number, firstPartReserve: number): string[] {
   // 1. URLs and normal text tokenization
   const tokens: Token[] = [];
   const URL_REGEX = /https?:\/\/[^\s]+/g;
@@ -192,7 +216,8 @@ function splitTextSmart(text: string, MAX_LENGTH: number): string[] {
   for (let i = 0; i < elements.length; i++) {
     const el = elements[i];
 
-    if ((buffer + el.text).length <= MAX_LENGTH) {
+    const limit = parts.length === 0 ? maxLength - firstPartReserve : maxLength;
+    if (buffer.length + el.text.length <= limit) {
       buffer += el.text;
       continue;
     }

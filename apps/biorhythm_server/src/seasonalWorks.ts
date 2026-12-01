@@ -230,6 +230,34 @@ async function loadState(): Promise<SeasonalWorksState | undefined> {
  * 取得に失敗しても投げない。前回の works があればそれを、無ければ空配列を返し、
  * 呼び出し側（日次予定表）は作品セクションごと省く。「無い日を語らせない」方針。
  */
+/** Bot Memory API（GET /bot/seasonal-works）で返す形。声の会話に要る種類・題名・短い事実だけにする */
+export type SeasonalWorksSummary = {
+  season: string | null;
+  fetchedAt: string | null;
+  works: Array<{ kind: WorkKind; title: string; hookJa?: string }>;
+};
+
+export function serializeSeasonalWorks(state: SeasonalWorksState | undefined): SeasonalWorksSummary {
+  if (!state) return { season: null, fetchedAt: null, works: [] };
+  return {
+    season: state.season,
+    fetchedAt: state.fetchedAt,
+    works: state.works.map((work) => ({
+      kind: work.kind,
+      title: work.title,
+      ...(work.hookJa ? { hookJa: work.hookJa } : {}),
+    })),
+  };
+}
+
+/**
+ * いまの一覧を読むだけ（bot-tan-convo の声の会話が、作品の好みを聞かれたときに使う）。
+ * ensureSeasonalWorks と違って古くても作り直さない。外から何度呼ばれても AI を呼ばないため。
+ */
+export async function readSeasonalWorks(): Promise<SeasonalWorksSummary> {
+  return serializeSeasonalWorks(await loadState());
+}
+
 export async function ensureSeasonalWorks(
   now: Date = new Date(),
 ): Promise<SeasonalWork[]> {
@@ -362,7 +390,10 @@ export function buildSeasonalWorksSection(
   - 候補から名前を選べないなら、**その予定は作品に触れない別の内容にしてください**（散歩、料理、片付けなど）。中途半端に一般名詞で濁さないこと。
   - **候補にない名前を書いてはいけません**（実在しないものを作らないこと）。
   - 1日のうち作品に触れる予定は4〜6件を目安にして、**同じ種別に偏らせないこと**（アニメばかりにしない。ドラマ・小説・音楽・ホビーも混ぜる）。
-  - **Sleep（夢の中）の予定こそ作品名を出してください。**「かっこいいロボットが戦ってる夢」「不思議な能力バトルの夢」のような一般名詞で終わらせず、「『◯◯』のロボットに乗ってる夢」のように候補の作品名で書くこと。
+  - **Sleep（夢の中）の予定こそ作品名を出してください。**「アニメの夢」「ゲームの夢」のような一般名詞で終わらせず、候補の作品名で書くこと。
+  - **夢の中身は、選んだ作品に実際にある要素（登場人物・舞台・物語・曲・遊び方など）だけで作ること。**その作品に出てこないもの（ロボット、能力バトル、魔法など）を足してはいけません。中身をよく知らない作品は夢に選ばず、中身を知っている候補を選ぶこと。
+  - **夢は、その作品でしか起きない場面を1つ書くこと。**登場人物の名前・場所の名前・作中の出来事や遊び方のどれかを入れる。作品名だけ差し替えれば別の作品でも通じる書き方（「世界に入る夢」「キャラと過ごす夢」「続きを遊ぶ夢」など）にしないこと。
+  - 夢どうしで同じ言い回しを使い回さないこと。
   - Study 中の予定にだけは作品名を入れないこと（勉強中なので）。
   - ホビーは「見る」ではなく、組み立てる・飾る・眺める・遊ぶといった予定にすること。${avoid}
 ${JSON.stringify(works.map(({ kind, title }) => ({ kind, title })))}`;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadImage } from "@napi-rs/canvas";
-import { composeFortuneImage } from "../src/features/fortuneImage.js";
+import { composeFortuneImage } from "../src/postImage/fortuneImage.js";
 
 const fortune = {
   fortune: "【今日の運勢】\n笑顔の日。\n\n【ラッキーフード】 カレー\n元気が出るから。",

@@ -3,6 +3,7 @@ import {
   ScheduledPostService,
   type ScheduledPostImage,
   type ScheduledPostPublishRequest,
+  type ScheduledPostNetwork,
   type ScheduledPostResult,
 } from "@bsky-affirmative-bot/clients";
 import {
@@ -36,6 +37,8 @@ import {
   releaseBotSongSelection,
   releaseDailyDrawing,
   SCHEDULED_POST_SONG_SCOPE,
+  setFediQuestionState,
+  setFediScheduledPostContext,
 } from "@bsky-affirmative-bot/database";
 import { fetchDisplayName } from "./displayName.js";
 import { loadQuestionThemeHistory, rememberQuestionTheme } from "./questionThemeHistory.js";
@@ -284,6 +287,18 @@ async function publish(request: ScheduledPostPublishRequest) {
   return ScheduledPostService.publish(request);
 }
 
+/**
+ * Fediverse に出せたときだけ、返答の照合に使うノート ID を残す。Bluesky の状態とは
+ * 別のキーなので、どちらか片方だけ成功しても混ざらない。失敗しても投稿の後処理は止めない。
+ */
+async function recordFediScheduledPost(label: string, write: () => Promise<void>) {
+  try {
+    await write();
+  } catch (error) {
+    console.error(`[ERROR][SCHEDULED_POST] Failed to record fedi ${label} state:`, error);
+  }
+}
+
 export async function settleScheduledSongReservation(
   reservedSong: ReservedMoodSong,
   results: Partial<Record<"bsky" | "nagi", ScheduledPostResult>>,
@@ -343,6 +358,10 @@ export async function postMorning(botContext?: BotContext) {
   }
   if (results.bsky) {
     await MemoryService.setQuestionState(results.bsky.uri, theme);
+  }
+  const fedi = results.fedi;
+  if (fedi) {
+    await recordFediScheduledPost("question", () => setFediQuestionState({ noteId: fedi.uri, theme }));
   }
 }
 
@@ -437,17 +456,27 @@ export async function postWhimsical(currentMood: string, botContext?: BotContext
   }
   const song = reservedSong?.song ?? null;
 
-  let results: Partial<Record<"bsky" | "nagi", ScheduledPostResult>>;
+  const request = buildWhimsicalPostRequest({
+    generated,
+    song,
+    isJapanesePost,
+    news: generated.usedNagiNews ? nagiNews : null,
+  });
+  let results: Partial<Record<ScheduledPostNetwork, ScheduledPostResult>>;
   try {
-    results = await publish(buildWhimsicalPostRequest({
-      generated,
-      song,
-      isJapanesePost,
-      news: generated.usedNagiNews ? nagiNews : null,
-    }));
+    results = await publish(request);
   } catch (error) {
     // 外部投稿の成否を断定できないため、publishing の30日保護を残す。
     throw error;
+  }
+  const fedi = results.fedi;
+  const fediText = request.contentByTarget?.fedi?.text;
+  if (fedi && fediText) {
+    await recordFediScheduledPost("whimsical", () => setFediScheduledPostContext({
+      noteId: fedi.uri,
+      text: fediText,
+      ...(nagiNews && generated.usedNagiNews ? { linkTitle: nagiNews.titleJa } : {}),
+    }));
   }
   const published = Boolean(results.bsky || results.nagi);
 
@@ -608,11 +637,20 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
     // 絵は1日1枚ここだけで作る。本文が確定してから作るので、絵と文がずれない。
     const image = await buildGoodNightImage(generated.textJa, botContext);
 
-    const results = await publish(buildGoodNightPostRequest({
+    const request = buildGoodNightPostRequest({
       generated,
       image,
       nightVideo: nightVideo ? { uri: nightVideo.post_uri, cid: nightVideo.post_cid } : null,
-    }));
+    });
+    const results = await publish(request);
+    const fedi = results.fedi;
+    const fediText = request.contentByTarget?.fedi?.text;
+    if (fedi && fediText) {
+      await recordFediScheduledPost("good-night", () => setFediScheduledPostContext({
+        noteId: fedi.uri,
+        text: fediText,
+      }));
+    }
     if (results.bsky || results.nagi) {
       // 振り返った答えは翌日へ持ち越さない（朝の質問が出なかった日に前日の答えを読まない）。
       if (morningQuestion) {
@@ -658,13 +696,14 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
 }
 
 /**
- * 日次リセットの直前に呼ぶ。Bluesky / Nagi / 共通をひとまとめの jsonb で残すので、
+ * 日次リセットの直前に呼ぶ。Bluesky / Nagi / Fediverse / 共通をひとまとめの jsonb で残すので、
  * 指標が増えてもテーブル定義は変えなくてよい。
  */
 async function snapshotDailyMetrics(currentFollowers: number) {
-  const [daily, nagi] = await Promise.all([
+  const [daily, nagi, fedi] = await Promise.all([
     MemoryService.getDailyStats(),
     MemoryService.getNagiStats(),
+    MemoryService.getFediStats(),
   ]);
 
   // クラウド（Gemini）とローカル（Ollama）は別カウンタ。合算しない。
@@ -694,6 +733,14 @@ async function snapshotDailyMetrics(currentFollowers: number) {
       totalReactions: nagi.totalReactions,
       totalPosts: nagi.totalPosts,
       totalChannels: nagi.totalChannels,
+    },
+    fedi: {
+      currentFollowers: fedi.currentFollowers,
+      reactions: daily.fediReaction ?? 0,
+      affirmations: daily.fediAffirmation ?? 0,
+      affirmedUsers: daily.uniqueFediAffirmationUserCount ?? 0,
+      fortune: daily.fediFortune ?? 0,
+      analysis: daily.fediAnalysis ?? 0,
     },
     common: {
       // aiRequests は移行前からクラウド(Gemini)のみを数えている。推移の意味を変えない

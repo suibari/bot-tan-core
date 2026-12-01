@@ -1,0 +1,49 @@
+# Fediverse 版botたんの開発用 Misskey（docs/fedi-bot.md）。
+# misskey.io の元になっている版に合わせる。連合はしない（localhost で閉じる）。
+name: fedi-dev
+services:
+  misskey:
+    image: misskey/misskey:2025.4.1
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      files-permissions:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${FEDI_DEV_MISSKEY_PORT:-3390}:3000"
+    volumes:
+      - ./default.yml:/misskey/.config/default.yml:ro
+      - misskey_files:/misskey/files
+  # 名前付きボリュームは root の持ち物で作られるが、Misskey は uid 991 で動くので
+  # ドライブへのアップロードが EACCES になる。起動前に持ち主を合わせる。
+  files-permissions:
+    image: alpine:3.20
+    command: ["chown", "-R", "991:991", "/files"]
+    volumes:
+      - misskey_files:/files
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: misskey
+      POSTGRES_USER: misskey
+      POSTGRES_PASSWORD: misskey
+    volumes:
+      - misskey_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U misskey -d misskey"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  misskey_db:
+  misskey_files:

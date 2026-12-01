@@ -22,6 +22,10 @@
       "types": "./dist/util/ssrf.d.ts",
       "import": "./dist/util/ssrf.js"
     },
+    "./plcDirectory": {
+      "types": "./dist/config/plcDirectory.d.ts",
+      "import": "./dist/config/plcDirectory.js"
+    },
     "./json/*": "./src/json/*"
   },
   "scripts": {

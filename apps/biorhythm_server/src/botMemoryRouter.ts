@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import type { SeasonalWorksSummary } from "./seasonalWorks.js";
 import { Router } from "express";
 import {
   BOT_MEMORY_SOURCE_TYPES,
@@ -148,6 +149,8 @@ export type BotMemoryRouterOptions = {
   getDailyPlan?: () => Promise<{ botDate: string; outfit: string } | undefined>;
   /** since 以降の行動を新しい順に limit 件まで。無ければ GET /bot/activities は 503 */
   getActivities?: (since: Date, limit: number) => Promise<BotActivity[]>;
+  /** 今期の作品の一覧（読むだけ・作り直さない）。無ければ GET /bot/seasonal-works は 503 */
+  getSeasonalWorks?: () => Promise<SeasonalWorksSummary>;
 };
 
 const ACTIVITY_MAX_HOURS = 48;
@@ -221,6 +224,23 @@ export function createBotMemoryRouter(secret: string | undefined, options: BotMe
     } catch (error) {
       console.error("[ERROR][BOT_MEMORY_API] daily plan failed", error);
       res.status(500).json({ error: "daily plan failed" });
+    }
+  });
+
+  /**
+   * 今期の作品の一覧。bot-tan-convo の声の会話が、好きなアニメなどを聞かれたときに一覧から選ぶ（Nagi Space の BOT-17）。
+   * 検索で作った話題作の一覧で、利用者の投稿から拾った作品名は含まない。一覧が無ければ works は空
+   */
+  router.get("/bot/seasonal-works", async (_req, res) => {
+    if (!options.getSeasonalWorks) {
+      res.status(503).json({ error: "seasonal works not available" });
+      return;
+    }
+    try {
+      res.json(await options.getSeasonalWorks());
+    } catch (error) {
+      console.error("[ERROR][BOT_MEMORY_API] seasonal works failed", error);
+      res.status(500).json({ error: "seasonal works failed" });
     }
   });
 

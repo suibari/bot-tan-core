@@ -98,6 +98,18 @@ if name == 'docker':
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(['sudo', '-n', 'docker', 'compose', 'pull'], calls)
 
+    def test_fedi_change_restarts_fedi_bot(self):
+        for diff in ('apps/fedi_bot_server/src/index.ts', 'packages/bot_brain/src/index.ts'):
+            with self.subTest(diff=diff):
+                result, calls = self.run_deploy(diff=diff)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(['systemctl', 'restart', 'fedi-bot.service'], calls)
+
+    def test_other_app_change_does_not_restart_fedi_bot(self):
+        result, calls = self.run_deploy(diff='apps/nagi_bot_server/src/index.ts')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(['systemctl', 'restart', 'fedi-bot.service'], calls)
+
 
 if __name__ == '__main__':
     unittest.main()

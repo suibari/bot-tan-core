@@ -386,6 +386,14 @@ export interface DailyReport {
    */
   searchRpd: number;
   searchRpdError: number;
+  /** Fediverse（Misskey）での占い・性格分析の回数。Bluesky の fortune / analysis とは別。 */
+  fediFortune: number;
+  fediAnalysis: number;
+  /** Fediverse で全肯定（定型文の返信）した回数と、その人数（ユニーク）。 */
+  fediAffirmation: number;
+  uniqueFediAffirmationUserCount: number;
+  /** botたんのノートが Fediverse でリアクションされた回数。 */
+  fediReaction: number;
   lastInitializedDate: string;
 }
 
@@ -416,5 +424,13 @@ export interface Stats {
    */
   searchRpd: number;
   searchRpdError: number;
+  /**
+   * Fediverse（Misskey）での占い・性格分析の回数。fortune / analysis は Bluesky の数として
+   * 見せているので混ぜない。bot-tan.com のダッシュボードの Fediverse 欄に出す。
+   */
+  fediFortune: number;
+  fediAnalysis: number;
+  fediAffirmation: number;
+  fediReaction: number;
 }
 export type Status = 'WakeUp' | 'Study' | 'FreeTime' | 'Relax' | 'Sleep';

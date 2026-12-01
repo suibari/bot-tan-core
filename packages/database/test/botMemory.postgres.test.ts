@@ -125,10 +125,14 @@ test("migration-backed upsert, backfill, and reaction purge are idempotent", {
     assert.equal(first.total, second.total);
     assert.equal(afterFirst[0].count, afterSecond[0].count);
 
-    const contents = await setup`select content from affirmative_bot.bot_memory_documents order by content`;
+    const contents = await setup`select content, visibility from affirmative_bot.bot_memory_documents order by content`;
     const text = contents.map((row) => row.content).join("\n");
     assert.match(text, /購読者のAI対象/);
-    assert.doesNotMatch(text, /非購読者のAI対象|定型文対象|こっそりAI対象/);
+    assert.doesNotMatch(text, /非購読者のAI対象|定型文対象/);
+    assert.deepEqual(
+      contents.filter((row) => row.content === "NagiこっそりAI対象").map((row) => row.visibility),
+      ["kossori"],
+    );
     assert.doesNotMatch(text, /購読者がいいねしたbotたんの朝|非購読者がいいねしたbotたんの夜/);
     assert.match(text, /Nagiで受けた返信/);
     assert.doesNotMatch(text, /喜んで跳ねる猫/);

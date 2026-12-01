@@ -12,6 +12,7 @@ import { DailyReport, Stats } from '@bsky-affirmative-bot/shared-configs';
 import EventEmitter from "events";
 import { MemoryService } from "@bsky-affirmative-bot/clients";
 import type {
+  FediStats,
   NagiStats,
   RecentBotMemoryImpression,
   RepoWritePointUsage,
@@ -28,6 +29,7 @@ import { buildBiorhythmBotContext } from "./botMemory.js";
 import { loadSelfPostMemory, rememberOwnPost, tomorrowHookFor } from "./selfPostMemory.js";
 import {
   buildPlannedEventSection,
+  dailyPlanEventSamples,
   ensureDailyPlan,
   markPlannedEventUsed,
   outingStyleOf,
@@ -90,6 +92,7 @@ interface BotStat {
   /** bot-tan.com のダッシュボード用。既存フィールドは互換のため触らない。 */
   bsky: { currentFollowers: number };
   nagi: NagiStats;
+  fedi: FediStats;
   repoWritePoints: RepoWritePointUsage;
   health: HealthSnapshot | null;
   topPost: TopPost | null;
@@ -128,6 +131,7 @@ export class BiorhythmManager extends EventEmitter {
    * たびに呼ばれる。毎回叩かないよう短い TTL で持ち回す。
    */
   private nagiStatsCache: { at: number; value: NagiStats } | null = null;
+  private fediStatsCache: { at: number; value: FediStats } | null = null;
   private repoWritePointsCache: { at: number; value: RepoWritePointUsage } | null =
     null;
   private memoryImpressionsCache: {
@@ -382,6 +386,15 @@ export class BiorhythmManager extends EventEmitter {
     return value;
   }
 
+  private async getFediStatsCached(): Promise<FediStats> {
+    if (this.fediStatsCache && Date.now() - this.fediStatsCache.at < NAGI_STATS_TTL_MS) {
+      return this.fediStatsCache.value;
+    }
+    const value = await MemoryService.getFediStats();
+    this.fediStatsCache = { at: Date.now(), value };
+    return value;
+  }
+
   private async getRepoWritePointsCached(): Promise<RepoWritePointUsage> {
     if (
       this.repoWritePointsCache &&
@@ -416,6 +429,7 @@ export class BiorhythmManager extends EventEmitter {
     const dailyStats = await MemoryService.getDailyStats();
     const totalStats = await MemoryService.getTotalStats();
     const nagiStats = await this.getNagiStatsCached();
+    const fediStats = await this.getFediStatsCached();
     const repoWritePoints = await this.getRepoWritePointsCached();
     const topPost = await MemoryService.getTopPost();
     const memoryImpressions = await this.getMemoryImpressionsCached();
@@ -451,6 +465,7 @@ export class BiorhythmManager extends EventEmitter {
       nextStepTime: this.nextStepTime,
       bsky: { currentFollowers: this.currentFollowers },
       nagi: nagiStats,
+      fedi: fediStats,
       repoWritePoints,
       health: getCachedHealthSnapshot(),
       topPost,
@@ -514,7 +529,7 @@ export class BiorhythmManager extends EventEmitter {
     // 自分の直近の投稿と、前夜に「明日は〇〇したい」と言ったこと。予定表と定期ポストの両方へ渡す。
     const selfPosts = await loadSelfPostMemory();
     const plan = await ensureDailyPlan({
-      eventSamples: this.eventSamplesForPlan(isWeekend),
+      eventSamples: dailyPlanEventSamples(isWeekend),
       tomorrowHook: tomorrowHookFor(selfPosts, new Date()),
     }).catch((error) => {
       console.error("[ERROR][BIORHYTHM] ensureDailyPlan threw:", error);
@@ -730,17 +745,6 @@ export class BiorhythmManager extends EventEmitter {
     const dids = [...new Set(events.map((event) => event.did))];
     const names = await Promise.all(dids.map((did) => fetchDisplayName(did)));
     return toRoomEventsForPrompt(events, new Map(dids.map((did, i) => [did, names[i]!])));
-  }
-
-  /** 日次予定表を立てるときの雰囲気の参考。これまで各stepに丸ごと渡していた例文を1日1回に移した。 */
-  private eventSamplesForPlan(isWeekend: boolean): Record<string, unknown> {
-    return {
-      WakeUp: isWeekend ? eventsMorningDayoff : eventsMorningWorkday,
-      Study: isWeekend ? eventsNoonDayoff : eventsNoonWorkday,
-      FreeTime: isWeekend ? eventsEveningDayoff : eventsEveningWorkday,
-      Relax: eventsNight,
-      Sleep: eventsMidnight,
-    };
   }
 
   /**

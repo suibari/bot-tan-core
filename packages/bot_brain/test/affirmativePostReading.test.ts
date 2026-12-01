@@ -14,7 +14,7 @@ const userinfo = (
     follower: {
       did: "did:plc:test",
       handle: "test.example",
-      displayName: "すいぱり",
+      displayName: "すいばり",
     },
     posts,
     langStr,

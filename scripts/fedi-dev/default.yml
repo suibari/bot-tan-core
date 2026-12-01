@@ -1,0 +1,13 @@
+url: http://localhost:3390/
+port: 3000
+db:
+  host: db
+  port: 5432
+  db: misskey
+  user: misskey
+  pass: misskey
+dbReplications: false
+redis:
+  host: redis
+  port: 6379
+id: aidx

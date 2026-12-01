@@ -328,6 +328,25 @@ export const bot_memory_usages = affirmativeBotSchema.table(
 );
 
 /** botたんが実際に紹介した曲。定期ポスト単位・DJ利用者DID単位の再選防止に使う。 */
+/**
+ * Fediverse（Misskey）版botたんのフォロワー。Bluesky の `followers` とは混ぜない。
+ * `followers` はフォロワー数の集計や Bluesky API を叩く一括処理が全行を前提にしているため
+ * （docs/fedi-bot.md）。記憶には何も残さないので、会話履歴の列は持たない。
+ */
+export const fedi_followers = affirmativeBotSchema.table("fedi_followers", {
+  /** `<サーバのホスト>:<そのサーバでのユーザーID>`（例: `misskey.io:9xyz...`） */
+  user_id: text("user_id").primaryKey(),
+  /** 表示・ログ用の `user@host`。変わりうるので識別には使わない */
+  acct: text("acct").notNull(),
+  reply_freq: integer("reply_freq").default(100).notNull(),
+  last_replied_at: timestamp("last_replied_at", { withTimezone: true }),
+  last_fortune_at: timestamp("last_fortune_at", { withTimezone: true }),
+  last_analyze_at: timestamp("last_analyze_at", { withTimezone: true }),
+  question_note_id: text("question_note_id"),
+  last_whimsical_note_id: text("last_whimsical_note_id"),
+  created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const bot_song_selections = affirmativeBotSchema.table(
   "bot_song_selections",
   {

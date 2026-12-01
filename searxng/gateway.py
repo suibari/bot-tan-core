@@ -85,16 +85,34 @@ def request_path(path):
     params = dict(pairs)
     allowed = {"action", "format", "list", "prop", "srsearch", "srlimit", "srnamespace",
                "cmtitle", "cmtype", "cmlimit", "explaintext", "exintro", "exsentences",
-               "exlimit", "titles", "redirects"}
+               "exlimit", "titles", "redirects", "formatversion"}
     if len(params) != len(pairs) or params.keys() - allowed or len(parts.query) > 12000:
         raise ValueError("Unknown, duplicate or oversized Wikipedia parameter")
     if params.get("action") != "query" or params.get("format") != "json":
         raise ValueError("Only Wikipedia action=query&format=json is supported")
-    if params.get("list") not in (None, "search", "categorymembers") or params.get("prop") not in (None, "extracts"):
-        raise ValueError("Unsupported Wikipedia query")
-    if not params.get("list") and not params.get("prop"):
-        raise ValueError("Wikipedia list or prop is required")
+    prop = params.get("prop")
+    if prop in ("pageprops", "extracts|pageprops"):
+        validate_wikipedia_title_query(params)
+    else:
+        if "formatversion" in params or params.get("list") not in (None, "search", "categorymembers") or prop not in (None, "extracts"):
+            raise ValueError("Unsupported Wikipedia query")
+        if not params.get("list") and not prop:
+            raise ValueError("Wikipedia list or prop is required")
     return parts.path + "?" + urlencode(sorted(params.items()))
+
+
+def validate_wikipedia_title_query(params):
+    """Allow the read-only title batches used to verify fortune recommendations."""
+    base = {"action", "format", "formatversion", "prop", "titles", "redirects"}
+    extracts = {"explaintext", "exintro", "exlimit"} if params["prop"] == "extracts|pageprops" else set()
+    titles = params.get("titles", "").split("|")
+    if (params.keys() != base | extracts or params["formatversion"] != "2"
+            or params["redirects"] != "1" or not all(title.strip() for title in titles)
+            or len(titles) > (20 if extracts else 50)):
+        raise ValueError("Unsupported Wikipedia title query")
+    if extracts and (params["explaintext"] != "1" or params["exintro"] != "1"
+                     or params["exlimit"] != str(len(titles))):
+        raise ValueError("Unsupported Wikipedia extract query")
 
 
 def retry_seconds(value):
@@ -305,7 +323,7 @@ class SearchQueue:
 
     def submit(self, path, source="other"):
         # Source is observability only, never part of the cache key.
-        if source not in {"grounding", "knowledge-card", "radio", "topic-song", "character", "probe", "calendar", "calendar-wiki", "research-page", "live-research"}:
+        if source not in {"grounding", "knowledge-card", "radio", "topic-song", "character", "probe", "calendar", "calendar-wiki", "research-page", "live-research", "fortune"}:
             source = "other"
         with self.lock:
             self.counts["requests"] += 1

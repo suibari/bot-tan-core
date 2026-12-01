@@ -6,7 +6,10 @@ import {
   DAILY_COMPANION_OPTIONS,
   DAILY_OUTING_PLACE_STYLES,
   DAILY_OUTING_PLACES,
+  DAILY_PLAN_OUTPUT_TOKENS,
+  dailyPlanEventSamples,
   findPlanPlaceShortfalls,
+  generateDailyPlan,
   isBadWeather,
   isOutdoorEvent,
   isPlaceAllowed,
@@ -134,6 +137,48 @@ test("timeSlots が欠けた・不正な予定はいつでも可として読む"
     [...TIME_SLOTS],
     ["night"],
   ]);
+});
+
+test("予定表の参考例に Sleep（眠れない深夜の行動）を渡さない", () => {
+  // 夢でない例文が「寝る前に日記を書く」のような Sleep の予定を作らせていた。
+  for (const isWeekend of [true, false]) {
+    const samples = dailyPlanEventSamples(isWeekend);
+    assert.equal("Sleep" in samples, false);
+    assert.deepEqual(Object.keys(samples).sort(), ["FreeTime", "Relax", "Study", "WakeUp"]);
+  }
+});
+
+test("予定表の JSON が途中で切れていたら1回だけ作り直す", async () => {
+  // 出力枠に当たって切れた JSON。本番で 11/06・11/18 にこれで予定表を作れなかった。
+  const truncated = '{"events": [{"status": "Relax", "activity": "お茶を';
+  const valid = JSON.stringify({
+    events: [{ status: "Relax", activity: "お茶を飲む", durationMinutes: 10 }],
+  });
+  const responses = [truncated, valid];
+  const calls: any[] = [];
+  const fake = (async (params: any) => {
+    calls.push(params);
+    return { text: responses.shift() };
+  }) as any;
+
+  const parsed = await generateDailyPlan("prompt", "2026-08-10", fake);
+
+  assert.equal(calls.length, 2);
+  assert.equal(parsed?.events[0]?.activity, "お茶を飲む");
+  // 既定の 4096 では25件の JSON が収まりきらないので、予定表だけ明示的に広げる。
+  assert.equal(calls[0].config.maxOutputTokens, DAILY_PLAN_OUTPUT_TOKENS);
+  assert.ok(DAILY_PLAN_OUTPUT_TOKENS > 4096);
+});
+
+test("予定表の JSON が2回続けて壊れていたら諦めて投げる", async () => {
+  let count = 0;
+  const fake = (async () => {
+    count++;
+    return { text: '{"events": [' };
+  }) as any;
+
+  await assert.rejects(generateDailyPlan("prompt", "2026-08-10", fake), SyntaxError);
+  assert.equal(count, 2);
 });
 
 test("予定生成で時間帯と、夜の自宅向けの予定を指示する", () => {
