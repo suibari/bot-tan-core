@@ -1,6 +1,6 @@
 import type { FeatureIntent, FeatureIntentResult } from "@bsky-affirmative-bot/bot-brain/feature-intent";
 import { acctOf, fediUserId } from "./config.js";
-import { isTooOld, routeNote } from "./filters.js";
+import { isAddressedToBot, isTooOld, routeNote } from "./filters.js";
 import type { MisskeyNote } from "./misskey/types.js";
 import type { ImageFeatureOutcome } from "./imageFeatures.js";
 import { sanitizeMisskeyText } from "./misskeyText.js";
@@ -83,8 +83,17 @@ export function frequencyConfirmation(displayName: string, frequency: number) {
  */
 export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Promise<NoteOutcome> {
   const route = routeNote(note, deps.botUserId);
-  if (route.kind === "skip") return "skipped";
-  if (!deps.isFollower(note.userId)) return "not-follower";
+  // botたん宛てなのに返さないときは理由を残す。ふだんのタイムラインの取捨は数が多いので書かない
+  // （自分のノートは除く。定期ポストへのお返しは自分のノートへの返信なので毎回当たる）
+  const addressed = note.userId !== deps.botUserId && isAddressedToBot(note, deps.botUserId);
+  if (route.kind === "skip") {
+    if (addressed) console.log(`[INFO][FEDI][${acctOf(note.user)}] note to bot skipped: ${route.reason} (${note.visibility})`);
+    return "skipped";
+  }
+  if (!deps.isFollower(note.userId)) {
+    if (addressed) console.log(`[INFO][FEDI][${acctOf(note.user)}] note to bot skipped: not a follower`);
+    return "not-follower";
+  }
   const now = (deps.now ?? (() => new Date()))();
   if (isTooOld(note, now, MAX_NOTE_AGE_MS)) return "too-old";
 

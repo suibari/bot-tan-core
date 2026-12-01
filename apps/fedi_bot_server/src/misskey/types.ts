@@ -35,6 +35,8 @@ export interface MisskeyNote {
   renoteId: string | null;
   /** メンション先のユーザーID */
   mentions?: string[];
+  /** 公開範囲が specified（ダイレクト）のときの宛先のユーザーID */
+  visibleUserIds?: string[];
   reply?: { userId: string } | null;
   files?: MisskeyDriveFile[];
   /** 他サーバのカスタム絵文字の画像。キーは `name@host`。ローカルの絵文字は載らない */

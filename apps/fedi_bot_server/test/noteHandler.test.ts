@@ -125,7 +125,7 @@ test("定期ポストの返答処理が無ければ botへの返信は扱わな�
 test("古いノートと対象外のノートは意図判定も呼ばない", async () => {
   const { deps, intentInputs } = setup({ now: () => new Date("2026-11-22T01:00:00.000Z") });
   assert.equal(await handleNote(note(), deps), "too-old");
-  assert.equal(await handleNote(note({ visibility: "followers" }), deps), "skipped");
+  assert.equal(await handleNote(note({ cw: "ネタバレ" }), deps), "skipped");
   assert.equal(intentInputs.length, 0);
 });
 
@@ -159,7 +159,7 @@ test("親ノートが省略された返信は定期ポストの ID でだけ照�
   assert.equal(await handleNote(note({ replyId: "q1" }), deps), "answered-question");
   assert.equal(await handleNote(note({ replyId: "other", reply: null, mentions: [BOT_ID] }), deps), "skipped");
   assert.equal(await handleNote(note({ replyId: "q1", reply: { userId: "bob" } }), deps), "skipped");
-  assert.equal(await handleNote(note({ replyId: "q1", visibility: "followers" }), deps), "skipped");
+  assert.equal(await handleNote(note({ replyId: "q1", cw: "ネタバレ" }), deps), "skipped");
   assert.equal(intentInputs.length, 0);
   assert.equal(jobs.length, 0);
 });
@@ -253,4 +253,37 @@ test("定型文を返さなかったときは自動リアクションも付け�
   });
   assert.equal(await handleNote(note(), deps), "interval");
   assert.deepEqual(reacted, []);
+});
+
+test("ダイレクトの依頼も受けて機能へ渡す", async () => {
+  const analyzeIntent: FeatureIntentResult = { detector: "llm", intents: new Set(["analyze"]) };
+  const { deps, intentInputs } = setup({
+    resolveIntents: async (input) => {
+      intentInputs.push(input);
+      return analyzeIntent;
+    },
+    handleAnalyze: async () => "analyze",
+  });
+  const direct = note({
+    visibility: "specified",
+    visibleUserIds: [BOT_ID],
+    mentions: [BOT_ID],
+    text: "@bottan 私の性格を分析してください",
+  });
+  assert.equal(await handleNote(direct, deps), "analyze");
+  assert.equal((intentInputs[0] as { isReplyOrMentionToMe: boolean }).isReplyOrMentionToMe, true);
+});
+
+test("botたん宛てなのに返さないときだけ理由をログに出す", async (t) => {
+  const logs: string[] = [];
+  t.mock.method(console, "log", (...args: unknown[]) => logs.push(args.join(" ")));
+  const { deps } = setup({ isFollower: (id) => id !== "stranger" });
+  await handleNote(note({ mentions: [BOT_ID], cw: "注意" }), deps);
+  await handleNote(note({ userId: "stranger", mentions: [BOT_ID] }), deps);
+  await handleNote(note({ cw: "注意" }), deps);
+  await handleNote(note({ userId: BOT_ID, user: { id: BOT_ID, username: "bottan", host: null, name: null }, replyId: "w1", reply: { userId: BOT_ID } }), deps);
+  assert.deepEqual(logs, [
+    "[INFO][FEDI][alice] note to bot skipped: cw (public)",
+    "[INFO][FEDI][alice] note to bot skipped: not a follower",
+  ]);
 });
