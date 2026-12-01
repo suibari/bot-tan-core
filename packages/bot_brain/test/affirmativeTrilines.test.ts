@@ -12,7 +12,7 @@ const userinfo = (
   langStr: "日本語" | "English" = "日本語",
 ): UserInfoGemini =>
   ({
-    follower: { did: "did:plc:test", handle: "test.example", displayName: "すいぱり" },
+    follower: { did: "did:plc:test", handle: "test.example", displayName: "すいばり" },
     posts: [lines.join("\n")],
     langStr,
     ...overrides,

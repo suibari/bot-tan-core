@@ -53,6 +53,7 @@ import {
 } from "drizzle-orm";
 import { agent } from "./agent.js";
 import { ensureNagiBotRecordIndexed } from "./appviewInternal.js";
+import { isWelcomeEmoji } from "./nagiWelcome.js";
 
 const TOP_CUSTOM_EMOJIS = 20;
 const RANDOM_CUSTOM_EMOJIS = 20;
@@ -93,9 +94,13 @@ type PostRow = Pick<
  * 対象外の理由。こっそり投稿は「静かに置いておきたい」意思表示なので触らない。
  * ラベル・CW は見ない。返信と同じ扱いにそろえる（モデレーションは AppView の表示側の仕事）。
  */
-export function skipReasonForPost(post: PostRow): string | undefined {
+export function skipReasonForPost(
+  post: PostRow,
+  options: { welcome?: boolean } = {},
+): string | undefined {
   if (post.deletedAt) return "deleted";
-  if (post.replyParentUri) return "reply";
+  // 初投稿が botたんへの返信でも、ようこそは届ける。
+  if (post.replyParentUri && !options.welcome) return "reply";
   if (post.did === botDid()) return "bot_post";
   if (post.kossori) return "kossori";
   return undefined;
@@ -263,6 +268,34 @@ async function loadCustomEmojiOptions(): Promise<CustomEmojiOption[]> {
   return shuffle(unique);
 }
 
+/**
+ * ようこそ系の絵文字を1つ選ぶ（nagiWelcome.ts）。モデルには選ばせない。
+ * 候補は名前・alt・画像の文字で SQL 側で粗く絞り、isWelcomeEmoji で決める。
+ */
+async function loadWelcomeEmoji(): Promise<CustomEmojiOption | undefined> {
+  const rows = await db
+    .select({
+      uri: nagiEmojis.uri,
+      cid: nagiEmojis.cid,
+      name: nagiEmojis.name,
+      alt: nagiEmojis.alt,
+      searchText: nagiEmojis.searchText,
+    })
+    .from(nagiEmojis)
+    .where(
+      and(
+        safeEmoji(),
+        sql<boolean>`(
+          ${nagiEmojis.name} ~* '(welcome|youkoso|yokoso)'
+          or ${nagiEmojis.alt} ~* '(ようこそ|welcome)'
+          or ${nagiEmojis.searchText} ~* '(ようこそ|welcome)'
+        )`,
+      ),
+    );
+  const welcome = rows.filter(isWelcomeEmoji);
+  return welcome[Math.floor(Math.random() * welcome.length)];
+}
+
 function shuffle<T>(items: T[], random: () => number = Math.random): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i -= 1) {
@@ -280,6 +313,7 @@ type Subject = { did: string; cid: string; text: string };
 async function loadSubject(
   kind: AutoReactionKind,
   uri: string,
+  options: { welcome?: boolean } = {},
 ): Promise<Subject | { skip: string }> {
   if (kind === "zenkatsu") {
     const [row] = await db
@@ -337,7 +371,7 @@ async function loadSubject(
     .limit(1);
   // 返信ジョブは Jetstream からも積まれるので、AppView の索引より先に来ることがある。
   if (!post) return { skip: "not_indexed" };
-  const reason = skipReasonForPost(post);
+  const reason = skipReasonForPost(post, options);
   if (reason) return { skip: reason };
   return { did: post.did, cid: post.cid, text: postSubjectText(post) };
 }
@@ -426,20 +460,34 @@ const setResult = (
 /**
  * ポストの返信前・ゼンカツの総評後に呼ぶ。投げない（失敗はログと台帳に残すだけ）ので、
  * 呼び出し元のジョブはこの結果で巻き戻らない。
+ *
+ * welcome は Nagi への初投稿（nagiWelcome.ts）。ようこそ系の絵文字を付け、返信にも付ける。
+ * 先に誰かが反応していても付ける（呼び水ではなく、botたんからの挨拶なので）。
+ * ようこそ系の絵文字が見つからなければ、ふだんの選び方に戻る。
  */
-export async function reactAfterBotPost(kind: AutoReactionKind, subjectUri: string) {
-  if (!isAutoReactionAvailable()) return;
+export async function reactAfterBotPost(
+  kind: AutoReactionKind,
+  subjectUri: string,
+  options: { welcome?: boolean } = {},
+) {
+  // ようこそ系の絵文字はモデルに選ばせないので、Ollama が無くても付けられる。
+  if (!(options.welcome ? isAutoReactionEnabled() : isAutoReactionAvailable())) return;
   const startedAt = performance.now();
   try {
+    const welcomeEmoji = options.welcome ? await loadWelcomeEmoji() : undefined;
+    const welcome = Boolean(welcomeEmoji);
+    if (!welcome && !isAutoReactionAvailable()) return;
+    // 絵文字が無くて通常の選び方に戻るときは、返信への反応も通常どおり見送る。
+    const subjectOptions = { welcome };
     const deadline = Date.now() + READY_WAIT_MS;
-    let subject = await loadSubject(kind, subjectUri);
+    let subject = await loadSubject(kind, subjectUri, subjectOptions);
     while (
       "skip" in subject &&
       TRANSIENT_SKIP_REASONS.includes(subject.skip) &&
       Date.now() + READY_POLL_MS <= deadline
     ) {
       await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
-      subject = await loadSubject(kind, subjectUri);
+      subject = await loadSubject(kind, subjectUri, subjectOptions);
     }
     const skipReason =
       "skip" in subject
@@ -459,7 +507,8 @@ export async function reactAfterBotPost(kind: AutoReactionKind, subjectUri: stri
         subjectUri,
         subjectCid: subject.cid,
         subjectDid: subject.did,
-        kind,
+        // ようこそは台帳の上で区別できるようにする（集計・調査用）。
+        kind: welcome ? "welcome" : kind,
         state: "processing",
         scheduledAt: new Date(),
       })
@@ -471,9 +520,19 @@ export async function reactAfterBotPost(kind: AutoReactionKind, subjectUri: stri
       log("skipped", { subjectUri, reason });
     };
     // 人間が先に反応していれば、候補集めと Ollama を使わずに終える。
-    if (await hasAnyReaction(subjectUri)) return await skip("already_reacted");
+    if (!welcome && (await hasAnyReaction(subjectUri)))
+      return await skip("already_reacted");
 
     try {
+      if (welcomeEmoji) {
+        const record = buildAutoReactionRecord(
+          { uri: subjectUri, cid: subject.cid },
+          welcomeEmoji.name,
+          [welcomeEmoji],
+        )!;
+        await createReaction(subjectUri, kind, record, { welcome: true });
+        return;
+      }
       const custom = await loadCustomEmojiOptions();
       const candidates = autoReactionCandidates(
         custom,
@@ -488,33 +547,7 @@ export async function reactAfterBotPost(kind: AutoReactionKind, subjectUri: stri
       if (!record) return await skip("no_choice");
       // モデルが考えている数秒の間に誰かが先に反応していたら、そちらを最初の1件にする。
       if (await hasAnyReaction(subjectUri)) return await skip("already_reacted");
-
-      const response = await trackedCreateRecord(
-        agent,
-        {
-          repo: botDid(),
-          collection: NAGI.reaction,
-          validate: false,
-          record,
-        } as any,
-        "nagi.reaction.AUTO_REACTION",
-      );
-      const created = { uri: response.data.uri, cid: response.data.cid };
-      await setResult(subjectUri, {
-        state: "reacted",
-        reactionUri: created.uri,
-        // ":name:"。同名の別絵文字も「同じ絵文字」として避けるため URI にしない。
-        emojiKey: record.emoji,
-        lastError: null,
-      });
-      // Jetstream を待たずに AppView へ載せる。通知と push は ingest が作る。
-      await ensureNagiBotRecordIndexed(created);
-      log("reacted", {
-        subjectUri,
-        kind,
-        emoji: record.emoji,
-        sensitive: choice?.sensitive,
-      });
+      await createReaction(subjectUri, kind, record, { sensitive: choice?.sensitive });
     } catch (error) {
       await setResult(subjectUri, {
         state: "failed",
@@ -534,4 +567,34 @@ export async function reactAfterBotPost(kind: AutoReactionKind, subjectUri: stri
       elapsedMs: Math.round(performance.now() - startedAt),
     });
   }
+}
+
+/** PDS へ書いて台帳を reacted にし、AppView へ即時に載せる。 */
+async function createReaction(
+  subjectUri: string,
+  kind: AutoReactionKind,
+  record: NagiReaction,
+  details: Record<string, unknown>,
+) {
+  const response = await trackedCreateRecord(
+    agent,
+    {
+      repo: botDid(),
+      collection: NAGI.reaction,
+      validate: false,
+      record,
+    } as any,
+    "nagi.reaction.AUTO_REACTION",
+  );
+  const created = { uri: response.data.uri, cid: response.data.cid };
+  await setResult(subjectUri, {
+    state: "reacted",
+    reactionUri: created.uri,
+    // ":name:"。同名の別絵文字も「同じ絵文字」として避けるため URI にしない。
+    emojiKey: record.emoji,
+    lastError: null,
+  });
+  // Jetstream を待たずに AppView へ載せる。通知と push は ingest が作る。
+  await ensureNagiBotRecordIndexed(created);
+  log("reacted", { subjectUri, kind, emoji: record.emoji, ...details });
 }

@@ -874,7 +874,10 @@ export const nagiBotAutoReactions = nagiSchema.table(
     subjectUri: text("subject_uri").primaryKey(),
     subjectCid: text("subject_cid").notNull(),
     subjectDid: text("subject_did").notNull(),
-    /** "post" | "zenkatsu"。ブログ記事は投稿テーブルに入るので "post"。 */
+    /**
+     * "post" | "zenkatsu" | "welcome"。ブログ記事は投稿テーブルに入るので "post"。
+     * "welcome" は Nagi への初投稿に付けたようこそ系の絵文字（nagiWelcome.ts）。
+     */
     kind: text("kind").notNull(),
     /**
      * "processing" | "reacted" | "skipped" | "failed"。回収するワーカーが無いので既定値は持たせず、

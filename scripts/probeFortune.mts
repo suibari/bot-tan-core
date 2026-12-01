@@ -9,7 +9,7 @@
  *
  * 使い方:
  *   pnpm fortune:probe
- *   pnpm fortune:probe -- --name="すいぱり"
+ *   pnpm fortune:probe -- --name="すいばり"
  *   pnpm fortune:probe -- --lang=English
  *   pnpm fortune:probe -- --n=3          # 3回振る（毎回カテゴリも題材も変わる）
  *   pnpm fortune:probe -- --out=out/foo  # 保存先（既定 out/fortune-probe）

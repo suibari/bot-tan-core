@@ -37,6 +37,7 @@ import {
   nextNagiReplyAttemptAt,
 } from "./nagiReplyRetry.js";
 import { reactAfterBotPost } from "./nagiAutoReaction.js";
+import { detectNagiWelcome } from "./nagiWelcome.js";
 import { startWorkerLoop } from "./workerLoop.js";
 
 const LEASE_DURATION_MS = 15 * 60_000;
@@ -111,10 +112,15 @@ export function startNagiReplyWorker() {
       })
       .where(eq(nagiBotReplyJobs.sourceUri, job.sourceUri));
 
+    // Nagi への初投稿なら、ようこそ系の絵文字と返信へのお礼のひと言を足す（nagiWelcome.ts）。
+    // 再試行でも同じ判定になる（作成時刻で比べるので、後から届いた投稿に左右されない）。
+    const welcome = await detectNagiWelcome(job);
+
     // 同じ Ollama を使うため直列のまま、短いリアクションを先に返す。
     // 失敗はリアクション側で吸収され、返信の成否・再試行とは独立する。
-    if (!(job.recordJson as any)?.reply) {
-      await reactAfterBotPost("post", job.sourceUri);
+    // ようこそは初投稿が botたんへの返信でも付ける。
+    if (welcome || !(job.recordJson as any)?.reply) {
+      await reactAfterBotPost("post", job.sourceUri, { welcome });
     }
 
     const replyStartedAt = performance.now();
@@ -176,6 +182,7 @@ export function startNagiReplyWorker() {
         result = await createNagiReply(job, {
           mode: "template",
           presetComment: drawingRequest.comment,
+          welcome,
         });
       } else {
         const decision = await decideNagiReplyMode(job.sourceUri, job.authorDid);
@@ -186,12 +193,13 @@ export function startNagiReplyWorker() {
             beforeGeminiRequest:
               decision.mode === "ai" ? reserveNagiAiRequest : undefined,
             aiRoute,
+            welcome,
           });
         } catch (error) {
           if (error instanceof NagiAiQuotaExceededError) {
             await switchNagiReplyToTemplate(job.sourceUri, error.reason);
             generationMode = "template";
-            result = await createNagiReply(job, { mode: "template" });
+            result = await createNagiReply(job, { mode: "template", welcome });
           } else if (isDegenerateGenerationError(error) && isFinalAttempt(job, attempt)) {
             // 生成物が壊れたままラダーを使い切った。無言で消えるより定型文で返す。
             console.warn(
@@ -199,7 +207,7 @@ export function startNagiReplyWorker() {
               formatNagiReplyError(error),
             );
             generationMode = "template";
-            result = await createNagiReply(job, { mode: "template" });
+            result = await createNagiReply(job, { mode: "template", welcome });
           } else {
             throw error;
           }
