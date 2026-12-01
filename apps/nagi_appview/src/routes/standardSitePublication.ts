@@ -1,5 +1,6 @@
 import { safeFetch } from "@bsky-affirmative-bot/shared-configs/ssrf";
 import type { RequestHandler } from "express";
+import { isNagiRegistered } from "@bsky-affirmative-bot/database";
 import { nagiStandardSitePublicationUrl } from "@bsky-affirmative-bot/nagi-lexicon";
 import { ApiError } from "../middleware/errors.js";
 import { DID, resolvePdsUrl } from "../util/pds.js";
@@ -63,6 +64,10 @@ export const getStandardSitePublication: RequestHandler = async (req, res, next)
   try {
     const did = req.params.did;
     if (!DID.test(did)) throw new ApiError(400, "invalid_request", "Invalid DID");
+    // Nagi の利用者でない人の publication は、url が Nagi を指していても Nagi のものとして
+    // 答えない。外部のインデクサに Nagi のブログだと検証させないため。
+    if (!(await isNagiRegistered(did)))
+      throw new ApiError(404, "not_found", "Publication not found");
     let entry = cache.get(did);
     if (!entry || entry.expiresAt <= Date.now()) {
       const uri = await findPublication(did);

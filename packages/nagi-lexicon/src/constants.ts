@@ -60,6 +60,11 @@ export const NAGI = {
   ensureRecord: "com.suibari.nagi.ensureRecord",
   getLinkMetadata: "com.suibari.nagi.getLinkMetadata",
   getLinkThumbnail: "com.suibari.nagi.getLinkThumbnail",
+  /**
+   * Nagi の利用登録。初回サインイン（ログイン画面で規約に同意した直後）に本人が呼ぶ。
+   * 利用者の正本は AppView の nagi.registrations で、登録の無い DID の書き込みは取り込まない。
+   */
+  register: "com.suibari.nagi.register",
   deleteAccountData: "com.suibari.nagi.deleteAccountData",
   searchEmojis: "com.suibari.nagi.searchEmojis",
   getEmoji: "com.suibari.nagi.getEmoji",
@@ -306,6 +311,11 @@ export const NAGI_INGEST_COLLECTIONS = [
   NAGI.cardGet,
   NAGI.radio,
 ] as const;
+/**
+ * 利用登録で記録する利用規約の版（規約ページの最終更新日）。規約を改めたら上げる。
+ * 上げても既存の登録は消えず、次に register を呼んだときに新しい版へ書き換わる。
+ */
+export const NAGI_TERMS_VERSION = "2026-11-12";
 export const NAGI_APPVIEW_DID =
   process.env.NAGI_APPVIEW_DID ?? "did:web:nagi-api.suibari.com";
 /**

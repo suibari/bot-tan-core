@@ -46,6 +46,7 @@ import { generatePostAssist } from "../services/postAssist.js";
 import { generateTrilinesAssist } from "../services/trilinesAssist.js";
 import { ApiError } from "../middleware/errors.js";
 import { deleteAccountData } from "../services/deleteAccountData.js";
+import { registerViewer } from "../services/registration.js";
 import {
   abortPrivateSpaceMigration,
   beginPrivateSpaceMigration,
@@ -1860,6 +1861,19 @@ xrpc.get(
       res
         .set("Cache-Control", "private, no-store")
         .json(await exportPrivateData(req.viewerDid!));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.register}`,
+  requiredServiceAuth(NAGI.register),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await registerViewer(req.viewerDid!));
     } catch (e) {
       next(e);
     }

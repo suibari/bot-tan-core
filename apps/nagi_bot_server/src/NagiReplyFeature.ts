@@ -3,6 +3,7 @@ import {
   nagiBotReplyJobs,
   nagiPosts,
   recordNagiReplyToBot,
+  isNagiRegistered,
 } from "@bsky-affirmative-bot/database";
 import {
   NAGI,
@@ -102,7 +103,12 @@ export async function onNagiPost(evt: any) {
   if (!botDid || record?.$type !== NAGI.post) {
     return;
   }
-  const decision = decideNagiReplyJob(record, did, botDid);
+  const decision = decideNagiReplyJob(
+    record,
+    did,
+    botDid,
+    did === botDid || (await isNagiRegistered(did)),
+  );
   if (!decision.enqueue) {
     if (decision.reason === "bot-silent")
       console.log(`[INFO][NAGI][${did}] Skipping reply: botSilent flag enabled`);

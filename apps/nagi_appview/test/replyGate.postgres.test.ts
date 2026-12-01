@@ -27,12 +27,22 @@ const uriOf = (author: string, rkey: string) =>
   `at://${author}/com.suibari.nagi.post/${rkey}`;
 let seq = 0;
 
+// 取り込みは利用登録のある DID の書き込みだけを受け付ける。botたんは登録なしで通る。
+async function register(author: string) {
+  if (author === BOT) return;
+  await client`
+    insert into nagi.registrations (did, terms_version)
+    values (${author}, 'test') on conflict do nothing
+  `;
+}
+
 async function put(
   author: string,
   rkey: string,
   extra: Record<string, unknown> = {},
 ) {
   seq += 1;
+  await register(author);
   await applyMutation({
     did: author,
     time_us: Date.now() * 1000 + seq,
@@ -129,6 +139,7 @@ test("PostView は閲覧者が返信できないときだけ replyDisabled を�
 
 test("こっそり返信は返信先の制限に反すると拒否する", { skip: !testUrl }, async () => {
   const author = did("a6");
+  await register(author);
   const root = await createKossoriPost(author, {
     text: "secret",
     createdAt: new Date().toISOString(),
@@ -157,6 +168,7 @@ test("こっそり返信は返信先の制限に反すると拒否する", { ski
 
 async function diary(author: string, rkey: string, extra: Record<string, unknown> = {}) {
   seq += 1;
+  await register(author);
   await applyMutation({
     did: author,
     time_us: Date.now() * 1000 + seq,

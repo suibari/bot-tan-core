@@ -261,6 +261,29 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 両方が積む。積むかどうかの判定は `decideNagiReplyJob`（bot-runtime）の1か所に置き、
 片方だけ条件を変えないこと。
 
+## Nagi の利用登録
+
+**Nagi の利用者かどうかの正本は AppView の `nagi.registrations` で、PDS の profile ではない。**
+登録は、本人の service auth 付きで `com.suibari.nagi.register` を呼んだときだけ入る
+（Nagi クライアントが初回サインインで呼ぶ）。
+
+PDS のレコードは誰でも直接書ける。2026-12-01 には Nagi を使っていないアカウント
+（standard.site 対応のブログへ一斉に記事を撒く GEO 目的のもの）が、`site.standard.publication`
+の url を `https://nagi.suibari.com/blog/<did>` に向けて記事を書き、そのまま Nagi のブログとして
+載った。botたんの返信・ラジオ・クライアントの再ビルドまで走り、`/.well-known/site.standard.publication`
+も正規の Nagi ブログとして答えていた。
+
+- 取り込み（`applyMutation`）は、登録の無い DID の**作成・更新**を入口で捨てる。**削除は通す**
+  （退会で登録が先に消えても、遅れて届く削除イベントで行を消すため）。新しい取り込み経路を
+  足すときも `applyMutation` を通すこと。
+- 返信ジョブの判定は `decideNagiReplyJob` の `authorRegistered` に `isNagiRegistered` の結果を渡す。
+  nagi_bot_server と AppView のどちらかだけ外さないこと。
+- 照合（`reconcileRepo`）は、登録の無い DID について PDS を見ずに AppView の行を削除として流す。
+- 退会は「全データを削除」（`deleteAccountData`）で、登録の行もここで消す。専用の退会ボタンは無い。
+- botたん（`NAGI_BOT_DID`）は登録の判定を受けない。
+- 導入時の既存利用者の移行は `prepareDrizzlePush.mjs` が表を作るときに一度だけ行う。
+  毎回移すと、退会した人や profile を直接書いただけの人まで登録し直してしまう。
+
 ## Nagi のリアクション通知
 
 **リアクションの通知行は `insertReactionNotification`（`apps/nagi_appview/src/ingest/reactionNotice.ts`）

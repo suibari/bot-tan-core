@@ -75,7 +75,12 @@ export type NagiReplyJobDecision =
   | { enqueue: true; toBot: boolean }
   | {
       enqueue: false;
-      reason: "own-post" | "bot-silent" | "not-addressed" | "third-party-thread";
+      reason:
+        | "own-post"
+        | "unregistered"
+        | "bot-silent"
+        | "not-addressed"
+        | "third-party-thread";
     };
 
 /**
@@ -84,13 +89,18 @@ export type NagiReplyJobDecision =
  * 積む側が nagi_bot_server（Jetstream）と nagi_appview（取り込み）の2か所にあるので、
  * 条件がずれると片方だけ返信する投稿ができてしまう。判定はここ1か所に置く。
  * こっそり投稿は URI から親の書き手を辿れないため対象外（AppView の作成経路が積む）。
+ *
+ * authorRegistered は nagi.registrations に書き手の行があるか（isNagiRegistered）。
+ * 登録の無い人の投稿は AppView が取り込まないので、返信もしない。
  */
 export function decideNagiReplyJob(
   record: NagiReplyJobRecord,
   authorDid: string,
   botDid: string,
+  authorRegistered: boolean,
 ): NagiReplyJobDecision {
   if (authorDid === botDid) return { enqueue: false, reason: "own-post" };
+  if (!authorRegistered) return { enqueue: false, reason: "unregistered" };
   // botたんサイレント機能がONの投稿には返信しない。
   // 返信不可（replyGate: nobody）は botたんの返信も AppView が受け付けないので、同じく返さない。
   if (record.botSilent || record.replyGate === "nobody")

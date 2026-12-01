@@ -649,6 +649,28 @@ export const nagiProfiles = nagiSchema.table(
   ],
 );
 /**
+ * Nagi の利用登録。誰が Nagi の利用者かの正本は PDS ではなくここにある。
+ *
+ * PDS の profile は誰でも直接書けるので、登録の証拠にならない（2026-12-01 には Nagi を
+ * 使っていないアカウントが site.standard.publication の url を Nagi に向けて記事を書き、
+ * そのまま Nagi のブログとして載って botたんが返信していた）。行が入るのは、本人の
+ * service auth 付きで com.suibari.nagi.register を呼んだときだけ。
+ *
+ * 取り込みは、この行が無い DID の作成・更新をすべて捨てる（削除は通す）。
+ * 退会は「全データを削除」（deleteAccountData）がこの行ごと消す。
+ */
+export const nagiRegistrations = nagiSchema.table("registrations", {
+  did: text("did").primaryKey(),
+  /** 初めて登録した時刻。登録し直しても動かさない。 */
+  registeredAt: timestamp("registered_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  /** 同意した利用規約の版。導入前からの利用者は 'legacy'。 */
+  termsVersion: text("terms_version").notNull(),
+  /** 登録時点の profile レコード（at://<did>/com.suibari.nagi.profile/self）。 */
+  profileUri: text("profile_uri"),
+});
+/**
  * botたんが書いたユーザーの日記（com.suibari.nagi.diary）。本人だけが読む。
  * ポストではないのでタイムラインには一切出ず、通知と本人の日記ページからのみ参照する。
  * PDS には置かず、AppView にだけある（2026-09 以前に PDS へ書いた分は移行スクリプトで移す）。

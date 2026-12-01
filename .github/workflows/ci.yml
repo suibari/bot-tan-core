@@ -60,12 +60,13 @@ jobs:
           NAGI_NOTICE_TEST_DATABASE_URL nagi_notice_test
           NAGI_PROFILE_TEST_DATABASE_URL nagi_profile_test
           NAGI_RECOMMENDED_TEST_DATABASE_URL nagi_recommended_test
+          NAGI_REGISTRATION_TEST_DATABASE_URL nagi_registration_test
           NAGI_REPLY_GATE_TEST_DATABASE_URL nagi_reply_gate_test
           ZENKATSU_TEST_DATABASE_URL zenkatsu_test
           DATABASES
       - name: Apply schema for tests that require it
         run: |
-          for test_url in "$BOT_MEMORY_TEST_DATABASE_URL" "$NAGI_RECOMMENDED_TEST_DATABASE_URL" "$NAGI_REPLY_GATE_TEST_DATABASE_URL"; do
+          for test_url in "$BOT_MEMORY_TEST_DATABASE_URL" "$NAGI_RECOMMENDED_TEST_DATABASE_URL" "$NAGI_REPLY_GATE_TEST_DATABASE_URL" "$NAGI_REGISTRATION_TEST_DATABASE_URL"; do
             DATABASE_URL="$test_url" pnpm --filter @bsky-affirmative-bot/database drizzle:push
           done
       - name: Run workspace tests
