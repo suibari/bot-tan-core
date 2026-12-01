@@ -9,6 +9,7 @@ import { config } from "../config.js";
 import { withDidLock } from "../ingest/didLock.js";
 import { ApiError } from "../middleware/errors.js";
 import { applySpaceSnapshot } from "./apply.js";
+import { lexToJson } from "@atproto/lex-json";
 import { diffSnapshots, isSameSnapshot } from "./compare.js";
 import { loadPrivateStorage, storageMode, type StorageRow } from "./guard.js";
 import {
@@ -55,7 +56,10 @@ function parseAll(did: string, records: VerifiedRecord[]) {
   let skipped = 0;
   for (const record of records) {
     try {
-      parsed.push(parsePrivateSpaceRecord(record.collection, record.rkey, record.record, parseContext(did)));
+      // STAR から読んだ値は CID や blob が lex のオブジェクトになっている。JSON の形
+      // （{ $link } など）へそろえてから検証し、そのまま DB の jsonb に入れられるようにする。
+      const value = lexToJson(record.record as never);
+      parsed.push(parsePrivateSpaceRecord(record.collection, record.rkey, value, parseContext(did)));
     } catch (error) {
       if (!(error instanceof InvalidPrivateRecord)) throw error;
       skipped++;
@@ -120,7 +124,7 @@ export async function syncNow(did: string): Promise<SyncOutcome> {
     }
     try {
       const latest = await fetchLatestCommit(session.target, session.credential);
-      if (latest.rev === row!.syncedRev) {
+      if ((latest?.rev ?? null) === row!.syncedRev) {
         await db
           .update(nagiPrivateSpaces)
           .set({ dirtyAt: null, syncedAt: new Date(), lastError: null })
@@ -133,7 +137,7 @@ export async function syncNow(did: string): Promise<SyncOutcome> {
       await db
         .update(nagiPrivateSpaces)
         .set({
-          syncedRev: commit.rev,
+          syncedRev: commit?.rev ?? null,
           syncedAt: new Date(),
           dirtyAt: null,
           lastError: null,
@@ -206,7 +210,7 @@ export async function completePrivateSpaceMigration(
       .set({
         storage: "space",
         changedAt: new Date(),
-        syncedRev: fetched.commit.rev,
+        syncedRev: fetched.commit?.rev ?? null,
         syncedAt: new Date(),
         dirtyAt: null,
         lastError: null,

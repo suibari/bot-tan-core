@@ -185,15 +185,29 @@ const verifyParams = (target: SpaceTarget) => ({
 });
 
 /** 本人の space repo の最新 commit（MAC を検証済み）。rev が変わっていなければ getRepo を省ける。 */
+/**
+ * space repo は本人が最初にレコードを書いたときに作られる。移行の時点で非公開データが1件も無い人は
+ * repo がまだ無く、PDS は RepoNotFound を返す。これは「空の space」として扱う。
+ */
+const isRepoNotFound = (error: unknown) =>
+  error instanceof SpaceRequestError && error.error === "RepoNotFound";
+
+/** 最新の commit（MAC を検証済み）。space repo がまだ無ければ null。 */
 export async function fetchLatestCommit(
   target: SpaceTarget,
   credential: string,
-): Promise<SpaceCommit> {
+): Promise<SpaceCommit | null> {
   const { encapsulation, headers } = await readHeaders(target, credential);
-  const response = await call(target, "com.atproto.space.getLatestCommit", {
-    query: { space: target.space, repo: target.did },
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await call(target, "com.atproto.space.getLatestCommit", {
+      query: { space: target.space, repo: target.did },
+      headers,
+    });
+  } catch (error) {
+    if (isRepoNotFound(error)) return null;
+    throw error;
+  }
   const body = (await response.json()) as { commit: unknown };
   const commit = jsonToLex(body.commit as never) as unknown as SpaceCommit;
   verifyCommit(commit, { ...verifyParams(target), ...encapsulation, headers: response.headers });
@@ -208,12 +222,19 @@ export async function fetchLatestCommit(
 export async function fetchRepo(
   target: SpaceTarget,
   credential: string,
-): Promise<{ commit: SpaceCommit; records: VerifiedRecord[] }> {
+): Promise<{ commit: SpaceCommit | null; records: VerifiedRecord[] }> {
   const { encapsulation, headers } = await readHeaders(target, credential);
-  const response = await call(target, "com.atproto.space.getRepo", {
-    query: { space: target.space, repo: target.did },
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await call(target, "com.atproto.space.getRepo", {
+      query: { space: target.space, repo: target.did },
+      headers,
+    });
+  } catch (error) {
+    // space repo がまだ無い＝空。照合と取り込みは空の一覧で進める。
+    if (isRepoNotFound(error)) return { commit: null, records: [] };
+    throw error;
+  }
   const body = new Uint8Array(await response.arrayBuffer());
   return verifyRepoStarFull([body], {
     ...verifyParams(target),
