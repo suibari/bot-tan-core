@@ -3,6 +3,7 @@ import {
   bot_memory_documents,
   botMemoryContentHash,
   db,
+  isNagiRegistered,
   nagiActorAnalyses,
   nagiAnalysisJobs,
   nagiBotReplyJobs,
@@ -181,6 +182,17 @@ export async function applyMutation(
   let commit = evt.commit;
   if (!commit) return { cursorAdvanced: false };
   const sourceCollection = commit.collection;
+  // 利用登録の無い DID の作成・更新は取り込まない。利用者の正本は nagi.registrations で、
+  // PDS の profile は誰でも直接書けるので見ない。
+  // 削除は通す。退会（deleteAccountData）で登録が先に消えても、遅れて届く削除イベントで
+  // 行を消せるようにするため。記事の publication 確認（PDS への問い合わせ）より前に置き、
+  // Nagi と無関係な standard.site の書き込みでは外へ問い合わせない。
+  if (
+    commit.operation !== "delete" &&
+    evt.did !== config.botDid &&
+    !(await isNagiRegistered(String(evt.did ?? "")))
+  )
+    return { cursorAdvanced: false };
   const isArticle = sourceCollection === STANDARD_DOCUMENT;
   if (isArticle && commit.operation !== "delete") {
     if (!validateRecord(STANDARD_DOCUMENT, commit.record))
@@ -654,7 +666,13 @@ export async function applyMutation(
             kossori: value.kossori === true,
           })
         ) {
-          const decision = decideNagiReplyJob(value, did, config.botDid);
+          const decision = decideNagiReplyJob(
+            value,
+            did,
+            config.botDid,
+            // 登録の無い DID の作成・更新は applyMutation の入口で捨てている。
+            true,
+          );
           if (decision.enqueue) {
             const inserted = await tx
               .insert(nagiBotReplyJobs)

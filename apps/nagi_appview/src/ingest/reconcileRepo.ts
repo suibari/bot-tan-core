@@ -1,6 +1,7 @@
 import { safeFetch } from "@bsky-affirmative-bot/shared-configs/ssrf";
 import {
   db,
+  isNagiRegistered,
   nagiCardGets,
   nagiRadioShares,
   nagiChannels,
@@ -432,11 +433,56 @@ export async function ensurePdsRecord(
   });
 }
 
+/**
+ * 利用登録の無い DID は PDS を見ずに、AppView に残っている行を削除として流すだけにする。
+ * 取り込みは登録の無い DID の作成・更新を捨てるので、PDS と突き合わせても何も入らない。
+ * 導入前に入った行（Nagi を使っていない人の記事など）と、退会後に取り残された行をここで外す。
+ */
+async function removeUnregisteredRepo(
+  did: string,
+  onlyCollection: string | undefined,
+  startedAt: number,
+): Promise<ReconcileStats> {
+  const stats: ReconcileStats = {
+    created: 0,
+    updated: 0,
+    deleted: 0,
+    unchanged: 0,
+    invalid: 0,
+    skipped: 0,
+  };
+  const collections = onlyCollection
+    ? USER_COLLECTIONS.filter((collection) => collection === onlyCollection)
+    : USER_COLLECTIONS;
+  for (const collection of collections) {
+    const local = await localRecords(did, collection);
+    for (const [uri, localRecord] of local) {
+      if (localRecord.tombstoned) {
+        stats.unchanged++;
+        continue;
+      }
+      await withDidLock(did, () =>
+        applyMutation(eventFor(did, collection, "delete", { uri })),
+      );
+      stats.deleted++;
+    }
+  }
+  if (stats.deleted)
+    console.log("[INFO][reconcile] Removed records of unregistered repository", {
+      did,
+      ...stats,
+      durationMs: Date.now() - startedAt,
+    });
+  return stats;
+}
+
 export async function reconcileRepo(
   did: string,
   onlyCollection?: string,
 ): Promise<ReconcileStats> {
   const startedAt = Date.now();
+  if (did !== config.botDid && !(await isNagiRegistered(did)))
+    return removeUnregisteredRepo(did, onlyCollection, startedAt);
   const pds = await resolvePdsUrl(did);
   const allowed = did === config.botDid ? BOT_COLLECTIONS : USER_COLLECTIONS;
   const collections = onlyCollection

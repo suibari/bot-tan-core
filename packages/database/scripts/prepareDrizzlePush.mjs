@@ -113,6 +113,55 @@ try {
       ? "[drizzle:prepare] Reset news recommendations for genre matching."
       : "[drizzle:prepare] News recommendation schema is already compatible.",
   );
+
+  // 利用登録（nagi.registrations）を導入する初回だけ、既存の利用者を登録済みとして移す。
+  // drizzle-kit push に作らせると空のテーブルができ、デプロイ直後から全員の書き込みが
+  // 取り込まれなくなる。表を作るのと移行を同じトランザクションで行い、2回目以降は触らない
+  // （毎回移すと、退会した人や PDS に profile を直接書いただけの人まで登録し直してしまう）。
+  const registrationResult = await sql.begin(async (tx) => {
+    await tx`SET LOCAL lock_timeout = '10s'`;
+    const [existing] = await tx`
+      SELECT
+        to_regclass('nagi.registrations')::text AS registrations,
+        to_regclass('nagi.profiles')::text AS profiles
+    `;
+    if (existing?.registrations) return "already-created";
+    // 新しい DB（CI など）は drizzle-kit push に作らせる。移す利用者もいない。
+    if (!existing?.profiles) return "not-created";
+    await tx`
+      CREATE TABLE "nagi"."registrations" (
+        "did" text PRIMARY KEY NOT NULL,
+        "registered_at" timestamp with time zone DEFAULT now() NOT NULL,
+        "terms_version" text NOT NULL,
+        "profile_uri" text
+      )
+    `;
+    const profiles = await tx`
+      INSERT INTO "nagi"."registrations" ("did", "registered_at", "terms_version", "profile_uri")
+      SELECT "did", "created_at", 'legacy',
+             'at://' || "did" || '/com.suibari.nagi.profile/self'
+        FROM "nagi"."profiles"
+      ON CONFLICT ("did") DO NOTHING
+    `;
+    // botたん自身もニュースや返信を書くので、念のため登録しておく。本番の botたん は profile を
+    // 持っているので上の移行で入り、ここは何もしない。AppView は NAGI_BOT_DID を判定から外している。
+    const botDid = process.env.NAGI_BOT_DID;
+    if (botDid) {
+      await tx`
+        INSERT INTO "nagi"."registrations" ("did", "terms_version")
+        VALUES (${botDid}, 'bot')
+        ON CONFLICT ("did") DO NOTHING
+      `;
+    }
+    return `created:${profiles.count}`;
+  });
+  console.log(
+    registrationResult.startsWith("created:")
+      ? `[drizzle:prepare] Created nagi.registrations with ${registrationResult.slice(8)} existing users.`
+      : registrationResult === "already-created"
+        ? "[drizzle:prepare] nagi.registrations already exists."
+        : "[drizzle:prepare] nagi.registrations will be created by drizzle-kit push.",
+  );
 } finally {
   await sql.end();
 }

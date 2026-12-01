@@ -64,6 +64,7 @@ import {
   nagiReadPositions,
   nagiChronicleReadYears,
   nagiReactions,
+  nagiRegistrations,
   nagiTranslations,
 } from "@bsky-affirmative-bot/database";
 import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
@@ -258,6 +259,9 @@ export async function deleteAccountData(did: string) {
     // CH の行を消しても、他人の投稿の可視性は変わらない。公開範囲は投稿行の
     // kossori が持っていて CH 行を参照しないため（queries/timeline.ts）。
     await tx.delete(nagiChannels).where(eq(nagiChannels.did, did));
+    // 利用登録を消す＝退会。以後この DID の作成・更新は取り込まない（削除イベントは通る）。
+    // もう一度サインインすれば、クライアントが register を呼んで登録し直す。
+    await tx.delete(nagiRegistrations).where(eq(nagiRegistrations.did, did));
 
     // カード。comment_jobs → draws → instances の順で、instance_id を引ける間に消す。
     // おすそわけボードの受け渡しでは受け取る側に新しい行を作るので owner_did = first_owner_did

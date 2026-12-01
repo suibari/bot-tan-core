@@ -72,6 +72,7 @@ export async function listReconcileDids(): Promise<string[]> {
   const rows = (await db.execute(sql`
     select distinct did from (
       select did from nagi.actors
+      union all select did from nagi.registrations
       union all select did from nagi.profiles
       union all select did from nagi.posts
       union all select did from nagi.reactions
