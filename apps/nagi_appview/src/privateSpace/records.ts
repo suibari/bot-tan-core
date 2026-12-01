@@ -271,7 +271,7 @@ export type ParsedPrivateRecord =
   | {
       kind: "kossoriPost";
       rkey: string;
-      /** 検証済みのレコード（kossori: true、添付は画像だけ）。applyMutation へそのまま渡す。 */
+      /** 検証済みのレコード（kossori: true、添付なし）。applyMutation へそのまま渡す。 */
       record: Record<string, unknown>;
     }
   | { kind: "languagePreferences"; preferences: SyncedLanguagePreferences; updatedAt: Date }
@@ -587,11 +587,10 @@ export function parsePrivateSpaceRecord(
       // space に置くのはこっそり投稿だけ。公開投稿は公開 repo に書く。
       if (record.kossori !== true) fail("only kossori posts belong in the private space");
       if (!KOSSORI_RKEY_RE.test(rkey)) fail("rkey is invalid");
-      // 添付は画像だけ（POST-04）。リンクカード・動画・引用は持たせない。
+      // 添付は今のこっそりと同じく持たせない（POST-04）。space からしか参照されない画像は公開の
+      // getBlob で返らず、/api/blob と botたんが読めないため。
       if (record.linkCards !== undefined) fail("kossori posts cannot have link cards");
-      const embedType = (record.embed as { $type?: unknown } | undefined)?.$type;
-      if (record.embed !== undefined && embedType !== `${NAGI.post}#images`)
-        fail("kossori posts can only embed images");
+      if (record.embed !== undefined) fail("kossori posts cannot have embeds");
       if (!validateRecord(NAGI.post, record)) fail("invalid post record");
       return { kind: "kossoriPost", rkey, record };
     }

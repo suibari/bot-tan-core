@@ -312,30 +312,23 @@ const BLOB = (cid: string, mimeType = "image/jpeg") => ({
 const CID1 = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
 const CID2 = "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy";
 
-test("space のこっそり投稿は kossori で画像だけを受け付ける（POST-13）", () => {
+test("space のこっそり投稿は kossori で添付なしだけを受け付ける（POST-13）", () => {
   const base = {
     $type: "com.suibari.nagi.post",
     text: "こっそり",
     createdAt: "2026-12-01T00:00:00.000Z",
     kossori: true,
   };
-  const withImage = {
-    ...base,
-    embed: {
-      $type: "com.suibari.nagi.post#images",
-      images: [{ image: BLOB(CID1), alt: "" }],
-    },
-  };
-  const parsed = parsePrivateSpaceRecord(NAGI_PRIVATE.kossoriPost, "Abc_def-12345678", withImage, ctx);
-  assert.equal(parsed.kind, "kossoriPost");
+  assert.equal(parsePrivateSpaceRecord(NAGI_PRIVATE.kossoriPost, "Abc_def-12345678", base, ctx).kind, "kossoriPost");
   rejects(NAGI_PRIVATE.kossoriPost, "Abc_def-12345678", { ...base, kossori: undefined });
+  // 画像は公開の getBlob で返らず、/api/blob と botたんが読めないので受け付けない。
   rejects(NAGI_PRIVATE.kossoriPost, "Abc_def-12345678", {
     ...base,
-    linkCards: [{ uri: "https://example.com", title: "x" }],
+    embed: { $type: "com.suibari.nagi.post#images", images: [{ image: BLOB(CID1), alt: "" }] },
   });
   rejects(NAGI_PRIVATE.kossoriPost, "Abc_def-12345678", {
     ...base,
-    embed: { $type: "com.suibari.nagi.post#quote", record: { uri: "at://did:plc:a/com.suibari.nagi.post/1", cid: CID1 } },
+    linkCards: [{ uri: "https://example.com", title: "x" }],
   });
   rejects(NAGI_PRIVATE.kossoriPost, "../bad", base);
 });

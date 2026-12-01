@@ -129,7 +129,7 @@ export async function syncNow(did: string): Promise<SyncOutcome> {
     }
     try {
       const latest = await fetchLatestCommit(session.target, session.credential);
-      if (latest.rev === row!.syncedRev) {
+      if ((latest?.rev ?? null) === row!.syncedRev) {
         await db
           .update(nagiPrivateSpaces)
           .set({ dirtyAt: null, syncedAt: new Date(), lastError: null })
@@ -143,7 +143,7 @@ export async function syncNow(did: string): Promise<SyncOutcome> {
       await db
         .update(nagiPrivateSpaces)
         .set({
-          syncedRev: commit.rev,
+          syncedRev: commit?.rev ?? null,
           syncedAt: new Date(),
           dirtyAt: null,
           lastError: null,
@@ -216,7 +216,7 @@ export async function completePrivateSpaceMigration(
       .set({
         storage: "space",
         changedAt: new Date(),
-        syncedRev: fetched.commit.rev,
+        syncedRev: fetched.commit?.rev ?? null,
         syncedAt: new Date(),
         dirtyAt: null,
         lastError: null,

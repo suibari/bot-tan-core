@@ -86,11 +86,15 @@ AppView の pull」になり、今の単調更新（巻き戻らない upsert）
 いちばん大きい利点は、**本人の持ち物になること**と、**画像を付けられるようになること**の2つ。
 今は「参照するレコードが無いと blob が消える」ため、こっそり投稿にも下書きにも画像を付けられない。
 space のレコードは blob を参照できるので、この制約が外れる。
+ただし実装（12/1）では、**画像を付けられるようにしたのは下書きだけ**で、こっそり投稿は画像なしのまま space へ移した
+（理由は下の「こっそり投稿の画像は見送り」）。
 
 **こっそり投稿**（本番 172件・10人。うち返信 111件。2026-11-28 時点）
 
 - 新しく書くこっそり投稿だけを space に置く。コレクションは通常の投稿と同じ `com.suibari.nagi.post`。
-  space type の `collections` に足すだけで、既存の許可も自動で広がる（ガイド 9章）ので再同意は要らない見込み。
+  space type の `collections` に足す。ただし PDS は `collection=` をトークン発行時に展開するので、
+  第1段で移行済みの人は**一度だけ再認可が要る**。許可が足りないときは送らずに再認可を案内する
+  （AppView 保存へは戻さない）。
 - 取り込みは space の同期から `applyMutation` に渡す。今もこっそり投稿は Jetstream と同じ形のイベントを
   組み立てて渡しているので、タイムライン・スレッド・botたんの返信ジョブなどの後段はそのまま使える。
 - **botたんの返信は AppView に残す。** personalspace に書けるのは本人だけ。スレッドの最初の投稿は space、
@@ -98,8 +102,9 @@ space のレコードは blob を参照できるので、この制約が外れ�
   memberspace にすれば両方を space に置けるが、ユーザーごとに space を作ることになるので後で判断する。
 - 既存の 172件は AppView に残す。移すと URI（`at://<AppView>/com.suibari.nagi.post/<ランダム>`）が変わり、
   リアクション・通知・ブックマーク・返信ジョブの参照を書き換えることになる。
-- 画像を解禁する。表示は AppView の `/api/blob` が space の credential で `getBlob` して返す。
-  botたんが画像を読む経路（`prepareModelImages`）も同じところから取る。
+- space のこっそり投稿には、画像・動画・リンクカード・引用を付けられない（AppView の取り込みでも拒否する）。
+- 削除は space のレコードを消して同期する。AppView の削除 API は、space 由来の行には 409 `private_space_post` を返す。
+- どの行が誰の space 由来かは `nagi.private_space_posts`（uri・did・rkey・cid）が持つ。
 - 暗号化はされないので、本人の PDS の運営者には読める。移行画面で、設定より丁寧に説明する。
 
 **画像付きの下書き**
@@ -110,6 +115,14 @@ space のレコードは blob を参照できるので、この制約が外れ�
   共有しているので、space の下書き用に別の定義を作る。
 - 投稿するときは、その blob を通常の投稿（公開 repo）やこっそり投稿（space）からそのまま参照できるか、
   上げ直しが要るかを β で確かめる（5章 #8）。
+
+**こっそり投稿の画像は見送り（12/1）**
+
+space だけが参照する blob は、公開の `com.atproto.sync.getBlob` では `BlobNotFound` になる（実 PDS 0.6.0 で確認）。
+読めるのは `com.atproto.space.getBlob`（本人の OAuth か、space の credential）だけ。こっそり投稿の画像を出すには、
+AppView の `/api/blob` と botたんの画像取得（`blobImagesToImageRefs`）の両方を credential 付きの経路に作り直す必要がある。
+それだけのために API を増やすのはやめる、とオーナーと合意して見送った。下書きの画像は本人のブラウザが
+`space.getBlob` で読むだけなので、AppView の変更は要らない。
 
 **別件：公開 repo に残っている古いこっそり投稿**
 
@@ -264,9 +277,9 @@ npm の公開状況、各 PDS への認証なしの呼び出しで行った。
   lexicon 解決して `collection=` を展開する。解決できないとトークン発行が失敗する（狭い許可で通すことはしない）。
   移行の入口を開く前に `private.json` を公開しておき、解決できることを確かめる。
   また、展開はトークンの発行時に行われるので、collections を足したあとは再ログインするまで新しいコレクションに書けない可能性がある（2.4 のこっそり投稿で効く）。
-- **space だけで参照している blob も、CID を知っていれば `com.atproto.sync.getBlob` で誰でも取れる。**
-  `getBlob` はレコードからの参照を確かめていない。CID は推測できないので、AppView は space の blob の CID を
-  本人以外へのレスポンスに出さないこと（こっそり投稿・下書きの画像）。
+- **space だけで参照している blob は、公開の `com.atproto.sync.getBlob` では取れない（`BlobNotFound`）。**
+  12/1 の当初の確認では取れると書いたが、第2段の通し確認（実 PDS 0.6.0）で誤りと分かった。読めるのは
+  `com.atproto.space.getBlob`（本人の OAuth か credential）だけ。下書きの画像はこれで読む。
 - **同期には KEM 鍵が要る。** syncer の MAC は、アカウントの `#atproto_kem` 鍵との ECDH で作る。
   PDS は `space:` を含む OAuth トークンを発行したときに KEM 鍵を DID ドキュメントへ公開する。
   オプトインで `space:` のスコープを取ってから同期を始める順序にする。
@@ -395,9 +408,21 @@ Homebrew がまだ 0.2.9 なので、本番機と開発機に公式リリース�
 （github-webhook.service の PATH はこのディレクトリが先頭）。0.2.7 は Cellar に残っている。
 Homebrew が 0.2.10 以降を出したら、`brew upgrade goat && brew link --overwrite goat` で戻す。
 
+### 第2段（12/1）
+
+- space の `collections` に `com.suibari.nagi.post` を足し、space に移った人の新しいこっそり投稿を space に置く（画像なし）。
+  AppView は同期のたびに space のこっそり投稿を `applyMutation({ appviewOnly: true })` で反映し、新しい投稿には
+  botたんの返信ジョブを積む。移行の切り替えが済んだときにも一度取り込む。
+- 下書き（`com.suibari.nagi.private.draft`）の `content` に画像（最大4枚・ALT・CW）とリンクカードのサムネイルを足した。
+- 中身が空の space（レコード0件）で `getRepo` が `RepoNotFound` を返し、移行が失敗して戻っていたのを直した（空の repo として扱う）。
+- 通し確認: 実 PDS 0.6.0 とブラウザで、移行（不一致0）・こっそり投稿の作成と botたんの返信ジョブ・
+  下書きの画像/ALT/CW の復元・space 由来の削除を確認した。
+- マージ時の作業: `drizzle:push`（`private_space_posts`）と、deploy.sh による lexicon の再公開（`private.json`・
+  `private/draft.json`・`deleteKossoriPost.json`、goat 0.2.10）。移行済みの人は一度だけ再認可が要る。
+
 ### 残り
 
-- AppView とクライアントの PR。マージはオーナー。マージ時の作業は `drizzle:push`。lexicon の公開は済んでいる。
+- 第2段の PR。マージはオーナー。
 
 ---
 
