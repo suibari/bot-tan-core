@@ -1,3 +1,4 @@
+import { withLenientXrpcOutput } from "@bsky-affirmative-bot/shared-configs";
 import { agent } from './agent.js';
 import { AppBskyFeedDefs } from '@atproto/api'; type PostView = AppBskyFeedDefs.PostView;
 
@@ -14,7 +15,7 @@ export async function getConcatPosts(uris: string[]): Promise<PostView[]> {
     const chunk = uris.slice(i, i + 25);
 
     try {
-      const response = await agent.getPosts({ uris: chunk });
+      const response = await withLenientXrpcOutput("getPosts", () => agent.getPosts({ uris: chunk }));
       allPosts.push(...response.data.posts);
     } catch (error) {
       console.error(`Failed to fetch posts for chunk starting at index ${i}:`, error);

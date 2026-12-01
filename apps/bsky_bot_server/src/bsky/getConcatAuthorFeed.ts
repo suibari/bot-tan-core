@@ -1,3 +1,4 @@
+import { withLenientXrpcOutput } from "@bsky-affirmative-bot/shared-configs";
 import { AppBskyFeedPost } from "@atproto/api"; type Record = AppBskyFeedPost.Record;
 import { agent } from "./agent.js";
 import { AppBskyFeedDefs } from "@atproto/api"; type FeedViewPost = AppBskyFeedDefs.FeedViewPost;
@@ -17,12 +18,14 @@ export async function getConcatAuthorFeed(
   let cursor: string | undefined = undefined;
 
   while (feeds.length < desiredCount) {
-    const response = await agent.getAuthorFeed({
-      actor: did,
-      limit: 100,
-      filter: 'posts_with_replies',
-      cursor,
-    });
+    const response = await withLenientXrpcOutput("getAuthorFeed", () =>
+      agent.getAuthorFeed({
+        actor: did,
+        limit: 100,
+        filter: 'posts_with_replies',
+        cursor,
+      }),
+    );
 
     const feed = response.data.feed;
 
