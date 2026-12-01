@@ -472,11 +472,6 @@ export const NAGI_PRIVATE = {
   emojiFavorites: "com.suibari.nagi.private.emojiFavorites",
   tagFavorites: "com.suibari.nagi.private.tagFavorites",
   feedTabs: "com.suibari.nagi.private.feedTabs",
-  /**
-   * こっそり投稿（kossori: true）。公開投稿と同じコレクションを space に置く。
-   * 表示は AppView 発行の URI（appviewRecordUri）で、今のこっそりと同じ仕組みに載る。
-   */
-  kossoriPost: "com.suibari.nagi.post",
 } as const;
 export type NagiPrivateCollection = (typeof NAGI_PRIVATE)[keyof typeof NAGI_PRIVATE];
 export const NAGI_PRIVATE_COLLECTIONS = Object.values(NAGI_PRIVATE) as NagiPrivateCollection[];

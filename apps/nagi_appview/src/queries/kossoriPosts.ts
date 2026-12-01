@@ -4,7 +4,6 @@ import {
   db,
   nagiBotReplyJobs,
   nagiPosts,
-  nagiPrivateSpacePosts,
 } from "@bsky-affirmative-bot/database";
 import {
   NAGI,
@@ -18,7 +17,6 @@ import { applyMutation } from "../ingest/applyMutation.js";
 import { validateRecord } from "../ingest/validateRecord.js";
 import { parentAcceptsReply } from "../ingest/replyGate.js";
 import { ApiError } from "../middleware/errors.js";
-import { loadPrivateStorage, storageMode } from "../privateSpace/guard.js";
 import { mentionsDid } from "@bsky-affirmative-bot/bot-runtime";
 
 /**
@@ -64,7 +62,7 @@ async function ownedKossoriPost(uri: string, viewerDid: string) {
  * 返信先の検証。こっそりスレッドに入れるのは著者本人と botたんだけなので、
  * ルートが自分のこっそり投稿であることを確かめる。
  */
-export async function assertReplyAllowed(
+async function assertReplyAllowed(
   reply: { root: { uri: string }; parent: { uri: string } },
   authorDid: string,
 ) {
@@ -109,7 +107,7 @@ const mentionsBot = (record: any): boolean =>
  * 自分のこっそり投稿であることを assertReplyAllowed が保証済みなので見ない。
  * 親が botたんかどうかも、URI の authority が著者を表さないので did 列で引く。
  */
-export async function enqueueBotReply(
+async function enqueueBotReply(
   uri: string,
   cid: string,
   authorDid: string,
@@ -199,32 +197,15 @@ export async function createKossoriPost(
 export async function deleteKossoriPost(
   authorDid: string,
   uri: string,
-): Promise<{ deleted: boolean; privateSpace?: true }> {
+): Promise<{ deleted: boolean }> {
   if (!isAppviewOwnedUri(uri))
     throw new ApiError(400, "invalid_request", "Not a kossori post URI");
   await ownedKossoriPost(uri, authorDid);
-  // 本人の space に正本があるこっそり投稿（POST-13）。保存先が自分の PDS の間は space から消して
-  // 取り込ませる（ここで消しても次の同期で戻る）。Nagi に戻した後は、AppView のコピーをここで消し、
-  // space のレコードはクライアントが消す（privateSpace: true を返して知らせる）。
-  const [spaceOrigin] = await db
-    .select({ did: nagiPrivateSpacePosts.did })
-    .from(nagiPrivateSpacePosts)
-    .where(eq(nagiPrivateSpacePosts.uri, uri))
-    .limit(1);
-  if (spaceOrigin?.did === authorDid) {
-    const storage = storageMode(await loadPrivateStorage(authorDid));
-    if (storage === "space")
-      throw new ApiError(409, "private_space_post", "This post is stored in your PDS");
-  }
   const rkey = uri.slice(uri.lastIndexOf("/") + 1);
   await applyMutation({
     did: authorDid,
     time_us: Date.now() * 1_000,
     commit: { operation: "delete", collection: NAGI.post, rkey },
   }, { appviewOnly: true });
-  if (spaceOrigin?.did === authorDid) {
-    await db.delete(nagiPrivateSpacePosts).where(eq(nagiPrivateSpacePosts.uri, uri));
-    return { deleted: true, privateSpace: true };
-  }
   return { deleted: true };
 }

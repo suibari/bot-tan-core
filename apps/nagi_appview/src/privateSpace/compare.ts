@@ -19,8 +19,6 @@ export function recordIdentity(record: ParsedPrivateRecord): string {
       return `bookmark:${record.subjectUri}`;
     case "draft":
       return `draft:${record.id}`;
-    case "kossoriPost":
-      return `kossoriPost:${record.rkey}`;
     default:
       return record.kind;
   }
@@ -52,13 +50,8 @@ export function diffSnapshots(
   expected: ParsedPrivateRecord[],
   actual: ParsedPrivateRecord[],
 ): SnapshotDiff {
-  // こっそり投稿は移行の書き出しに含まれない（移行の後に space へ書くもの）ので照合しない。
   const index = (records: ParsedPrivateRecord[]) =>
-    new Map(
-      records
-        .filter((record) => record.kind !== "kossoriPost")
-        .map((record) => [recordIdentity(record), JSON.stringify(canonical(record))]),
-    );
+    new Map(records.map((record) => [recordIdentity(record), JSON.stringify(canonical(record))]));
   const want = index(expected);
   const got = index(actual);
   return {

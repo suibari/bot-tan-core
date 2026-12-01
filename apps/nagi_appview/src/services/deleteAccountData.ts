@@ -47,7 +47,6 @@ import {
   nagiNotificationPreferences,
   nagiPreferredNames,
   nagiPrivateSpaces,
-  nagiPrivateSpacePosts,
   nagiMutes,
   nagiNotifications,
   nagiReactionNoticeLedger,
@@ -377,7 +376,6 @@ export async function deleteAccountData(did: string) {
     // 非公開データの保存先。本人の PDS の space は本人の持ち物なので AppView からは消さない
     // （ここで消すのは AppView が持つコピーと保存先の記録だけ）。
     await tx.delete(nagiPrivateSpaces).where(eq(nagiPrivateSpaces.did, did));
-    await tx.delete(nagiPrivateSpacePosts).where(eq(nagiPrivateSpacePosts.did, did));
     await tx
       .delete(nagiLanguagePreferences)
       .where(eq(nagiLanguagePreferences.did, did));

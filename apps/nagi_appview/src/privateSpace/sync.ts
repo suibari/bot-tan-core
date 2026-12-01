@@ -9,7 +9,6 @@ import { config } from "../config.js";
 import { withDidLock } from "../ingest/didLock.js";
 import { ApiError } from "../middleware/errors.js";
 import { applySpaceSnapshot } from "./apply.js";
-import { applyKossoriSnapshot, type SpaceKossoriPost } from "./kossori.js";
 import { lexToJson } from "@atproto/lex-json";
 import { diffSnapshots, isSameSnapshot } from "./compare.js";
 import { loadPrivateStorage, storageMode, type StorageRow } from "./guard.js";
@@ -54,24 +53,20 @@ function notifyFor(row: StorageRow): SpaceNotify | undefined {
 
 function parseAll(did: string, records: VerifiedRecord[]) {
   const parsed: ParsedPrivateRecord[] = [];
-  const kossori: SpaceKossoriPost[] = [];
   let skipped = 0;
   for (const record of records) {
     try {
       // STAR から読んだ値は CID や blob が lex のオブジェクトになっている。JSON の形
       // （{ $link } など）へそろえてから検証し、そのまま DB の jsonb に入れられるようにする。
       const value = lexToJson(record.record as never);
-      const item = parsePrivateSpaceRecord(record.collection, record.rkey, value, parseContext(did));
-      if (item.kind === "kossoriPost")
-        kossori.push({ rkey: item.rkey, cid: record.cid.toString(), record: item.record });
-      parsed.push(item);
+      parsed.push(parsePrivateSpaceRecord(record.collection, record.rkey, value, parseContext(did)));
     } catch (error) {
       if (!(error instanceof InvalidPrivateRecord)) throw error;
       skipped++;
       console.warn(`[PRIVATE_SPACE] skipped record of ${did}: ${error.message}`);
     }
   }
-  return { parsed, kossori, skipped };
+  return { parsed, skipped };
 }
 
 const describe = (error: unknown) =>
@@ -137,9 +132,8 @@ export async function syncNow(did: string): Promise<SyncOutcome> {
         return "unchanged";
       }
       const { commit, records } = await fetchRepo(session.target, session.credential);
-      const { parsed, kossori, skipped } = parseAll(did, records);
+      const { parsed, skipped } = parseAll(did, records);
       const result = await applySpaceSnapshot(did, parsed);
-      const posts = await applyKossoriSnapshot(did, kossori);
       await db
         .update(nagiPrivateSpaces)
         .set({
@@ -147,7 +141,7 @@ export async function syncNow(did: string): Promise<SyncOutcome> {
           syncedAt: new Date(),
           dirtyAt: null,
           lastError: null,
-          skippedRecords: skipped + result.skipped + posts.skipped,
+          skippedRecords: skipped + result.skipped,
         })
         .where(eq(nagiPrivateSpaces.did, did));
       return "synced";
@@ -224,9 +218,6 @@ export async function completePrivateSpaceMigration(
       })
       .where(and(eq(nagiPrivateSpaces.did, did), eq(nagiPrivateSpaces.storage, "migrating")))
       .returning();
-    // 一度 Nagi に戻してから移し直した人の space には、前に書いたこっそり投稿が残っている。
-    // 照合の対象外なので、切り替えたここで取り込む（rev は記録済みなので次の同期では読み直さない）。
-    if (updated && fromSpace.kossori.length) await applyKossoriSnapshot(did, fromSpace.kossori);
     return { ...statusView(updated ?? (await loadPrivateStorage(did))), mismatched: 0 };
   });
 }

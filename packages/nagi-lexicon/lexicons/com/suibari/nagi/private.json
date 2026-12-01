@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "space",
-      "description": "Nagi の本人だけのデータ（ミュート・非公開リスト・ブックマーク・下書き・同期設定・こっそり投稿）を置く personalspace。space key は self の1つだけを使う。読み手は本人が認可した Nagi AppView だけで、公開 repo には書かない。こっそり投稿（com.suibari.nagi.post、kossori: true）は AppView 発行の URI（at://<AppView>/com.suibari.nagi.post/<rkey>）で表示される。",
+      "description": "Nagi の本人だけのデータ（ミュート・非公開リスト・ブックマーク・下書き・同期設定）を置く personalspace。space key は self の1つだけを使う。読み手は本人が認可した Nagi AppView だけで、公開 repo には書かない。",
       "key": "literal:self",
       "title": "Nagi の非公開データ",
       "title:lang": {
@@ -23,8 +23,7 @@
         "com.suibari.nagi.private.diaryDay",
         "com.suibari.nagi.private.emojiFavorites",
         "com.suibari.nagi.private.tagFavorites",
-        "com.suibari.nagi.private.feedTabs",
-        "com.suibari.nagi.post"
+        "com.suibari.nagi.private.feedTabs"
       ]
     }
   }

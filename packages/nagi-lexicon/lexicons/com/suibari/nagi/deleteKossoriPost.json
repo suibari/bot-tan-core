@@ -9,14 +9,9 @@
         "encoding": "application/json",
         "schema": {
           "type": "object",
-          "required": [
-            "uri"
-          ],
+          "required": ["uri"],
           "properties": {
-            "uri": {
-              "type": "string",
-              "format": "at-uri"
-            }
+            "uri": { "type": "string", "format": "at-uri" }
           }
         }
       },
@@ -24,32 +19,11 @@
         "encoding": "application/json",
         "schema": {
           "type": "object",
-          "required": [
-            "deleted"
-          ],
-          "properties": {
-            "deleted": {
-              "type": "boolean"
-            },
-            "privateSpace": {
-              "type": "boolean",
-              "description": "本人の PDS の space に正本があったこっそり投稿。Nagi に戻した後に消した場合に true。space のレコードはクライアントが消す。"
-            }
-          }
+          "required": ["deleted"],
+          "properties": { "deleted": { "type": "boolean" } }
         }
       },
-      "errors": [
-        {
-          "name": "AuthRequired"
-        },
-        {
-          "name": "InvalidRequest"
-        },
-        {
-          "name": "PrivateSpacePost",
-          "description": "保存先が自分の PDS の間は、space のレコードを消して取り込ませる。"
-        }
-      ]
+      "errors": [{ "name": "AuthRequired" }, { "name": "InvalidRequest" }]
     }
   }
 }

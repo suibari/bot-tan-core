@@ -14,7 +14,6 @@ import type {
   nagiTagFavorites,
 } from "@bsky-affirmative-bot/database";
 import {
-  NAGI,
   NAGI_PRIVATE,
   type DraftContent,
   type EmojiFavorite,
@@ -36,7 +35,6 @@ import {
   normalizeBookmarkFolderName,
 } from "../queries/bookmarks.js";
 import { parseDraftContent } from "../queries/drafts.js";
-import { validateRecord } from "../ingest/validateRecord.js";
 import {
   parseEmojiFavorites,
   parseFeedTabs,
@@ -268,12 +266,6 @@ export type ParsedPrivateRecord =
       createdAt: Date;
       updatedAt: Date;
     }
-  | {
-      kind: "kossoriPost";
-      rkey: string;
-      /** 検証済みのレコード（kossori: true、添付なし）。applyMutation へそのまま渡す。 */
-      record: Record<string, unknown>;
-    }
   | { kind: "languagePreferences"; preferences: SyncedLanguagePreferences; updatedAt: Date }
   | {
       kind: "moderationPreferences";
@@ -321,8 +313,6 @@ export type SpaceDraftContent = Omit<DraftContent, "linkCards"> & {
 const MAX_DRAFT_IMAGES = 4;
 const MAX_ALT_LENGTH = 10_000;
 const CID_RE = /^b[a-z2-7]{20,100}$/;
-/** こっそり投稿の rkey。クライアントはランダムな 16 バイトの base64url を使う。 */
-const KOSSORI_RKEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 function parseBlobRef(raw: unknown, accept: (mime: string) => boolean): BlobRefJson | undefined {
   if (!raw || typeof raw !== "object") return undefined;
@@ -583,17 +573,6 @@ export function parsePrivateSpaceRecord(
         tabs: guard(() => parseFeedTabs(record.tabs)),
         updatedAt: date("updatedAt"),
       };
-    case NAGI_PRIVATE.kossoriPost: {
-      // space に置くのはこっそり投稿だけ。公開投稿は公開 repo に書く。
-      if (record.kossori !== true) fail("only kossori posts belong in the private space");
-      if (!KOSSORI_RKEY_RE.test(rkey)) fail("rkey is invalid");
-      // 添付は今のこっそりと同じく持たせない（POST-04）。space からしか参照されない画像は公開の
-      // getBlob で返らず、/api/blob と botたんが読めないため。
-      if (record.linkCards !== undefined) fail("kossori posts cannot have link cards");
-      if (record.embed !== undefined) fail("kossori posts cannot have embeds");
-      if (!validateRecord(NAGI.post, record)) fail("invalid post record");
-      return { kind: "kossoriPost", rkey, record };
-    }
     default:
       return fail("unknown collection");
   }
