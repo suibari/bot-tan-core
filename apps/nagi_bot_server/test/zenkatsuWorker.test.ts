@@ -20,7 +20,9 @@ test("即時起動と回収の競合・失敗後のバックオフを実ドラ�
       created_at timestamptz not null default now(), updated_at timestamptz not null default now()
     )`;
     const uri = "at://did:plc:test/com.suibari.nagi.zenkatsu/2026-09-19";
-    await sql`insert into nagi.zenkatsu_comment_jobs (submission_uri) values (${uri})`;
+    // PostgreSQL の now() はマイクロ秒精度なので、JS の Date より確実に過去にする。
+    await sql`insert into nagi.zenkatsu_comment_jobs (submission_uri, next_attempt_at)
+      values (${uri}, now() - interval '1 minute')`;
     let calls = 0;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -57,9 +59,9 @@ test("即時起動と回収の競合・失敗後のバックオフを実ドラ�
     dependencies.generate = async () => { calls++; };
     for (const state of ["pending", "processing"]) {
       await sql`update nagi.zenkatsu_comment_jobs set state=${state},
-        next_attempt_at=now(), lease_expires_at=now() - interval '1 second'`;
+        next_attempt_at=now() - interval '1 minute', lease_expires_at=now() - interval '1 minute'`;
       await processNagiZenkatsuJob(undefined, dependencies);
-      assert.equal((await sql`select state from nagi.zenkatsu_comment_jobs`)[0].state, "posted");
+      assert.equal((await sql`select state from nagi.zenkatsu_comment_jobs`)[0].state, "posted", `recovers a ${state} job`);
     }
     assert.equal(calls, 4);
   } finally {

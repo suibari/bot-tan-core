@@ -34,12 +34,10 @@ jobs:
         with:
           node-version: '22'
           cache: pnpm
-      - name: Install FFmpeg
+      - name: Install FFmpeg and fallback fonts
         run: |
-          if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          fi
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Create test databases
