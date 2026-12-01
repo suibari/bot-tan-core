@@ -14,6 +14,7 @@ import type {
   nagiTagFavorites,
 } from "@bsky-affirmative-bot/database";
 import {
+  NAGI,
   NAGI_PRIVATE,
   type DraftContent,
   type EmojiFavorite,
@@ -35,6 +36,7 @@ import {
   normalizeBookmarkFolderName,
 } from "../queries/bookmarks.js";
 import { parseDraftContent } from "../queries/drafts.js";
+import { validateRecord } from "../ingest/validateRecord.js";
 import {
   parseEmojiFavorites,
   parseFeedTabs,
@@ -262,9 +264,15 @@ export type ParsedPrivateRecord =
   | {
       kind: "draft";
       id: string;
-      content: DraftContent;
+      content: SpaceDraftContent;
       createdAt: Date;
       updatedAt: Date;
+    }
+  | {
+      kind: "kossoriPost";
+      rkey: string;
+      /** 検証済みのレコード（kossori: true、添付は画像だけ）。applyMutation へそのまま渡す。 */
+      record: Record<string, unknown>;
     }
   | { kind: "languagePreferences"; preferences: SyncedLanguagePreferences; updatedAt: Date }
   | {
@@ -287,6 +295,112 @@ export type ParsedPrivateRecord =
   | { kind: "emojiFavorites"; choices: EmojiFavorite[]; updatedAt: Date }
   | { kind: "tagFavorites"; tags: string[]; updatedAt: Date }
   | { kind: "feedTabs"; tabs: FeedTab[]; updatedAt: Date };
+
+/** blob の参照（lexToJson を通した JSON の形）。 */
+export type BlobRefJson = {
+  $type: "blob";
+  ref: { $link: string };
+  mimeType: string;
+  size: number;
+};
+export type SpaceDraftImage = {
+  image: BlobRefJson;
+  alt: string;
+  contentWarning?: true;
+  aspectRatio?: { width: number; height: number };
+};
+/**
+ * space の下書きの中身。AppView の下書き（DraftContent）に、画像とリンクカードのサムネイルを足したもの。
+ * blob を参照できるのは space に置いた下書きだけ（AppView の下書きは参照レコードが無いので持てない）。
+ */
+export type SpaceDraftContent = Omit<DraftContent, "linkCards"> & {
+  linkCards: (DraftContent["linkCards"][number] & { thumb?: BlobRefJson })[];
+  images?: SpaceDraftImage[];
+};
+
+const MAX_DRAFT_IMAGES = 4;
+const MAX_ALT_LENGTH = 10_000;
+const CID_RE = /^b[a-z2-7]{20,100}$/;
+/** こっそり投稿の rkey。クライアントはランダムな 16 バイトの base64url を使う。 */
+const KOSSORI_RKEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+function parseBlobRef(raw: unknown, accept: (mime: string) => boolean): BlobRefJson | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const blob = raw as Record<string, unknown>;
+  const link = (blob.ref as { $link?: unknown } | undefined)?.$link;
+  if (
+    blob.$type !== "blob" ||
+    typeof link !== "string" ||
+    !CID_RE.test(link) ||
+    typeof blob.mimeType !== "string" ||
+    !accept(blob.mimeType) ||
+    typeof blob.size !== "number" ||
+    !Number.isFinite(blob.size) ||
+    blob.size <= 0
+  )
+    return undefined;
+  return { $type: "blob", ref: { $link: link }, mimeType: blob.mimeType, size: blob.size };
+}
+
+const isImageMime = (mime: string) => /^image\/(jpeg|png|webp|gif)$/.test(mime);
+
+/**
+ * space の下書きの中身。画像とサムネイルを取り出して検証し、残りは AppView の下書きと
+ * 同じ検証（parseDraftContent。binary を表すキーを拒む）に通してから戻す。
+ */
+export function parseSpaceDraftContent(input: unknown): SpaceDraftContent {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw new ApiError(400, "invalid_request", "Invalid content");
+  const { images, linkCards, ...rest } = input as Record<string, unknown>;
+  const cards = linkCards;
+  const thumbs: (BlobRefJson | undefined)[] = [];
+  const plainCards = Array.isArray(cards)
+    ? cards.map((card) => {
+        if (!card || typeof card !== "object") return card;
+        const { thumb, ...plain } = card as Record<string, unknown>;
+        if (thumb !== undefined) {
+          const parsed = parseBlobRef(thumb, (mime) => mime.startsWith("image/"));
+          if (!parsed) throw new ApiError(400, "invalid_request", "Invalid content.linkCards.thumb");
+          thumbs.push(parsed);
+        } else thumbs.push(undefined);
+        return plain;
+      })
+    : cards;
+  const base = parseDraftContent({ ...rest, linkCards: plainCards });
+  let parsedImages: SpaceDraftImage[] | undefined;
+  if (images !== undefined) {
+    if (!Array.isArray(images) || images.length > MAX_DRAFT_IMAGES)
+      throw new ApiError(400, "invalid_request", "Invalid content.images");
+    parsedImages = images.map((raw) => {
+      const item = (raw ?? {}) as Record<string, unknown>;
+      const image = parseBlobRef(item.image, isImageMime);
+      if (!image || typeof item.alt !== "string" || item.alt.length > MAX_ALT_LENGTH)
+        throw new ApiError(400, "invalid_request", "Invalid content.images");
+      const ratio = item.aspectRatio as { width?: unknown; height?: unknown } | undefined;
+      const aspectRatio =
+        ratio &&
+        Number.isInteger(ratio.width) &&
+        Number.isInteger(ratio.height) &&
+        (ratio.width as number) > 0 &&
+        (ratio.height as number) > 0
+          ? { width: ratio.width as number, height: ratio.height as number }
+          : undefined;
+      return {
+        image,
+        alt: item.alt,
+        ...(item.contentWarning === true ? { contentWarning: true as const } : {}),
+        ...(aspectRatio ? { aspectRatio } : {}),
+      };
+    });
+  }
+  return {
+    ...base,
+    linkCards: base.linkCards.map((card, index) =>
+      thumbs[index] ? { ...card, thumb: thumbs[index] } : card,
+    ),
+    ...(parsedImages?.length ? { images: parsedImages } : {}),
+  };
+}
 
 export type ParseContext = {
   /** space の authority（= 本人）。 */
@@ -402,7 +516,7 @@ export function parsePrivateSpaceRecord(
       return {
         kind: "draft",
         id: uuid(rkey, "rkey"),
-        content: guard(() => parseDraftContent(record.content)),
+        content: guard(() => parseSpaceDraftContent(record.content)),
         createdAt: date("createdAt"),
         updatedAt: date("updatedAt"),
       };
@@ -469,6 +583,18 @@ export function parsePrivateSpaceRecord(
         tabs: guard(() => parseFeedTabs(record.tabs)),
         updatedAt: date("updatedAt"),
       };
+    case NAGI_PRIVATE.kossoriPost: {
+      // space に置くのはこっそり投稿だけ。公開投稿は公開 repo に書く。
+      if (record.kossori !== true) fail("only kossori posts belong in the private space");
+      if (!KOSSORI_RKEY_RE.test(rkey)) fail("rkey is invalid");
+      // 添付は画像だけ（POST-04）。リンクカード・動画・引用は持たせない。
+      if (record.linkCards !== undefined) fail("kossori posts cannot have link cards");
+      const embedType = (record.embed as { $type?: unknown } | undefined)?.$type;
+      if (record.embed !== undefined && embedType !== `${NAGI.post}#images`)
+        fail("kossori posts can only embed images");
+      if (!validateRecord(NAGI.post, record)) fail("invalid post record");
+      return { kind: "kossoriPost", rkey, record };
+    }
     default:
       return fail("unknown collection");
   }

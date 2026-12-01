@@ -1407,6 +1407,29 @@ export const nagiPrivateSpaces = nagiSchema.table(
 );
 
 /**
+ * 本人の PDS の space に正本があるこっそり投稿。行そのものは nagi.posts（AppView 発行の URI、
+ * appview_only）にあり、ここはどの行が誰の space 由来かだけを持つ。
+ *
+ * AppView 発行の URI は全員で1つの名前空間なので、space に他人と同じ rkey を書かれても
+ * 他人の行を上書き・削除しないよう、取り込み時にここで持ち主を確かめる。
+ * space に無くなった行を消すときも、ここに載っている行だけを対象にする（AppView に書いた
+ * 移行前のこっそり投稿は消さない）。
+ */
+export const nagiPrivateSpacePosts = nagiSchema.table(
+  "private_space_posts",
+  {
+    uri: text("uri").primaryKey(),
+    did: text("did").notNull(),
+    rkey: text("rkey").notNull(),
+    cid: text("cid").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("nagi_private_space_posts_did_idx").on(t.did)],
+);
+
+/**
  * 全肯定カード（1日1回引けるトレカ）の「世界に1枚」の実体。
  *
  * **PDS レコードにはしない**（ミュートと同じ判断だが理由は別）。ガチャ結果をユーザー自身の

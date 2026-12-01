@@ -302,3 +302,83 @@ test("credential は期限の1分前から無効として扱う", () => {
   assert.ok(getSpaceSession(OWNER, now));
   assert.equal(getSpaceSession(OWNER, now + 61_000), undefined);
 });
+
+const BLOB = (cid: string, mimeType = "image/jpeg") => ({
+  $type: "blob",
+  ref: { $link: cid },
+  mimeType,
+  size: 1234,
+});
+const CID1 = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
+const CID2 = "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy";
+
+test("space のこっそり投稿は kossori で画像だけを受け付ける（POST-13）", () => {
+  const base = {
+    $type: "com.suibari.nagi.post",
+    text: "こっそり",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    kossori: true,
+  };
+  const withImage = {
+    ...base,
+    embed: {
+      $type: "com.suibari.nagi.post#images",
+      images: [{ image: BLOB(CID1), alt: "" }],
+    },
+  };
+  const parsed = parsePrivateSpaceRecord(NAGI_PRIVATE.kossoriPost, "Abc_def-12345678", withImage, ctx);
+  assert.equal(parsed.kind, "kossoriPost");
+  rejects(NAGI_PRIVATE.kossoriPost, "Abc_def-12345678", { ...base, kossori: undefined });
+  rejects(NAGI_PRIVATE.kossoriPost, "Abc_def-12345678", {
+    ...base,
+    linkCards: [{ uri: "https://example.com", title: "x" }],
+  });
+  rejects(NAGI_PRIVATE.kossoriPost, "Abc_def-12345678", {
+    ...base,
+    embed: { $type: "com.suibari.nagi.post#quote", record: { uri: "at://did:plc:a/com.suibari.nagi.post/1", cid: CID1 } },
+  });
+  rejects(NAGI_PRIVATE.kossoriPost, "../bad", base);
+});
+
+test("space の下書きは画像とリンクカードのサムネイルを持てる（POST-14）", () => {
+  const content = {
+    text: "画像つき",
+    mentions: [],
+    emojis: [],
+    dismissedUrls: [],
+    linkCards: [{ uri: "https://example.com", title: "例", thumb: BLOB(CID2, "image/png") }],
+    images: [{ image: BLOB(CID1), alt: "ねこ", contentWarning: true, aspectRatio: { width: 3, height: 2 } }],
+  };
+  const parsed = parsePrivateSpaceRecord(
+    NAGI_PRIVATE.draft,
+    DRAFT,
+    { content, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" },
+    ctx,
+  );
+  assert.equal(parsed.kind, "draft");
+  if (parsed.kind !== "draft") return;
+  assert.equal(parsed.content.images?.[0].image.ref.$link, CID1);
+  assert.equal(parsed.content.images?.[0].contentWarning, true);
+  assert.equal(parsed.content.linkCards[0].thumb?.ref.$link, CID2);
+  // blob の形が崩れていれば下書きごと取り込まない。
+  rejects(NAGI_PRIVATE.draft, DRAFT, {
+    content: { ...content, images: [{ image: { ref: CID1 }, alt: "" }] },
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-01T00:00:00Z",
+  });
+  rejects(NAGI_PRIVATE.draft, DRAFT, {
+    content: { ...content, images: [{ image: BLOB(CID1, "video/mp4"), alt: "" }] },
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-01T00:00:00Z",
+  });
+});
+
+test("移行の照合はこっそり投稿を数えない", () => {
+  const kossori = parsePrivateSpaceRecord(
+    NAGI_PRIVATE.kossoriPost,
+    "Abc_def-12345678",
+    { $type: "com.suibari.nagi.post", text: "x", createdAt: "2026-12-01T00:00:00.000Z", kossori: true },
+    ctx,
+  );
+  assert.ok(isSameSnapshot(diffSnapshots([], [kossori])));
+});
