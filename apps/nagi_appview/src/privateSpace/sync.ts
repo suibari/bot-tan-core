@@ -1,0 +1,281 @@
+import { db, nagiPrivateSpaces } from "@bsky-affirmative-bot/database";
+import type {
+  CompletePrivateSpaceMigrationView,
+  PrivateSpaceStatusView,
+} from "@bsky-affirmative-bot/nagi-lexicon";
+import type { VerifiedRecord } from "@atproto/space";
+import { and, eq, isNotNull } from "drizzle-orm";
+import { config } from "../config.js";
+import { withDidLock } from "../ingest/didLock.js";
+import { ApiError } from "../middleware/errors.js";
+import { applySpaceSnapshot } from "./apply.js";
+import { diffSnapshots, isSameSnapshot } from "./compare.js";
+import { loadPrivateStorage, storageMode, type StorageRow } from "./guard.js";
+import {
+  InvalidPrivateRecord,
+  parsePrivateSpaceRecord,
+  toPrivateSpaceRecords,
+  type ParsedPrivateRecord,
+} from "./records.js";
+import { forgetSpaceSession, getSpaceSession, setSpaceSession } from "./sessions.js";
+import {
+  authorizeSync,
+  fetchLatestCommit,
+  fetchRepo,
+  isSpaceDeleted,
+  resolveSpaceTarget,
+  SpaceRequestError,
+  type SpaceNotify,
+} from "./spaceClient.js";
+import { loadPrivateRows, statusView } from "./storage.js";
+
+/**
+ * 本人の space から AppView のコピーへの取り込み。docs/atproto-spaces-migration.md 3.3 / 3.4。
+ *
+ * - credential は本人の delegation token と引き換えにしか取れない。クライアントが開いたとき・
+ *   書いたときに syncPrivateSpace で受け渡してもらい、その場で取り込む（即時起動の口）。
+ * - 通知（notifySpaceUpdate）はデータを持たない「取り込みのきっかけ」。credential があれば
+ *   すぐ取り込み、切れていれば dirty にして次の受け渡しを待つ。
+ * - 定期ワーカーは、通知の取り込みが失敗したときの回収だけを担う。
+ */
+
+const MAX_DELEGATION_TOKEN_LENGTH = 8192;
+
+const parseContext = (did: string) => ({ ownerDid: did, botDid: config.botDid });
+
+/** 通知の受け口。公開 URL が https のときだけ登録する（space host は http の宛先を呼ばない）。 */
+function notifyFor(row: StorageRow): SpaceNotify | undefined {
+  const endpoint = config.publicUrl;
+  if (!endpoint.startsWith("https://") && !config.privateSpaceAllowInsecure) return undefined;
+  return { endpoint, token: row.notifyToken };
+}
+
+function parseAll(did: string, records: VerifiedRecord[]) {
+  const parsed: ParsedPrivateRecord[] = [];
+  let skipped = 0;
+  for (const record of records) {
+    try {
+      parsed.push(parsePrivateSpaceRecord(record.collection, record.rkey, record.record, parseContext(did)));
+    } catch (error) {
+      if (!(error instanceof InvalidPrivateRecord)) throw error;
+      skipped++;
+      console.warn(`[PRIVATE_SPACE] skipped record of ${did}: ${error.message}`);
+    }
+  }
+  return { parsed, skipped };
+}
+
+const describe = (error: unknown) =>
+  error instanceof SpaceRequestError ? error.message : String(error);
+
+async function recordError(did: string, error: unknown) {
+  await db
+    .update(nagiPrivateSpaces)
+    .set({ lastError: describe(error).slice(0, 500) })
+    .where(eq(nagiPrivateSpaces.did, did));
+}
+
+/** 本人から受け取った delegation token を credential に換え、メモリに持つ。 */
+async function handOff(did: string, delegationToken: unknown): Promise<StorageRow> {
+  if (
+    typeof delegationToken !== "string" ||
+    !delegationToken ||
+    delegationToken.length > MAX_DELEGATION_TOKEN_LENGTH
+  )
+    throw new ApiError(400, "invalid_request", "delegationToken is required");
+  const row = await loadPrivateStorage(did);
+  if (!row || storageMode(row) === "appview")
+    throw new ApiError(409, "not_migrating", "Private data is not stored in your PDS");
+  try {
+    const target = await resolveSpaceTarget(did, row.spaceUri);
+    const credential = await authorizeSync(target, delegationToken, notifyFor(row));
+    setSpaceSession(did, { target, ...credential });
+  } catch (error) {
+    await recordError(did, error);
+    if (error instanceof SpaceRequestError)
+      throw new ApiError(
+        error.retryable ? 502 : 400,
+        error.retryable ? "upstream_unavailable" : "space_authorization_failed",
+        error.message,
+      );
+    throw error;
+  }
+  return row;
+}
+
+export type SyncOutcome = "synced" | "unchanged" | "no_credential" | "not_space" | "failed";
+
+/**
+ * space を取り込んで AppView のコピーを置き換える。同じ人の取り込みは直列にする
+ * （通知と受け渡しが同時に来ても、古い snapshot が新しいものを上書きしないように）。
+ */
+export async function syncNow(did: string): Promise<SyncOutcome> {
+  return withDidLock(`private-space:${did}`, async () => {
+    const row = await loadPrivateStorage(did);
+    if (storageMode(row) !== "space") return "not_space";
+    const session = getSpaceSession(did);
+    if (!session) {
+      await db.update(nagiPrivateSpaces).set({ dirtyAt: new Date() }).where(eq(nagiPrivateSpaces.did, did));
+      return "no_credential";
+    }
+    try {
+      const latest = await fetchLatestCommit(session.target, session.credential);
+      if (latest.rev === row!.syncedRev) {
+        await db
+          .update(nagiPrivateSpaces)
+          .set({ dirtyAt: null, syncedAt: new Date(), lastError: null })
+          .where(eq(nagiPrivateSpaces.did, did));
+        return "unchanged";
+      }
+      const { commit, records } = await fetchRepo(session.target, session.credential);
+      const { parsed, skipped } = parseAll(did, records);
+      const result = await applySpaceSnapshot(did, parsed);
+      await db
+        .update(nagiPrivateSpaces)
+        .set({
+          syncedRev: commit.rev,
+          syncedAt: new Date(),
+          dirtyAt: null,
+          lastError: null,
+          skippedRecords: skipped + result.skipped,
+        })
+        .where(eq(nagiPrivateSpaces.did, did));
+      return "synced";
+    } catch (error) {
+      console.error(`[ERROR][PRIVATE_SPACE] sync failed for ${did}:`, describe(error));
+      await db
+        .update(nagiPrivateSpaces)
+        .set({ dirtyAt: new Date(), lastError: describe(error).slice(0, 500) })
+        .where(eq(nagiPrivateSpaces.did, did));
+      return "failed";
+    }
+  });
+}
+
+/**
+ * クライアントからの受け渡し。開いたとき・復帰したとき・space に書いた直後に呼ばれる。
+ * 移行済みならその場で取り込み、結果の状態を返す（クライアントはこれでコピーの鮮度を知る）。
+ */
+export async function syncPrivateSpace(
+  did: string,
+  delegationToken: unknown,
+): Promise<PrivateSpaceStatusView & { outcome: SyncOutcome }> {
+  const row = await handOff(did, delegationToken);
+  const outcome = storageMode(row) === "space" ? await syncNow(did) : "not_space";
+  return { ...statusView(await loadPrivateStorage(did)), outcome };
+}
+
+/**
+ * 移行の仕上げ。space に書かれた内容を読み戻し、AppView の行と同じなら正本を space へ切り替える。
+ * 食い違えば移行中のまま、食い違いの件数を返す（クライアントは書き直して再試行するか、中断する）。
+ */
+export async function completePrivateSpaceMigration(
+  did: string,
+  delegationToken: unknown,
+): Promise<CompletePrivateSpaceMigrationView> {
+  const row = await handOff(did, delegationToken);
+  if (storageMode(row) !== "migrating")
+    throw new ApiError(409, "not_migrating", "Begin the migration first");
+  return withDidLock(`private-space:${did}`, async () => {
+    const session = getSpaceSession(did)!;
+    let fetched;
+    try {
+      fetched = await fetchRepo(session.target, session.credential);
+    } catch (error) {
+      await recordError(did, error);
+      throw new ApiError(502, "upstream_unavailable", describe(error));
+    }
+    const fromSpace = parseAll(did, fetched.records);
+    const expected = parseAll(did, toPrivateSpaceRecords(await loadPrivateRows(did)).map((write) => ({
+      collection: write.collection,
+      rkey: write.rkey,
+      record: write.value,
+    }) as unknown as VerifiedRecord));
+    const diff = diffSnapshots(expected.parsed, fromSpace.parsed);
+    const mismatched =
+      diff.missing.length + diff.extra.length + diff.changed.length + fromSpace.skipped;
+    if (!isSameSnapshot(diff) || fromSpace.skipped) {
+      await db
+        .update(nagiPrivateSpaces)
+        .set({ lastError: `migration mismatch: ${JSON.stringify(diff).slice(0, 400)}` })
+        .where(eq(nagiPrivateSpaces.did, did));
+      return { ...statusView(await loadPrivateStorage(did)), mismatched };
+    }
+    const [updated] = await db
+      .update(nagiPrivateSpaces)
+      .set({
+        storage: "space",
+        changedAt: new Date(),
+        syncedRev: fetched.commit.rev,
+        syncedAt: new Date(),
+        dirtyAt: null,
+        lastError: null,
+        skippedRecords: 0,
+      })
+      .where(and(eq(nagiPrivateSpaces.did, did), eq(nagiPrivateSpaces.storage, "migrating")))
+      .returning();
+    return { ...statusView(updated ?? (await loadPrivateStorage(did))), mismatched: 0 };
+  });
+}
+
+type NotifyBody = { space?: unknown; token?: unknown };
+
+async function rowForNotice(body: NotifyBody): Promise<StorageRow | undefined> {
+  if (typeof body.space !== "string" || typeof body.token !== "string") return undefined;
+  const [row] = await db
+    .select()
+    .from(nagiPrivateSpaces)
+    .where(and(eq(nagiPrivateSpaces.spaceUri, body.space), eq(nagiPrivateSpaces.notifyToken, body.token)))
+    .limit(1);
+  return row;
+}
+
+/** space host からの登録確認。自分が登録した (space, token) なら challenge をそのまま返す。 */
+export async function confirmSpaceRegistration(body: NotifyBody & { challenge?: unknown }) {
+  const row = await rowForNotice(body);
+  if (!row || typeof body.challenge !== "string" || body.challenge.length > 512)
+    throw new ApiError(400, "invalid_request", "Unknown registration");
+  return { challenge: body.challenge };
+}
+
+/**
+ * space host からの更新通知。データは載っておらず、認証も token だけなので、取り込みのきっかけ以上には
+ * 信じない。space の削除通知も、space host に問い合わせて確かめてから扱う。
+ */
+export async function handleSpaceNotice(
+  body: NotifyBody & { update?: { $type?: unknown; repo?: unknown } },
+): Promise<void> {
+  const row = await rowForNotice(body);
+  if (!row) return;
+  const type = body.update?.$type;
+  if (type === "com.atproto.space.defs#repoWrite") {
+    if (body.update?.repo !== row.did) return;
+    if (storageMode(row) !== "space") return;
+    await db.update(nagiPrivateSpaces).set({ dirtyAt: new Date() }).where(eq(nagiPrivateSpaces.did, row.did));
+    if (getSpaceSession(row.did)) void syncNow(row.did);
+    return;
+  }
+  if (type === "com.atproto.space.notifySpaceUpdate#spaceDeleted") {
+    const target = await resolveSpaceTarget(row.did, row.spaceUri);
+    if (!(await isSpaceDeleted(target))) return;
+    // 本人が space を消した。AppView のコピーはそのまま正本に戻し、データは失わせない。
+    forgetSpaceSession(row.did);
+    await db
+      .update(nagiPrivateSpaces)
+      .set({ storage: "appview", changedAt: new Date(), dirtyAt: null, lastError: "space deleted" })
+      .where(eq(nagiPrivateSpaces.did, row.did));
+  }
+  // repoRemoved（personalspace では本人以外の書き手はいない）と registrationExpired（次の受け渡しで
+  // 登録し直す）は何もしない。
+}
+
+/** 回収用の定期処理。通知の取り込みに失敗した人のうち、credential がまだ有効な人だけを取り込み直す。 */
+export async function privateSpaceTick(): Promise<void> {
+  const rows = await db
+    .select({ did: nagiPrivateSpaces.did })
+    .from(nagiPrivateSpaces)
+    .where(and(eq(nagiPrivateSpaces.storage, "space"), isNotNull(nagiPrivateSpaces.dirtyAt)));
+  for (const { did } of rows) {
+    if (getSpaceSession(did)) await syncNow(did);
+  }
+}

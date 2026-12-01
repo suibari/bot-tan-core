@@ -1335,6 +1335,56 @@ export const nagiNotificationPreferences = nagiSchema.table(
 );
 
 /**
+ * 本人の非公開データ（ミュート・非公開リスト・ブックマーク・下書き・同期設定）の正本の置き場所。
+ * 行が無い＝appview（従来どおり AppView が正本）。docs/atproto-spaces-migration.md。
+ *
+ * storage が migrating / space のあいだ、AppView の従来の書き込み API はその種類の
+ * データを受け付けない（423 / 409）。古いタブが AppView にだけ書いて PDS と分岐するのを防ぐため。
+ * 読み取りは保存先によらず同じテーブル（space から取り込んだコピー）を見る。
+ *
+ * 行は消さずに appview へ戻す。space は本人の PDS の持ち物なので、AppView からは消さない。
+ */
+export const nagiPrivateSpaces = nagiSchema.table(
+  "private_spaces",
+  {
+    did: text("did").primaryKey(),
+    storage: text("storage").notNull(),
+    /** at:space/<did>/com.suibari.nagi.private/self。appview に戻しても残す（次回の再開用）。 */
+    spaceUri: text("space_uri").notNull(),
+    /** storage を最後に変えた時刻。移行が途中で止まった人を見つけるのにも使う。 */
+    changedAt: timestamp("changed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    /**
+     * space host（本人の PDS）へ登録した通知の token。notifySpaceUpdate / confirmRegistration の
+     * 本文に載って届くので、これで誰の space の通知かを引き、他人の通知を受け付けない。
+     * 登録は (endpoint, token) で識別されるので、再認可でも同じ値を使い続ける。
+     */
+    notifyToken: text("notify_token").notNull(),
+    /** 最後に取り込んだ space repo の rev。同じなら getRepo を省く。 */
+    syncedRev: text("synced_rev"),
+    syncedAt: timestamp("synced_at", { withTimezone: true }),
+    /** 通知が来たのに credential が切れていて取り込めていない。次の受け渡しで取り込む。 */
+    dirtyAt: timestamp("dirty_at", { withTimezone: true }),
+    /** 直近の同期の失敗理由。運用確認用。 */
+    lastError: text("last_error"),
+    /** 直近の取り込みで検証に通らず飛ばしたレコード数。 */
+    skippedRecords: integer("skipped_records").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    check(
+      "nagi_private_spaces_storage_check",
+      sql`${t.storage} IN ('appview', 'migrating', 'space')`,
+    ),
+    index("nagi_private_spaces_storage_idx").on(t.storage, t.changedAt),
+    uniqueIndex("nagi_private_spaces_notify_idx").on(t.spaceUri, t.notifyToken),
+  ],
+);
+
+/**
  * 全肯定カード（1日1回引けるトレカ）の「世界に1枚」の実体。
  *
  * **PDS レコードにはしない**（ミュートと同じ判断だが理由は別）。ガチャ結果をユーザー自身の

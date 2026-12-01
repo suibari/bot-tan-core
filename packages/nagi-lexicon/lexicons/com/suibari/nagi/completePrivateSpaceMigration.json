@@ -1,0 +1,86 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.completePrivateSpaceMigration",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "移行の仕上げ。space に書いた内容を読み戻して AppView の行と照合し、一致すれば正本を space へ切り替える。食い違えば移行中のまま mismatched に件数を返す。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "delegationToken"
+          ],
+          "properties": {
+            "delegationToken": {
+              "type": "string",
+              "maxLength": 8192,
+              "description": "本人の PDS の com.atproto.space.getDelegationToken で取った token（1回限り・60秒）。AppView はこれを space credential に換える。"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "ref",
+          "ref": "#output"
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        },
+        {
+          "name": "InvalidRequest"
+        },
+        {
+          "name": "NotMigrating"
+        },
+        {
+          "name": "SpaceAuthorizationFailed"
+        },
+        {
+          "name": "UpstreamUnavailable"
+        }
+      ]
+    },
+    "output": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "storage",
+        "mismatched"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "storage": {
+          "type": "string",
+          "knownValues": [
+            "appview",
+            "migrating",
+            "space"
+          ]
+        },
+        "space": {
+          "type": "string"
+        },
+        "changedAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "mismatched": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

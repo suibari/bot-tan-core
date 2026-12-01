@@ -1,0 +1,92 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.syncPrivateSpace",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "本人の非公開 space を AppView へ取り込む。クライアントは開いたとき・復帰したとき・space に書いた直後に呼ぶ。credential は最長1時間なので、この呼び出しが AppView の取り込みと通知の登録を延ばす。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "delegationToken"
+          ],
+          "properties": {
+            "delegationToken": {
+              "type": "string",
+              "maxLength": 8192,
+              "description": "本人の PDS の com.atproto.space.getDelegationToken で取った token（1回限り・60秒）。AppView はこれを space credential に換える。"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "ref",
+          "ref": "#output"
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        },
+        {
+          "name": "InvalidRequest"
+        },
+        {
+          "name": "NotMigrating"
+        },
+        {
+          "name": "SpaceAuthorizationFailed"
+        },
+        {
+          "name": "UpstreamUnavailable"
+        }
+      ]
+    },
+    "output": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "storage",
+        "outcome"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "storage": {
+          "type": "string",
+          "knownValues": [
+            "appview",
+            "migrating",
+            "space"
+          ]
+        },
+        "space": {
+          "type": "string"
+        },
+        "changedAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "outcome": {
+          "type": "string",
+          "knownValues": [
+            "synced",
+            "unchanged",
+            "no_credential",
+            "not_space",
+            "failed"
+          ]
+        }
+      }
+    }
+  }
+}
