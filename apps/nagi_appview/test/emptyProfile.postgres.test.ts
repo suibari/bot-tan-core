@@ -26,7 +26,7 @@ before(async () => {
     database.nagiPostScores, database.nagiActorAnalyses,
     database.nagiActorInterestKeywords, database.nagiAgeAssurance,
     database.nagiZenkatsuTrophies, database.followers,
-    database.nagiReactions, database.nagiEmojis,
+    database.nagiReactions, database.nagiEmojis, database.nagiZenkatsuSubmissions,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';

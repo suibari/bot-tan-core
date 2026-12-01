@@ -1,0 +1,79 @@
+name: CI
+
+on: [push]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NAGI_BOT_DID: did:plc:bot
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install FFmpeg and fallback fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Create test databases
+        shell: bash
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" psql -U postgres -d template1 -v ON_ERROR_STOP=1 < packages/database/dev/init.sql
+          while read -r variable database; do
+            docker exec "$POSTGRES_CONTAINER" createdb -U postgres "$database"
+            printf '%s=postgres://postgres:postgres@127.0.0.1:%s/%s\n' "$variable" "$POSTGRES_PORT" "$database" >> "$GITHUB_ENV"
+          done <<'DATABASES'
+          BOT_MEMORY_TEST_DATABASE_URL bot_memory_phase1_test
+          CHRONICLE_TEST_DATABASE_URL chronicle_sync_test
+          NAGI_ADVENT_TEST_DATABASE_URL nagi_advent_test
+          NAGI_DRAFT_TEST_DATABASE_URL nagi_draft_test
+          NAGI_EMOJI_TEST_DATABASE_URL nagi_emoji_test
+          NAGI_MOOD_TEST_DATABASE_URL nagi_mood_test
+          NAGI_NOTICE_TEST_DATABASE_URL nagi_notice_test
+          NAGI_PROFILE_TEST_DATABASE_URL nagi_profile_test
+          NAGI_RECOMMENDED_TEST_DATABASE_URL nagi_recommended_test
+          NAGI_REPLY_GATE_TEST_DATABASE_URL nagi_reply_gate_test
+          ZENKATSU_TEST_DATABASE_URL zenkatsu_test
+          DATABASES
+      - name: Apply schema for tests that require it
+        run: |
+          for test_url in "$BOT_MEMORY_TEST_DATABASE_URL" "$NAGI_RECOMMENDED_TEST_DATABASE_URL" "$NAGI_REPLY_GATE_TEST_DATABASE_URL"; do
+            DATABASE_URL="$test_url" pnpm --filter @bsky-affirmative-bot/database drizzle:push
+          done
+      - name: Run workspace tests
+        # Some test suites in different packages recreate tables in the same test database.
+        run: pnpm -r --workspace-concurrency=1 --no-bail test
+      - name: Run embedding evaluation tests
+        if: ${{ !cancelled() }}
+        run: pnpm test:embedding
+      - name: Run SearXNG deployment script tests
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test/deploySearxng.test.py
