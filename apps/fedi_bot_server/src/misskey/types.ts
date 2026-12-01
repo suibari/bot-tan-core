@@ -39,6 +39,8 @@ export interface MisskeyNote {
   files?: MisskeyDriveFile[];
   /** 他サーバのカスタム絵文字の画像。キーは `name@host`。ローカルの絵文字は載らない */
   reactionEmojis?: Record<string, string>;
+  /** リアクションごとの件数。キーは Unicode か `:name@.:` / `:name@host:` */
+  reactions?: Record<string, number>;
 }
 
 /**
@@ -61,6 +63,10 @@ export interface MisskeyEmojiDetailed {
   aliases: string[];
   url: string;
   isSensitive?: boolean;
+  /** 他サーバへ連合しない絵文字。リモートのノートには付けられない */
+  localOnly?: boolean;
+  /** 空でなければ、そのロールの人しかリアクションに使えない */
+  roleIdsThatCanBeUsedThisEmojiAsReaction?: string[];
 }
 
 export interface MisskeyDriveFile {

@@ -53,30 +53,41 @@ export class ReactionEmojiDescriber {
     const cached = this.cache.get(key);
     if (cached) return cached;
 
-    let url: string | undefined;
-    let aliases: string[] = [];
-    let sensitive = false;
     if (parsed.host) {
-      url = note.reactionEmojis?.[`${parsed.name}@${parsed.host}`];
-    } else {
-      const emoji = await this.deps.lookupLocalEmoji(parsed.name).catch(() => undefined);
-      url = emoji?.url;
-      aliases = (emoji?.aliases ?? []).map((alias) => alias.trim()).filter(Boolean).slice(0, 8);
-      sensitive = Boolean(emoji?.isSensitive);
+      return this.describeCustom(key, parsed.name, note.reactionEmojis?.[`${parsed.name}@${parsed.host}`], [], false);
     }
+    const emoji = await this.deps.lookupLocalEmoji(parsed.name).catch(() => undefined);
+    return emoji ? this.describeLocal(emoji) : this.describeCustom(key, parsed.name, undefined, [], false);
+  }
 
+  /** ローカルの絵文字（emoji エンドポイントで引いたもの）。自動リアクションの候補にも使う */
+  async describeLocal(emoji: MisskeyEmojiDetailed): Promise<ScheduledPostReaction> {
+    const key = `${emoji.name}@.`;
+    const cached = this.cache.get(key);
+    if (cached) return cached;
+    const aliases = (emoji.aliases ?? []).map((alias) => alias.trim()).filter(Boolean).slice(0, 8);
+    return this.describeCustom(key, emoji.name, emoji.url, aliases, Boolean(emoji.isSensitive));
+  }
+
+  private async describeCustom(
+    key: string,
+    name: string,
+    url: string | undefined,
+    aliases: string[],
+    sensitive: boolean,
+  ): Promise<ScheduledPostReaction> {
     // センシティブな絵文字の画像はモデルへ見せない
     const image = url && !sensitive ? await this.deps.fetchImage(url).catch(() => undefined) : undefined;
     let caption: EmojiCaption | undefined;
     try {
-      caption = await this.deps.caption({ name: parsed.name, ...(image ? { image } : {}) });
+      caption = await this.deps.caption({ name, ...(image ? { image } : {}) });
     } catch (error) {
       console.warn(`[WARN][FEDI][REACTION] caption failed for ${key}:`, error instanceof Error ? error.message : error);
     }
 
     const described: ScheduledPostReaction = {
       customEmoji: {
-        name: parsed.name,
+        name,
         ...(aliases.length ? { aliases } : {}),
         ...(caption?.text ? { imageText: caption.text } : {}),
         ...(caption?.description ? { picture: caption.description } : {}),

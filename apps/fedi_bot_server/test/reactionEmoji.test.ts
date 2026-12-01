@@ -73,3 +73,15 @@ test("センシティブな絵文字の画像は読まず、読み取りに失�
   assert.deepEqual(await describer.describe(":x:", {}), { customEmoji: { name: "x" } });
   assert.deepEqual(calls.fetch, []);
 });
+
+test("自動リアクションの候補づくりから、引いた絵文字をそのまま説明にできる", async () => {
+  const { value, calls } = deps();
+  const describer = new ReactionEmojiDescriber(value);
+  const described = await describer.describeLocal({ name: "otsu", aliases: ["おつかれ"], url: "https://io.example/otsu.png" });
+  assert.equal(described.customEmoji?.name, "otsu");
+  assert.deepEqual(described.customEmoji?.aliases, ["おつかれ"]);
+  assert.deepEqual(calls.lookup, []);
+  // 同じ絵文字のリアクションが来ても読み直さない
+  await describer.describe(":otsu@.:", {});
+  assert.equal(calls.caption, 1);
+});

@@ -220,3 +220,37 @@ test("全肯定は送り終えてから記録し、送信に失敗したら数�
   await assert.rejects(failing.flush());
   assert.equal(recorded.length, 1);
 });
+
+test("定型文リプライのあと、自動リアクションを呼ぶ。失敗しても返信は出る", async () => {
+  const reacted: string[] = [];
+  const ok = setup({
+    autoReact: async (context) => {
+      reacted.push(context.note.id);
+    },
+  });
+  assert.equal(await handleNote(note(), ok.deps), "replied");
+  assert.deepEqual(reacted, ["n1"]);
+  // 返信が先に並んでいる
+  assert.equal(ok.jobs[0]?.label, "reply n1");
+
+  const broken = setup({
+    autoReact: async () => {
+      throw new Error("ollama down");
+    },
+  });
+  assert.equal(await handleNote(note(), broken.deps), "replied");
+  await broken.flush();
+  assert.equal(broken.replies.length, 1);
+});
+
+test("定型文を返さなかったときは自動リアクションも付けない", async () => {
+  const reacted: string[] = [];
+  const { deps } = setup({
+    claimReplySlot: async () => false,
+    autoReact: async (context) => {
+      reacted.push(context.note.id);
+    },
+  });
+  assert.equal(await handleNote(note(), deps), "interval");
+  assert.deepEqual(reacted, []);
+});

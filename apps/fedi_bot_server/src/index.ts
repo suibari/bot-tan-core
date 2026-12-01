@@ -1,4 +1,8 @@
-import { generateWhimsicalReactionReply } from "@bsky-affirmative-bot/bot-brain";
+import {
+  chooseAutoReactionEmoji,
+  generateWhimsicalReactionReply,
+  isAutoReactionRouteLocal,
+} from "@bsky-affirmative-bot/bot-brain";
 import { captionEmoji } from "@bsky-affirmative-bot/bot-brain/emoji-caption";
 import { resolveFeatureIntents } from "@bsky-affirmative-bot/bot-brain/feature-intent";
 import { safeFetch } from "@bsky-affirmative-bot/shared-configs/ssrf";
@@ -39,6 +43,7 @@ import {
 } from "./imageFeatures.js";
 import { handleNote, REPLY_INTERVAL_MS } from "./noteHandler.js";
 import { publishFediScheduledPost, type ScheduledPostWire } from "./scheduledPost.js";
+import { FediAutoReaction, FediEmojiPool } from "./autoReaction.js";
 import { ReactionEmojiDescriber } from "./reactionEmoji.js";
 import { handleScheduledReaction } from "./scheduledReaction.js";
 import { handleScheduledReply } from "./scheduledReply.js";
@@ -134,6 +139,37 @@ async function main() {
   // ノートは1件ずつ処理する（Ollama を並列で叩かない）
   let chain: Promise<unknown> = Promise.resolve();
 
+  /** Ollama を使う単発の処理を、ノートと同じ列へ並べて結果を待つ */
+  const serialize = <T>(task: () => Promise<T>): Promise<T> => {
+    const result = chain.then(task);
+    chain = result.catch(() => undefined);
+    return result;
+  };
+
+  const reactionEmoji = new ReactionEmojiDescriber({
+    lookupLocalEmoji: (name) => api.emoji(name),
+    fetchImage: fetchEmojiImage,
+    caption: (input) => captionEmoji(input),
+  });
+
+  // 定型文リプライにあわせて付けるカスタム絵文字。候補は io でよく使われているものから作る
+  const autoReactionEnabled = config.autoReaction && isAutoReactionRouteLocal();
+  if (config.autoReaction && !autoReactionEnabled) {
+    console.warn("[WARN][FEDI] auto reaction disabled: NAGI_AUTO_REACTION is not routed to local Ollama");
+  }
+  const emojiPool = new FediEmojiPool({
+    fetchNotes: async () => [...(await api.featuredNotes()), ...(await api.localTimeline())],
+    lookupLocalEmoji: (name) => api.emoji(name),
+    describe: (emoji) => reactionEmoji.describeLocal(emoji),
+    serialize,
+  });
+  const autoReaction = new FediAutoReaction({
+    candidatesFor: (note, recent) => emojiPool.candidatesFor(note, recent),
+    choose: (subject, candidates) => chooseAutoReactionEmoji(subject, candidates, { surface: "misskey" }),
+    enqueue: (job) => queue.enqueue(job),
+    createReaction: (noteId, reaction) => api.createReaction(noteId, reaction),
+  });
+
   const processNote = (note: MisskeyNote) => {
     if (!deduper.firstSeen(note.id)) return;
     if (!lastNoteId || note.id > lastNoteId) lastNoteId = note.id;
@@ -151,6 +187,7 @@ async function main() {
           createPredefinedReply: (input) => createPredefinedReply(input, { surface: "fedi" }),
           enqueue: (job) => queue.enqueue(job),
           createReply,
+          ...(autoReactionEnabled ? { autoReact: (context) => autoReaction.react(context) } : {}),
           ...(config.dryRun
             ? {}
             : { recordAffirmation: (userId: string) => MemoryService.logUsage("fediAffirmation", userId) }),
@@ -179,12 +216,6 @@ async function main() {
       )
       .catch((error) => console.error(`[ERROR][FEDI] note ${note.id} failed:`, error));
   };
-
-  const reactionEmoji = new ReactionEmojiDescriber({
-    lookupLocalEmoji: (name) => api.emoji(name),
-    fetchImage: fetchEmojiImage,
-    caption: (input) => captionEmoji(input),
-  });
 
   // 定期ポストへのリアクションにお返しする。Ollama を並列で叩かないよう、ノートと同じ列に並べる
   const processReaction = (notification: MisskeyReactionNotification) => {
@@ -232,6 +263,15 @@ async function main() {
     },
   });
   stream.start();
+
+  if (autoReactionEnabled) {
+    startWorkerLoop({
+      name: "FEDI_EMOJI_POOL",
+      intervalMs: config.emojiPoolRefreshMs,
+      tick: () => emojiPool.refresh(),
+      immediate: true,
+    });
+  }
 
   startWorkerLoop({
     name: "FEDI_FOLLOWER_SYNC",

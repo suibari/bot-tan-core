@@ -46,6 +46,16 @@ test("センシティブな話題では攻めた絵文字を選ばないよう�
   assert.match(system.content, /sensitive/);
 });
 
+test("Misskey 向けは導入だけ差し替え、選び方は Nagi と同じ", () => {
+  const [nagi] = buildAutoReactionMessages("うれしい", candidates, 32_768);
+  const [misskey] = buildAutoReactionMessages("うれしい", candidates, 32_768, "misskey");
+  assert.match(nagi.content, /SNS「Nagi」/);
+  assert.match(misskey.content, /SNS「Misskey」/);
+  assert.doesNotMatch(misskey.content, /Nagi|まだ誰からも/);
+  const rules = (content: string) => content.slice(content.indexOf("選び方:"));
+  assert.equal(rules(misskey.content), rules(nagi.content));
+});
+
 test("空の本文・空の候補では Ollama を呼ばない", async () => {
   const fetchMock = mock.method(globalThis, "fetch", async () => {
     throw new Error("should not be called");

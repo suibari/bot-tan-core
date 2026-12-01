@@ -14,6 +14,15 @@ test("既定値とホスト名", () => {
   assert.equal(config.dryRun, false);
   assert.equal(config.maxNotesPerMinute, 10);
   assert.equal(config.followerSyncIntervalMs, 3_600_000);
+  assert.equal(config.autoReaction, true);
+  assert.equal(config.emojiPoolRefreshMs, 6 * 3_600_000);
+});
+
+test("自動リアクションは FEDI_AUTO_REACTION=0 で止める", () => {
+  const base = { FEDI_MISSKEY_ORIGIN: "https://misskey.io", FEDI_MISSKEY_TOKEN: "t" };
+  assert.equal(loadFediConfig({ ...base, FEDI_AUTO_REACTION: "0" }).autoReaction, false);
+  assert.equal(loadFediConfig({ ...base, FEDI_AUTO_REACTION: "false" }).autoReaction, false);
+  assert.equal(loadFediConfig({ ...base, FEDI_AUTO_REACTION: "1" }).autoReaction, true);
 });
 
 test("ドライランと上限の指定", () => {

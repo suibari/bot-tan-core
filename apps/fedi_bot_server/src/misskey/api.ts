@@ -226,6 +226,20 @@ export class MisskeyApi {
     return this.request<MisskeyEmojiDetailed>("emoji", { name });
   }
 
+  /** 人気のノート。io でよく使われる絵文字を数えるのに使う */
+  featuredNotes() {
+    return this.request<MisskeyNote[]>("notes/featured", { limit: 100 });
+  }
+
+  localTimeline() {
+    return this.request<MisskeyNote[]>("notes/local-timeline", { limit: 100 });
+  }
+
+  /** リアクションを付ける。`reaction` はローカルのカスタム絵文字なら `:name:` */
+  createReaction(noteId: string, reaction: string) {
+    return this.write<void>("notes/reactions/create", { noteId, reaction });
+  }
+
   createNote(input: CreateNoteInput) {
     return this.write<{ createdNote: { id: string } }>("notes/create", { ...input });
   }

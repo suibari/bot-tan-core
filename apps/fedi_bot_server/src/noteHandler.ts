@@ -38,6 +38,11 @@ export interface NoteHandlerDeps {
   /** 占い・性格分析（段階3）。未指定ならその機能は意図判定の候補にも出さない */
   handleFortune?: (context: FediNoteContext) => Promise<ImageFeatureOutcome>;
   handleAnalyze?: (context: FediNoteContext) => Promise<ImageFeatureOutcome>;
+  /**
+   * 定型文リプライにあわせて絵文字リアクションを1つ付ける。未指定なら付けない。
+   * 失敗しても返信には影響させない。
+   */
+  autoReact?: (context: FediNoteContext) => Promise<unknown>;
   /** 全肯定（定型文の返信）を送り終えたら呼ぶ。ダッシュボードの回数・人数になる */
   recordAffirmation?: (userId: string) => Promise<void>;
   now?: () => Date;
@@ -154,5 +159,9 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
     },
   });
   console.log(`[INFO][FEDI][${userId}] predefined reply queued`);
+  // 返信を先に並べてから選ぶ（選ぶのに Ollama を1回使うので、返信を待たせない）
+  await deps.autoReact?.(context).catch((error) =>
+    console.error(`[ERROR][FEDI][${userId}] auto reaction failed:`, error),
+  );
   return "replied";
 }
