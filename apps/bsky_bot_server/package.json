@@ -18,6 +18,7 @@
     "@bsky-affirmative-bot/clients": "workspace:*",
     "@bsky-affirmative-bot/database": "workspace:*",
     "@bsky-affirmative-bot/nagi-lexicon": "workspace:*",
+    "@bsky-affirmative-bot/nagi-linkcard": "workspace:*",
     "@bsky-affirmative-bot/shared-configs": "workspace:*",
     "@google/genai": "^1.41.0",
     "@napi-rs/canvas": "^0.1.92",
