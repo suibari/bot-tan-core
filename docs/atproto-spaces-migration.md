@@ -329,11 +329,56 @@ AppView 側の作業の半分以上を占める。
 - テスト：変換の往復、検証、門番、lexicon のそろい（`privateSpace.test.ts`）、Postgres を通した状態遷移
   （`privateSpace.postgres.test.ts`、`NAGI_PRIVATE_SPACE_TEST_DATABASE_URL`）。
 
-### β 後に足すもの
+### 12/1 に足したもの（PDS と話す部分）
 
-- space XRPC クライアント（credential の署名ヘッダ）、credential 管理、LtHash、取り込みワーカー、
-  通知の受け口、`syncPrivateSpace`、移行完了（照合して `space` へ切り替える）。
-- `nagi.private_spaces` に同期状態（rev・LtHash・credential の期限・通知の登録）を足す。
+- 取り込みは**差分を追わず、毎回 `getRepo` で丸ごと取って置き換える**。1人あたり多くても数百件なので、
+  `listRepoOps` と LtHash の差分管理を持つより単純で壊れにくい。`getLatestCommit` の rev が前回と同じなら
+  `getRepo` を省く。commit の MAC と全レコードの集合ハッシュは `@atproto/space` の `verifyRepoStarFull` が検証する。
+- `privateSpace/spaceClient.ts`：DID 解決（PDS と `#atproto_kem`）、`authorizeSpaceSync`、`getLatestCommit`、
+  `getRepo`。本番は SSRF ガード付きの `safeFetch`。credential の鍵はプロセスごとに作り直す（秘密を持ち回らない）。
+- `privateSpace/sessions.ts`：credential をメモリに持つ。期限の1分前から無効扱い。
+- `privateSpace/sync.ts`：
+  - `syncPrivateSpace`（XRPC）：クライアントから delegation token を受け取り、credential に換えて取り込む。
+    同時に通知の登録も延ばす（登録は credential の期限で切れるため）。
+  - `completePrivateSpaceMigration`（XRPC）：space を読み戻して AppView の行と照合し、一致すれば `space` へ切り替える。
+  - 通知の受け口（`com.atproto.space.confirmRegistration` / `notifySpaceUpdate`）：`(space, token)` が登録済みのものだけ扱う。
+    `repoWrite` は credential があれば即取り込み、無ければ dirty。`spaceDeleted` は space host に確かめてから
+    AppView 保存へ戻す（コピーは残すのでデータは失わない）。
+  - 回収ワーカー（`startWorkerLoop`、60秒）：dirty で credential が生きている人だけ取り込み直す。
+- `privateSpace/apply.ts`：取り込んだレコードでテーブルを置き換える。上限（非公開リスト200・フォルダ100・
+  ブックマーク1万・下書き30）は新しい順に取る。他人の行と同じ UUID の下書き・フォルダは飛ばす。
+  日記の区切りは履歴を伴うので `putDiaryDayPreferences` を通す。
+- `nagi.private_spaces` に `notify_token`・`synced_rev`・`synced_at`・`dirty_at`・`last_error`・`skipped_records` を足した。
+- 設定：`NAGI_PRIVATE_SPACE_ALLOW_INSECURE`（開発のみ。ローカルの http の PDS を許す）、`NAGI_PLC_URL`（試験用の PLC）。
+
+**実 PDS を相手にした試験**（`test/privateSpace.pds.test.ts`）
+
+移行 → 照合 → 切り替え、以後の取り込み、通知による取り込み、照合の食い違い、delegation token の使い回しの拒否を、
+`@atproto/pds@0.6.0` を相手に通した。`@atproto/dev-env` はネイティブビルド（better-sqlite3）が要り、
+ワークスペースの方針（`allowBuilds`）に触れるので依存に入れていない。別のディレクトリで立てる:
+
+```sh
+mkdir /tmp/spaces-devnet && cd /tmp/spaces-devnet && npm init -y && npm i @atproto/dev-env@0.7.27 tsx
+cat > devnet.mts <<'TS'
+import { TestNetworkNoAppView } from "@atproto/dev-env";
+const network = await TestNetworkNoAppView.create({ pds: { disableSsrfProtection: true } as any });
+console.log(JSON.stringify({ pds: network.pds.url, plc: network.plc.url }));
+setInterval(() => {}, 1 << 30);
+TS
+PDS_DISABLE_SSRF_PROTECTION=true npx tsx devnet.mts
+# 別の端末で
+NAGI_PRIVATE_SPACE_TEST_DATABASE_URL=postgres://.../nagi_private_space_test \
+NAGI_SPACE_TEST_PDS_URL=<pds> NAGI_SPACE_TEST_PLC_URL=<plc> \
+  npx tsx --test apps/nagi_appview/test/privateSpace.pds.test.ts
+```
+
+通知の宛先は IP リテラルだと PDS の `safeFetch` が `Invalid hostname` で弾くので、`localhost` を使う。
+
+### 残り
+
+- クライアント（nagi_client）：オプトインでの `space:` スコープ取得、移行画面、space への書き込みアダプタ、
+  各ストアの二重経路、開いたとき・書いた直後の `syncPrivateSpace`。
+- lexicon の公開（space type の宣言が解決できないと OAuth のトークン発行が失敗する）。
 
 ---
 

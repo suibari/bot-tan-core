@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import {
   db,
   nagiBookmarkFolders,
@@ -25,18 +26,20 @@ import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
 import { toPrivateSpaceRecords, type PrivateRows } from "./records.js";
 import { loadPrivateStorage, storageMode, type StorageRow } from "./guard.js";
+import { forgetSpaceSession } from "./sessions.js";
 
 /**
  * 本人の非公開データの保存先。docs/atproto-spaces-migration.md 3.5 / 4章。
  *
- * ここで扱うのは「どこが正本か」の切り替えと、移行用の書き出し。門番は guard.ts。
- * space との通信（作成・書き込み・取り込み）は β 後に足す。
+ * ここで扱うのは「どこが正本か」の切り替えと、移行用の書き出し。門番は guard.ts、
+ * space からの取り込みと移行の完了は sync.ts。
  */
 
-const statusView = (row: StorageRow | undefined): PrivateSpaceStatusView => ({
+export const statusView = (row: StorageRow | undefined): PrivateSpaceStatusView => ({
   enabled: config.privateSpaceEnabled,
   storage: storageMode(row),
   ...(row ? { space: row.spaceUri, changedAt: row.changedAt.toISOString() } : {}),
+  ...(row?.syncedAt ? { syncedAt: row.syncedAt.toISOString() } : {}),
 });
 
 export async function getPrivateSpaceStatus(did: string) {
@@ -67,7 +70,8 @@ export async function beginPrivateSpaceMigration(
     if (storageMode(current) === "migrating") return statusView(current);
     const [row] = await tx
       .insert(nagiPrivateSpaces)
-      .values({ did, storage: "migrating", spaceUri })
+      // 通知の token は登録をまたいで同じ値を使う（space host は endpoint と token で登録を識別する）。
+      .values({ did, storage: "migrating", spaceUri, notifyToken: randomBytes(24).toString("base64url") })
       .onConflictDoUpdate({
         target: nagiPrivateSpaces.did,
         set: { storage: "migrating", spaceUri, changedAt: new Date() },
@@ -85,15 +89,16 @@ export async function beginPrivateSpaceMigration(
 export async function abortPrivateSpaceMigration(
   did: string,
 ): Promise<PrivateSpaceStatusView> {
+  forgetSpaceSession(did);
   const [row] = await db
     .update(nagiPrivateSpaces)
-    .set({ storage: "appview", changedAt: new Date() })
+    .set({ storage: "appview", changedAt: new Date(), dirtyAt: null })
     .where(eq(nagiPrivateSpaces.did, did))
     .returning();
   return statusView(row);
 }
 
-async function loadPrivateRows(did: string): Promise<PrivateRows> {
+export async function loadPrivateRows(did: string): Promise<PrivateRows> {
   const single = async <T>(rows: Promise<T[]>) => (await rows)[0];
   const [
     mutes,

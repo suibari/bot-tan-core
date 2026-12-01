@@ -33,6 +33,7 @@ import { startEmojiCaptionWorker } from "./ingest/emojiCaptionWorker.js";
 import { syncUnicodeEmojis } from "./services/unicodeEmojiIndex.js";
 import { startActorResolveWorker } from "./ingest/actorResolveWorker.js";
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
+import { privateSpaceTick } from "./privateSpace/sync.js";
 import { emojiGenerationTick } from "./services/emojiGeneration.js";
 import {
   startReconcileWorker,
@@ -144,6 +145,13 @@ const emojiGenerationWorker = startWorkerLoop({
   immediate: true,
   tick: () => emojiGenerationTick(),
 });
+// 非公開 space の回収。即時の取り込みは受け渡し（syncPrivateSpace）と通知が担うので、
+// ここは通知の取り込みに失敗した人を拾い直すだけ。間隔は体感の待ち時間に乗らない。
+const privateSpaceWorker = startWorkerLoop({
+  name: "PRIVATE_SPACE",
+  intervalMs: 60_000,
+  tick: () => privateSpaceTick(),
+});
 // 本番機がうっかり NODE_ENV=development で起動していたら、ここで気づけるようにする。
 // 開発補助は config.dev に集約してあるので、この1行が「何が開いているか」の一覧になる。
 if (config.dev) {
@@ -182,6 +190,7 @@ const shutdown = async () => {
   clearInterval(appviewHeartbeat);
   clearInterval(botReplyIndexWorker);
   clearInterval(emojiGenerationWorker);
+  clearInterval(privateSpaceWorker);
   clearInterval(emojiCaptionWorker);
   const serverClosed = new Promise<void>((resolve) =>
     server.close(() => resolve()),

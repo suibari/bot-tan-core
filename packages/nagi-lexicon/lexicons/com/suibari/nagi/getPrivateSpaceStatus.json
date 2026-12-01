@@ -45,6 +45,11 @@
         "changedAt": {
           "type": "string",
           "format": "datetime"
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "space から最後に取り込んだ時刻。"
         }
       }
     }

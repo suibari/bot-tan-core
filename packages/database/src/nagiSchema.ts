@@ -1352,6 +1352,21 @@ export const nagiPrivateSpaces = nagiSchema.table(
     changedAt: timestamp("changed_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
+    /**
+     * space host（本人の PDS）へ登録した通知の token。notifySpaceUpdate / confirmRegistration の
+     * 本文に載って届くので、これで誰の space の通知かを引き、他人の通知を受け付けない。
+     * 登録は (endpoint, token) で識別されるので、再認可でも同じ値を使い続ける。
+     */
+    notifyToken: text("notify_token").notNull(),
+    /** 最後に取り込んだ space repo の rev。同じなら getRepo を省く。 */
+    syncedRev: text("synced_rev"),
+    syncedAt: timestamp("synced_at", { withTimezone: true }),
+    /** 通知が来たのに credential が切れていて取り込めていない。次の受け渡しで取り込む。 */
+    dirtyAt: timestamp("dirty_at", { withTimezone: true }),
+    /** 直近の同期の失敗理由。運用確認用。 */
+    lastError: text("last_error"),
+    /** 直近の取り込みで検証に通らず飛ばしたレコード数。 */
+    skippedRecords: integer("skipped_records").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -1362,6 +1377,7 @@ export const nagiPrivateSpaces = nagiSchema.table(
       sql`${t.storage} IN ('appview', 'migrating', 'space')`,
     ),
     index("nagi_private_spaces_storage_idx").on(t.storage, t.changedAt),
+    uniqueIndex("nagi_private_spaces_notify_idx").on(t.spaceUri, t.notifyToken),
   ],
 );
 

@@ -21,6 +21,7 @@ before(async () => {
     created_at timestamptz not null, updated_at timestamptz not null
   )`;
   // putDraft は書き込み前に非公開データの保存先（space へ移った人か）を確かめる。
+  await client`drop table if exists nagi.private_spaces`;
   await client.unsafe(
     readFileSync(
       new URL("../../../packages/database/drizzle/0108_nagi_private_spaces.sql", import.meta.url),

@@ -19,6 +19,8 @@ import {
   toPrivateSpaceRecords,
   type PrivateRows,
 } from "../src/privateSpace/records.js";
+import { diffSnapshots, isSameSnapshot } from "../src/privateSpace/compare.js";
+import { getSpaceSession, setSpaceSession } from "../src/privateSpace/sessions.js";
 import {
   bookmarkRkey,
   listMemberRkey,
@@ -263,6 +265,8 @@ test("移行用の XRPC は permission-set に入っていて、space のスコ�
     "beginPrivateSpaceMigration",
     "abortPrivateSpaceMigration",
     "exportPrivateData",
+    "syncPrivateSpace",
+    "completePrivateSpaceMigration",
   ]) {
     assert.ok(rpc.lxm.includes(`com.suibari.nagi.${method}`), method);
   }
@@ -271,4 +275,30 @@ test("移行用の XRPC は permission-set に入っていて、space のスコ�
     set.defs.main.permissions.some((p: { resource: string }) => p.resource === "space"),
     false,
   );
+});
+
+test("照合は中身で比べ、欠け・余り・食い違いを分けて数える", () => {
+  const parsed = toPrivateSpaceRecords(rows).map((r) =>
+    parsePrivateSpaceRecord(r.collection, r.rkey, r.value, ctx),
+  );
+  assert.ok(isSameSnapshot(diffSnapshots(parsed, [...parsed].reverse())));
+  const withoutFirst = parsed.slice(1);
+  const changed = parsed.map((p) =>
+    p.kind === "tagFavorites" ? { ...p, tags: ["別のタグ"] } : p,
+  );
+  const extra = [
+    ...parsed,
+    { kind: "listMember" as const, memberDid: "did:plc:new", createdAt: at("2026-11-30T00:00:00Z") },
+  ];
+  assert.deepEqual(diffSnapshots(parsed, withoutFirst).missing, ["mute:actor:did:plc:noisy"]);
+  assert.deepEqual(diffSnapshots(parsed, changed).changed, ["tagFavorites"]);
+  assert.deepEqual(diffSnapshots(parsed, extra).extra, ["listMember:did:plc:new"]);
+});
+
+test("credential は期限の1分前から無効として扱う", () => {
+  const target = { did: OWNER, space: nagiPrivateSpaceUri(OWNER), pdsUrl: new URL("https://pds.example"), kemKey: "did:key:z" };
+  const now = Date.parse("2026-12-01T00:00:00Z");
+  setSpaceSession(OWNER, { target, credential: "jwt", expiresAt: new Date(now + 120_000) });
+  assert.ok(getSpaceSession(OWNER, now));
+  assert.equal(getSpaceSession(OWNER, now + 61_000), undefined);
 });

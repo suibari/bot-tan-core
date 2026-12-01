@@ -17,8 +17,11 @@
   },
   "dependencies": {
     "@atproto/common": "^0.7.2",
+    "@atproto/crypto": "^0.5.9",
     "@atproto/identity": "^0.4.8",
+    "@atproto/lex-json": "^0.1.11",
     "@atproto/lexicon-resolver": "^0.4.10",
+    "@atproto/space": "0.1.0",
     "@atproto/xrpc-server": "^0.7.19",
     "@bsky-affirmative-bot/bot-brain": "workspace:*",
     "@bsky-affirmative-bot/bot-runtime": "workspace:*",

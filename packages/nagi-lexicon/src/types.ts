@@ -1516,6 +1516,13 @@ export type PrivateSpaceStatusView = {
   storage: PrivateStorageMode;
   space?: string;
   changedAt?: string;
+  /** space から最後に取り込んだ時刻。 */
+  syncedAt?: string;
+};
+export type SyncPrivateSpaceInput = { delegationToken: string };
+export type CompletePrivateSpaceMigrationView = PrivateSpaceStatusView & {
+  /** 照合で食い違ったレコードの数。0 なら space へ切り替わっている。 */
+  mismatched: number;
 };
 export type BeginPrivateSpaceMigrationInput = { space: string };
 /** space へそのまま applyWrites できる1件。 */

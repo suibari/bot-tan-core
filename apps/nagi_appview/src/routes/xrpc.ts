@@ -53,6 +53,12 @@ import {
   getPrivateSpaceStatus,
 } from "../privateSpace/storage.js";
 import {
+  completePrivateSpaceMigration,
+  confirmSpaceRegistration,
+  handleSpaceNotice,
+  syncPrivateSpace,
+} from "../privateSpace/sync.js";
+import {
   getAppIcon,
   getLinkMetadata,
   getLinkThumbnail,
@@ -1803,6 +1809,49 @@ xrpc.post(
     }
   },
 );
+xrpc.post(
+  `/${NAGI.syncPrivateSpace}`,
+  requiredServiceAuth(NAGI.syncPrivateSpace),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await syncPrivateSpace(req.viewerDid!, req.body?.delegationToken));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.completePrivateSpaceMigration}`,
+  requiredServiceAuth(NAGI.completePrivateSpaceMigration),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await completePrivateSpaceMigration(req.viewerDid!, req.body?.delegationToken));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// space host（本人の PDS）からの呼び出し。認証は本文の token だけなので、通知は取り込みの
+// きっかけにしか使わない（sync.ts）。登録していない token には何もしない。
+xrpc.post("/com.atproto.space.confirmRegistration", async (req, res, next) => {
+  try {
+    res.json(await confirmSpaceRegistration(req.body ?? {}));
+  } catch (e) {
+    next(e);
+  }
+});
+xrpc.post("/com.atproto.space.notifySpaceUpdate", async (req, res, next) => {
+  try {
+    await handleSpaceNotice(req.body ?? {});
+    res.status(200).end();
+  } catch (e) {
+    next(e);
+  }
+});
 xrpc.get(
   `/${NAGI.exportPrivateData}`,
   requiredServiceAuth(NAGI.exportPrivateData),

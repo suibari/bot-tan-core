@@ -183,6 +183,10 @@ export const NAGI = {
   abortPrivateSpaceMigration: "com.suibari.nagi.abortPrivateSpaceMigration",
   /** 移行中だけ、AppView が持つ非公開データを space のレコードの形で返す。 */
   exportPrivateData: "com.suibari.nagi.exportPrivateData",
+  /** 本人の delegation token を受け取って space を取り込む（開いたとき・書いた直後）。 */
+  syncPrivateSpace: "com.suibari.nagi.syncPrivateSpace",
+  /** space に書いた内容を照合し、一致すれば正本を space へ切り替える。 */
+  completePrivateSpaceMigration: "com.suibari.nagi.completePrivateSpaceMigration",
   /**
    * 姉妹アプリ（botたんのお部屋など）へサインイン済みのまま移動するための、
    * 短命・単回使用の署名付きチケットを発行する。チケットは「この利用者は指定の DID
