@@ -8,6 +8,10 @@ export interface FediConfig {
   followerSyncIntervalMs: number;
   /** biorhythm_server から定期ポストを受ける口（FEDI_BOT_SERVER_URL と合わせる） */
   serverPort: number;
+  /** 定型文リプライにあわせてカスタム絵文字のリアクションを付けるか（FEDI_AUTO_REACTION=0 で止める） */
+  autoReaction: boolean;
+  /** 自動リアクションの候補（io でよく使われる絵文字）を作り直す間隔 */
+  emojiPoolRefreshMs: number;
 }
 
 const positiveInt = (raw: string | undefined, fallback: number, name: string) => {
@@ -36,6 +40,12 @@ export function loadFediConfig(env: Record<string, string | undefined> = process
       "FEDI_FOLLOWER_SYNC_INTERVAL_MS",
     ),
     serverPort: positiveInt(env.FEDI_BOT_SERVER_PORT, 3005, "FEDI_BOT_SERVER_PORT"),
+    autoReaction: !["0", "false"].includes(env.FEDI_AUTO_REACTION?.trim().toLowerCase() ?? ""),
+    emojiPoolRefreshMs: positiveInt(
+      env.FEDI_EMOJI_POOL_REFRESH_MS,
+      6 * 60 * 60 * 1000,
+      "FEDI_EMOJI_POOL_REFRESH_MS",
+    ),
   };
 }
 

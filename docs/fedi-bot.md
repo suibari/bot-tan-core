@@ -104,6 +104,22 @@ Misskey のストリーミングは「フォローを外された」ことを知
 - 実測（Bluesky、2026-11-21〜22）は1日約3,100件、1件あたり Ollama 1回・約0.4秒。
   同じ `OLLAMA_MODEL` なので runner の作り直しは起きない。
 
+#### カスタム絵文字のリアクション
+
+Misskey は絵文字の文化なので、定型文リプライにあわせて io のカスタム絵文字を1つ付ける（`src/autoReaction.ts`）。
+選び方は Nagi の自動リアクション（`chooseAutoReactionEmoji`、`surface: "misskey"` で導入文だけ差し替え）と同じ。
+
+- 候補は io で実際によく使われている絵文字。`notes/featured` とローカルタイムラインの `reactions` を数え、
+  多い順に40個（`FediEmojiPool`）。6時間ごとに作り直す（`FEDI_EMOJI_POOL_REFRESH_MS`）。取れなければ前の候補を使う。
+- センシティブ・ロール限定の絵文字は使わない。連合しない絵文字（`localOnly`）はリモートの人のノートに出さない。
+- 説明はタグ（`aliases`）と、画像を `captionEmoji` で読んだ文字・絵柄・連想語。説明の無い絵文字は候補に入れない。
+  読み取りはリアクションへの返信（`ReactionEmojiDescriber`）と使い回す。Ollama を並列で叩かないよう、ノートと同じ列へ1件ずつ並べる。
+- 同じ人へ直近3回に付けた絵文字は外す。
+- 返信を並べてから選ぶ。1件あたり Ollama を1回余分に使う。リアクションは捨ててよいジョブ（返信と同じく遅れたら付けない）で、
+  失敗しても返信には影響しない。
+- `FEDI_AUTO_REACTION=0` で止める。`NAGI_AUTO_REACTION` のルートがローカルの Ollama でなければ自動で止まる。
+- トークンに `write:reactions` の権限が要る。
+
 ### 2. 返信頻度コマンド
 
 - Bluesky の `FrequencyFeature` に相当。botたん宛ての投稿から 0〜100 の整数が取れたら
