@@ -374,11 +374,22 @@ NAGI_SPACE_TEST_PDS_URL=<pds> NAGI_SPACE_TEST_PLC_URL=<plc> \
 
 通知の宛先は IP リテラルだと PDS の `safeFetch` が `Invalid hostname` で弾くので、`localhost` を使う。
 
+### 12/1 の公開と通し確認
+
+- **lexicon を本番に公開した。** permission-set（`appviewAccess`）と移行用の XRPC 6本は `goat lex publish`。
+  space type の宣言 `com.suibari.nagi.private` は goat 0.2.7 が `"type": "space"` を読めないので、
+  `com.atproto.lexicon.schema` のレコードを直接作った（rkey は NSID）。`@atproto/pds` 0.6.0 の lexicon 解決で読めることを確認した。
+- **レコードの lexicon（`com.suibari.nagi.private.*`）は未公開。** NSID の権限者が `private.nagi.suibari.com` になるので、
+  DNS に `_lexicon.private.nagi.suibari.com TXT "did=did:plc:uixgxpiqf4i63p6rgpu7ytmx"` を足す必要がある。動作には要らない。
+- **ブラウザで通し確認した。** ローカルの PLC・PDS 0.6.0（lexicon はローカルの authority から解決）・AppView（開発用 DB）・クライアントで、
+  権限なしのログイン → 移行 → 再認可 → 自動で続き、移行後のミュートの追加・解除（PDS の space に保存、公開 repo は空、AppView のコピーに同期）、
+  2段階の「Nagi に戻す」、戻した後の保存が AppView へ行くこと。手順は nagi_client の `openspec/changes/archive/2026-12-01-move-private-data-to-pds/tasks.md`。
+- 開発用 DB（`nagi_dev`）には `0108_nagi_private_spaces.sql` を適用済み。本番 DB には未適用（マージ時に `drizzle:push`）。
+
 ### 残り
 
-- クライアント（nagi_client）：オプトインでの `space:` スコープ取得、移行画面、space への書き込みアダプタ、
-  各ストアの二重経路、開いたとき・書いた直後の `syncPrivateSpace`。
-- lexicon の公開（space type の宣言が解決できないと OAuth のトークン発行が失敗する）。
+- レコードの lexicon 用の DNS レコード（オーナー作業）と、その後の `goat lex publish`。
+- AppView とクライアントの PR。マージはオーナー。マージ時の作業は `drizzle:push`。lexicon の公開は済んでいる。
 
 ---
 
