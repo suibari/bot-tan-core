@@ -8,7 +8,8 @@ import type { SendJob } from "./sendQueue.js";
 export type ScheduledReplyKind = "question" | "whimsical";
 export type ScheduledReplyColumn = "question_note_id" | "last_whimsical_note_id";
 
-const COLUMN_BY_KIND: Record<ScheduledReplyKind, ScheduledReplyColumn> = {
+/** 返信とリアクションで同じ枠を使う（どちらか早いほうに1回だけ返す） */
+export const COLUMN_BY_KIND: Record<ScheduledReplyKind, ScheduledReplyColumn> = {
   question: "question_note_id",
   whimsical: "last_whimsical_note_id",
 };

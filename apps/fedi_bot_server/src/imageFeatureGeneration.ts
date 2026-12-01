@@ -3,6 +3,7 @@ import {
   createUrlAllowance,
   generateAnalyzeResult,
   generateFortuneResult,
+  type FortuneOptions,
 } from "@bsky-affirmative-bot/bot-brain";
 import {
   composeFortuneImage,
@@ -15,8 +16,8 @@ const ANALYZE_BACKGROUND = "./img/bot-tan-analyze.png";
 const MAX_ANALYZE_ATTEMPTS = 3;
 
 /** 占い結果を作り、Bluesky と同じ固定背景に重ねる */
-export async function createFortuneImage(userinfo: UserInfoGemini) {
-  const fortune = await generateFortuneResult(userinfo);
+export async function createFortuneImage(userinfo: UserInfoGemini, options: FortuneOptions = {}) {
+  const fortune = await generateFortuneResult(userinfo, options);
   const image = await composeFortuneImage(fortune);
   return { text: fortune.fortune, data: image.data, mimeType: image.mimeType };
 }

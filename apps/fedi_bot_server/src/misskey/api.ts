@@ -1,5 +1,6 @@
 import { assertExternalAccountAccessAllowed } from "@bsky-affirmative-bot/shared-configs/externalAccountAccess";
 import type {
+  MisskeyEmojiDetailed,
   MisskeyFollowing,
   MisskeyNote,
   MisskeyUserDetailed,
@@ -218,6 +219,11 @@ export class MisskeyApi {
       limit: 100,
       ...(sinceId ? { sinceId } : {}),
     });
+  }
+
+  /** ローカルのカスタム絵文字1件。無ければ MisskeyApiError */
+  emoji(name: string) {
+    return this.request<MisskeyEmojiDetailed>("emoji", { name });
   }
 
   createNote(input: CreateNoteInput) {
