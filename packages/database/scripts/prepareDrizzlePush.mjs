@@ -143,7 +143,8 @@ try {
         FROM "nagi"."profiles"
       ON CONFLICT ("did") DO NOTHING
     `;
-    // botたん自身もニュースや返信を書くので登録しておく（profile を持っていない）。
+    // botたん自身もニュースや返信を書くので、念のため登録しておく。本番の botたん は profile を
+    // 持っているので上の移行で入り、ここは何もしない。AppView は NAGI_BOT_DID を判定から外している。
     const botDid = process.env.NAGI_BOT_DID;
     if (botDid) {
       await tx`
