@@ -37,6 +37,7 @@ import { publishNagiPost } from "./nagiPost.js";
 import { resolveNagiBluemojiFacets } from "./nagiBluemojiFacets.js";
 import type { NagiReplyMode } from "./nagiAiQuota.js";
 import { nagiAiRouteForAttempt } from "./nagiReplyRetry.js";
+import { appendNagiWelcome, createNagiWelcomeLine } from "./nagiWelcome.js";
 import type { NagiAiRouteDetails } from "./nagiReplyRetry.js";
 
 configureBotContext({
@@ -244,6 +245,8 @@ export async function createNagiReply(
      * 依頼に AI の返信を返すと「絵は描けないよ」のように、この後に届く絵と食い違うことがある。
      */
     presetComment?: string;
+    /** Nagi への初投稿（nagiWelcome.ts）。返信のあとへお礼のひと言を足す。 */
+    welcome?: boolean;
   },
 ) {
   const record: any = job.recordJson;
@@ -254,6 +257,8 @@ export async function createNagiReply(
     : isReplyToBot(record, process.env.NAGI_BOT_DID!);
   let generated: { comment: string; score?: number };
   let replyAuthorHandle: string | undefined;
+  /** 返信で呼びかけた名前。ようこそのひと言でも同じ名前で呼ぶ。 */
+  let replyName: string | undefined;
 
   if (options.presetComment !== undefined) {
     generated = { comment: options.presetComment };
@@ -263,6 +268,7 @@ export async function createNagiReply(
       loadPreferredName(job.authorDid),
     ]);
     replyAuthorHandle = author.view.handle;
+    replyName = preferredName || author.view.displayName;
     generated = {
       comment: await createPredefinedReply(
         {
@@ -277,6 +283,7 @@ export async function createNagiReply(
   } else {
     const context = await buildNagiReplyContext(job);
     replyAuthorHandle = context.follower.handle;
+    replyName = context.preferredName || context.follower.displayName;
     const aiRoute = options.aiRoute ?? nagiAiRouteForAttempt(1);
     let affirmativeTruncated = false;
     console.log("[INFO][NAGI] Gemini reply context:", {
@@ -331,6 +338,27 @@ export async function createNagiReply(
         { truncated: affirmativeTruncated },
       );
     }
+  }
+
+  // 生成文の検査（assertUsableReply）は済ませてから足す。会話履歴には足す前の本文が残る。
+  if (options.welcome) {
+    if (replyName === undefined) {
+      // お絵描き依頼の返事など、名前を引かずに本文が決まった経路。
+      const [author, preferredName] = await Promise.all([
+        loadNagiReplyAuthor(job.authorDid),
+        loadPreferredName(job.authorDid),
+      ]);
+      replyAuthorHandle ??= author.view.handle;
+      replyName = preferredName || author.view.displayName;
+    }
+    const line = await createNagiWelcomeLine({
+      // 表示名が無い相手は handle で呼ぶ（返信本文と同じ）。
+      name: replyName || replyAuthorHandle || "",
+      langCode: language.code,
+      langName: language.name,
+      reply: generated.comment,
+    });
+    generated = { ...generated, comment: appendNagiWelcome(generated.comment, line) };
   }
 
   const sourceRkey = job.sourceUri.split("/").at(-1)!;

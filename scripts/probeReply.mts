@@ -89,7 +89,7 @@ function buildUserInfo(): UserInfoGemini {
     follower: {
       did: arg("did", "did:plc:probe"),
       handle: arg("handle", "probe.example"),
-      displayName: arg("name", "すいぱり"),
+      displayName: arg("name", "すいばり"),
     },
     posts: [post, ...argList("past")],
     langStr: (arg("lang", "日本語") as UserInfoGemini["langStr"]),
