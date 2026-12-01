@@ -242,18 +242,34 @@ authority のアカウントが消えると space も消え、AppView は fireho
 
 ---
 
-## 5. 実現性の確認項目（β 初週に確かめる）
+## 5. 実現性の確認項目（2026-12-01 に確認）
 
-| # | 確認すること | だめだった場合 |
+β は `@atproto/pds@0.6.0`（2026-11-30 公開）。確認は、リリースノート、タグ時点のソース、
+npm の公開状況、各 PDS への認証なしの呼び出しで行った。
+
+| # | 確認すること | 結果 |
 |---|---|---|
-| 1 | Bluesky の PDS（bsky.network）が β で Spaces を有効にするか。11/28 に認証なしで叩いた時点では、認証の要らないはずの `authorizeSpaceSync` も存在しないメソッドと同じ `401 AuthMissing` を返した（未知のメソッドを AppView へ回す経路に落ちている可能性が高い）。β 後に試験アカウントの OAuth で `listSpaces` を呼んで確かめる | 自前 PDS などのユーザだけで始める。ユーザの大半（53/69）は当面 AppView のまま |
-| 2 | personalspace の `authorizeSpaceSync` に client attestation が要らないか | 要るなら BFF 化が先。計画を作り直す |
-| 3 | `createSpace` に `manage=create` が要るか | scope の文字列を合わせる |
-| 4 | credential を delegation token 無しで延長できるか | できないなら 3.3 のとおり、クライアントが開くたびに渡す |
-| 5 | `applyWrites` の件数・サイズ上限、レート制限 | 分割数を調整 |
-| 6 | TypeScript の参照実装（`@atproto/space`、`@atproto/pds`）が npm に出るか | LtHash・HTTP Message Signatures を自前実装する（規模 +30%） |
-| 7 | 試験 PDS で一連の流れが通るか | 試験 PDS（Tranquil）は Spaces 未対応の可能性が高く、Tranquil 本体は改変しない方針。開発機で `permissioned-data` ブランチの `@atproto/pds` か `atproto-pds`（Rust）を立てて試す |
-| 8 | space のレコードに付ける blob の上げ方。space 用の `uploadBlob` は lexicon に無く、`com.atproto.repo.uploadBlob` で上げて space のレコードから参照する形と思われる。参照されない blob はおよそ24時間で消える（atproto-pds）。下書きの blob を投稿へそのまま流用できるかも見る | 2.4 の画像の解禁を見送るか、投稿時に上げ直す |
+| 1 | Bluesky の PDS（bsky.network）が Spaces を有効にしたか | **まだ。準備は進んでいる。** `amanita` の `_health` は 11/27 のコミット（0.6.0 より前）で動いていて、`spacesMigration` が出ている（store の移行 495,122 / 495,127、KEM 鍵の公開 10,053）。`authorizeSpaceSync` は今も `401 AuthMissing`。自前 PDS のユーザでも、0.6.0 に上がっている PDS はまだ見当たらない（sharkgirl.pet は 0.5.69 で移行中、eurosky.social は 0.5.63）。**当面の試験は開発機の PDS で行う** |
+| 2 | personalspace で client attestation が要るか | **要らない。** attestation で絞るのは memberspace の `allowedApps` だけ（`isAppAuthorized`）。personalspace は「delegation token の repo が authority 本人」であれば credential が出る。ブラウザ公開クライアントのままでよい |
+| 3 | `createSpace` に `manage=create` が要るか | **要る**（`assertSpace(ref, { manage: 'create' })`）。`NAGI_PRIVATE_SPACE_SCOPE` の形で正しい。消す導線を作るなら `manage=delete` も足す |
+| 4 | credential を delegation token 無しで延長できるか | **できない。** personalspace は毎回 delegation token が要る。credential は最長 3600 秒。**通知の登録も credential の期限で切れる**（`expiresAt` = credential の `exp`、再認可で延長）。3.3 のとおり、クライアントが開くたびに delegation token を渡し、そのたびに再認可して通知の登録を延ばす |
+| 5 | `applyWrites` の上限、レート制限 | `applyWrites` は1回 200 件まで。レコードは 1 MiB まで。`space-write-hour` 5,000 点・`space-write-day` 35,000 点（create 3・put 2・delete 1、公開 repo とは別枠）。移行は最大でも数百件なので足りる |
+| 6 | TypeScript の参照実装が npm に出るか | **出た。** `@atproto/space@0.1.0` に credential・delegation token・HTTP 署名・LtHash・MAC・STAR の検証（`verifyRepoStar`）がそろっている。自前実装は要らず、6章の規模は下がる |
+| 7 | 試験 PDS で一連の流れが通るか | 試験 PDS（Tranquil）は対象外のまま。開発機に `@atproto/pds@0.6.0` を立てて通す（次の作業） |
+| 8 | space のレコードの blob | 上げ方は `com.atproto.repo.uploadBlob`。blob の置き場所は公開 repo と space で共通で、どちらかのレコードが参照していれば残る。**下書きの画像をそのまま投稿に流用できる**（上げ直し不要）。注意点は下記 |
+
+**追加で分かった注意点**
+
+- **space type の宣言は公開しておく必要がある。** OAuth のトークン発行時に、PDS が `space:<type>` の宣言を
+  lexicon 解決して `collection=` を展開する。解決できないとトークン発行が失敗する（狭い許可で通すことはしない）。
+  移行の入口を開く前に `private.json` を公開しておき、解決できることを確かめる。
+  また、展開はトークンの発行時に行われるので、collections を足したあとは再ログインするまで新しいコレクションに書けない可能性がある（2.4 のこっそり投稿で効く）。
+- **space だけで参照している blob も、CID を知っていれば `com.atproto.sync.getBlob` で誰でも取れる。**
+  `getBlob` はレコードからの参照を確かめていない。CID は推測できないので、AppView は space の blob の CID を
+  本人以外へのレスポンスに出さないこと（こっそり投稿・下書きの画像）。
+- **同期には KEM 鍵が要る。** syncer の MAC は、アカウントの `#atproto_kem` 鍵との ECDH で作る。
+  PDS は `space:` を含む OAuth トークンを発行したときに KEM 鍵を DID ドキュメントへ公開する。
+  オプトインで `space:` のスコープを取ってから同期を始める順序にする。
 
 ---
 
@@ -263,7 +279,7 @@ authority のアカウントが消えると space も消え、AppView は fireho
 |---|---|---|
 | `packages/nagi-lexicon` | space type 宣言、record lexicon 7本、XRPC 4本（`syncPrivateSpace` / `beginPrivateSpaceMigration` / `exportPrivateData` / `getPrivateSpaceStatus`）、型生成 | 約 400 行 |
 | `packages/database` | `private_spaces`（保存先と同期状態）、対象テーブルへ `space_rkey` / `space_cid`、マイグレーション | 約 250 行 |
-| `apps/nagi_appview` 新規 `spaces/` | space XRPC クライアント（credential 署名ヘッダ付き）、credential 管理、LtHash、取り込みワーカー、通知の受け口、コレクションごとの対応付けと検証 | 約 1,800 行（参照実装が使えれば約 1,200 行） |
+| `apps/nagi_appview` 新規 `spaces/` | space XRPC クライアント（credential 署名ヘッダ付き）、credential 管理、取り込みワーカー、通知の受け口、コレクションごとの対応付けと検証。署名・LtHash・検証は `@atproto/space` を使う | 約 1,200 行 |
 | `apps/nagi_appview` 既存 | 書き込み API の保存先ガード、`deleteAccountData`、エクスポート | 約 300 行 |
 | テスト | 対応付け・検証・照合・ガード・ワーカー・通知 | 約 1,200 行 |
 | `nagi_client`（別リポジトリ） | オプトイン、space 書き込みアダプタ、ミュート・非公開リスト・ブックマーク・下書き・設定・お気に入りの各ストアの二重経路、移行画面 | 約 1,800 行 + テスト |
