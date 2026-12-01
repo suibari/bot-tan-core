@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decideFollowBack, hasNoBotTag, isTooOld, routeNote } from "../src/filters.js";
+import { decideFollowBack, hasNoBotTag, isAddressedToBot, isTooOld, replyVisibilityFor, routeNote } from "../src/filters.js";
 import { BOT_ID, note, user } from "./helpers.js";
 
 test("#nobot / #nobots を書いた人を見分ける", () => {
@@ -24,9 +24,33 @@ test("普通の投稿は定型文リプライの対象", () => {
   assert.deepEqual(routeNote(note({ mentions: [BOT_ID] }), BOT_ID), { kind: "top-level", calledBot: true });
 });
 
-test("フォロワー限定・ダイレクトの投稿には返さない", () => {
-  assert.deepEqual(routeNote(note({ visibility: "followers" }), BOT_ID), { kind: "skip", reason: "visibility" });
-  assert.deepEqual(routeNote(note({ visibility: "specified" }), BOT_ID), { kind: "skip", reason: "visibility" });
+test("フォロワー限定・ダイレクトの投稿も対象にする（返信の範囲で守る）", () => {
+  assert.deepEqual(routeNote(note({ visibility: "followers" }), BOT_ID), { kind: "top-level", calledBot: false });
+  assert.deepEqual(
+    routeNote(note({ visibility: "specified", visibleUserIds: [BOT_ID], mentions: [BOT_ID] }), BOT_ID),
+    { kind: "top-level", calledBot: true },
+  );
+});
+
+test("返信は元の投稿より広げない。ただし最大でも home", () => {
+  assert.deepEqual(replyVisibilityFor({ visibility: "public", userId: "alice" }), { visibility: "home" });
+  assert.deepEqual(replyVisibilityFor({ visibility: "home", userId: "alice" }), { visibility: "home" });
+  // botたんのフォロワー限定は投稿者のフォロワーとは別の人に見えるので、本人だけのダイレクトにする
+  assert.deepEqual(replyVisibilityFor({ visibility: "followers", userId: "alice" }), {
+    visibility: "specified",
+    visibleUserIds: ["alice"],
+  });
+  assert.deepEqual(replyVisibilityFor({ visibility: "specified", userId: "alice" }), {
+    visibility: "specified",
+    visibleUserIds: ["alice"],
+  });
+});
+
+test("botたん宛てのノートを見分ける", () => {
+  assert.equal(isAddressedToBot({ mentions: [BOT_ID] }, BOT_ID), true);
+  assert.equal(isAddressedToBot({ reply: { userId: BOT_ID } }, BOT_ID), true);
+  assert.equal(isAddressedToBot({ visibleUserIds: [BOT_ID] }, BOT_ID), true);
+  assert.equal(isAddressedToBot({ mentions: ["bob"], reply: null }, BOT_ID), false);
 });
 
 test("CW・bot・NG語・空・本文なしリノート・自分のノートには返さない", () => {

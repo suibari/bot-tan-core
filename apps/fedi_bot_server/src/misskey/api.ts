@@ -55,6 +55,8 @@ export interface CreateNoteInput {
   text: string;
   replyId?: string;
   visibility: MisskeyVisibility;
+  /** visibility が specified のときの宛先 */
+  visibleUserIds?: string[];
   fileIds?: string[];
 }
 

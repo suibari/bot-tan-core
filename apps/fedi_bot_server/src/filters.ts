@@ -35,7 +35,6 @@ export type NoteRoute =
 export type NoteSkipReason =
   | "own-note"
   | "renote"
-  | "visibility"
   | "cw"
   | "bot-author"
   | "empty"
@@ -46,17 +45,13 @@ export type NoteSkipReason =
 /**
  * フォロワーのノートをどう扱うかを決める。フォロワーかどうかは呼び出し側で確かめる。
  *
- * - followers / specified の投稿には返さない。botたんはフォローを返すので読めてしまうが、
- *   返信やデータ利用で外へ漏らさない（docs/fedi-bot.md）。
+ * - 公開範囲では除外しない。返信の範囲を元の投稿より広げない（replyVisibilityFor）ことで漏らさない。
  * - CW 付きは Bluesky のラベル付き投稿の除外に相当。
  * - 他人への返信・他人だけへのメンションには割り込まない。
  */
 export function routeNote(note: MisskeyNote, botUserId: string): NoteRoute {
   if (note.userId === botUserId) return { kind: "skip", reason: "own-note" };
   if (note.renoteId && !note.text) return { kind: "skip", reason: "renote" };
-  if (note.visibility !== "public" && note.visibility !== "home") {
-    return { kind: "skip", reason: "visibility" };
-  }
   if (note.cw !== null && note.cw !== undefined) return { kind: "skip", reason: "cw" };
   if (note.user.isBot) return { kind: "skip", reason: "bot-author" };
   const text = note.text?.trim();
@@ -74,6 +69,33 @@ export function routeNote(note: MisskeyNote, botUserId: string): NoteRoute {
   const calledBot = mentions.includes(botUserId);
   if (mentions.length > 0 && !calledBot) return { kind: "skip", reason: "mentions-other" };
   return { kind: "top-level", calledBot };
+}
+
+/** botたんに向けたノートか（メンション・botたんへの返信・ダイレクトの宛先） */
+export function isAddressedToBot(
+  note: Pick<MisskeyNote, "mentions" | "reply" | "visibleUserIds">,
+  botUserId: string,
+): boolean {
+  return Boolean(
+    note.mentions?.includes(botUserId) ||
+      note.reply?.userId === botUserId ||
+      note.visibleUserIds?.includes(botUserId),
+  );
+}
+
+/**
+ * 返信の公開範囲。「元の投稿より広げない。ただし最大でも home」（docs/fedi-bot.md）。
+ *
+ * - パブリック・ホーム → home。パブリックで返さないのは io の規約「連続した投稿をパブリックで行わない」のため。
+ * - フォロワー限定・ダイレクト → 本人だけのダイレクト。botたんのフォロワー限定で返すと、見えるのは
+ *   **botたんの**フォロワーで、投稿者のフォロワーではない（範囲が逆に広がる）。
+ */
+export function replyVisibilityFor(
+  target: Pick<MisskeyNote, "visibility" | "userId">,
+): { visibility: "home" } | { visibility: "specified"; visibleUserIds: string[] } {
+  return target.visibility === "public" || target.visibility === "home"
+    ? { visibility: "home" }
+    : { visibility: "specified", visibleUserIds: [target.userId] };
 }
 
 /** 投稿が古すぎるなら返さない（再接続で拾った分を遅れて返さない） */

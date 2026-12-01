@@ -26,6 +26,7 @@ import {
 } from "@bsky-affirmative-bot/database";
 import express from "express";
 import { loadFediConfig } from "./config.js";
+import { replyVisibilityFor } from "./filters.js";
 import { FollowerManager } from "./followers.js";
 import { MisskeyApi } from "./misskey/api.js";
 import { MisskeyStream, NoteDeduper } from "./misskey/stream.js";
@@ -95,9 +96,10 @@ async function main() {
   await followers.load();
   console.log(`[INFO][FEDI] loaded ${followers.count} followers`);
 
-  // 返信は常に home。パブリックを返信で埋めない（misskey.io 規約、docs/fedi-bot.md）
+  // 返信は home。パブリックを返信で埋めない（misskey.io 規約、docs/fedi-bot.md）
+  // ダイレクトへの返事だけは、本人に届くダイレクトで返す（replyVisibilityFor）
   const createReply = (target: MisskeyNote, text: string) =>
-    api.createNote({ text, replyId: target.id, visibility: "home" });
+    api.createNote({ text, replyId: target.id, ...replyVisibilityFor(target) });
 
   // 画像を上げてから、それを付けた返信を出す（同じジョブの中で。ドライランならどちらも送らない）
   const replyWithImage = async (target: MisskeyNote, reply: ImageReply) => {
@@ -110,7 +112,7 @@ async function main() {
     return api.createNote({
       text: reply.text,
       replyId: target.id,
-      visibility: "home",
+      ...replyVisibilityFor(target),
       ...(file ? { fileIds: [file.id] } : {}),
     });
   };
