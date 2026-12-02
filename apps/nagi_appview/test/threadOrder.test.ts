@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { orderThreadReplies } from "../src/queries/threadOrder.js";
+import { mutedThreadUris, orderThreadReplies } from "../src/queries/threadOrder.js";
 
 type Node = { uri: string; parentUri?: string | null; time: number };
 const order = (rootUri: string, nodes: Node[]) =>
@@ -71,4 +71,36 @@ test("excludes the root itself", () => {
     ]),
     ["a"],
   );
+});
+
+test("mutedThreadUris hides a muted reply and everything under it", () => {
+  const nodes = [
+    { uri: "root", did: "me" },
+    { uri: "m1", did: "muted", parentUri: "root" },
+    { uri: "f1", did: "friend", parentUri: "m1" },
+    { uri: "f2", did: "friend", parentUri: "root" },
+  ];
+  assert.deepEqual(
+    [...mutedThreadUris(nodes, ["muted"], "root")].sort(),
+    ["f1", "m1"],
+  );
+});
+
+test("mutedThreadUris keeps the opened post and its ancestors", () => {
+  const nodes = [
+    { uri: "root", did: "muted" },
+    { uri: "m1", did: "muted", parentUri: "root" },
+    { uri: "f1", did: "friend", parentUri: "m1" },
+    { uri: "m2", did: "muted", parentUri: "root" },
+  ];
+  assert.deepEqual([...mutedThreadUris(nodes, ["muted"], "f1")], ["m2"]);
+});
+
+test("mutedThreadUris tolerates cycles and no mutes", () => {
+  const nodes = [
+    { uri: "a", did: "friend", parentUri: "b" },
+    { uri: "b", did: "muted", parentUri: "a" },
+  ];
+  assert.deepEqual([...mutedThreadUris(nodes, [], "a")], []);
+  assert.deepEqual([...mutedThreadUris(nodes, ["muted"], "x")].sort(), ["a", "b"]);
 });
