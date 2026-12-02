@@ -21,11 +21,20 @@ export type ReactionViewRow = {
 export function groupReactionViews(
   rows: ReactionViewRow[],
   viewerDid?: string,
+  mutedActors: readonly string[] = [],
 ): Map<string, ReactionView[]> {
   const grouped = new Map<string, Map<string, ReactionView>>();
   for (const row of rows) {
     // 規格外・削除済み Bluemoji の参照は無効リアクションとして扱う。
     if (row.emojiUri && !row.bluemoji) continue;
+    // API-15: 送り手を見せる所有者向けの表示だけで除く。送り手を見せない表示で除くと、
+    // ミュート前後の差からミュートした相手の反応を推測できてしまう。
+    if (
+      viewerDid &&
+      row.subjectDid === viewerDid &&
+      mutedActors.includes(row.did)
+    )
+      continue;
     let subject = grouped.get(row.subjectUri);
     if (!subject) {
       subject = new Map();

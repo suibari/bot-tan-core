@@ -137,3 +137,36 @@ test("keeps reactors anonymous on zenkatsu and cardGet subjects", () => {
   assert.equal(reaction?.hasMoreReactors, true);
   assert.equal(reaction?.reactedByMe, true);
 });
+
+test("drops muted reactors from the receiving author's view (API-15)", () => {
+  const author = "did:example:author";
+  const muted = "did:example:muted";
+  const rows = [
+    row(muted),
+    row("did:example:friend"),
+    row(muted, { emoji: "👀", emojiKey: "👀" }),
+  ];
+  const reactions = groupReactionViews(rows, author, [muted]).get(
+    rows[0].subjectUri,
+  );
+
+  assert.equal(reactions?.length, 1);
+  assert.equal(reactions?.[0].emoji, "🎉");
+  assert.deepEqual(
+    reactions?.[0].reactors.map((actor) => actor.did),
+    ["did:example:friend"],
+  );
+  assert.equal(reactions?.[0].hasMoreReactors, undefined);
+});
+
+test("keeps muted reactors' emoji on someone else's post (API-15)", () => {
+  const viewer = "did:example:viewer";
+  const muted = "did:example:muted";
+  const rows = [row(muted)];
+  const reaction = groupReactionViews(rows, viewer, [muted])
+    .get(rows[0].subjectUri)
+    ?.at(0);
+
+  assert.equal(reaction?.emoji, "🎉");
+  assert.equal(reaction?.hasMoreReactors, true);
+});

@@ -10,6 +10,7 @@ import {
 import type { ReactionView } from "@bsky-affirmative-bot/nagi-lexicon";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { emojiView } from "../services/emoji.js";
+import { loadMutes } from "./mutes.js";
 import { groupReactionViews } from "./reactionViews.js";
 
 /**
@@ -54,6 +55,12 @@ export async function getReactionViews(
   const uris = [...new Set(subjectUris)];
   if (!uris.length) return new Map();
   const rows = await reactionRowsQuery(uris);
+  // 自分宛ての他人のリアクションがあるときだけミュートを引く。
+  const needsMutes = Boolean(
+    viewerDid &&
+      rows.some((row) => row.subjectDid === viewerDid && row.did !== viewerDid),
+  );
+  const mutedActors = needsMutes ? (await loadMutes(viewerDid)).actors : [];
 
   return groupReactionViews(
     rows.map((row) => ({
@@ -63,5 +70,6 @@ export async function getReactionViews(
         : undefined,
     })),
     viewerDid,
+    mutedActors,
   );
 }
