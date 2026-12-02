@@ -83,7 +83,7 @@ type CandidateRow = {
  * 3行日記は posts に射影済みなので、そのまま対象になる。
  *
  * 「最近の人」（active）は、上限時刻の直前 ADVENT_ACTIVE_WINDOW_MS に Nagi へ投稿したか
- * を公開投稿だけで判定する。公開スレッドへの返信も数える。
+ * で見る。こっそりや返信も数える（カードに載せるかではなく、いま使っているかの判定なので）。
  */
 export async function loadAdventCandidates(input: {
   year: number;
@@ -164,13 +164,6 @@ export async function loadAdventCandidates(input: {
              select 1 from nagi.posts recent
               where recent.did = e.did
                 and recent.deleted_at is null
-                and not recent.kossori
-                and (recent.reply_root_uri is null or exists (
-                  select 1 from nagi.posts recent_root
-                   where recent_root.uri = recent.reply_root_uri
-                     and recent_root.deleted_at is null
-                     and not recent_root.kossori
-                ))
                 and recent.record_created_at >= ${activeSince}::timestamptz
                 and recent.record_created_at < ${until}::timestamptz
            ) as active
