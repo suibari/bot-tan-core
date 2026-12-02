@@ -44,6 +44,7 @@ import { indexCardGet, removeCardGet } from "../queries/cardNews.js";
 import { indexRadioShare, removeRadioShare } from "../queries/radioShares.js";
 import { indexEmoji, resolveEmoji, type EmojiRow } from "../services/emoji.js";
 import { dispatchPushAll, type PushJob } from "../services/pushDispatch.js";
+import { notifyOperatorEdited } from "../services/reports/notify.js";
 import {
   getThemeDef,
   resolveCardDef,
@@ -334,6 +335,8 @@ export async function applyMutation(
   const englishPrewarmUris: string[] = [];
   let zenkatsuCommentUri: string | undefined;
   let articleChanged = false;
+  // 運営が措置した投稿・絵文字の編集。コミット後に運営へ知らせる（API-19）。
+  let operatorEdited: { kind: "post" | "emoji"; uri: string } | undefined;
   let botReplyMemory: { did: string; uri: string; text: unknown } | undefined;
   await db.transaction(async (tx) => {
     let semanticRecordAccepted = true;
@@ -516,6 +519,7 @@ export async function applyMutation(
           await tx
             .delete(nagiTranslations)
             .where(eq(nagiTranslations.postUri, uri));
+          operatorEdited = { kind: "post", uri };
         }
         await tx
           .insert(nagiPosts)
@@ -1043,13 +1047,15 @@ export async function applyMutation(
             .where(eq(nagiProfiles.did, did))
             .limit(1),
           tx
-            .select({ uri: nagiEmojis.uri })
+            .select({ uri: nagiEmojis.uri, cid: nagiEmojis.cid })
             .from(nagiEmojis)
             .where(eq(nagiEmojis.uri, uri))
             .limit(1),
         ]);
         if (profile[0] || existingEmoji[0])
           await indexEmoji(tx, { uri, cid: commit.cid, did, record: value });
+        if (existingEmoji[0] && existingEmoji[0].cid !== commit.cid)
+          operatorEdited = { kind: "emoji", uri };
       }
       if (collection === NAGI.profile) {
         await tx
@@ -1251,6 +1257,7 @@ export async function applyMutation(
   }
   if (articleChanged)
     await requestArticleClientRebuild(`blog article=${uri}`);
+  if (operatorEdited) void notifyOperatorEdited(operatorEdited.kind, operatorEdited.uri);
   // コミット後に配信。送信失敗はイングェストに影響させない。
   if (emitPush && pushJobs.length) dispatchPushAll(pushJobs);
   for (const postUri of englishPrewarmUris) startEnglishPrewarm(postUri);

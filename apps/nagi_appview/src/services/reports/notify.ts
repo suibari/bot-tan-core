@@ -1,4 +1,5 @@
 import { config } from "../../config.js";
+import { operatorActionsFor } from "../../queries/reportActions.js";
 
 /**
  * ユーザーからの通報・フィードバックを運営の Discord へ送る。
@@ -164,4 +165,48 @@ export async function sendReport(notice: ReportNotice): Promise<void> {
   });
   if (!response.ok)
     throw new Error(`Discord webhook returned HTTP ${response.status}`);
+}
+
+/**
+ * 運営が措置した投稿・絵文字が編集されたことを知らせる（API-19）。措置は URI に結び付いていて
+ * 編集では外れないので、運営が新しい内容を見て「元に戻す」かを判断できるようにする。
+ * 措置が無ければ何もしない。送れなくても取り込みには影響させない。
+ */
+export async function notifyOperatorEdited(kind: "post" | "emoji", uri: string): Promise<void> {
+  try {
+    const actions = await operatorActionsFor(kind, [uri]);
+    const action = actions.get(uri);
+    if (!action) return;
+    const webhook = config.reports.discordWebhookUrl;
+    const botUrl = config.reports.discordBotInternalUrl;
+    const payload = {
+      content: "✏️ 運営が措置した内容が編集されました",
+      embeds: [
+        {
+          title: kind === "post" ? "投稿の編集" : "カスタム絵文字の更新",
+          fields: [
+            { name: "措置", value: action === "blur" ? "全体にぼかす" : "全体非表示", inline: true },
+            { name: "URI", value: uri, inline: false },
+            {
+              name: "対応",
+              value: "措置は残っています。新しい内容を確認し、必要なら元の通知から元に戻してください。",
+              inline: false,
+            },
+          ],
+        },
+      ],
+      allowed_mentions: { parse: [] },
+    };
+    const subject: ReportActionSubject = { t: kind, u: uri };
+    if (await postViaBot(botUrl, payload, subject)) return;
+    if (!webhook) return;
+    await fetch(webhook, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (error) {
+    console.error("[ERROR][report] failed to notify an edited moderated item:", error);
+  }
 }

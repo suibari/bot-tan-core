@@ -48,6 +48,7 @@ import {
   nagiPreferredNames,
   nagiPrivateSpaces,
   nagiMutes,
+  nagiReportHides,
   nagiNotifications,
   nagiReactionNoticeLedger,
   nagiEmojiGenerations,
@@ -171,6 +172,8 @@ async function purgeAccountData(did: string) {
     await tx
       .delete(nagiMutes)
       .where(or(eq(nagiMutes.muterDid, did), eq(nagiMutes.subject, did)));
+    // 通報して自分にだけ見えなくしたもの（本人の非公開設定、MOD-06）。
+    await tx.delete(nagiReportHides).where(eq(nagiReportHides.ownerDid, did));
     // 非公開ホームリストも両方向を消し、退会した人との関係を他人側の行にも残さない。
     await tx
       .delete(nagiPrivateListMembers)
