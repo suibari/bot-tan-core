@@ -202,15 +202,17 @@ export type BlueskyPushType =
  * Bluesky の通知の Push（クライアント仕様 NOTIFY-08・09）。文面は Nagi の通知と同じ形にし、
  * Bluesky での出来事だと分かるようにする。件数は出さず、1件ずつ送る。
  *
- * Nagi の通知の行は無いので、tag の一意性はイベントのレコードの AT-URI で担保する。
+ * Nagi の通知の行は無いので、イベントの AT-URI と宛先の DID で tag を区別する。
+ * 同じ端末の2アカウントに同じイベントが届いても、通知が上書きされないようにする。
  */
 export function buildBlueskyPushPayload(input: {
   type: BlueskyPushType;
   recordUri: string;
+  recipientDid: string;
   actorName: string;
   body: string;
 }): PushPayload {
-  const { type, recordUri, actorName: name, body } = input;
+  const { type, recordUri, recipientDid, actorName: name, body } = input;
   const title =
     type === "blueskyReply"
       ? `${name}さんがBlueskyで返信しました`
@@ -227,7 +229,7 @@ export function buildBlueskyPushPayload(input: {
     title,
     body: type === "blueskyFollow" ? "" : body,
     type,
-    tag: `${type}-${recordUri}`,
+    tag: `${type}-${recipientDid}-${recordUri}`,
     url: BLUESKY_NOTIF_URL,
   };
 }
