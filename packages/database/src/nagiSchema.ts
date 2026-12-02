@@ -1133,7 +1133,7 @@ export const nagiAnalysisJobs = nagiSchema.table(
 export const nagiPushSubscriptions = nagiSchema.table(
   "push_subscriptions",
   {
-    endpoint: text("endpoint").primaryKey(),
+    endpoint: text("endpoint").notNull(),
     recipientDid: text("recipient_did").notNull(),
     p256dh: text("p256dh").notNull(),
     auth: text("auth").notNull(),
@@ -1153,6 +1153,8 @@ export const nagiPushSubscriptions = nagiSchema.table(
     invalidationReason: text("invalidation_reason"),
   },
   (t) => [
+    // 同じ端末（endpoint）を、その端末で使った複数アカウントがそれぞれ購読する。
+    primaryKey({ columns: [t.endpoint, t.recipientDid] }),
     index("nagi_push_subscription_did_idx").on(t.recipientDid),
     uniqueIndex("nagi_push_subscription_installation_idx")
       .on(t.installationId)

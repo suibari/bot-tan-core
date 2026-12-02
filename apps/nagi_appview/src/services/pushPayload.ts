@@ -40,6 +40,12 @@ export interface PushPayload {
   tag: string;
   /** 通知タップ時に開くパス。 */
   url: string;
+  /**
+   * 宛先。同じ端末で複数アカウントが購読するため、SWが宛先の表示と開くときの
+   * アカウント切り替えに使う（NOTIFY-10）。deliverPush が付ける。
+   */
+  recipientDid?: string;
+  recipientHandle?: string;
 }
 
 /** 通知一覧ページ。今はすべての通知がここへ着地する。 */
