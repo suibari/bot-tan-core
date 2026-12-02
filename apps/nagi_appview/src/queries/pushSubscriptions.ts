@@ -18,6 +18,9 @@ export const hashPushCapability = (capability: string): string =>
 /**
  * OAuth認証済みの本人が購読を登録する。installation情報を送らない旧クライアントも
  * 受け付け、新クライアントが次に起動した時点で同じendpoint行をcapability方式へ移行する。
+ *
+ * 同じendpointを別のアカウントが購読していても衝突として扱わず、その行には触れない
+ * （NOTIFY-10）。installationはアカウントごとに作るので、別DIDのinstallationは衝突とする。
  */
 export async function upsertSubscription(
   did: string,
@@ -28,10 +31,7 @@ export async function upsertSubscription(
   return db.transaction(async (tx) => {
     if (installation) {
       const [existingInstallation] = await tx
-        .select({
-          endpoint: nagiPushSubscriptions.endpoint,
-          recipientDid: nagiPushSubscriptions.recipientDid,
-        })
+        .select({ recipientDid: nagiPushSubscriptions.recipientDid })
         .from(nagiPushSubscriptions)
         .where(
           eq(nagiPushSubscriptions.installationId, installation.installationId),
@@ -45,20 +45,7 @@ export async function upsertSubscription(
             reason: "installation_conflict" as const,
           };
         }
-        if (existingInstallation.endpoint !== sub.endpoint) {
-          const [endpointOwner] = await tx
-            .select({ recipientDid: nagiPushSubscriptions.recipientDid })
-            .from(nagiPushSubscriptions)
-            .where(eq(nagiPushSubscriptions.endpoint, sub.endpoint))
-            .limit(1);
-          if (endpointOwner && endpointOwner.recipientDid !== did) {
-            return {
-              registered: false as const,
-              reason: "endpoint_conflict" as const,
-            };
-          }
-        }
-        // endpointローテーション先に同じ利用者の旧行があれば先に畳む。
+        // 移り先の (endpoint, did) に同じ利用者の旧行があれば先に畳む。主キーの衝突も防ぐ。
         await tx
           .delete(nagiPushSubscriptions)
           .where(
@@ -78,7 +65,6 @@ export async function upsertSubscription(
           .update(nagiPushSubscriptions)
           .set({
             endpoint: sub.endpoint,
-            recipientDid: did,
             p256dh: sub.keys.p256dh,
             auth: sub.keys.auth,
             capabilityHash: hashPushCapability(installation.capability),
@@ -112,9 +98,11 @@ export async function upsertSubscription(
         lastConfirmedAt: now,
       })
       .onConflictDoUpdate({
-        target: nagiPushSubscriptions.endpoint,
+        target: [
+          nagiPushSubscriptions.endpoint,
+          nagiPushSubscriptions.recipientDid,
+        ],
         set: {
-          recipientDid: did,
           p256dh: sub.keys.p256dh,
           auth: sub.keys.auth,
           installationId: installation?.installationId,
@@ -160,22 +148,15 @@ export async function refreshSubscription(
       };
 
     if (current.endpoint !== sub.endpoint) {
-      const [conflict] = await tx
-        .select({ recipientDid: nagiPushSubscriptions.recipientDid })
-        .from(nagiPushSubscriptions)
-        .where(eq(nagiPushSubscriptions.endpoint, sub.endpoint))
-        .limit(1);
-      if (conflict && conflict.recipientDid !== current.recipientDid) {
-        return {
-          registered: false as const,
-          reason: "endpoint_conflict" as const,
-        };
-      }
-      if (conflict) {
-        await tx
-          .delete(nagiPushSubscriptions)
-          .where(eq(nagiPushSubscriptions.endpoint, sub.endpoint));
-      }
+      // 移り先に同じ受取人の旧行があれば畳む。別アカウントの行は同じ端末の別購読なので残す。
+      await tx
+        .delete(nagiPushSubscriptions)
+        .where(
+          and(
+            eq(nagiPushSubscriptions.endpoint, sub.endpoint),
+            eq(nagiPushSubscriptions.recipientDid, current.recipientDid),
+          ),
+        );
     }
 
     await tx
@@ -248,6 +229,7 @@ export async function invalidateOwnSubscription(did: string, endpoint: string) {
   return { deleted: result.length };
 }
 
+/** プッシュサービスが購読そのものを失効させた（404/410）ので、その端末の全アカウントの行を止める。 */
 export async function invalidateSubscription(endpoint: string, reason: string) {
   const now = new Date();
   await db
@@ -261,12 +243,20 @@ export async function invalidateSubscription(endpoint: string, reason: string) {
     .where(eq(nagiPushSubscriptions.endpoint, endpoint));
 }
 
-export async function markSubscriptionSuccess(endpoint: string) {
+export async function markSubscriptionSuccess(
+  endpoint: string,
+  recipientDid: string,
+) {
   const now = new Date();
   await db
     .update(nagiPushSubscriptions)
     .set({ lastSuccessAt: now, updatedAt: now })
-    .where(eq(nagiPushSubscriptions.endpoint, endpoint));
+    .where(
+      and(
+        eq(nagiPushSubscriptions.endpoint, endpoint),
+        eq(nagiPushSubscriptions.recipientDid, recipientDid),
+      ),
+    );
 }
 
 /** 受信者 DID の有効な購読だけを返す（複数デバイス対応）。 */

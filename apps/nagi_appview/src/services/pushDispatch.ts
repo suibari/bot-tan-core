@@ -74,6 +74,16 @@ async function actorName(did: string): Promise<string> {
   return actor?.handle ?? "だれか";
 }
 
+/** 宛先の表示用（NOTIFY-10）。分からなければ省き、端末側は宛先を出さない。 */
+async function recipientHandle(did: string): Promise<string | undefined> {
+  const [actor] = await db
+    .select({ handle: nagiActors.handle })
+    .from(nagiActors)
+    .where(eq(nagiActors.did, did))
+    .limit(1);
+  return actor?.handle ?? undefined;
+}
+
 /**
  * 受信者の全購読へ Web Push を送信する。fire-and-forget 前提で呼び、失効した購読
  * (404/410) は掃除する。送らずに終わる場合（ミュート・購読ゼロ）も必ず理由をログに残す。
@@ -131,7 +141,11 @@ export async function deliverPush(
     console.info(`[push] no subscriptions type=${type} recipient=${recipientDid}`);
     return;
   }
-  const payload = JSON.stringify(await build());
+  const payload = JSON.stringify({
+    ...(await build()),
+    recipientDid,
+    recipientHandle: await recipientHandle(recipientDid),
+  } satisfies PushPayload);
   let accepted = 0;
   let expired = 0;
   let failed = 0;
@@ -153,7 +167,9 @@ export async function deliverPush(
           },
         );
         accepted += 1;
-        await markSubscriptionSuccess(sub.endpoint).catch(() => {});
+        await markSubscriptionSuccess(sub.endpoint, recipientDid).catch(
+          () => {},
+        );
       } catch (e: any) {
         const status = e?.statusCode;
         if (status === 404 || status === 410) {
