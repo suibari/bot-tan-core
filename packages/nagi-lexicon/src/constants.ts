@@ -212,6 +212,8 @@ export const NAGI = {
    */
   createKossoriPost: "com.suibari.nagi.createKossoriPost",
   createReport: "com.suibari.nagi.createReport",
+  /** リアクションの通報で選ぶ送り手の全件。投稿の所有者にだけ返す。 */
+  getReactionSenders: "com.suibari.nagi.getReactionSenders",
   deleteKossoriPost: "com.suibari.nagi.deleteKossoriPost",
   /** DIDを持たない端末ローカル投稿へ、期限付きで全肯定を返す。公開投稿にはしない。 */
   createGuestAffirmation: "com.suibari.nagi.createGuestAffirmation",

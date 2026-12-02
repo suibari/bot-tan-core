@@ -601,6 +601,11 @@ export type DeleteAccountDataResult = { success: true };
 export type MuteSubjectType = "actor" | "tag";
 /** 自分のミュート一覧。本人以外には決して返さない。 */
 export type MutesView = { actors: ActorView[]; tags: string[] };
+/** リアクションの通報で選ぶ送り手。reactions は付けた絵文字（新しい順）。 */
+export type ReactionSenderView = {
+  actor: ActorView;
+  reactions: { emoji: string; bluemoji?: EmojiView }[];
+};
 export type SetMuteInput = {
   subjectType: MuteSubjectType;
   subject: string;

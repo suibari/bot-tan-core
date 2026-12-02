@@ -1,8 +1,16 @@
-import { db, nagiPosts, nagiReactions } from "@bsky-affirmative-bot/database";
-import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, eq } from "drizzle-orm";
+import {
+  db,
+  nagiActors,
+  nagiEmojis,
+  nagiPosts,
+  nagiProfiles,
+  nagiReactions,
+} from "@bsky-affirmative-bot/database";
+import { NAGI, type ReactionSenderView } from "@bsky-affirmative-bot/nagi-lexicon";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
+import { emojiView } from "../services/emoji.js";
 import {
   REPORT_REASONS,
   sendReport,
@@ -211,4 +219,59 @@ async function deliver(viewerDid: string, notice: ReportNotice): Promise<Record<
     throw new ApiError(502, "upstream_unavailable", "Could not deliver the report");
   }
   return {};
+}
+
+/** 通報で選べる送り手の上限。運用上の安全のため。超えた分は新しい順で切る。 */
+const REACTION_SENDERS_MAX = 100;
+
+/**
+ * リアクションの通報で選ぶ送り手の全件（API-16）。表示用の5人の上限とミュートの除外は
+ * 効かせない。送り手の存在は投稿の所有者にだけ明かす（createReport と同じ扱い）。
+ */
+export async function getReactionSenders(
+  viewerDid: string,
+  uri: string,
+): Promise<{ senders: ReactionSenderView[] }> {
+  const post = await visiblePost(uri, viewerDid);
+  if (!post || post.did !== viewerDid)
+    throw new ApiError(404, "not_found", "Post not found");
+  const rows = await db
+    .select({
+      did: nagiReactions.did,
+      emoji: nagiReactions.emoji,
+      emojiUri: nagiReactions.emojiUri,
+      handle: nagiActors.handle,
+      displayName: nagiProfiles.displayName,
+      avatarCid: nagiProfiles.avatarCid,
+      emojiItem: nagiEmojis,
+    })
+    .from(nagiReactions)
+    .leftJoin(nagiActors, eq(nagiActors.did, nagiReactions.did))
+    .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiReactions.did))
+    .leftJoin(nagiEmojis, eq(nagiEmojis.uri, nagiReactions.emojiUri))
+    .where(and(eq(nagiReactions.subjectUri, post.uri), ne(nagiReactions.did, viewerDid)))
+    .orderBy(desc(nagiReactions.indexedAt), desc(nagiReactions.uri));
+  const byDid = new Map<string, ReactionSenderView>();
+  for (const row of rows) {
+    let sender = byDid.get(row.did);
+    if (!sender) {
+      if (byDid.size >= REACTION_SENDERS_MAX) continue;
+      sender = {
+        actor: {
+          did: row.did,
+          handle: row.handle ?? row.did,
+          displayName: row.displayName ?? undefined,
+          avatar: row.avatarCid
+            ? `/api/blob/${encodeURIComponent(row.did)}/${row.avatarCid}`
+            : undefined,
+        },
+        reactions: [],
+      };
+      byDid.set(row.did, sender);
+    }
+    // 表示できない Bluemoji も、通報では名前の文字で選べるように残す。
+    const bluemoji = row.emojiItem ? emojiView(row.emojiItem) : null;
+    sender.reactions.push({ emoji: row.emoji, ...(bluemoji ? { bluemoji } : {}) });
+  }
+  return { senders: [...byDid.values()] };
 }

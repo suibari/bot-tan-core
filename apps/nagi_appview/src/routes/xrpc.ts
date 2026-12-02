@@ -89,7 +89,7 @@ import {
   putBookmark,
   putBookmarkFolder,
 } from "../queries/bookmarks.js";
-import { createReport } from "../queries/reports.js";
+import { createReport, getReactionSenders } from "../queries/reports.js";
 import { getMyNagi } from "../queries/myNagi.js";
 import {
   claimAnniversaryCards,
@@ -339,6 +339,20 @@ xrpc.post(
   },
 );
 
+// リアクションの通報で選ぶ送り手（所有者だけ）。
+xrpc.get(
+  `/${NAGI.getReactionSenders}`,
+  requiredServiceAuth(NAGI.getReactionSenders),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await getReactionSenders(req.viewerDid!, String(req.query.uri ?? "")));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
 // 投稿・リアクションの通報とフィードバック。運営の Discord にだけ届く。
 xrpc.post(
   `/${NAGI.createReport}`,

@@ -1,0 +1,32 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getReactionSenders",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "自分の投稿に自分以外がリアクションを付けた送り手と、送り手ごとの絵文字。リアクションの通報で送り手を選ぶために使う。表示用の人数の上限とミュートの除外は適用しない。投稿の所有者にだけ返し、それ以外には NotFound を返す。",
+      "parameters": {
+        "type": "params",
+        "required": ["uri"],
+        "properties": {
+          "uri": { "type": "string", "format": "at-uri" }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["senders"],
+          "properties": {
+            "senders": {
+              "type": "array",
+              "description": "新しい順。運用上の上限を超えた分は含めない。各要素は { actor, reactions: [{ emoji, bluemoji? }] }。",
+              "items": { "type": "unknown" }
+            }
+          }
+        }
+      },
+      "errors": [{ "name": "AuthRequired" }, { "name": "NotFound" }]
+    }
+  }
+}
