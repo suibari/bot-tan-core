@@ -232,7 +232,9 @@ async function localRecords(
     const rows = await db
       .select({ uri: nagiReactions.uri, cid: nagiReactions.cid })
       .from(nagiReactions)
-      .where(eq(nagiReactions.did, did));
+      // 公開 repo と突き合わせる。非公開 space のリアクション（at:space/）は公開 repo に無いので、
+      // ここに含めると消してしまう。
+      .where(and(eq(nagiReactions.did, did), like(nagiReactions.uri, "at://%")));
     return new Map(
       rows.map((row) => [row.uri, { cid: row.cid, active: true }]),
     );

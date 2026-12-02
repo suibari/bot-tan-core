@@ -472,6 +472,7 @@ export const NAGI_PRIVATE = {
   emojiFavorites: "com.suibari.nagi.private.emojiFavorites",
   tagFavorites: "com.suibari.nagi.private.tagFavorites",
   feedTabs: "com.suibari.nagi.private.feedTabs",
+  reaction: "com.suibari.nagi.private.reaction",
 } as const;
 export type NagiPrivateCollection = (typeof NAGI_PRIVATE)[keyof typeof NAGI_PRIVATE];
 export const NAGI_PRIVATE_COLLECTIONS = Object.values(NAGI_PRIVATE) as NagiPrivateCollection[];

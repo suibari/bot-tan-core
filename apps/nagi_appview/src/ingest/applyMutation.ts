@@ -162,6 +162,12 @@ export type ApplyMutationOptions = {
    * firehose 経路からは絶対に立たない。内部の XRPC 手続きと internal ルーターだけが渡す。
    */
   appviewOnly?: boolean;
+  /**
+   * 本人の非公開 space から取り込んだリアクションの URI（`at:space/...`）。
+   * 行の URI をこれにして、公開 repo の `at://` とは別のレコードとして扱う。
+   * リアクション以外では使わない。firehose 経路からは立たない（privateSpace/reactions.ts だけが渡す）。
+   */
+  spaceRecordUri?: string;
 };
 
 import {
@@ -177,6 +183,7 @@ export async function applyMutation(
     emitPush = false,
     reconcile = false,
     appviewOnly = false,
+    spaceRecordUri,
   }: ApplyMutationOptions = {},
 ): Promise<{ cursorAdvanced: boolean }> {
   let commit = evt.commit;
@@ -237,6 +244,8 @@ export async function applyMutation(
   )
     return { cursorAdvanced: false };
   const did = evt.did;
+  if (spaceRecordUri !== undefined && (collection !== NAGI.reaction || appviewOnly || trackJetstream))
+    return { cursorAdvanced: false };
   // 日記を書けるのは botたんだけ。他人が他人の日記を捏造できないようにする。
   // さらに日記は本人だけが読むもので PDS には置かないので、internal ルーター経由
   // （appviewOnly）で作られたものだけを受け付け、PDS 由来のレコードは取り込まない。
@@ -244,9 +253,11 @@ export async function applyMutation(
     return { cursorAdvanced: false };
   // AppView 発行のレコードは authority を AppView の DID にして、URI から著者を辿れなくする。
   // 行の did（＝著者）は分けて持つので、プロフィールや通知の宛先解決はこれまでどおり効く。
-  const uri = appviewOnly
-    ? appviewRecordUri(collection, commit.rkey)
-    : `at://${did}/${sourceCollection}/${commit.rkey}`;
+  const uri =
+    spaceRecordUri ??
+    (appviewOnly
+      ? appviewRecordUri(collection, commit.rkey)
+      : `at://${did}/${sourceCollection}/${commit.rkey}`);
   if (
     collection === NAGI.post &&
     commit.operation !== "delete" &&

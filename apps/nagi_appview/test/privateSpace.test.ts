@@ -25,6 +25,8 @@ import {
   bookmarkRkey,
   listMemberRkey,
   muteRkey,
+  reactionRkey,
+  spaceReactionPrefix,
 } from "../src/privateSpace/rkeys.js";
 
 const OWNER = "did:plc:owner";
@@ -352,4 +354,67 @@ test("space の下書きは画像とリンクカードのサムネイルを持�
     createdAt: "2026-12-01T00:00:00Z",
     updatedAt: "2026-12-01T00:00:00Z",
   });
+});
+
+test("リアクションの rkey は対象と絵文字のキーから決まり、クライアントと一致する", () => {
+  // nagi_client の src/lib/private-space/reactions.test.ts と同じ値。
+  assert.equal(
+    reactionRkey(POST, "🌸"),
+    "db0021306b4e6f7fa672eb19a42bb8b4b629cf04b230c2214d0df4f41bd678f6",
+  );
+  assert.equal(
+    reactionRkey(POST, "at://did:plc:maker/blue.moji.collection.item/nagi"),
+    "dc3042b30f86552194116a168b76500ca2b2f0abcec3bd627fbcea7eb160c7af",
+  );
+  assert.equal(
+    spaceReactionPrefix(OWNER),
+    `at:space/${OWNER}/com.suibari.nagi.private/self/${OWNER}/com.suibari.nagi.private.reaction/`,
+  );
+});
+
+test("space のリアクションは形と rkey だけを確かめて取り込む", () => {
+  const value = {
+    $type: NAGI_PRIVATE.reaction,
+    subject: { uri: POST, cid: "bafyreisubject" },
+    emoji: "🌸",
+    createdAt: "2026-12-02T00:00:00Z",
+  };
+  const parsed = parsePrivateSpaceRecord(NAGI_PRIVATE.reaction, reactionRkey(POST, "🌸"), value, ctx);
+  assert.equal(parsed.kind, "reaction");
+  assert.equal(parsed.kind === "reaction" && parsed.subjectUri, POST);
+  assert.throws(
+    () => parsePrivateSpaceRecord(NAGI_PRIVATE.reaction, reactionRkey(POST, "🌼"), value, ctx),
+    InvalidPrivateRecord,
+  );
+  const custom = {
+    ...value,
+    emoji: ":nagi:",
+    bluemoji: { uri: "at://did:plc:maker/blue.moji.collection.item/nagi", cid: "bafyreiitem", name: ":nagi:" },
+  };
+  assert.equal(
+    parsePrivateSpaceRecord(
+      NAGI_PRIVATE.reaction,
+      reactionRkey(POST, custom.bluemoji.uri),
+      custom,
+      ctx,
+    ).kind,
+    "reaction",
+  );
+  assert.throws(
+    () =>
+      parsePrivateSpaceRecord(
+        NAGI_PRIVATE.reaction,
+        reactionRkey(POST, "🌸"),
+        { ...value, subject: { uri: "at:space/x", cid: "c" } },
+        ctx,
+      ),
+    InvalidPrivateRecord,
+  );
+});
+
+test("移行の書き出しにリアクションは入らない（照合の対象外）", () => {
+  assert.equal(
+    toPrivateSpaceRecords(rows).some((record) => record.collection === NAGI_PRIVATE.reaction),
+    false,
+  );
 });

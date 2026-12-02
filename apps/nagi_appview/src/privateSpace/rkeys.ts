@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { MuteSubjectType } from "@bsky-affirmative-bot/nagi-lexicon";
+import {
+  NAGI_PRIVATE,
+  nagiPrivateSpaceUri,
+  type MuteSubjectType,
+} from "@bsky-affirmative-bot/nagi-lexicon";
 
 /**
  * 非公開 space のレコードキー。同じ対象は必ず同じレコードになるよう、対象から決める。
@@ -21,6 +25,13 @@ export const listMemberRkey = (memberDid: string) =>
   digest("listMember", memberDid);
 export const bookmarkRkey = (subjectUri: string) =>
   digest("bookmark", subjectUri);
+/** emojiKey は Unicode 絵文字なら NFC の文字、Bluemoji なら item の URI（nagiReactions.emojiKey と同じ）。 */
+export const reactionRkey = (subjectUri: string, emojiKey: string) =>
+  digest("reaction", `${subjectUri}\u0000${emojiKey}`);
 
 /** 1人1件の設定レコード。 */
 export const SELF_RKEY = "self";
+
+/** 本人の space のリアクションの URI の前置き。後ろに rkey が付く。 */
+export const spaceReactionPrefix = (did: string) =>
+  `${nagiPrivateSpaceUri(did)}/${did}/${NAGI_PRIVATE.reaction}/`;
