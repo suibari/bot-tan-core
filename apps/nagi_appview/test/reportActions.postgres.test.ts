@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+
+// 使い捨ての専用 DB でだけ走らせる。アプリの DB に対してフィクスチャを流さないこと。
+//   NAGI_REPORT_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433/nagi_report_test
+const testUrl = process.env.NAGI_REPORT_TEST_DATABASE_URL;
+if (testUrl) {
+  assert.equal(new URL(testUrl).pathname, "/nagi_report_test");
+  process.env.DATABASE_URL = testUrl;
+} else {
+  process.env.DATABASE_URL = "postgres://user:pass@localhost:5432/nagi_report_test";
+}
+process.env.NAGI_BOT_DID ??= "did:plc:testbot";
+const database = await import("@bsky-affirmative-bot/database");
+const { client } = database;
+const { getTableConfig, PgTable } = await import("drizzle-orm/pg-core");
+const { is } = await import("drizzle-orm");
+const { createReport, getReportHides, resetReportRateLimit } = await import(
+  "../src/queries/reports.js"
+);
+const { deleteReportHide, recordOperatorAction, revertOperatorAction, reactionKey } =
+  await import("../src/queries/reportActions.js");
+const { getReactionViews } = await import("../src/queries/reactions.js");
+const { fetchPostRows, hydratePostViews } = await import("../src/queries/timeline.js");
+const { searchEmojis } = await import("../src/services/emoji.js");
+const { getNotifications } = await import("../src/queries/notifications.js");
+
+const skip = testUrl ? false : "NAGI_REPORT_TEST_DATABASE_URL が未設定";
+const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
+
+before(async () => {
+  if (!testUrl) return;
+  await client`create extension if not exists vector`;
+  for (const table of Object.values(database)) {
+    if (!is(table, PgTable)) continue;
+    const { schema = "public", name, columns } = getTableConfig(table);
+    await client.unsafe(`create schema if not exists ${quote(schema)}`);
+    await client.unsafe(`drop table if exists ${quote(schema)}.${quote(name)} cascade`);
+    await client.unsafe(
+      `create table ${quote(schema)}.${quote(name)} (${columns
+        .map((c) => `${quote(c.name)} ${"enum" in c ? "text" : c.getSQLType()}`)
+        .join(", ")})`,
+    );
+  }
+  await client`alter table nagi.report_hides alter column reactor_did set default ''`;
+  await client`alter table nagi.report_hides alter column created_at set default now()`;
+  await client`alter table nagi.operator_actions alter column created_at set default now()`;
+  await client`create unique index on nagi.report_hides (owner_did, subject_type, subject, reactor_did)`;
+  await client`create unique index on nagi.operator_actions (target_type, target_key)`;
+});
+beforeEach(async () => {
+  if (!testUrl) return;
+  resetReportRateLimit();
+  await client`truncate nagi.posts, nagi.reactions, nagi.mutes, nagi.report_hides,
+    nagi.operator_actions, nagi.emojis, nagi.notifications, nagi.actors, nagi.age_assurance`;
+});
+after(() => client.end());
+
+const me = "did:plc:me";
+const other = "did:plc:other";
+const reactor = "did:plc:reactor";
+const myPost = `at://${me}/com.suibari.nagi.post/mine`;
+const otherPost = `at://${other}/com.suibari.nagi.post/theirs`;
+
+async function post(uri: string, did: string, text: string) {
+  await client`insert into nagi.actors (did, handle, pds_url, status, resolved_at)
+    values (${did}, ${did.split(":").pop() + ".test"}, 'x', 'active', now()) on conflict do nothing`;
+  await client`insert into nagi.posts (uri, cid, rkey, did, text, moderation_labels, moderation_version,
+      self_labels, kossori, record_created_at, indexed_at, quote_valid, appview_only, edited)
+    values (${uri}, 'cid', ${uri.split("/").pop()!}, ${did}, ${text}, '{}', 'rule', '{}', false, now(), now(),
+      false, false, false)`;
+}
+async function react(did: string, subject: string, emoji = "🎉") {
+  await client`insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_key, created_at, indexed_at)
+    values (${`at://${did}/com.suibari.nagi.reaction/${emoji}`}, 'cid', ${did}, ${subject}, ${emoji}, ${emoji}, now(), now())`;
+}
+async function emoji(did: string, name: string) {
+  const uri = `at://${did}/blue.moji.collection.item/${name}`;
+  const formats = { version: 1, asset: { kind: "blob", value: "bafkrei", mediaType: "image/png" } };
+  await client`insert into nagi.emojis (uri, cid, did, name, formats, adult_only, moderation_labels,
+      moderation_version, created_at, indexed_at)
+    values (${uri}, 'cid', ${did}, ${`:${name}:`}, ${JSON.stringify(formats)}::jsonb, false, '{}', 'rule', now(), now())`;
+  return uri;
+}
+const operator = (targetType: "post" | "reaction" | "emoji" | "emoji_author", targetKey: string, action: "blur" | "hide" | "exclude") =>
+  recordOperatorAction({ targetType, targetKey, action, actor: "mod (1)" });
+
+test("通報が届いたら、通報者には投稿を見えなくし、一覧と解除ができる（MOD-06）", { skip }, async () => {
+  await post(otherPost, other, "気になる投稿");
+  await createReport(me, { subject: { uri: otherPost }, reason: "harassment", hideForMe: true });
+  const { items } = await getReportHides(me);
+  assert.deepEqual(items.map((i) => [i.subjectType, i.subject]), [["post", otherPost]]);
+  assert.equal(items[0].post?.text, "気になる投稿");
+  await deleteReportHide(me, { subjectType: "post", subject: otherPost });
+  assert.deepEqual((await getReportHides(me)).items, []);
+});
+
+test("リアクションを通報して非表示にすると、自分の投稿の表示と通知から除く", { skip }, async () => {
+  await post(myPost, me, "自分の投稿");
+  await react(reactor, myPost);
+  await react("did:plc:friend", myPost);
+  await client`insert into nagi.notifications (id, recipient_did, type, actor_did, subject_uri, reason_uri, created_at, group_key)
+    values (gen_random_uuid(), ${me}, 'reaction', ${reactor}, ${myPost}, ${`at://${reactor}/com.suibari.nagi.reaction/🎉`}, now(), gen_random_uuid())`;
+  await createReport(me, { subject: { uri: myPost, reactor }, reason: "harassment", hideForMe: true });
+
+  const reactions = (await getReactionViews([myPost], me)).get(myPost);
+  assert.deepEqual(reactions?.[0].reactors.map((a) => a.did), ["did:plc:friend"]);
+  assert.equal((await getNotifications(me, 10)).items.length, 0);
+});
+
+test("運営が全体非表示にしたリアクションは送り手にだけ残す（API-19）", { skip }, async () => {
+  await post(otherPost, other, "投稿");
+  await react(reactor, otherPost);
+  await operator("reaction", reactionKey(reactor, otherPost), "hide");
+
+  assert.equal((await getReactionViews([otherPost], other)).get(otherPost), undefined);
+  assert.equal((await getReactionViews([otherPost], me)).get(otherPost), undefined);
+  const own = (await getReactionViews([otherPost], reactor)).get(otherPost);
+  assert.equal(own?.[0].reactedByMe, true);
+  assert.equal(own?.[0].viewerReactionHidden, true);
+
+  // 付け直しても隠れたまま（送り手・投稿の組に結び付く）。
+  await client`delete from nagi.reactions`;
+  await react(reactor, otherPost, "👀");
+  assert.equal((await getReactionViews([otherPost], other)).get(otherPost), undefined);
+
+  await revertOperatorAction("reaction", reactionKey(reactor, otherPost));
+  assert.equal((await getReactionViews([otherPost], other)).get(otherPost)?.length, 1);
+});
+
+test("全体非表示の投稿は他の人には表示対象外、作者には内容と印を返す", { skip }, async () => {
+  await post(otherPost, other, "隠される本文");
+  await operator("post", otherPost, "hide");
+  const rows = await fetchPostRows([otherPost]);
+  const [forMe] = await hydratePostViews(rows, me);
+  assert.equal(forMe.deleted, true);
+  assert.equal(forMe.text, "");
+  assert.equal(forMe.unavailableReason, "operator-hidden");
+  const [forAuthor] = await hydratePostViews(rows, other);
+  assert.equal(forAuthor.text, "隠される本文");
+  assert.equal(forAuthor.operatorHidden, true);
+
+  await operator("post", otherPost, "blur");
+  const [blurred] = await hydratePostViews(rows, me);
+  assert.equal(blurred.text, "隠される本文");
+  assert.deepEqual(blurred.moderationLabels, ["operator"]);
+});
+
+test("全体非表示の絵文字と作者単位で外した人の絵文字は候補に出さない（API-19・API-20）", { skip }, async () => {
+  const hidden = await emoji("did:plc:a", "neko-hidden");
+  await emoji("did:plc:a", "neko-ok");
+  await emoji("did:plc:spam", "neko-spam1");
+  await emoji("did:plc:spam", "neko-spam2");
+  await operator("emoji", hidden, "hide");
+  await operator("emoji_author", "did:plc:spam", "exclude");
+  assert.deepEqual(
+    (await searchEmojis({ q: "neko", limit: 10 })).emojis.map((e) => e.name),
+    [":neko-ok:"],
+  );
+  // 新しく登録した絵文字も外れる。
+  await emoji("did:plc:spam", "neko-spam3");
+  assert.deepEqual(
+    (await searchEmojis({ q: "neko", limit: 10 })).emojis.map((e) => e.name),
+    [":neko-ok:"],
+  );
+});

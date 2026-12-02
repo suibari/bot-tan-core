@@ -27,12 +27,17 @@
                   "format": "did",
                   "description": "付けると、この投稿にこの人が付けたリアクションを通報する。"
                 },
+                "emoji": {
+                  "type": "string",
+                  "format": "at-uri",
+                  "description": "カスタム絵文字（blue.moji.collection.item）そのものを通報する。"
+                },
                 "space": {
                   "type": "ref",
                   "ref": "#spaceSubject"
                 }
               },
-              "description": "uri（投稿・リアクション）か space（Nagi Space）のどちらか一方を指定する。"
+              "description": "uri（投稿・リアクション）、emoji（カスタム絵文字）、space（Nagi Space）のいずれか1つを指定する。"
             },
             "reason": {
               "type": "string",
@@ -48,6 +53,10 @@
               "type": "string",
               "maxGraphemes": 1000,
               "maxLength": 10000
+            },
+            "hideForMe": {
+              "type": "boolean",
+              "description": "true なら、通報が運営に届いたときに通報者には対象を表示しない（Nagi Space の通報では使わない）。"
             }
           }
         }

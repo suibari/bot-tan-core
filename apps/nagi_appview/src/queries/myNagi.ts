@@ -7,7 +7,7 @@ import {
   homeRootVisibility,
 } from "./timeline.js";
 import { loadPrivateListMemberDids } from "./privateList.js";
-import { loadMutes, muteVisibility } from "./mutes.js";
+import { loadMutes, muteVisibility, operatorVisibility } from "./mutes.js";
 
 /**
  * my Nagi の「リスト動向」セクション。
@@ -54,6 +54,7 @@ async function latestPerListUser(
         isNull(nagiPosts.deletedAt),
         ...homeRootVisibility(viewerDid, memberDids),
         ...muteVisibility(mutes, { actors: true, tags: true }),
+        operatorVisibility(),
       ),
     )
     .orderBy(nagiPosts.did, sql`${nagiPosts.recordCreatedAt} desc`);

@@ -18,6 +18,12 @@ import {
 import { parseRecordUri } from "../ingest/recordUri.js";
 import { createKossoriPost } from "../queries/kossoriPosts.js";
 import { overrideModerationDecision } from "../services/moderation/override.js";
+import {
+  parseOperatorActionInput,
+  recordOperatorAction,
+  revertOperatorAction,
+} from "../queries/reportActions.js";
+import { countEmojisByAuthor } from "../services/emoji.js";
 import { dispatchPush } from "../services/pushDispatch.js";
 import { resolveEmojiAliases } from "../services/emoji.js";
 import {
@@ -99,6 +105,45 @@ internal.post("/moderation/override", async (req, res, next) => {
       `[moderation] override ${action} by ${actor}: ${uri} -> ${result.status}`,
     );
     res.status(result.status === "not-found" ? 404 : 200).json(result);
+  } catch (e) {
+    next(e);
+  }
+});
+
+/**
+ * 運営の全体措置（API-19・API-20）。discord_bot が通報通知のボタンの押下を受けて叩く。
+ * 押した人の権限確認は discord_bot 側（ロール）で済ませてある。revert: true で元に戻す。
+ */
+internal.post("/moderation/report-action", async (req, res, next) => {
+  try {
+    const input = parseOperatorActionInput(req.body);
+    if (req.body?.revert === true) {
+      const reverted = await revertOperatorAction(input.targetType, input.targetKey);
+      console.warn(
+        `[moderation] report-action revert by ${input.actor}: ${input.targetType} ${input.targetKey} -> ${reverted}`,
+      );
+      res.json({ status: reverted ? "reverted" : "absent" });
+      return;
+    }
+    await recordOperatorAction(input);
+    console.warn(
+      `[moderation] report-action ${input.action} by ${input.actor}: ${input.targetType} ${input.targetKey}`,
+    );
+    res.json({ status: "applied" });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/** 作者単位の除外の確認に出す、その人の取り込み済みの絵文字の数（API-20）。 */
+internal.get("/moderation/emoji-author", async (req, res, next) => {
+  try {
+    const did = String(req.query.did ?? "");
+    if (!/^did:[a-z]+:\S+$/.test(did)) {
+      res.status(400).json({ error: "did is required" });
+      return;
+    }
+    res.json({ count: await countEmojisByAuthor(did) });
   } catch (e) {
     next(e);
   }

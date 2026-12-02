@@ -13,13 +13,23 @@ import {
 import { and, eq, inArray, notInArray, sql, type SQL } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 import { assertAppviewWritable } from "../privateSpace/guard.js";
+import { loadReportHides } from "./reportActions.js";
 import { normalizeTag, postLacksTags } from "./tags.js";
 
 /**
  * ビューアのミュート対象。**このデータが本人以外のレスポンスへ混ざらないよう注意すること**
  * （ミュートは非公開情報。フィルタ条件として使うだけで、一覧は getMutesView からしか出さない）。
  */
-export type MuteSet = { actors: string[]; tags: string[] };
+export type MuteSet = {
+  actors: string[];
+  tags: string[];
+  /** 通報して自分にだけ見えなくした投稿（MOD-06）。ミュートした相手と同じ経路で除く。 */
+  posts?: string[];
+  /** 通報して自分にだけ見えなくしたリアクション（reactionKey）。 */
+  reactions?: string[];
+  /** 運営の全体非表示でも、作者本人には自分の投稿を見せるための閲覧者。 */
+  viewer?: string;
+};
 export const EMPTY_MUTES: MuteSet = { actors: [], tags: [] };
 
 /** タグの長さ上限。投稿の tag facet（Bluesky と同じ640バイト）に収まる範囲で十分。 */
@@ -31,14 +41,19 @@ const MAX_TAG_LENGTH = 640;
  */
 export async function loadMutes(viewerDid?: string): Promise<MuteSet> {
   if (!viewerDid) return EMPTY_MUTES;
-  const rows = await db
-    .select({ subjectType: nagiMutes.subjectType, subject: nagiMutes.subject })
-    .from(nagiMutes)
-    .where(eq(nagiMutes.muterDid, viewerDid));
-  if (!rows.length) return EMPTY_MUTES;
+  const [rows, hides] = await Promise.all([
+    db
+      .select({ subjectType: nagiMutes.subjectType, subject: nagiMutes.subject })
+      .from(nagiMutes)
+      .where(eq(nagiMutes.muterDid, viewerDid)),
+    loadReportHides(viewerDid),
+  ]);
   return {
     actors: rows.flatMap((r) => (r.subjectType === "actor" ? [r.subject] : [])),
     tags: rows.flatMap((r) => (r.subjectType === "tag" ? [r.subject] : [])),
+    posts: hides.posts,
+    reactions: hides.reactions,
+    viewer: viewerDid,
   };
 }
 
@@ -84,7 +99,29 @@ export function muteVisibility(
     ? mutes.tags.filter((tag) => tag !== apply.exceptTag)
     : [];
   if (tags.length) conditions.push(postLacksTags(tags));
+  // MOD-06: 通報して自分にだけ見えなくした投稿と、それをルートとする会話を除く。
+  // ミュートした相手と同じく、自分から開いたプロフィールのフィードでは除かない。
+  const hidden = apply.actors ? (mutes.posts ?? []) : [];
+  if (hidden.length) {
+    conditions.push(notInArray(nagiPosts.uri, hidden));
+    conditions.push(
+      sql`(${nagiPosts.replyRootUri} is null or ${nagiPosts.replyRootUri} <> all(${sql.param(hidden)}::text[]))`,
+    );
+  }
   return conditions;
+}
+
+/**
+ * 運営が全体非表示にした投稿を、作者本人以外の一覧から除く（API-19）。
+ * 一覧からは消し、スレッドでは表示対象外の印として残す（timeline の hydrate が扱う）。
+ */
+export function operatorVisibility(viewerDid?: string): SQL {
+  return sql`(${viewerDid ? sql`${nagiPosts.did} = ${viewerDid} or ` : sql``}not exists (
+    select 1 from nagi.operator_actions as operator_action
+    where operator_action.target_type = 'post'
+      and operator_action.action = 'hide'
+      and operator_action.target_key = ${nagiPosts.uri}
+  ))`;
 }
 
 /**

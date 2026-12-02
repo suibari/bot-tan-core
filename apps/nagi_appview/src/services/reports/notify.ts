@@ -25,12 +25,23 @@ const REASON_LABEL: Record<ReportReason, string> = {
   other: "その他",
 };
 
+/**
+ * 措置のボタンが対象を読み戻すための情報（API-19・API-20）。discord_bot が embed のフッターに書く。
+ * t: 対象の種類、u: 投稿または絵文字の URI、r: リアクションの送り手、a: 絵文字の作者（候補から外す対象）。
+ */
+export type ReportActionSubject = {
+  t: "post" | "reaction" | "emoji";
+  u: string;
+  r?: string;
+  a?: string[];
+};
+
 export type ReportNotice = {
   reporterDid: string;
   reason: ReportReason;
   comment: string;
-  /** space / spaceMember は Nagi Space の Space とその参加者。 */
-  subjectType: "post" | "reaction" | "space" | "spaceMember";
+  /** space / spaceMember は Nagi Space の Space とその参加者。emoji は絵文字そのもの。 */
+  subjectType: "post" | "reaction" | "emoji" | "space" | "spaceMember";
   subjectUri: string;
   /** 対象の作者（リアクションならリアクションした人）。 */
   authorDid: string;
@@ -39,6 +50,10 @@ export type ReportNotice = {
   content: string;
   /** リアクションのときだけ、リアクションが付いた投稿の本文。 */
   contextText?: string;
+  /** 絵文字の作者。リアクションでは付けた人と別のことがある。 */
+  emojiAuthorDids?: string[];
+  /** 措置のボタンの対象。無ければボタンを付けない（Space など）。 */
+  action?: ReportActionSubject;
 };
 
 const truncate = (value: string, max: number): string =>
@@ -56,9 +71,11 @@ export function buildReportPayload(notice: ReportNotice) {
         : "投稿"
       : notice.subjectType === "reaction"
         ? "リアクション"
-        : notice.subjectType === "space"
-          ? "Nagi Space の Space"
-          : "Nagi Space の参加者";
+        : notice.subjectType === "emoji"
+          ? "カスタム絵文字"
+          : notice.subjectType === "space"
+            ? "Nagi Space の Space"
+            : "Nagi Space の参加者";
   const isSpace = notice.subjectType === "space" || notice.subjectType === "spaceMember";
   const fields = [
     { name: "理由", value: REASON_LABEL[notice.reason], inline: true },
@@ -80,6 +97,15 @@ export function buildReportPayload(notice: ReportNotice) {
           },
         ]
       : []),
+    ...(notice.emojiAuthorDids?.length
+      ? [
+          {
+            name: "絵文字の作者",
+            value: notice.emojiAuthorDids.join("\n").slice(0, 1000),
+            inline: false,
+          },
+        ]
+      : []),
     ...(notice.comment
       ? [{ name: "コメント", value: quote(notice.comment, 1000), inline: false }]
       : []),
@@ -93,9 +119,33 @@ export function buildReportPayload(notice: ReportNotice) {
   };
 }
 
+/**
+ * discord_bot 経由で措置のボタン付きに投稿する。通常の Webhook は components を受け付けない。
+ * bot が落ちている・未設定なら false を返し、呼び出し側が Webhook へフォールバックする。
+ */
+async function postViaBot(url: string, payload: object, action: ReportActionSubject) {
+  if (!url) return false;
+  try {
+    const form = new FormData();
+    form.append("payload_json", JSON.stringify(payload));
+    form.append("report_subject", JSON.stringify(action));
+    const response = await fetch(url, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (response.ok) return true;
+    console.warn(`[report] discord_bot returned HTTP ${response.status}; falling back to webhook`);
+  } catch (error) {
+    console.warn(`[report] discord_bot unreachable; falling back to webhook: ${String(error)}`);
+  }
+  return false;
+}
+
 export async function sendReport(notice: ReportNotice): Promise<void> {
   const webhook = config.reports.discordWebhookUrl;
-  if (!webhook) {
+  const botUrl = config.reports.discordBotInternalUrl;
+  if (!webhook && !botUrl) {
     // 開発用 AppView では送らない。届いた体でユーザー側の流れを確かめられるようにする。
     console.info("[report] Discord webhook is not configured; report was not delivered", {
       reason: notice.reason,
@@ -103,10 +153,13 @@ export async function sendReport(notice: ReportNotice): Promise<void> {
     });
     return;
   }
+  const payload = buildReportPayload(notice);
+  if (notice.action && (await postViaBot(botUrl, payload, notice.action))) return;
+  if (!webhook) throw new Error("discord_bot failed and no webhook fallback is configured");
   const response = await fetch(webhook, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(buildReportPayload(notice)),
+    body: JSON.stringify(payload),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!response.ok)

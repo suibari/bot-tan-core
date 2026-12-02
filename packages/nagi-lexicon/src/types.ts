@@ -247,6 +247,8 @@ export type EmojiView = {
   url: string;
   mediaType: BluemojiMediaType;
   formats?: BluemojiFacetFormats;
+  /** 運営が全体非表示にした絵文字（API-19）。画像の代わりに名前で表示する。 */
+  operatorHidden?: boolean;
 };
 /**
  * botたんが書くユーザーの日記。本人だけが読むので PDS には置かず、AppView にだけ作る。
@@ -405,6 +407,8 @@ export type ReactionView = {
   hasMoreReactors?: boolean;
   reactedByMe?: boolean;
   viewerReactionUri?: string;
+  /** 閲覧者自身のリアクションが、運営の判断で他の人に表示されていない（API-19）。 */
+  viewerReactionHidden?: boolean;
 };
 export type PostView = {
   /** 閲覧者がこの投稿へ直接返信できない（親の replyGate による）。投稿者本人には付けない。 */
@@ -464,7 +468,10 @@ export type PostView = {
   edited?: boolean;
   deleted?: boolean;
   /** 投稿者による削除と AppView の保存拒否を表示側で区別する。 */
-  unavailableReason?: "moderation-policy" | "processing-failed";
+  /** operator-hidden は運営の全体非表示（API-19）。作者本人には付かず、operatorHidden が付く。 */
+  unavailableReason?: "moderation-policy" | "processing-failed" | "operator-hidden";
+  /** 作者本人の投稿が、運営の判断で他の人に表示されていない（API-19）。 */
+  operatorHidden?: boolean;
 };
 export type BotReplyState = "pending" | "processing" | "posted" | "failed";
 /**

@@ -1185,6 +1185,66 @@ export const nagiMutes = nagiSchema.table(
 );
 
 /**
+ * 通報した人が自分にだけ見えなくした対象（nagi_client MOD-06・API-18）。ミュートと同じく
+ * **他ユーザーに公開してはならない情報**で、本人への応答の除外条件と本人の一覧にだけ使う。
+ * subject_type: post は subject=投稿URI、reaction は subject=投稿URI と reactor_did（その人が
+ * その投稿に付けたリアクション）、emoji は subject=Bluemoji の URI。reactor_did は reaction 以外で ''。
+ */
+export const nagiReportHides = nagiSchema.table(
+  "report_hides",
+  {
+    ownerDid: text("owner_did").notNull(),
+    subjectType: text("subject_type").notNull(),
+    subject: text("subject").notNull(),
+    reactorDid: text("reactor_did").default("").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({
+      columns: [t.ownerDid, t.subjectType, t.subject, t.reactorDid],
+    }),
+    check(
+      "nagi_report_hides_subject_type_check",
+      sql`${t.subjectType} IN ('post', 'reaction', 'emoji')`,
+    ),
+  ],
+);
+
+/**
+ * 運営が通報の通知から取った全体措置（nagi_client API-19・API-20）。BAN は持たない。
+ * target_type と target_key:
+ * - post: 投稿の URI。action は blur（全体にぼかす）か hide（全体非表示）。
+ * - reaction: "<送り手DID> <投稿URI>"。その人がその投稿に付けたリアクションを、付け直しも含めて hide。
+ * - emoji: Bluemoji の URI。hide（候補から外し、画像の代わりに名前で表示）。
+ * - emoji_author: 絵文字の作者の DID。exclude（既存・今後の絵文字を本人以外の候補から外す）。
+ * 投稿と絵文字は URI に結び付け、編集されても外れない。元に戻すと行を消す。
+ */
+export const nagiOperatorActions = nagiSchema.table(
+  "operator_actions",
+  {
+    targetType: text("target_type").notNull(),
+    targetKey: text("target_key").notNull(),
+    action: text("action").notNull(),
+    /** Discord で押した人。`tag (id)` 形式。 */
+    actor: text("actor").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.targetType, t.targetKey] }),
+    check(
+      "nagi_operator_actions_target_check",
+      sql`(${t.targetType} = 'post' AND ${t.action} IN ('blur', 'hide'))
+        OR (${t.targetType} IN ('reaction', 'emoji') AND ${t.action} = 'hide')
+        OR (${t.targetType} = 'emoji_author' AND ${t.action} = 'exclude')`,
+    ),
+  ],
+);
+
+/**
  * ホームに表示するユーザーの非公開リスト。PDS に置くと listRecords で関係が公開されるため、
  * AppView だけが持つ。owner 本人の認証済み API とホーム抽出条件以外から参照しないこと。
  *

@@ -41,6 +41,7 @@ import {
   notificationListFilter,
 } from "../services/notificationPreferences.js";
 import { giftLedgerIdOf, loadGiftCards } from "./cardBoard.js";
+import { operatorActionsFor } from "./reportActions.js";
 
 /**
  * ミュート相手からの通知を除く条件。行は残すので、ミュートを解除すれば過去分も復活する。
@@ -50,6 +51,54 @@ const muteFilter = (mutedActors: string[]) =>
   mutedActors.length
     ? [notInArray(nagiNotifications.actorDid, mutedActors)]
     : [];
+
+/**
+ * 通報の措置で隠したものの通知を除く（MOD-06・API-19）。未読数と必ず同じ条件を使うこと。
+ * - 運営が全体非表示にしたリアクション（送り手・投稿の組）と、本人が非表示にしたリアクション
+ * - 運営が全体非表示にした投稿・本人が非表示にした投稿が理由の通知（自分の投稿は除く）
+ */
+const reportActionFilter = (did: string) => [
+  sql`not (${nagiNotifications.type} = 'reaction' and exists (
+    select 1 from nagi.operator_actions as operator_action
+    where operator_action.target_type = 'reaction'
+      and operator_action.target_key = ${nagiNotifications.actorDid} || ' ' || ${nagiNotifications.subjectUri}
+  ))`,
+  sql`not (${nagiNotifications.type} = 'reaction' and exists (
+    select 1 from nagi.report_hides as report_hide
+    where report_hide.owner_did = ${did}
+      and report_hide.subject_type = 'reaction'
+      and report_hide.subject = ${nagiNotifications.subjectUri}
+      and report_hide.reactor_did = ${nagiNotifications.actorDid}
+  ))`,
+  sql`(${nagiNotifications.actorDid} = ${did} or not exists (
+    select 1 from nagi.operator_actions as operator_action
+    where operator_action.target_type = 'post'
+      and operator_action.action = 'hide'
+      and operator_action.target_key = ${nagiNotifications.reasonUri}
+  ))`,
+  sql`not exists (
+    select 1 from nagi.report_hides as report_hide
+    where report_hide.owner_did = ${did}
+      and report_hide.subject_type = 'post'
+      and report_hide.subject = ${nagiNotifications.reasonUri}
+  )`,
+];
+
+/** Push の前に、通報の措置で一覧から隠れる通知かを確かめる（一覧と同じ条件）。 */
+export async function hiddenByReportActions(did: string, notificationId: string) {
+  const [row] = await db
+    .select({ id: nagiNotifications.id })
+    .from(nagiNotifications)
+    .where(
+      and(
+        eq(nagiNotifications.id, notificationId),
+        eq(nagiNotifications.recipientDid, did),
+        ...reportActionFilter(did),
+      ),
+    )
+    .limit(1);
+  return !row;
+}
 
 /** 規格外・削除済み Bluemoji の既存リアクション通知は存在しないものとして扱う。 */
 const validReactionNotification = sql`
@@ -92,6 +141,7 @@ export async function getNotifications(did: string, limit: number) {
     eq(nagiNotifications.recipientDid, did),
     validReactionNotification,
     ...muteFilter(mutes.actors),
+    ...reportActionFilter(did),
     ...notificationListFilter(preferences),
   );
   // limit は「まとめた後の件数」で数える。行で数えると、まとめた分だけ1ページが短くなる。
@@ -209,9 +259,15 @@ export async function getNotifications(did: string, limit: number) {
         .leftJoin(nagiEmojis, eq(nagiEmojis.uri, nagiReactions.emojiUri))
         .where(inArray(nagiReactions.uri, reactionUris))
     : [];
+  const operatorEmojis = await operatorActionsFor(
+    "emoji",
+    reactionRows.flatMap((r) => (r.emojiUri ? [r.emojiUri] : [])),
+  );
   const reactionByUri = new Map(
     reactionRows.flatMap((r) => {
-      const bluemoji = r.emojiItem ? emojiView(r.emojiItem) : null;
+      const view = r.emojiItem ? emojiView(r.emojiItem) : null;
+      const bluemoji =
+        view && operatorEmojis.has(view.uri) ? { ...view, operatorHidden: true } : view;
       if (r.emojiUri && !bluemoji) return [];
       return [
         [r.uri, { emoji: r.emoji, ...(bluemoji ? { bluemoji } : {}) }] as const,
@@ -290,6 +346,7 @@ export async function getUnreadCount(did: string) {
         isNull(nagiNotifications.readAt),
         validReactionNotification,
         ...muteFilter(mutes.actors),
+        ...reportActionFilter(did),
         ...notificationListFilter(preferences),
       ),
     );

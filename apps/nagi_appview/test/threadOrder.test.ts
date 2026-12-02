@@ -104,3 +104,13 @@ test("mutedThreadUris tolerates cycles and no mutes", () => {
   assert.deepEqual([...mutedThreadUris(nodes, [], "a")], []);
   assert.deepEqual([...mutedThreadUris(nodes, ["muted"], "x")].sort(), ["a", "b"]);
 });
+
+test("mutedThreadUris hides a self-hidden post and its replies (MOD-06)", () => {
+  const nodes = [
+    { uri: "root", did: "me" },
+    { uri: "h1", did: "friend", parentUri: "root" },
+    { uri: "r1", did: "friend", parentUri: "h1" },
+    { uri: "ok", did: "friend", parentUri: "root" },
+  ];
+  assert.deepEqual([...mutedThreadUris(nodes, [], "root", ["h1"])].sort(), ["h1", "r1"]);
+});

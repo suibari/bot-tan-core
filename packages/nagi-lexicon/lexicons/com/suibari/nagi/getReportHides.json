@@ -1,0 +1,33 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getReportHides",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "通報して自分にだけ見えなくしたもの（投稿・リアクション・カスタム絵文字）の一覧。非公開の設定なので、認証した本人の分だけを返す。",
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "items"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "description": "新しい順。各要素は { subjectType, subject, reactor?, post?, emoji?, emojiName?, createdAt }。",
+              "items": {
+                "type": "unknown"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        }
+      ]
+    }
+  }
+}

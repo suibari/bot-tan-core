@@ -50,6 +50,7 @@ export async function getThread(
     })),
     mutes.actors,
     uri,
+    mutes.posts,
   );
   const [views, botActor] = await Promise.all([
     buildFeedItems(
@@ -69,7 +70,12 @@ export async function getThread(
   // 直前の投稿への返信に見えるため。
   const replies = orderThreadReplies(
     rootUri,
-    views.filter((v) => v.uri !== rootUri && (!v.deleted || v.uri === uri)),
+    views.filter(
+      (v) =>
+        v.uri !== rootUri &&
+        // 運営の全体非表示は、返信の位置を保つため表示対象外の印として残す（MOD-07）。
+        (!v.deleted || v.uri === uri || v.unavailableReason === "operator-hidden"),
+    ),
     (v) => ({
       uri: v.uri,
       parentUri: v.reply?.parent.uri,

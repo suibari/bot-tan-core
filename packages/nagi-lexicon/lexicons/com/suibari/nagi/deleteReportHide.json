@@ -1,0 +1,55 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.deleteReportHide",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "通報して自分にだけ見えなくしたものを、再び表示する。冪等。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "subjectType",
+            "subject"
+          ],
+          "properties": {
+            "subjectType": {
+              "type": "string",
+              "knownValues": [
+                "post",
+                "reaction",
+                "emoji"
+              ]
+            },
+            "subject": {
+              "type": "string",
+              "format": "at-uri",
+              "description": "投稿（reaction ではリアクションが付いた投稿）または絵文字の URI。"
+            },
+            "reactorDid": {
+              "type": "string",
+              "format": "did",
+              "description": "reaction のとき、リアクションの送り手。"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        },
+        {
+          "name": "InvalidRequest"
+        }
+      ]
+    }
+  }
+}

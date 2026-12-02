@@ -84,7 +84,22 @@ const suggestableEmoji = and(
   isNotNull(nagiEmojis.moderationVersion),
   sql<boolean>`${nagiEmojis.moderationVersion} <> 'legacy'`,
   sql<boolean>`cardinality(${nagiEmojis.moderationLabels}) = 0`,
+  // API-19・API-20: 運営が全体非表示にした絵文字と、作者単位で候補から外した人の絵文字。
+  sql<boolean>`not exists (
+    select 1 from nagi.operator_actions as operator_action
+    where (operator_action.target_type = 'emoji' and operator_action.target_key = ${nagiEmojis.uri})
+       or (operator_action.target_type = 'emoji_author' and operator_action.target_key = ${nagiEmojis.did})
+  )`,
 )!;
+
+/** 作者単位の除外の確認用。その人の取り込み済みの絵文字の数。 */
+export async function countEmojisByAuthor(did: string): Promise<number> {
+  const [row] = await db
+    .select({ value: sql<number>`count(*)::int` })
+    .from(nagiEmojis)
+    .where(eq(nagiEmojis.did, did));
+  return row?.value ?? 0;
+}
 
 export function emojiView(row: EmojiRow): EmojiView | null {
   if (!isNormalizedBluemojiFormats(row.formats)) return null;

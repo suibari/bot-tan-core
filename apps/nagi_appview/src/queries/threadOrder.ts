@@ -90,9 +90,11 @@ export function mutedThreadUris(
   nodes: ThreadMuteNode[],
   mutedActors: readonly string[],
   requestedUri: string,
+  /** 通報して自分にだけ見えなくした投稿（MOD-06）。ミュートした相手の投稿と同じに扱う。 */
+  hiddenPosts: readonly string[] = [],
 ): Set<string> {
   const hidden = new Set<string>();
-  if (!mutedActors.length) return hidden;
+  if (!mutedActors.length && !hiddenPosts.length) return hidden;
   const byUri = new Map(nodes.map((node) => [node.uri, node]));
   const kept = new Set<string>();
   for (
@@ -112,6 +114,7 @@ export function mutedThreadUris(
     visiting.add(uri);
     const result =
       mutedActors.includes(node.did) ||
+      hiddenPosts.includes(node.uri) ||
       Boolean(node.parentUri && isHidden(node.parentUri));
     visiting.delete(uri);
     decided.set(uri, result);

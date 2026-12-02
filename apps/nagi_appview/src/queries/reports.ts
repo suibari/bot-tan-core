@@ -6,11 +6,12 @@ import {
   nagiProfiles,
   nagiReactions,
 } from "@bsky-affirmative-bot/database";
-import { NAGI, type ReactionSenderView } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, desc, eq, ne } from "drizzle-orm";
+import { BLUEMOJI_ITEM, NAGI, type ReactionSenderView } from "@bsky-affirmative-bot/nagi-lexicon";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
-import { emojiView } from "../services/emoji.js";
+import { emojiColumns, emojiView, resolveEmoji, type EmojiRow } from "../services/emoji.js";
+import { listReportHides, saveReportHide, type ReportHideInput } from "./reportActions.js";
 import {
   REPORT_REASONS,
   sendReport,
@@ -29,6 +30,16 @@ export type PostReportInput = {
   reactorDid?: string;
   reason: ReportReason;
   comment: string;
+  /** 通報が届いたら、通報者には対象を表示しない（MOD-06）。 */
+  hideForMe?: boolean;
+};
+
+/** カスタム絵文字そのものの通報（MOD-08）。 */
+export type EmojiReportInput = {
+  emoji: string;
+  reason: ReportReason;
+  comment: string;
+  hideForMe?: boolean;
 };
 
 /** Nagi Space の Space（member があればその参加者）の通報。存在は確かめられないので受け取ったまま運ぶ。 */
@@ -38,7 +49,7 @@ export type SpaceReportInput = {
   comment: string;
 };
 
-export type ReportInput = PostReportInput | SpaceReportInput;
+export type ReportInput = PostReportInput | EmojiReportInput | SpaceReportInput;
 
 const DID_PATTERN = /^did:[a-z]+:\S+$/;
 const SPACE_TITLE_MAX = 100;
@@ -52,6 +63,13 @@ function parseReasonAndComment(value: { reason?: unknown; comment?: unknown }) {
   if ([...comment].length > COMMENT_MAX)
     throw new ApiError(400, "invalid_request", `comment must be ${COMMENT_MAX} characters or fewer`);
   return { reason: value.reason as ReportReason, comment: comment.trim() };
+}
+
+function parseHideForMe(value: unknown) {
+  if (value === undefined) return {};
+  if (typeof value !== "boolean")
+    throw new ApiError(400, "invalid_request", "hideForMe must be a boolean");
+  return value ? { hideForMe: true } : {};
 }
 
 function parseSpaceSubject(space: unknown): SpaceReportInput["space"] {
@@ -73,14 +91,30 @@ function parseSpaceSubject(space: unknown): SpaceReportInput["space"] {
 /** 入力の検証。対象は Nagi の投稿、投稿に付いたリアクション、Nagi Space の Space とその参加者。 */
 export function parseReportInput(body: unknown): ReportInput {
   const value = (body ?? {}) as {
-    subject?: { uri?: unknown; reactor?: unknown; space?: unknown };
+    subject?: { uri?: unknown; reactor?: unknown; space?: unknown; emoji?: unknown };
     reason?: unknown;
     comment?: unknown;
+    hideForMe?: unknown;
   };
+  const kinds = ["uri", "space", "emoji"].filter(
+    (key) => (value.subject as Record<string, unknown> | undefined)?.[key] !== undefined,
+  );
+  if (kinds.length > 1)
+    throw new ApiError(400, "invalid_request", "subject must be one of uri, emoji or space");
   if (value.subject?.space !== undefined) {
-    if (value.subject.uri !== undefined)
-      throw new ApiError(400, "invalid_request", "subject must be either uri or space");
     return { space: parseSpaceSubject(value.subject.space), ...parseReasonAndComment(value) };
+  }
+  if (value.subject?.emoji !== undefined) {
+    const emoji = value.subject.emoji;
+    const match =
+      typeof emoji === "string" ? /^at:\/\/(did:[^/]+)\/([^/]+)\/([^/]+)$/.exec(emoji) : null;
+    if (match?.[2] !== BLUEMOJI_ITEM)
+      throw new ApiError(400, "invalid_request", "subject.emoji must be a Bluemoji URI");
+    return {
+      emoji: emoji as string,
+      ...parseReasonAndComment(value),
+      ...parseHideForMe(value.hideForMe),
+    };
   }
   const uri = value.subject?.uri;
   if (typeof uri !== "string")
@@ -95,6 +129,7 @@ export function parseReportInput(body: unknown): ReportInput {
     uri,
     ...(reactor ? { reactorDid: reactor as string } : {}),
     ...parseReasonAndComment(value),
+    ...parseHideForMe(value.hideForMe),
   };
 }
 
@@ -169,9 +204,30 @@ export async function createReport(
       ...(space.member ? { contextText: `Space ${space.id}（ホスト ${space.hostDid}）` } : {}),
     });
   }
+  if ("emoji" in input) {
+    const emoji = await resolveEmoji(input.emoji);
+    if (!emoji) throw new ApiError(404, "not_found", "Emoji not found");
+    return deliver(
+      viewerDid,
+      {
+        reporterDid: viewerDid,
+        reason: input.reason,
+        comment: input.comment,
+        subjectType: "emoji",
+        subjectUri: emoji.uri,
+        authorDid: emoji.did,
+        authorIsBot: emoji.did === config.botDid,
+        content: emoji.name,
+        emojiAuthorDids: [emoji.did],
+        action: { t: "emoji", u: emoji.uri, a: [emoji.did] },
+      },
+      input.hideForMe ? { subjectType: "emoji", subject: emoji.uri } : undefined,
+    );
+  }
   const post = await visiblePost(input.uri, viewerDid);
   if (!post) throw new ApiError(404, "not_found", "Post not found");
   let notice: ReportNotice;
+  let hide: ReportHideInput | undefined;
   if (!input.reactorDid) {
     notice = {
       reporterDid: viewerDid,
@@ -182,18 +238,28 @@ export async function createReport(
       authorDid: post.did,
       authorIsBot: post.did === config.botDid,
       content: post.text,
+      action: { t: "post", u: post.uri },
     };
+    if (input.hideForMe) hide = { subjectType: "post", subject: post.uri };
   } else {
     // 送り手の存在も、投稿の所有者にだけ明かす。照合や送信の前に拒否する。
     if (post.did !== viewerDid)
       throw new ApiError(404, "not_found", "Reaction not found");
     const reactions = await db
-      .select({ uri: nagiReactions.uri, emoji: nagiReactions.emoji })
+      .select({
+        uri: nagiReactions.uri,
+        emoji: nagiReactions.emoji,
+        emojiUri: nagiReactions.emojiUri,
+      })
       .from(nagiReactions)
       .where(
         and(eq(nagiReactions.subjectUri, post.uri), eq(nagiReactions.did, input.reactorDid)),
       );
     if (!reactions.length) throw new ApiError(404, "not_found", "Reaction not found");
+    // Bluemoji の作者はリアクションした人と別のことがある。候補から外す対象は作者のほう。
+    const emojiAuthorDids = [
+      ...new Set(reactions.flatMap((reaction) => (reaction.emojiUri ? [reaction.emojiUri.split("/")[2]] : []))),
+    ];
     notice = {
       reporterDid: viewerDid,
       reason: input.reason,
@@ -204,12 +270,25 @@ export async function createReport(
       authorIsBot: input.reactorDid === config.botDid,
       content: reactions.map((reaction) => reaction.emoji).join(" "),
       contextText: post.text,
+      ...(emojiAuthorDids.length ? { emojiAuthorDids } : {}),
+      action: {
+        t: "reaction",
+        u: post.uri,
+        r: input.reactorDid,
+        ...(emojiAuthorDids.length ? { a: emojiAuthorDids.slice(0, 3) } : {}),
+      },
     };
+    if (input.hideForMe)
+      hide = { subjectType: "reaction", subject: post.uri, reactorDid: input.reactorDid };
   }
-  return deliver(viewerDid, notice);
+  return deliver(viewerDid, notice, hide);
 }
 
-async function deliver(viewerDid: string, notice: ReportNotice): Promise<Record<string, never>> {
+async function deliver(
+  viewerDid: string,
+  notice: ReportNotice,
+  hide?: ReportHideInput,
+): Promise<Record<string, never>> {
   if (!takeReportSlot(viewerDid))
     throw new ApiError(429, "rate_limited", "Too many reports. Please try again later.");
   try {
@@ -218,6 +297,8 @@ async function deliver(viewerDid: string, notice: ReportNotice): Promise<Record<
     console.error("[ERROR][report] failed to deliver report:", error);
     throw new ApiError(502, "upstream_unavailable", "Could not deliver the report");
   }
+  // MOD-06: 通報が運営に届いたときだけ、通報者に対象を見えなくする。
+  if (hide) await saveReportHide(viewerDid, hide);
   return {};
 }
 
@@ -274,4 +355,88 @@ export async function getReactionSenders(
     sender.reactions.push({ emoji: row.emoji, ...(bluemoji ? { bluemoji } : {}) });
   }
   return { senders: [...byDid.values()] };
+}
+
+const actorViewOf = (
+  did: string,
+  row?: { handle: string | null; displayName: string | null; avatarCid: string | null },
+) => ({
+  did,
+  handle: row?.handle ?? did,
+  ...(row?.displayName ? { displayName: row.displayName } : {}),
+  ...(row?.avatarCid
+    ? { avatar: `/api/blob/${encodeURIComponent(did)}/${row.avatarCid}` }
+    : {}),
+});
+
+/**
+ * 通報して自分にだけ見えなくしたものの一覧（設定画面、MOD-06）。認証した本人の分しか
+ * 組み立てないこと。投稿は本文の冒頭、リアクションは送り手と投稿、絵文字は絵文字を添える。
+ */
+export async function getReportHides(ownerDid: string) {
+  const rows = await listReportHides(ownerDid);
+  const postUris = [...new Set(rows.flatMap((r) => (r.subjectType === "emoji" ? [] : [r.subject])))];
+  const emojiUris = rows.flatMap((r) => (r.subjectType === "emoji" ? [r.subject] : []));
+  const [posts, emojis] = await Promise.all([
+    postUris.length
+      ? db
+          .select({ uri: nagiPosts.uri, did: nagiPosts.did, text: nagiPosts.text })
+          .from(nagiPosts)
+          .where(inArray(nagiPosts.uri, postUris))
+      : Promise.resolve([] as { uri: string; did: string; text: string }[]),
+    emojiUris.length
+      ? db.select(emojiColumns).from(nagiEmojis).where(inArray(nagiEmojis.uri, emojiUris))
+      : Promise.resolve([] as EmojiRow[]),
+  ]);
+  const actorDids = [
+    ...new Set([
+      ...posts.map((p) => p.did),
+      ...rows.flatMap((r) => (r.subjectType === "reaction" ? [r.reactorDid] : [])),
+    ]),
+  ];
+  const actorRows = actorDids.length
+    ? await db
+        .select({
+          did: nagiActors.did,
+          handle: nagiActors.handle,
+          displayName: nagiProfiles.displayName,
+          avatarCid: nagiProfiles.avatarCid,
+        })
+        .from(nagiActors)
+        .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiActors.did))
+        .where(inArray(nagiActors.did, actorDids))
+    : [];
+  const actorByDid = new Map(actorRows.map((r) => [r.did, r]));
+  const postByUri = new Map(posts.map((p) => [p.uri, p]));
+  const emojiByUri = new Map(emojis.map((e) => [e.uri, e]));
+  return {
+    items: rows.map((row) => {
+      const post = postByUri.get(row.subject);
+      const emoji = emojiByUri.get(row.subject);
+      const emojiViewValue = emoji ? emojiView(emoji) : null;
+      return {
+        subjectType: row.subjectType,
+        subject: row.subject,
+        ...(row.subjectType === "reaction"
+          ? { reactor: actorViewOf(row.reactorDid, actorByDid.get(row.reactorDid)) }
+          : {}),
+        ...(post && row.subjectType !== "emoji"
+          ? {
+              post: {
+                author: actorViewOf(post.did, actorByDid.get(post.did)),
+                text: [...post.text].slice(0, 80).join(""),
+              },
+            }
+          : {}),
+        ...(row.subjectType === "emoji"
+          ? emojiViewValue
+            ? { emoji: emojiViewValue }
+            : emoji
+              ? { emojiName: emoji.name }
+              : {}
+          : {}),
+        createdAt: row.createdAt.toISOString(),
+      };
+    }),
+  };
 }
