@@ -172,6 +172,7 @@ try {
       SELECT to_regclass('nagi.push_subscriptions')::text AS push_subscriptions
     `;
     if (!table?.push_subscriptions) return "not-created";
+    await tx`LOCK TABLE "nagi"."push_subscriptions" IN ACCESS EXCLUSIVE MODE`;
     const primaryKeys = await tx`
       SELECT
         constraint_row.conname,
@@ -197,7 +198,6 @@ try {
     );
     if (compatible) return "already-compatible";
 
-    await tx`LOCK TABLE "nagi"."push_subscriptions" IN ACCESS EXCLUSIVE MODE`;
     for (const key of primaryKeys) {
       await tx`ALTER TABLE "nagi"."push_subscriptions" DROP CONSTRAINT ${tx(key.conname)}`;
     }
