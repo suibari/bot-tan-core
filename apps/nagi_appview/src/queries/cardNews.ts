@@ -26,9 +26,10 @@ import type {
   NagiCardGet,
   ZenkatsuSubmissionCombo,
 } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
+import { loadMutes } from "./mutes.js";
 import { getReactionViews } from "./reactions.js";
 import {
   getZenkatsuChiefDids,
@@ -322,6 +323,7 @@ export async function getCardNews(opts: {
   if (opts.cursor && !after)
     throw new ApiError(400, "invalid_request", "Invalid cursor");
   const take = opts.limit + 1;
+  const { actors: mutedActors } = await loadMutes(opts.viewerDid);
 
   const [draws, zenkatsu] = await Promise.all([
     db
@@ -331,6 +333,9 @@ export async function getCardNews(opts: {
         and(
           inArray(nagiCardGets.rarity, NEWS_RARITIES),
           isNull(nagiCardGets.deletedAt),
+          mutedActors.length
+            ? notInArray(nagiCardGets.did, mutedActors)
+            : undefined,
           after
             ? or(
                 lt(nagiCardGets.drawnAt, after.at),
@@ -351,6 +356,9 @@ export async function getCardNews(opts: {
         and(
           eq(nagiZenkatsuSubmissions.isHighlight, true),
           isNull(nagiZenkatsuSubmissions.deletedAt),
+          mutedActors.length
+            ? notInArray(nagiZenkatsuSubmissions.did, mutedActors)
+            : undefined,
           after
             ? or(
                 lt(nagiZenkatsuSubmissions.indexedAt, after.at),

@@ -1500,6 +1500,8 @@ export type AdventCalendarView = {
   nextOpenAt?: string;
   /** 公開済みのカード。日付の昇順。 */
   cards: AdventCardView[];
+  /** 閲覧者がミュートした相手のカードを伏せた日。閲覧者付きの応答にだけ付く。 */
+  mutedDays?: number[];
 };
 /** 送った項目だけを進める。既読の日は戻らず、開封済みの日は消えない。 */
 export type PutAdventReadInput = {

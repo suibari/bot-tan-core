@@ -28,6 +28,7 @@ before(async () => {
     database.nagiProfiles,
     database.nagiAdventCards,
     database.nagiAdventReadStates,
+    database.nagiMutes,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     await client.unsafe(`create schema if not exists ${quote(schema)}`);
@@ -45,7 +46,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.posts, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_read_states`;
+  await client`truncate nagi.posts, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_read_states, nagi.mutes`;
 });
 after(() => client.end());
 
@@ -92,4 +93,21 @@ test("既読は前にしか進まず、開封済みの日は足すだけ", { ski
   assert.deepEqual(state, { year: 2026, lastSeenDay: 4, openedDays: [1, 3] });
   assert.throws(() => parseAdventReadInput({ year: 2026, lastSeenDay: 6 }, now));
   assert.throws(() => parseAdventReadInput({ year: 2025, lastSeenDay: 1 }, now));
+});
+
+test("閲覧者がミュートした相手のカードは中身を返さず伏せた日にする（SEASON-03）", { skip }, async () => {
+  await card(1, "did:plc:a", "at://did:plc:a/p/1");
+  await card(2, "did:plc:muted", "at://did:plc:muted/p/1");
+  await client`insert into nagi.mutes (muter_did, subject_type, subject, created_at)
+    values ('did:plc:viewer', 'actor', 'did:plc:muted', now())`;
+  const at = new Date("2026-12-02T16:00:00Z");
+
+  const viewer = await getAdventCalendar(2026, at, "did:plc:viewer");
+  assert.deepEqual(viewer.cards.map((c) => c.day), [1]);
+  assert.deepEqual(viewer.mutedDays, [2]);
+  assert.equal(JSON.stringify(viewer).includes("did:plc:muted"), false);
+
+  const anonymous = await getAdventCalendar(2026, at);
+  assert.deepEqual(anonymous.cards.map((c) => c.day), [1, 2]);
+  assert.equal(anonymous.mutedDays, undefined);
 });

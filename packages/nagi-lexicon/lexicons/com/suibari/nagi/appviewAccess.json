@@ -92,6 +92,7 @@
             "com.suibari.nagi.generateTrilinesAssist",
             "com.suibari.nagi.getZenkatsu",
             "com.suibari.nagi.getCardNews",
+            "com.suibari.nagi.getAdventCalendar",
             "com.suibari.nagi.getZenkatsuDeck",
             "com.suibari.nagi.resetZenkatsu",
             "com.suibari.nagi.getPrivateSpaceStatus",

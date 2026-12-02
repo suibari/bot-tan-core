@@ -1358,18 +1358,26 @@ xrpc.get(
   },
 );
 // アドベントカレンダー。公開済みのカードは誰でも見られる（シェアのリンク先・OGP 画像も
-// ここを読む）ので認証を取らない。既読は getPreferences の adventRead が持つ。
-xrpc.get(`/${NAGI.getAdventCalendar}`, async (req, res, next) => {
-  try {
-    const year = parseAdventYear(req.query.year);
-    // 0:00 の公開をまたいで古い一覧が残らないよう、キャッシュは短く。
-    res
-      .set("Cache-Control", "public, max-age=60")
-      .json(await getAdventCalendar(year));
-  } catch (e) {
-    next(e);
-  }
-});
+// ここを読む）ので認証は任意。認証した閲覧者にはミュートした相手のカードを伏せて返すため、
+// その応答は共有キャッシュに載せない。既読は getPreferences の adventRead が持つ。
+xrpc.get(
+  `/${NAGI.getAdventCalendar}`,
+  optionalServiceAuth(NAGI.getAdventCalendar),
+  async (req, res, next) => {
+    try {
+      const year = parseAdventYear(req.query.year);
+      // 0:00 の公開をまたいで古い一覧が残らないよう、キャッシュは短く。
+      res
+        .set(
+          "Cache-Control",
+          req.viewerDid ? "private, no-store" : "public, max-age=60",
+        )
+        .json(await getAdventCalendar(year, new Date(), req.viewerDid));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
 /*
  * 開発専用: 今日の提出を消して、もう一度ゼンカツを出せるようにする。
  *
