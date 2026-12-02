@@ -45,7 +45,8 @@ const fetchMock = mock.method(globalThis, "fetch", async (url: string, init: Req
 before(async () => {
   if (!testUrl) return;
   await client`create extension if not exists vector`;
-  for (const table of [database.nagiEmojis, database.nagiUnicodeEmojis]) {
+  // 候補の条件は運営の措置（API-19・API-20）も引くので、空の表を用意する。
+  for (const table of [database.nagiEmojis, database.nagiUnicodeEmojis, database.nagiOperatorActions]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
     await client.unsafe(`create schema if not exists ${quote(schema)}`);
