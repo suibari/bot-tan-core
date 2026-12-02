@@ -176,6 +176,9 @@ export async function createReport(
       content: post.text,
     };
   } else {
+    // 送り手の存在も、投稿の所有者にだけ明かす。照合や送信の前に拒否する。
+    if (post.did !== viewerDid)
+      throw new ApiError(404, "not_found", "Reaction not found");
     const reactions = await db
       .select({ uri: nagiReactions.uri, emoji: nagiReactions.emoji })
       .from(nagiReactions)

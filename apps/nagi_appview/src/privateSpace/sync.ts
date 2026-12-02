@@ -6,7 +6,7 @@ import type {
 import type { VerifiedRecord } from "@atproto/space";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { config } from "../config.js";
-import { withDidLock } from "../ingest/didLock.js";
+import { withPrivateSpaceLock } from "../ingest/didLock.js";
 import { ApiError } from "../middleware/errors.js";
 import { applySpaceSnapshot } from "./apply.js";
 import { lexToJson } from "@atproto/lex-json";
@@ -89,7 +89,7 @@ async function recordError(did: string, error: unknown) {
 }
 
 /** 本人から受け取った delegation token を credential に換え、メモリに持つ。 */
-async function handOff(did: string, delegationToken: unknown): Promise<StorageRow> {
+async function handOff(did: string, delegationToken: unknown): Promise<void> {
   if (
     typeof delegationToken !== "string" ||
     !delegationToken ||
@@ -114,7 +114,6 @@ async function handOff(did: string, delegationToken: unknown): Promise<StorageRo
       );
     throw error;
   }
-  return row;
 }
 
 export type SyncOutcome = "synced" | "unchanged" | "no_credential" | "not_space" | "failed";
@@ -136,49 +135,57 @@ const syncScope = (row: StorageRow | undefined) => {
  * （通知と受け渡しが同時に来ても、古い snapshot が新しいものを上書きしないように）。
  */
 export async function syncNow(did: string): Promise<SyncOutcome> {
-  return withDidLock(`private-space:${did}`, async () => {
-    const row = await loadPrivateStorage(did);
-    const scope = syncScope(row);
-    if (!scope) return "not_space";
-    const session = getSpaceSession(did);
-    if (!session) {
-      await db.update(nagiPrivateSpaces).set({ dirtyAt: new Date() }).where(eq(nagiPrivateSpaces.did, did));
-      return "no_credential";
-    }
-    try {
-      const latest = await fetchLatestCommit(session.target, session.credential);
-      if ((latest?.rev ?? null) === row!.syncedRev) {
-        await db
-          .update(nagiPrivateSpaces)
-          .set({ dirtyAt: null, syncedAt: new Date(), lastError: null })
-          .where(eq(nagiPrivateSpaces.did, did));
-        return "unchanged";
-      }
-      const { commit, records } = await fetchRepo(session.target, session.credential);
-      const { parsed, reactions, skipped } = parseAll(did, records);
-      const result =
-        scope === "all" ? await applySpaceSnapshot(did, parsed) : { applied: 0, skipped: 0 };
-      await applySpaceReactions(did, reactions);
+  return withPrivateSpaceLock(did, () => syncLocked(did));
+}
+
+async function syncLocked(did: string): Promise<SyncOutcome> {
+  const row = await loadPrivateStorage(did);
+  if (!row) return "not_space";
+  const scope = syncScope(row);
+  if (!scope) return "not_space";
+  const session = getSpaceSession(did);
+  if (!session) {
+    await db.update(nagiPrivateSpaces).set({ dirtyAt: new Date() }).where(eq(nagiPrivateSpaces.did, did));
+    return "no_credential";
+  }
+  try {
+    const latest = await fetchLatestCommit(session.target, session.credential);
+    if ((latest?.rev ?? null) === row.syncedRev) {
       await db
         .update(nagiPrivateSpaces)
-        .set({
-          syncedRev: commit?.rev ?? null,
-          syncedAt: new Date(),
-          dirtyAt: null,
-          lastError: null,
-          skippedRecords: skipped + result.skipped,
-        })
+        .set({ dirtyAt: null, syncedAt: new Date(), lastError: null })
         .where(eq(nagiPrivateSpaces.did, did));
-      return "synced";
-    } catch (error) {
-      console.error(`[ERROR][PRIVATE_SPACE] sync failed for ${did}:`, describe(error));
-      await db
-        .update(nagiPrivateSpaces)
-        .set({ dirtyAt: new Date(), lastError: describe(error).slice(0, 500) })
-        .where(eq(nagiPrivateSpaces.did, did));
-      return "failed";
+      return "unchanged";
     }
-  });
+    const { commit, records } = await fetchRepo(session.target, session.credential);
+    if (latest && !commit)
+      throw new Error("Space repository disappeared during sync");
+    const { parsed, reactions, skipped } = parseAll(did, records);
+    const result =
+      scope === "all" ? await applySpaceSnapshot(row, parsed) : { applied: 0, skipped: 0 };
+    if (!result) return "not_space";
+    await applySpaceReactions(did, reactions);
+    await db
+      .update(nagiPrivateSpaces)
+      .set({
+        syncedRev: commit?.rev ?? null,
+        syncedAt: new Date(),
+        dirtyAt: null,
+        lastError: null,
+        skippedRecords: skipped + result.skipped,
+      })
+      .where(eq(nagiPrivateSpaces.did, did));
+    return "synced";
+  } catch (error) {
+    if (error instanceof SpaceRequestError && (error.status === 401 || error.status === 403))
+      forgetSpaceSession(did);
+    console.error(`[ERROR][PRIVATE_SPACE] sync failed for ${did}:`, describe(error));
+    await db
+      .update(nagiPrivateSpaces)
+      .set({ dirtyAt: new Date(), lastError: describe(error).slice(0, 500) })
+      .where(eq(nagiPrivateSpaces.did, did));
+    return "failed";
+  }
 }
 
 /**
@@ -189,9 +196,11 @@ export async function syncPrivateSpace(
   did: string,
   delegationToken: unknown,
 ): Promise<PrivateSpaceStatusView & { outcome: SyncOutcome }> {
-  const row = await handOff(did, delegationToken);
-  const outcome = syncScope(row) ? await syncNow(did) : "not_space";
-  return { ...statusView(await loadPrivateStorage(did)), outcome };
+  return withPrivateSpaceLock(did, async () => {
+    await handOff(did, delegationToken);
+    const outcome = await syncLocked(did);
+    return { ...statusView(await loadPrivateStorage(did)), outcome };
+  });
 }
 
 /**
@@ -202,11 +211,13 @@ export async function completePrivateSpaceMigration(
   did: string,
   delegationToken: unknown,
 ): Promise<CompletePrivateSpaceMigrationView> {
-  const row = await handOff(did, delegationToken);
-  if (storageMode(row) !== "migrating")
-    throw new ApiError(409, "not_migrating", "Begin the migration first");
-  return withDidLock(`private-space:${did}`, async () => {
-    const session = getSpaceSession(did)!;
+  return withPrivateSpaceLock(did, async () => {
+    if (storageMode(await loadPrivateStorage(did)) !== "migrating")
+      throw new ApiError(409, "not_migrating", "Begin the migration first");
+    await handOff(did, delegationToken);
+    const session = getSpaceSession(did);
+    if (!session)
+      throw new ApiError(400, "space_authorization_failed", "Space credential expired");
     let fetched;
     try {
       fetched = await fetchRepo(session.target, session.credential);
@@ -285,14 +296,24 @@ export async function handleSpaceNotice(
     return;
   }
   if (type === "com.atproto.space.notifySpaceUpdate#spaceDeleted") {
-    const target = await resolveSpaceTarget(row.did, row.spaceUri);
-    if (!(await isSpaceDeleted(target))) return;
-    // 本人が space を消した。AppView のコピーはそのまま正本に戻し、データは失わせない。
-    forgetSpaceSession(row.did);
-    await db
-      .update(nagiPrivateSpaces)
-      .set({ storage: "appview", changedAt: new Date(), dirtyAt: null, lastError: "space deleted" })
-      .where(eq(nagiPrivateSpaces.did, row.did));
+    await withPrivateSpaceLock(row.did, async () => {
+      if (!(await rowForNotice(body))) return;
+      const target = await resolveSpaceTarget(row.did, row.spaceUri);
+      if (!(await isSpaceDeleted(target))) return;
+      // 本人が space を消した。AppView のコピーはそのまま正本に戻す。
+      forgetSpaceSession(row.did);
+      await applySpaceReactions(row.did, []);
+      await db
+        .update(nagiPrivateSpaces)
+        .set({
+          storage: "appview",
+          changedAt: new Date(),
+          syncedRev: null,
+          dirtyAt: null,
+          lastError: "space deleted",
+        })
+        .where(eq(nagiPrivateSpaces.did, row.did));
+    });
   }
   // repoRemoved（personalspace では本人以外の書き手はいない）と registrationExpired（次の受け渡しで
   // 登録し直す）は何もしない。

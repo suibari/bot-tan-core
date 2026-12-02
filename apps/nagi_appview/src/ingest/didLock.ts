@@ -20,3 +20,8 @@ export async function withDidLock<T>(
     if (tails.get(did) === tail) tails.delete(did);
   }
 }
+
+/** Space の認可・同期・失効を同じ DID で直列化する。取り込み用の DID ロックより先に取る。 */
+export function withPrivateSpaceLock<T>(did: string, task: () => Promise<T>): Promise<T> {
+  return withDidLock(`private-space:${did}`, task);
+}
