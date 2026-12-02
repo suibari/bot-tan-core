@@ -49,6 +49,13 @@ export function adventDueDays(year: number, now: Date = new Date()): number[] {
 export const isAdventDay = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) >= 1 && (value as number) <= ADVENT_DAYS;
 
+/**
+ * 「いま Nagi を使っている人」とみなす期間。選出時刻からさかのぼって、この間に
+ * Nagi へ1件でも投稿していれば最近の人。カードは Nagi ユーザーみんなへのプレゼントなので、
+ * 離れた人より、いまいる人を先に選ぶ（2026-12-02・03 は離れた人が続いた）。
+ */
+export const ADVENT_ACTIVE_WINDOW_MS = 14 * 24 * 60 * 60_000;
+
 /** 12月に Nagi を始めた人か（JST）。 */
 export function joinedInAdventMonth(year: number, joinedAt: Date): boolean {
   const from = Date.UTC(year, 11, 1) - JST_OFFSET_MS;
@@ -71,6 +78,8 @@ export type AdventCandidateUser = {
   /** 過去のアドカレで選ばれたことがあるか。 */
   picked: boolean;
   joinedThisMonth: boolean;
+  /** 選出時刻の直前 ADVENT_ACTIVE_WINDOW_MS に Nagi へ投稿しているか。 */
+  active: boolean;
   /** その人の候補。valence の高い順・新しい順で最大 ADVENT_POSTS_PER_USER 件。 */
   posts: AdventCandidatePost[];
 };
@@ -91,8 +100,9 @@ function hash(value: string): number {
  * 候補者の並び。
  *
  * 1. まだ選ばれていない人を先に（選ばれた人は、ほかに候補がいなくなったときだけ）
- * 2. 12月に始めた人を先に
- * 3. あとは日ごとのくじ引き
+ * 2. 最近 Nagi に投稿している人を先に（しばらく投稿していない人は穴埋め）
+ * 3. 12月に始めた人を先に
+ * 4. あとは日ごとのくじ引き
  *
  * **投稿数や気分の強さでは並べない。** たくさん書く人や大げさに書く人が毎回先頭に来るのを
  * 避けるため。適切な候補が1件でもあれば、投稿の少ない人も同じくじに入る。
@@ -108,6 +118,7 @@ export function rankAdventCandidates(
     .sort(
       (a, b) =>
         Number(a.user.picked) - Number(b.user.picked) ||
+        Number(b.user.active) - Number(a.user.active) ||
         Number(b.user.joinedThisMonth) - Number(a.user.joinedThisMonth) ||
         a.lot - b.lot,
     )
@@ -117,6 +128,18 @@ export function rankAdventCandidates(
         .sort((a, b) => b.valence - a.valence || b.createdAt - a.createdAt)
         .slice(0, ADVENT_POSTS_PER_USER),
     }));
+}
+
+/**
+ * 優先度の段。小さいほど先。モデルへは同じ段の人だけを一緒に見せる。
+ *
+ * 0: 未選出・最近の人・12月に始めた人 / 1: 未選出・最近の人 /
+ * 2: 未選出・しばらく投稿していない人 / 3: 選出済み
+ */
+export function adventCandidateTier(user: AdventCandidateUser): number {
+  if (user.picked) return 3;
+  if (!user.active) return 2;
+  return user.joinedThisMonth ? 0 : 1;
 }
 
 /** ポストをモデルへ渡すときの最大文字数。長文は頭だけで嬉しさが読み取れる。 */

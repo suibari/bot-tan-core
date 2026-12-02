@@ -156,6 +156,28 @@ test("1人3件まで。選出済みと12月の新規を印付けし、使った�
   assert.notEqual(newbie.posts[0].uri, used);
 });
 
+test("選出時刻の直前14日に Nagi へ投稿した人を最近の人にする（こっそり・削除は数え方が違う）", { skip }, async () => {
+  // 12/4 の選出時刻は 12/3 23:00 JST = 12/3 14:00Z。14日前は 11/19 14:00Z。
+  for (const did of ["did:plc:recent", "did:plc:kossori", "did:plc:away", "did:plc:deleted", "did:plc:future"])
+    await actor(did);
+  for (const did of ["did:plc:recent", "did:plc:kossori", "did:plc:away", "did:plc:deleted", "did:plc:future"])
+    await post(did, { at: "2026-09-01T00:00:00Z" });
+  await post("did:plc:recent", { at: "2026-11-19T14:00:00Z", valence: 0 });
+  await post("did:plc:kossori", { at: "2026-12-01T00:00:00Z", kossori: true });
+  await post("did:plc:away", { at: "2026-11-19T13:59:59Z" });
+  await post("did:plc:deleted", { at: "2026-12-01T00:00:00Z", deleted: true });
+  await post("did:plc:future", { at: "2026-12-03T14:00:00Z" });
+  const users = await loadAdventCandidates({ year: 2026, day: 4, minValence: 3 });
+  const active = Object.fromEntries(users.map((u) => [u.did, u.active]));
+  assert.deepEqual(active, {
+    "did:plc:recent": true,
+    "did:plc:kossori": true,
+    "did:plc:away": false,
+    "did:plc:deleted": false,
+    "did:plc:future": false,
+  });
+});
+
 test("その年に不採用になったポストは除く（前の年の不採用は関係ない）", { skip }, async () => {
   await actor("did:plc:alice");
   const rejected = await post("did:plc:alice");
