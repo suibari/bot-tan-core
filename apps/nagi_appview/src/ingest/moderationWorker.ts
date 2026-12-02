@@ -15,6 +15,7 @@ import {
 } from "@bsky-affirmative-bot/database";
 import { createHash } from "node:crypto";
 import { BLUEMOJI_ITEM, NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
+import { EMOJI_REJECTED_LABEL } from "../services/emoji.js";
 import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { config } from "../config.js";
 import { startZenkatsuComment } from "../services/zenkatsuComment.js";
@@ -419,18 +420,17 @@ async function applyDecision(
           );
       return;
     case BLUEMOJI_ITEM:
-      if (reject)
-        await db.delete(nagiEmojis).where(eq(nagiEmojis.uri, item.uri));
-      else
-        await db
-          .update(nagiEmojis)
-          .set({
-            moderationLabels: labels,
-            moderationVersion: MODERATION_RULE_VERSION,
-          })
-          .where(
-            and(eq(nagiEmojis.uri, item.uri), eq(nagiEmojis.cid, item.cid)),
-          );
+      // 絵文字は reject でも行を消さない。消すと使われたリアクション・本文・通知まで
+      // 表示から消えるため、印だけ書いて候補から外す（API-17）。
+      await db
+        .update(nagiEmojis)
+        .set({
+          moderationLabels: reject ? [EMOJI_REJECTED_LABEL] : labels,
+          moderationVersion: MODERATION_RULE_VERSION,
+        })
+        .where(
+          and(eq(nagiEmojis.uri, item.uri), eq(nagiEmojis.cid, item.cid)),
+        );
       return;
     case NAGI.news:
       if (reject) await db.delete(nagiNews).where(eq(nagiNews.uri, item.uri));

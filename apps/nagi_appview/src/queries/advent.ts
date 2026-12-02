@@ -21,6 +21,7 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
+import { loadMutes } from "./mutes.js";
 
 /** 受け付ける年の範囲。初回は 2026 年。 */
 const ADVENT_MIN_YEAR = 2026;
@@ -45,6 +46,7 @@ export function parseAdventYear(value: unknown, now = new Date()): number {
 export async function getAdventCalendar(
   year: number,
   now = new Date(),
+  viewerDid?: string,
 ): Promise<AdventCalendarView> {
   const rows = await db
     .select({
@@ -64,26 +66,33 @@ export async function getAdventCalendar(
     )
     .where(and(eq(nagiAdventCards.year, year), lte(nagiAdventCards.publishAt, now)))
     .orderBy(asc(nagiAdventCards.day));
+  // SEASON-03: ミュートした相手のカードは中身を返さず、日付だけを伏せた日として返す。
+  const { actors: mutedActors } = await loadMutes(viewerDid);
+  const mutedDays = rows
+    .filter((row) => mutedActors.includes(row.card.did))
+    .map((row) => row.card.day);
 
-  const cards: AdventCardView[] = rows.map((row) => {
-    const live = row.actorStatus === "active" && row.displayName !== null;
-    return {
-      year,
-      day: row.card.day,
-      actor: {
-        did: row.card.did,
-        handle: (live && row.handle) || row.card.handle,
-        displayName: (live && row.displayName) || row.card.displayName,
-        avatar: avatarUrl(row.card.did, live ? row.avatarCid : row.card.avatarCid),
-      },
-      ...(row.postUri ? { postUri: row.postUri } : {}),
-      titleJa: row.card.titleJa,
-      titleEn: row.card.titleEn,
-      commentJa: row.card.commentJa,
-      commentEn: row.card.commentEn,
-      publishedAt: row.card.publishAt.toISOString(),
-    };
-  });
+  const cards: AdventCardView[] = rows
+    .filter((row) => !mutedActors.includes(row.card.did))
+    .map((row) => {
+      const live = row.actorStatus === "active" && row.displayName !== null;
+      return {
+        year,
+        day: row.card.day,
+        actor: {
+          did: row.card.did,
+          handle: (live && row.handle) || row.card.handle,
+          displayName: (live && row.displayName) || row.card.displayName,
+          avatar: avatarUrl(row.card.did, live ? row.avatarCid : row.card.avatarCid),
+        },
+        ...(row.postUri ? { postUri: row.postUri } : {}),
+        titleJa: row.card.titleJa,
+        titleEn: row.card.titleEn,
+        commentJa: row.card.commentJa,
+        commentEn: row.card.commentEn,
+        publishedAt: row.card.publishAt.toISOString(),
+      };
+    });
 
   const openedDay = adventOpenedDay(year, now);
   return {
@@ -93,6 +102,7 @@ export async function getAdventCalendar(
       ? { nextOpenAt: adventPublishAt(year, openedDay + 1).toISOString() }
       : {}),
     cards,
+    ...(viewerDid ? { mutedDays } : {}),
   };
 }
 

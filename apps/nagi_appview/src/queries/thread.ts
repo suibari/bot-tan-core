@@ -2,7 +2,8 @@ import { db, nagiPosts } from "@bsky-affirmative-bot/database";
 import type { ThreadView } from "@bsky-affirmative-bot/nagi-lexicon";
 import { eq, or } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
-import { orderThreadReplies } from "./threadOrder.js";
+import { loadMutes } from "./mutes.js";
+import { mutedThreadUris, orderThreadReplies } from "./threadOrder.js";
 import { buildFeedItems, fetchPostRows, getBotActor } from "./timeline.js";
 export async function getThread(
   uri: string,
@@ -37,8 +38,28 @@ export async function getThread(
     .where(or(eq(nagiPosts.uri, rootUri), eq(nagiPosts.replyRootUri, rootUri)));
   // 詳細画面でもタイムラインと同じ bot 返信ジョブ状態を返す。indexed 済みの bot 返信は
   // replies に実体があるため、クライアントは botReplyState の待機系だけを状態表示に使う。
+  const [postRows, mutes] = await Promise.all([
+    fetchPostRows(rows.map((r) => r.uri)),
+    loadMutes(viewerDid),
+  ]);
+  const muted = mutedThreadUris(
+    postRows.map(({ post }) => ({
+      uri: post.uri,
+      did: post.did,
+      parentUri: post.replyParentUri,
+    })),
+    mutes.actors,
+    uri,
+    mutes.posts,
+  );
   const [views, botActor] = await Promise.all([
-    buildFeedItems(await fetchPostRows(rows.map((r) => r.uri)), viewerDid),
+    buildFeedItems(
+      postRows.filter(({ post }) => !muted.has(post.uri)),
+      viewerDid,
+      true,
+      false,
+      mutes,
+    ),
     getBotActor(),
   ]);
   const post = views.find((v) => v.uri === rootUri);
@@ -49,7 +70,12 @@ export async function getThread(
   // 直前の投稿への返信に見えるため。
   const replies = orderThreadReplies(
     rootUri,
-    views.filter((v) => v.uri !== rootUri && (!v.deleted || v.uri === uri)),
+    views.filter(
+      (v) =>
+        v.uri !== rootUri &&
+        // 運営の全体非表示は、返信の位置を保つため表示対象外の印として残す（MOD-07）。
+        (!v.deleted || v.uri === uri || v.unavailableReason === "operator-hidden"),
+    ),
     (v) => ({
       uri: v.uri,
       parentUri: v.reply?.parent.uri,

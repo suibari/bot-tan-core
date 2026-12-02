@@ -105,6 +105,10 @@ export const muteSubjectType = nagiSchema.enum("mute_subject_type", [
   "actor",
   "channel",
   "tag",
+  // 通報時に「自分には表示しない」を選んだ投稿・リアクション（"<送り手DID> <投稿URI>"）・絵文字。
+  "post",
+  "reaction",
+  "emoji",
 ]);
 
 export const nagiActors = nagiSchema.table("actors", {
@@ -1181,6 +1185,38 @@ export const nagiMutes = nagiSchema.table(
   (t) => [
     primaryKey({ columns: [t.muterDid, t.subjectType, t.subject] }),
     index("nagi_mutes_muter_idx").on(t.muterDid, t.subjectType),
+  ],
+);
+
+/**
+ * 運営が通報の通知から取った全体措置（nagi_client API-19・API-20）。BAN は持たない。
+ * target_type と target_key:
+ * - post: 投稿の URI。action は blur（全体にぼかす）か hide（全体非表示）。
+ * - reaction: "<送り手DID> <投稿URI>"。その人がその投稿に付けたリアクションを、付け直しも含めて hide。
+ * - emoji: Bluemoji の URI。hide（候補から外し、画像の代わりに名前で表示）。
+ * - emoji_author: 絵文字の作者の DID。exclude（既存・今後の絵文字を本人以外の候補から外す）。
+ * 投稿と絵文字は URI に結び付け、編集されても外れない。元に戻すと行を消す。
+ */
+export const nagiOperatorActions = nagiSchema.table(
+  "operator_actions",
+  {
+    targetType: text("target_type").notNull(),
+    targetKey: text("target_key").notNull(),
+    action: text("action").notNull(),
+    /** Discord で押した人。`tag (id)` 形式。 */
+    actor: text("actor").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.targetType, t.targetKey] }),
+    check(
+      "nagi_operator_actions_target_check",
+      sql`(${t.targetType} = 'post' AND ${t.action} IN ('blur', 'hide'))
+        OR (${t.targetType} IN ('reaction', 'emoji') AND ${t.action} = 'hide')
+        OR (${t.targetType} = 'emoji_author' AND ${t.action} = 'exclude')`,
+    ),
   ],
 );
 

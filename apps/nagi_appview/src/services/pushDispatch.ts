@@ -8,6 +8,7 @@ import {
   markSubscriptionSuccess,
 } from "../queries/pushSubscriptions.js";
 import { loadMutes } from "../queries/mutes.js";
+import { hiddenByReportActions } from "../queries/notifications.js";
 import {
   buildPushPayload,
   type PushNotificationType,
@@ -101,6 +102,12 @@ export async function dispatchPush(job: PushJob): Promise<void> {
   if (mutes.actors.includes(job.actorDid)) {
     console.info(
       `[push] skipped by mute type=${job.type} recipient=${job.recipientDid} actor=${job.actorDid}`,
+    );
+    return;
+  }
+  if (await hiddenByReportActions(job.recipientDid, job.notificationId)) {
+    console.info(
+      `[push] skipped by report action type=${job.type} recipient=${job.recipientDid} actor=${job.actorDid}`,
     );
     return;
   }

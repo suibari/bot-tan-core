@@ -10,6 +10,8 @@ import {
 import type { ReactionView } from "@bsky-affirmative-bot/nagi-lexicon";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { emojiView } from "../services/emoji.js";
+import { loadMutes } from "./mutes.js";
+import { operatorActionsFor, reactionKey } from "./reportActions.js";
 import { groupReactionViews } from "./reactionViews.js";
 
 /**
@@ -54,14 +56,37 @@ export async function getReactionViews(
   const uris = [...new Set(subjectUris)];
   if (!uris.length) return new Map();
   const rows = await reactionRowsQuery(uris);
+  // 自分宛ての他人のリアクションがあるときだけミュートと本人の非表示を引く。
+  const needsMutes = Boolean(
+    viewerDid &&
+      rows.some((row) => row.subjectDid === viewerDid && row.did !== viewerDid),
+  );
+  const [mutes, operatorReactions, operatorEmojis] = await Promise.all([
+    needsMutes ? loadMutes(viewerDid) : undefined,
+    operatorActionsFor(
+      "reaction",
+      rows.map((row) => reactionKey(row.did, row.subjectUri)),
+    ),
+    operatorActionsFor(
+      "emoji",
+      rows.flatMap((row) => (row.emojiUri ? [row.emojiUri] : [])),
+    ),
+  ]);
 
   return groupReactionViews(
-    rows.map((row) => ({
-      ...row,
-      bluemoji: row.emojiItem
-        ? (emojiView(row.emojiItem) ?? undefined)
-        : undefined,
-    })),
+    rows.map((row) => {
+      const view = row.emojiItem ? emojiView(row.emojiItem) : null;
+      return {
+        ...row,
+        bluemoji: view
+          ? operatorEmojis.has(view.uri)
+            ? { ...view, operatorHidden: true }
+            : view
+          : undefined,
+      };
+    }),
     viewerDid,
+    mutes?.actors ?? [],
+    { self: mutes?.reactions, operator: new Set(operatorReactions.keys()) },
   );
 }

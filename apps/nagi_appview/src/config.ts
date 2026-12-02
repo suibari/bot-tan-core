@@ -229,6 +229,11 @@ export const config = {
         process.env.NAGI_MODERATION_DISCORD_WEBHOOK_URL ||
         ""
       : "",
+    // 措置のボタン付きで投稿するため discord_bot の内部 HTTP を先に叩く（API-19）。
+    // 繋がらなければ discordWebhookUrl（ボタン無し）へフォールバックする。
+    discordBotInternalUrl: appviewExternalNotificationsAllowed()
+      ? `${discordBotInternalUrl()}/moderation/notices`
+      : "",
   },
   clientOrigins: parseClientOrigins(
     required("NAGI_CLIENT_ORIGIN", "http://localhost:5173"),

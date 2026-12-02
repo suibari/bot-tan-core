@@ -51,6 +51,10 @@ const moderationConfig = MODERATION_CHANNEL_ID
       // AppView が送ってくる先と同じ値・同じ既定値から得る（shared-configs が出どころ）。
       port: Number(new URL(discordBotInternalUrl()).port),
       appviewOverrideUrl: `${loopbackUrlFromPort('NAGI_APPVIEW_INTERNAL_PORT', 3004)}/internal/moderation/override`,
+      appviewReportActionUrl: `${loopbackUrlFromPort('NAGI_APPVIEW_INTERNAL_PORT', 3004)}/internal/moderation/report-action`,
+      appviewEmojiAuthorUrl: `${loopbackUrlFromPort('NAGI_APPVIEW_INTERNAL_PORT', 3004)}/internal/moderation/emoji-author`,
+      // 通報の通知だけ別のチャンネルへ出したいときに設定する。無ければモデレーション通知と同じ。
+      reportChannelId: process.env.DISCORD_REPORT_CHANNEL_ID || undefined,
     }
   : undefined;
 if (!moderationConfig) {

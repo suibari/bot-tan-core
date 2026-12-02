@@ -14,6 +14,27 @@ import {
   parseNoticeSubject,
   type OverrideResponse,
 } from './moderationNotice.js';
+import {
+  actionResultLine,
+  applyButton,
+  buttonJson,
+  emojiAuthorOfUri,
+  excludeConfirmText,
+  normalizeReportSubject,
+  parseReportCustomId,
+  parseReportSubject,
+  replaceButton,
+  reportButtons,
+  reportConfirmCustomId,
+  reportCustomId,
+  reportFooter,
+  reportTarget,
+  rowsJson,
+  undoButton,
+  type OperatorTarget,
+  type ReportButtonAction,
+  type ReportSubject,
+} from './reportNotice.js';
 
 /**
  * Nagi AppView のモデレーション通知を、解除ボタン付きで投稿する。
@@ -40,9 +61,15 @@ const APPVIEW_TIMEOUT_MS = 60_000;
 
 export type ModerationConfig = {
   channelId: string;
+  /** 通報の通知の投稿先。無ければモデレーション通知と同じチャンネル。 */
+  reportChannelId?: string;
   moderatorRoleId?: string;
   port: number;
   appviewOverrideUrl: string;
+  /** 運営の全体措置（API-19・API-20）を記録・取り消す AppView の内部 API。 */
+  appviewReportActionUrl: string;
+  /** 作者単位の除外の確認に出す、作者の絵文字数。 */
+  appviewEmojiAuthorUrl: string;
 };
 
 function releaseRow(customId: string, disabled = false) {
@@ -83,17 +110,34 @@ async function relayNotice(
   const embeds: Array<Record<string, unknown>> = payload.embeds ?? [];
   const uri = form.get('moderation_uri');
   const cid = form.get('moderation_cid');
-  const components: Array<ReturnType<typeof releaseRow>> = [];
-  if (typeof uri === 'string' && uri && typeof cid === 'string' && cid) {
+  const reportSubjectRaw = form.get('report_subject');
+  const components: Array<Record<string, unknown>> = [];
+  let channelId = config.channelId;
+  if (typeof reportSubjectRaw === 'string' && reportSubjectRaw) {
+    // 通報の通知。押されたときに対象をここから読み戻す（bot の投稿は他人が編集できない）。
+    const subject = normalizeReportSubject(JSON.parse(reportSubjectRaw));
+    if (subject) {
+      if (!embeds.length) embeds.push({});
+      embeds[0] = { ...embeds[0], footer: { text: reportFooter(subject) } };
+      components.push(...rowsJson(reportButtons(subject).map(buttonJson)));
+    }
+    channelId = config.reportChannelId ?? config.channelId;
+  } else if (typeof uri === 'string' && uri && typeof cid === 'string' && cid) {
     // 押されたときに「どの内容を見て解除したか」をここから読み戻す。
     if (!embeds.length) embeds.push({});
     embeds[0] = { ...embeds[0], footer: { text: noticeFooter(uri, cid) } };
-    components.push(releaseRow(moderationCustomId('allow')));
+    const row = releaseRow(moderationCustomId('allow'));
+    // 絵文字の自動判定には、作者単位で候補から外すボタンも付ける（API-20）。
+    if (emojiAuthorOfUri(uri))
+      row.components.push(
+        buttonJson(applyButton(null, 'exclude', 0)) as unknown as (typeof row.components)[number],
+      );
+    components.push(row);
   }
 
-  const channel = await client.channels.fetch(config.channelId);
+  const channel = await client.channels.fetch(channelId);
   if (!channel?.isSendable())
-    throw new Error(`moderation channel ${config.channelId} is not sendable`);
+    throw new Error(`moderation channel ${channelId} is not sendable`);
   await channel.send({
     content: content.slice(0, 2_000),
     embeds,
@@ -141,17 +185,13 @@ export function startModerationNoticeServer(
   return server;
 }
 
-async function handleRelease(
-  interaction: ButtonInteraction,
-  config: ModerationConfig,
-  action: 'allow',
-): Promise<void> {
+function isModerator(interaction: ButtonInteraction, config: ModerationConfig): boolean {
   const member = interaction.member;
   const roleIds =
     member && 'cache' in member.roles
       ? member.roles.cache.keys()
       : ((member?.roles as string[] | undefined) ?? []);
-  const allowed = canModerate(
+  return canModerate(
     {
       roleIds,
       manageGuild:
@@ -160,7 +200,14 @@ async function handleRelease(
     },
     config.moderatorRoleId,
   );
-  if (!allowed) {
+}
+
+async function handleRelease(
+  interaction: ButtonInteraction,
+  config: ModerationConfig,
+  action: 'allow',
+): Promise<void> {
+  if (!isModerator(interaction, config)) {
     await interaction.reply({
       content: '❌ 解除できるのはモデレーターだけです。',
       ephemeral: true,
@@ -214,18 +261,161 @@ async function handleRelease(
   }
 }
 
+type NoticeMessage = ButtonInteraction['message'];
+
+/**
+ * 通知から措置の対象を読む。通報の通知は report フッター、自動判定の通知は subject フッター
+ * （絵文字の作者単位の除外だけ）。bot 自身の投稿のフッターだけを信じる。
+ */
+function noticeTarget(
+  message: NoticeMessage,
+  botUserId: string,
+  action: ReportButtonAction,
+  index?: number,
+): { target: OperatorTarget; subject: ReportSubject | null } | null {
+  if (message.author.id !== botUserId) return null;
+  const footer = message.embeds[0]?.footer?.text;
+  const subject = parseReportSubject(footer);
+  if (subject) {
+    const target = reportTarget(subject, action, index);
+    return target ? { target, subject } : null;
+  }
+  const moderated = parseNoticeSubject(footer);
+  const did = moderated ? emojiAuthorOfUri(moderated.uri) : null;
+  return action === 'exclude' && index === 0 && did
+    ? { target: { targetType: 'emoji_author', targetKey: did, action }, subject: null }
+    : null;
+}
+
+async function callReportAction(
+  config: ModerationConfig,
+  target: OperatorTarget,
+  actor: string,
+  revert: boolean,
+): Promise<void> {
+  const response = (await fetch(config.appviewReportActionUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...target, actor, ...(revert ? { revert: true } : {}) }),
+    signal: AbortSignal.timeout(APPVIEW_TIMEOUT_MS),
+  })) as unknown as JsonResponse;
+  if (!response.ok) throw new Error(`AppView returned HTTP ${response.status}`);
+}
+
+/** 措置を記録（または取り消し）して、元の通知に結果の行を足し、ボタンを差し替える。 */
+async function applyToNotice(
+  message: NoticeMessage,
+  config: ModerationConfig,
+  actorTag: string,
+  actor: string,
+  found: { target: OperatorTarget; subject: ReportSubject | null },
+  action: ReportButtonAction,
+  index: number | undefined,
+  revert: boolean,
+): Promise<void> {
+  await callReportAction(config, found.target, actor, revert);
+  const rows = message.components.map((row) => row.toJSON()) as unknown as Parameters<typeof replaceButton>[0];
+  const next = revert
+    ? replaceButton(rows, `rep:undo:${action}${index === undefined ? '' : `:${index}`}`, applyButton(found.subject, action, index))
+    : replaceButton(rows, reportCustomId(action, index), undoButton(action, index));
+  await message.edit({
+    content: `${message.content}\n${actionResultLine(found.target, actorTag, revert)}`.slice(0, 2_000),
+    components: next as any,
+  });
+  console.log(
+    `[INFO][DISCORD_MODERATION] ${actor} ${revert ? 'reverted' : 'applied'} ${found.target.action} ${found.target.targetType} ${found.target.targetKey}`,
+  );
+}
+
+async function handleReportButton(
+  interaction: ButtonInteraction,
+  config: ModerationConfig,
+  parsed: NonNullable<ReturnType<typeof parseReportCustomId>>,
+): Promise<void> {
+  if (!isModerator(interaction, config)) {
+    await interaction.reply({ content: '❌ 措置を取れるのはモデレーターだけです。', ephemeral: true });
+    return;
+  }
+  const actor = `${interaction.user.tag} (${interaction.user.id})`;
+  const botUserId = interaction.client.user.id;
+
+  if (parsed.kind === 'confirm') {
+    // 押した人にだけ見える確認から来た。元の通知を読み戻して実行する。
+    const channel = interaction.channel;
+    const original =
+      channel && 'messages' in channel
+        ? await channel.messages.fetch(parsed.messageId).catch(() => null)
+        : null;
+    const found = original && noticeTarget(original, botUserId, 'exclude', parsed.index);
+    if (!original || !found) {
+      await interaction.update({ content: '❌ 元の通知から対象を読み取れませんでした。', components: [] });
+      return;
+    }
+    await interaction.deferUpdate();
+    await applyToNotice(original, config, interaction.user.tag, actor, found, 'exclude', parsed.index, false);
+    await interaction.editReply({ content: '✅ 候補から外しました。', components: [] });
+    return;
+  }
+
+  const found = noticeTarget(interaction.message, botUserId, parsed.action, parsed.index);
+  if (!found) {
+    await interaction.reply({ content: '❌ この通知から対象を読み取れませんでした。', ephemeral: true });
+    return;
+  }
+
+  if (parsed.kind === 'apply' && parsed.action === 'exclude') {
+    // 人単位で広く効くので、件数を示して押した人にだけ確認する。
+    const url = new URL(config.appviewEmojiAuthorUrl);
+    url.searchParams.set('did', found.target.targetKey);
+    const response = (await fetch(url, { signal: AbortSignal.timeout(APPVIEW_TIMEOUT_MS) })) as unknown as JsonResponse;
+    const count = response.ok ? ((await response.json()) as { count?: number }).count ?? 0 : 0;
+    await interaction.reply({
+      content: excludeConfirmText(found.target.targetKey, count),
+      components: rowsJson([
+        buttonJson({
+          customId: reportConfirmCustomId(parsed.index!, interaction.message.id),
+          label: '実行する',
+          style: 'danger',
+        }),
+      ]) as any,
+      ephemeral: true,
+    });
+    return;
+  }
+
+  await interaction.deferUpdate();
+  await applyToNotice(
+    interaction.message,
+    config,
+    interaction.user.tag,
+    actor,
+    found,
+    parsed.action,
+    parsed.index,
+    parsed.kind === 'undo',
+  );
+}
+
 export function registerModerationInteractions(
   client: Client,
   config: ModerationConfig,
 ): void {
   client.on('interactionCreate', async (interaction: Interaction) => {
     if (!interaction.isButton()) return;
-    const target = parseModerationCustomId(interaction.customId);
-    if (!target) return;
     try {
-      await handleRelease(interaction, config, target.action);
+      const report = parseReportCustomId(interaction.customId);
+      if (report) {
+        await handleReportButton(interaction, config, report);
+        return;
+      }
+      const target = parseModerationCustomId(interaction.customId);
+      if (target) await handleRelease(interaction, config, target.action);
     } catch (err) {
       console.error('[ERROR][DISCORD_MODERATION] Interaction failed:', err);
+      if (interaction.isRepliable())
+        await interaction
+          .followUp({ content: `❌ 失敗しました: ${String(err).slice(0, 300)}`, ephemeral: true })
+          .catch(() => undefined);
     }
   });
 }

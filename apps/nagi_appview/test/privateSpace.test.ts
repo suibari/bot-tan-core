@@ -418,3 +418,27 @@ test("移行の書き出しにリアクションは入らない（照合の対�
     false,
   );
 });
+
+test("投稿・リアクション・絵文字のミュートは書き出して取り込める（MOD-06・API-18）", () => {
+  const createdAt = "2026-12-03T00:00:00Z";
+  const reaction = `did:plc:reactor ${POST}`;
+  const emoji = "at://did:plc:maker/blue.moji.collection.item/neko";
+  for (const [subjectType, subject] of [
+    ["post", POST],
+    ["reaction", reaction],
+    ["emoji", emoji],
+  ] as const) {
+    const parsed = parsePrivateSpaceRecord(
+      NAGI_PRIVATE.mute,
+      muteRkey(subjectType, subject),
+      { subjectType, subject, createdAt },
+      ctx,
+    );
+    assert.deepEqual(parsed, { kind: "mute", subjectType, subject, createdAt: at(createdAt) });
+  }
+  // 形の崩れた対象と、自分のリアクションは拒む。
+  rejects(NAGI_PRIVATE.mute, muteRkey("reaction", POST), { subjectType: "reaction", subject: POST, createdAt });
+  rejects(NAGI_PRIVATE.mute, muteRkey("emoji", POST), { subjectType: "emoji", subject: POST, createdAt });
+  const own = `${OWNER} ${POST}`;
+  rejects(NAGI_PRIVATE.mute, muteRkey("reaction", own), { subjectType: "reaction", subject: own, createdAt });
+});

@@ -27,6 +27,8 @@ before(async () => {
     database.nagiActorInterestKeywords, database.nagiAgeAssurance,
     database.nagiZenkatsuTrophies, database.followers,
     database.nagiReactions, database.nagiEmojis, database.nagiZenkatsuSubmissions,
+    // 運営の措置（API-19）は投稿・リアクションの表示で必ず引く。
+    database.nagiOperatorActions,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';

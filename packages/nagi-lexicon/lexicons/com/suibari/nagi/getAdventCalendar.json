@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "アドベントカレンダー（12/1〜25）。botたんが毎日1枚選ぶカードのうち、公開済み（JST 0:00 を過ぎた日）のものだけを返す。公開情報なので未認証でも読める。既読は getPreferences の adventRead で持つ。",
+      "description": "アドベントカレンダー（12/1〜25）。botたんが毎日1枚選ぶカードのうち、公開済み（JST 0:00 を過ぎた日）のものだけを返す。公開情報なので未認証でも読める。認証した閲覧者には、ミュートした相手のカードを cards から除き mutedDays で示す。既読は getPreferences の adventRead で持つ。",
       "parameters": {
         "type": "params",
         "properties": {
@@ -40,6 +40,15 @@
               "type": "array",
               "items": {
                 "type": "unknown"
+              }
+            },
+            "mutedDays": {
+              "type": "array",
+              "description": "認証した閲覧者がミュートした相手のカードを伏せた日。cards には含めない。",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 25
               }
             }
           }

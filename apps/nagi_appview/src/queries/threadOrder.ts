@@ -74,3 +74,52 @@ export function orderThreadReplies<T>(
   for (const node of rest) out.push(node.item);
   return out;
 }
+
+export type ThreadMuteNode = {
+  uri: string;
+  did: string;
+  parentUri?: string | null;
+};
+
+/**
+ * スレッドから外す投稿（API-15）。ミュートした相手の返信と、その下に続く返信を外す。
+ * 開いた投稿とその祖先は、ミュートした相手のものでも会話として読めるよう残す。
+ * 循環参照があっても止まるよう、たどっている途中の印を持つ。
+ */
+export function mutedThreadUris(
+  nodes: ThreadMuteNode[],
+  mutedActors: readonly string[],
+  requestedUri: string,
+  /** 通報して自分にだけ見えなくした投稿（MOD-06）。ミュートした相手の投稿と同じに扱う。 */
+  hiddenPosts: readonly string[] = [],
+): Set<string> {
+  const hidden = new Set<string>();
+  if (!mutedActors.length && !hiddenPosts.length) return hidden;
+  const byUri = new Map(nodes.map((node) => [node.uri, node]));
+  const kept = new Set<string>();
+  for (
+    let node = byUri.get(requestedUri);
+    node && !kept.has(node.uri);
+    node = node.parentUri ? byUri.get(node.parentUri) : undefined
+  )
+    kept.add(node.uri);
+
+  const decided = new Map<string, boolean>();
+  const visiting = new Set<string>();
+  const isHidden = (uri: string): boolean => {
+    const known = decided.get(uri);
+    if (known !== undefined) return known;
+    const node = byUri.get(uri);
+    if (!node || kept.has(uri) || visiting.has(uri)) return false;
+    visiting.add(uri);
+    const result =
+      mutedActors.includes(node.did) ||
+      hiddenPosts.includes(node.uri) ||
+      Boolean(node.parentUri && isHidden(node.parentUri));
+    visiting.delete(uri);
+    decided.set(uri, result);
+    return result;
+  };
+  for (const node of nodes) if (isHidden(node.uri)) hidden.add(node.uri);
+  return hidden;
+}

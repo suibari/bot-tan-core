@@ -247,6 +247,8 @@ export type EmojiView = {
   url: string;
   mediaType: BluemojiMediaType;
   formats?: BluemojiFacetFormats;
+  /** 運営が全体非表示にした絵文字（API-19）。画像の代わりに名前で表示する。 */
+  operatorHidden?: boolean;
 };
 /**
  * botたんが書くユーザーの日記。本人だけが読むので PDS には置かず、AppView にだけ作る。
@@ -405,6 +407,8 @@ export type ReactionView = {
   hasMoreReactors?: boolean;
   reactedByMe?: boolean;
   viewerReactionUri?: string;
+  /** 閲覧者自身のリアクションが、運営の判断で他の人に表示されていない（API-19）。 */
+  viewerReactionHidden?: boolean;
 };
 export type PostView = {
   /** 閲覧者がこの投稿へ直接返信できない（親の replyGate による）。投稿者本人には付けない。 */
@@ -464,7 +468,10 @@ export type PostView = {
   edited?: boolean;
   deleted?: boolean;
   /** 投稿者による削除と AppView の保存拒否を表示側で区別する。 */
-  unavailableReason?: "moderation-policy" | "processing-failed";
+  /** operator-hidden は運営の全体非表示（API-19）。作者本人には付かず、operatorHidden が付く。 */
+  unavailableReason?: "moderation-policy" | "processing-failed" | "operator-hidden";
+  /** 作者本人の投稿が、運営の判断で他の人に表示されていない（API-19）。 */
+  operatorHidden?: boolean;
 };
 export type BotReplyState = "pending" | "processing" | "posted" | "failed";
 /**
@@ -598,9 +605,28 @@ export type DeleteAccountDataResult = { success: true };
  * ミュート対象の種別。actor は相手の DID、tag はハッシュタグ（先頭の # を除いた小文字）を指す。
  * 廃止したチャンネルのミュートは、チャンネル名の tag ミュートへ移した。
  */
-export type MuteSubjectType = "actor" | "tag";
+/**
+ * post・reaction・emoji は通報時に「自分には表示しない」を選んだもの（MOD-06）。
+ * reaction の subject は "<送り手DID> <投稿URI>"。
+ */
+export type MuteSubjectType = "actor" | "tag" | "post" | "reaction" | "emoji";
 /** 自分のミュート一覧。本人以外には決して返さない。 */
-export type MutesView = { actors: ActorView[]; tags: string[] };
+/** ミュートした投稿・リアクション・絵文字の1件（設定画面の表示用）。 */
+export type MutedContentView = {
+  subjectType: "post" | "reaction" | "emoji";
+  subject: string;
+  reactor?: ActorView;
+  post?: { author: ActorView; text: string };
+  emoji?: EmojiView;
+  emojiName?: string;
+  createdAt: string;
+};
+export type MutesView = { actors: ActorView[]; tags: string[]; contents?: MutedContentView[] };
+/** リアクションの通報で選ぶ送り手。reactions は付けた絵文字（新しい順）。 */
+export type ReactionSenderView = {
+  actor: ActorView;
+  reactions: { emoji: string; bluemoji?: EmojiView }[];
+};
 export type SetMuteInput = {
   subjectType: MuteSubjectType;
   subject: string;
@@ -1500,6 +1526,8 @@ export type AdventCalendarView = {
   nextOpenAt?: string;
   /** 公開済みのカード。日付の昇順。 */
   cards: AdventCardView[];
+  /** 閲覧者がミュートした相手のカードを伏せた日。閲覧者付きの応答にだけ付く。 */
+  mutedDays?: number[];
 };
 /** 送った項目だけを進める。既読の日は戻らず、開封済みの日は消えない。 */
 export type PutAdventReadInput = {

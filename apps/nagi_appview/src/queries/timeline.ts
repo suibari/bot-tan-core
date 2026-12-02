@@ -37,11 +37,13 @@ import {
   EMPTY_MUTES,
   loadMutes,
   muteVisibility,
+  operatorVisibility,
   sibNotMuted,
   type MuteSet,
 } from "./mutes.js";
 import { getNewsQuoteViews } from "./positiveNews.js";
 import { getReactionViews } from "./reactions.js";
+import { OPERATOR_BLUR_LABEL, operatorActionsFor } from "./reportActions.js";
 import { parseContentWarning } from "../util/contentWarning.js";
 import { ADULT_LABELS } from "../services/moderation/index.js";
 import { viewerIsAdult } from "../services/ageAssurance.js";
@@ -237,7 +239,10 @@ export async function hydratePostViews(
   if (!(await viewerIsAdult(viewerDid)))
     rows = rows.filter((r) => !isAdultOnlyRow(r.post));
   const uris = rows.map((r) => r.post.uri);
-  const reactions = await getReactionViews(uris, viewerDid);
+  const [reactions, operatorPosts] = await Promise.all([
+    getReactionViews(uris, viewerDid),
+    operatorActionsFor("post", uris),
+  ]);
   const dids = rows.map((r) => r.post.did);
   const [levels, titles, chiefs] = await Promise.all([
     getSuperPositiveLevels(dids),
@@ -293,7 +298,11 @@ export async function hydratePostViews(
       )
     : new Map<string, { uri: string; cid: string; kossori: boolean }>();
   const views = rows.map(({ post, actor, profile, score }) => {
-    const deleted = Boolean(post.deletedAt);
+    // API-19: 運営が全体非表示にした投稿は、作者本人以外には表示対象外の印として返す。
+    const operatorAction = operatorPosts.get(post.uri);
+    const operatorHidden = operatorAction === "hide";
+    const hiddenFromViewer = operatorHidden && post.did !== viewerDid;
+    const deleted = Boolean(post.deletedAt) || hiddenFromViewer;
     const recordReply = (post.recordJson as any)?.reply;
     const record = post.recordJson as any;
     const contentWarning = !deleted
@@ -370,15 +379,21 @@ export async function hydratePostViews(
         ...(chiefs.has(post.did) ? { zenkatsuChief: true } : {}),
       },
       text: deleted ? "" : post.text,
-      facets: (post.facets as PostView["facets"]) ?? undefined,
+      facets: deleted ? undefined : ((post.facets as PostView["facets"]) ?? undefined),
       ...(contentWarning.status === "valid"
         ? { contentWarning: contentWarning.range }
         : {}),
       langs: (post.langs as string[] | null) ?? undefined,
       selfLabels: post.selfLabels.length ? post.selfLabels : undefined,
-      moderationLabels: post.moderationLabels.length
-        ? post.moderationLabels
-        : undefined,
+      ...(() => {
+        // 運営の全体ぼかしは、自動判定のラベルと同じ警告の形で出す（MOD-07）。
+        const labels =
+          operatorAction === "blur"
+            ? [...post.moderationLabels, OPERATOR_BLUR_LABEL]
+            : post.moderationLabels;
+        return labels.length ? { moderationLabels: labels } : {};
+      })(),
+      ...(operatorHidden && !hiddenFromViewer ? { operatorHidden: true } : {}),
       createdAt: post.recordCreatedAt.toISOString(),
       indexedAt: post.indexedAt.toISOString(),
       edited: post.edited || undefined,
@@ -401,7 +416,7 @@ export async function hydratePostViews(
       images: images?.length ? images : undefined,
       video,
       linkCards: linkCards?.length ? linkCards : undefined,
-      reactions: reactions.get(post.uri) ?? [],
+      reactions: hiddenFromViewer ? [] : (reactions.get(post.uri) ?? []),
       isBot: post.did === config.botDid,
       isAffirmation: (score ?? -1) >= config.affirmationThreshold,
       ...(record?.cwRestricted === true ? { cwRestricted: true } : {}),
@@ -415,9 +430,11 @@ export async function hydratePostViews(
       kossori: post.kossori || undefined,
       threadKossori: threadKossori || undefined,
       deleted: deleted || undefined,
-      ...(deleted && rejectionReasons.has(post.uri)
-        ? { unavailableReason: rejectionReasons.get(post.uri)! }
-        : {}),
+      ...(hiddenFromViewer
+        ? { unavailableReason: "operator-hidden" as const }
+        : deleted && rejectionReasons.has(post.uri)
+          ? { unavailableReason: rejectionReasons.get(post.uri)! }
+          : {}),
     };
   });
   if (quoteDepth >= 3) return views;
@@ -465,6 +482,8 @@ export async function hydratePostViews(
       post.quoteUri && post.quoteCid
         ? radioViews.get(`${post.quoteUri}|${post.quoteCid}`)
         : undefined;
+    // 表示対象外（運営の全体非表示を含む）の投稿には引用カードも付けない。
+    if (view.deleted) return view;
     return {
       ...view,
       ...(quote ? { quote: { kind: "post" as const, post: quote } } : {}),
@@ -841,6 +860,11 @@ export function timelineVisibilityFilters(
         sql`(jsonb_array_length(coalesce(${nagiPosts.embedImages}, '[]'::jsonb)) > 0 or ${nagiPosts.embedVideo} is not null)`,
       );
   }
+  // 運営が全体非表示にした投稿は一覧に出さない（API-19）。作者本人には自分のプロフィールと
+  // スレッドで内容を見せる。共有フィードの条件には閲覧者の DID を入れない（こっそりと同じ方針）。
+  filters.push(
+    operatorVisibility(opts.actorDid && opts.actorDid === opts.viewerDid ? opts.viewerDid : undefined),
+  );
   // ミュート（投稿者・スレッドルート著者・タグ）。条件の組み立ては検索と共通。
   filters.push(
     ...muteVisibility(ctx.mutes, {

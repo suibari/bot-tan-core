@@ -69,6 +69,38 @@ const displayableEmoji = and(
   `,
 )!;
 
+/**
+ * 判定で保存拒否になった絵文字の印。行は消さずにこれを書き、候補からだけ外す
+ * （nagi_client change limit-emoji-moderation-to-suggestions、API-17）。表示は判定を見ない。
+ */
+export const EMOJI_REJECTED_LABEL = "!reject";
+
+/**
+ * 他の人の候補・検索・botたんの生成文に出してよい絵文字。現在の内容について判定が allow
+ * （ラベル無し）のものだけ。判定待ち（NULL）と、判定導入前で未判定の legacy は出さない。
+ */
+const suggestableEmoji = and(
+  displayableEmoji,
+  isNotNull(nagiEmojis.moderationVersion),
+  sql<boolean>`${nagiEmojis.moderationVersion} <> 'legacy'`,
+  sql<boolean>`cardinality(${nagiEmojis.moderationLabels}) = 0`,
+  // API-19・API-20: 運営が全体非表示にした絵文字と、作者単位で候補から外した人の絵文字。
+  sql<boolean>`not exists (
+    select 1 from nagi.operator_actions as operator_action
+    where (operator_action.target_type = 'emoji' and operator_action.target_key = ${nagiEmojis.uri})
+       or (operator_action.target_type = 'emoji_author' and operator_action.target_key = ${nagiEmojis.did})
+  )`,
+)!;
+
+/** 作者単位の除外の確認用。その人の取り込み済みの絵文字の数。 */
+export async function countEmojisByAuthor(did: string): Promise<number> {
+  const [row] = await db
+    .select({ value: sql<number>`count(*)::int` })
+    .from(nagiEmojis)
+    .where(eq(nagiEmojis.did, did));
+  return row?.value ?? 0;
+}
+
 export function emojiView(row: EmojiRow): EmojiView | null {
   if (!isNormalizedBluemojiFormats(row.formats)) return null;
   const { asset } = row.formats;
@@ -254,7 +286,7 @@ export async function resolveEmojiAliases(
   const rows = await db
     .select(emojiColumns)
     .from(nagiEmojis)
-    .where(and(displayableEmoji, identity))
+    .where(and(suggestableEmoji, identity))
     .orderBy(desc(nagiEmojis.indexedAt), desc(nagiEmojis.uri));
   return selectEmojiAliasResolutions(
     requests,
@@ -271,8 +303,8 @@ export async function searchEmojis(params: {
 }) {
   const { q, repo, excludeRepo, limit, cursor } = params;
   const conditions = [
-    // adultOnly・旧形式・表示不能な資産はピッカーにもbotたんにも渡さない。
-    displayableEmoji,
+    // adultOnly・旧形式・表示不能な資産と、判定を通っていないものはピッカーにもbotたんにも渡さない。
+    suggestableEmoji,
   ];
   if (q)
     conditions.push(
@@ -405,7 +437,7 @@ async function searchCustomLexical(q: string, limit: number, preferRepo?: string
     .from(nagiEmojis)
     .where(
       and(
-        displayableEmoji,
+        suggestableEmoji,
         or(
           sql`${name} like ${p.contains}`,
           sql`${text} like ${p.contains}`,
@@ -430,7 +462,7 @@ async function searchCustomSemantic(embedding: number[], exclude: string[]) {
     .from(nagiEmojis)
     .where(
       and(
-        displayableEmoji,
+        suggestableEmoji,
         isNotNull(nagiEmojis.embedding),
         sql`${distance} < ${embeddingProfile().emojiDistMax}`,
       ),

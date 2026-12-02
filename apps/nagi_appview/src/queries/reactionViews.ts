@@ -21,11 +21,30 @@ export type ReactionViewRow = {
 export function groupReactionViews(
   rows: ReactionViewRow[],
   viewerDid?: string,
+  mutedActors: readonly string[] = [],
+  hides: {
+    /** 通報して自分にだけ見えなくした "<送り手DID> <投稿URI>"（MOD-06）。 */
+    self?: readonly string[];
+    /** 運営が全体非表示にした "<送り手DID> <投稿URI>"（API-19）。 */
+    operator?: ReadonlySet<string>;
+  } = {},
 ): Map<string, ReactionView[]> {
   const grouped = new Map<string, Map<string, ReactionView>>();
   for (const row of rows) {
     // 規格外・削除済み Bluemoji の参照は無効リアクションとして扱う。
     if (row.emojiUri && !row.bluemoji) continue;
+    // API-15: 送り手を見せる所有者向けの表示だけで除く。送り手を見せない表示で除くと、
+    // ミュート前後の差からミュートした相手の反応を推測できてしまう。
+    if (
+      viewerDid &&
+      row.subjectDid === viewerDid &&
+      (mutedActors.includes(row.did) ||
+        hides.self?.includes(`${row.did} ${row.subjectUri}`))
+    )
+      continue;
+    // API-19: 運営が全体非表示にしたリアクションは、送り手本人にだけ残す。
+    const operatorHidden = hides.operator?.has(`${row.did} ${row.subjectUri}`) ?? false;
+    if (operatorHidden && row.did !== viewerDid) continue;
     let subject = grouped.get(row.subjectUri);
     if (!subject) {
       subject = new Map();
@@ -65,6 +84,7 @@ export function groupReactionViews(
     if (viewerDid && row.did === viewerDid) {
       item.reactedByMe = true;
       item.viewerReactionUri = row.uri;
+      if (operatorHidden) item.viewerReactionHidden = true;
     }
   }
   return new Map(
