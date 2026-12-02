@@ -162,6 +162,59 @@ try {
         ? "[drizzle:prepare] nagi.registrations already exists."
         : "[drizzle:prepare] nagi.registrations will be created by drizzle-kit push.",
   );
+
+  // Push購読の主キーを endpoint から (endpoint, recipient_did) へ広げる。drizzle-kit push は
+  // 主キーの付け替えを「データ消失の恐れ」として確認を求め、デプロイが止まる。既存は
+  // 1 endpoint 1行なので広げても一意のまま。drizzle-kit と同じ制約名で先に付け替えておく。
+  const pushSubscriptionResult = await sql.begin(async (tx) => {
+    await tx`SET LOCAL lock_timeout = '10s'`;
+    const [table] = await tx`
+      SELECT to_regclass('nagi.push_subscriptions')::text AS push_subscriptions
+    `;
+    if (!table?.push_subscriptions) return "not-created";
+    const primaryKeys = await tx`
+      SELECT
+        constraint_row.conname,
+        array_agg(attribute.attname ORDER BY key_column.ordinality) AS columns
+      FROM pg_constraint AS constraint_row
+      JOIN pg_class AS table_row ON table_row.oid = constraint_row.conrelid
+      JOIN pg_namespace AS schema_row ON schema_row.oid = table_row.relnamespace
+      JOIN unnest(constraint_row.conkey) WITH ORDINALITY AS key_column(attnum, ordinality)
+        ON true
+      JOIN pg_attribute AS attribute
+        ON attribute.attrelid = table_row.oid
+        AND attribute.attnum = key_column.attnum
+      WHERE schema_row.nspname = 'nagi'
+        AND table_row.relname = 'push_subscriptions'
+        AND constraint_row.contype = 'p'
+      GROUP BY constraint_row.conname
+    `;
+    const compatible = primaryKeys.some(
+      (row) =>
+        row.columns.length === 2 &&
+        row.columns[0] === "endpoint" &&
+        row.columns[1] === "recipient_did",
+    );
+    if (compatible) return "already-compatible";
+
+    await tx`LOCK TABLE "nagi"."push_subscriptions" IN ACCESS EXCLUSIVE MODE`;
+    for (const key of primaryKeys) {
+      await tx`ALTER TABLE "nagi"."push_subscriptions" DROP CONSTRAINT ${tx(key.conname)}`;
+    }
+    await tx`
+      ALTER TABLE "nagi"."push_subscriptions"
+      ADD CONSTRAINT "push_subscriptions_endpoint_recipient_did_pk"
+      PRIMARY KEY ("endpoint", "recipient_did")
+    `;
+    return "widened";
+  });
+  console.log(
+    pushSubscriptionResult === "widened"
+      ? "[drizzle:prepare] Widened push subscription primary key to (endpoint, recipient_did)."
+      : pushSubscriptionResult === "already-compatible"
+        ? "[drizzle:prepare] Push subscription primary key is already compatible."
+        : "[drizzle:prepare] nagi.push_subscriptions will be created by drizzle-kit push.",
+  );
 } finally {
   await sql.end();
 }
