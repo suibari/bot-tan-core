@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "ユーザーまたはハッシュタグのミュート。rkey は「subjectType + U+0000 + subject」の UTF-8 を SHA-256 にかけた小文字16進（64文字）。同じsubjectは同じレコードになる。",
+      "description": "ユーザー・ハッシュタグ・投稿・リアクション・カスタム絵文字のミュート。投稿・リアクション・絵文字は通報時に「自分には表示しない」を選んだもの。rkey は「subjectType + U+0000 + subject」の UTF-8 を SHA-256 にかけた小文字16進（64文字）。同じsubjectは同じレコードになる。",
       "key": "any",
       "record": {
         "type": "object",
@@ -18,13 +18,16 @@
             "type": "string",
             "knownValues": [
               "actor",
-              "tag"
+              "tag",
+              "post",
+              "reaction",
+              "emoji"
             ]
           },
           "subject": {
             "type": "string",
             "maxLength": 2048,
-            "description": "actor なら DID、tag なら # を除いて小文字にしたハッシュタグ。"
+            "description": "actor なら DID、tag なら # を除いて小文字にしたハッシュタグ、post なら投稿の AT-URI、reaction なら「送り手の DID + 半角空白 + 投稿の AT-URI」、emoji なら blue.moji.collection.item の AT-URI。"
           },
           "createdAt": {
             "type": "string",

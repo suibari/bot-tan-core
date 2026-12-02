@@ -1,15 +1,11 @@
 -- 通常のデプロイは drizzle-kit push。このSQLは手動適用用の記録。
--- 通報した人が自分にだけ見えなくした対象（MOD-06）と、運営の全体措置（API-19・API-20）。
-CREATE TABLE IF NOT EXISTS "nagi"."report_hides" (
-  "owner_did" text NOT NULL,
-  "subject_type" text NOT NULL,
-  "subject" text NOT NULL,
-  "reactor_did" text DEFAULT '' NOT NULL,
-  "created_at" timestamp with time zone DEFAULT now() NOT NULL,
-  CONSTRAINT "report_hides_owner_did_subject_type_subject_reactor_did_pk"
-    PRIMARY KEY ("owner_did", "subject_type", "subject", "reactor_did"),
-  CONSTRAINT "nagi_report_hides_subject_type_check" CHECK ("subject_type" IN ('post', 'reaction', 'emoji'))
-);
+-- 投稿・リアクション・絵文字のミュート（MOD-06）と、運営の全体措置（API-19・API-20）。
+-- 通報時に「自分には表示しない」を選んだ投稿・リアクション・絵文字は、ミュートの種類として持つ（MOD-06）。
+ALTER TYPE "nagi"."mute_subject_type" ADD VALUE IF NOT EXISTS 'post';
+--> statement-breakpoint
+ALTER TYPE "nagi"."mute_subject_type" ADD VALUE IF NOT EXISTS 'reaction';
+--> statement-breakpoint
+ALTER TYPE "nagi"."mute_subject_type" ADD VALUE IF NOT EXISTS 'emoji';
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "nagi"."operator_actions" (
   "target_type" text NOT NULL,

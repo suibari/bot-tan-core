@@ -89,8 +89,6 @@
             "com.suibari.nagi.deleteKossoriPost",
             "com.suibari.nagi.createReport",
             "com.suibari.nagi.getReactionSenders",
-            "com.suibari.nagi.getReportHides",
-            "com.suibari.nagi.deleteReportHide",
             "com.suibari.nagi.generatePostAssist",
             "com.suibari.nagi.generateTrilinesAssist",
             "com.suibari.nagi.getZenkatsu",

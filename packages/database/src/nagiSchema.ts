@@ -105,6 +105,10 @@ export const muteSubjectType = nagiSchema.enum("mute_subject_type", [
   "actor",
   "channel",
   "tag",
+  // 通報時に「自分には表示しない」を選んだ投稿・リアクション（"<送り手DID> <投稿URI>"）・絵文字。
+  "post",
+  "reaction",
+  "emoji",
 ]);
 
 export const nagiActors = nagiSchema.table("actors", {
@@ -1181,34 +1185,6 @@ export const nagiMutes = nagiSchema.table(
   (t) => [
     primaryKey({ columns: [t.muterDid, t.subjectType, t.subject] }),
     index("nagi_mutes_muter_idx").on(t.muterDid, t.subjectType),
-  ],
-);
-
-/**
- * 通報した人が自分にだけ見えなくした対象（nagi_client MOD-06・API-18）。ミュートと同じく
- * **他ユーザーに公開してはならない情報**で、本人への応答の除外条件と本人の一覧にだけ使う。
- * subject_type: post は subject=投稿URI、reaction は subject=投稿URI と reactor_did（その人が
- * その投稿に付けたリアクション）、emoji は subject=Bluemoji の URI。reactor_did は reaction 以外で ''。
- */
-export const nagiReportHides = nagiSchema.table(
-  "report_hides",
-  {
-    ownerDid: text("owner_did").notNull(),
-    subjectType: text("subject_type").notNull(),
-    subject: text("subject").notNull(),
-    reactorDid: text("reactor_did").default("").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
-  },
-  (t) => [
-    primaryKey({
-      columns: [t.ownerDid, t.subjectType, t.subject, t.reactorDid],
-    }),
-    check(
-      "nagi_report_hides_subject_type_check",
-      sql`${t.subjectType} IN ('post', 'reaction', 'emoji')`,
-    ),
   ],
 );
 

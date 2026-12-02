@@ -53,10 +53,6 @@
               "type": "string",
               "maxGraphemes": 1000,
               "maxLength": 10000
-            },
-            "hideForMe": {
-              "type": "boolean",
-              "description": "true なら、通報が運営に届いたときに通報者には対象を表示しない（Nagi Space の通報では使わない）。"
             }
           }
         }

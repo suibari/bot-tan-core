@@ -42,6 +42,7 @@ import {
   parseModerationPreferences,
   parseTagFavorites,
 } from "../queries/preferences.js";
+import { normalizeMuteSubject } from "../queries/mutes.js";
 import { normalizeTag } from "../queries/tags.js";
 import { parseNotificationPreferences } from "../services/notificationPreferences.js";
 import {
@@ -460,24 +461,16 @@ export function parsePrivateSpaceRecord(
 
   switch (collection) {
     case NAGI_PRIVATE.mute: {
-      const subjectType = record.subjectType;
-      let subject = record.subject;
-      if (typeof subject !== "string") return fail("subject must be a string");
-      if (subjectType === "actor") {
-        if (!DID_RE.test(subject)) fail("subject must be a DID");
-        if (subject === ctx.ownerDid) fail("cannot mute yourself");
-      } else if (subjectType === "tag") {
-        subject = normalizeTag(subject);
-        if (!subject || (subject as string).length > MAX_TAG_LENGTH)
-          fail("subject must be a hashtag");
-      } else {
-        return fail("unknown subjectType");
-      }
-      if (rkey !== muteRkey(subjectType, subject as string)) fail("rkey does not match subject");
+      // ユーザー・タグに加え、通報時の「自分には表示しない」（post・reaction・emoji、MOD-06）。
+      // 検証は AppView の setMute と同じ関数で行う（ApiError は上の catch で fail になる）。
+      const { subjectType, subject } = guard(() =>
+        normalizeMuteSubject(ctx.ownerDid, record.subjectType, record.subject),
+      );
+      if (rkey !== muteRkey(subjectType, subject)) fail("rkey does not match subject");
       return {
         kind: "mute",
         subjectType,
-        subject: subject as string,
+        subject,
         createdAt: date("createdAt"),
       };
     }

@@ -12,7 +12,12 @@
           "required": ["actors", "tags"],
           "properties": {
             "actors": { "type": "array", "items": { "type": "unknown" } },
-            "tags": { "type": "array", "items": { "type": "string" } }
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "contents": {
+              "type": "array",
+              "description": "ミュートした投稿・リアクション・カスタム絵文字（通報時に「自分には表示しない」を選んだもの）。表示用の情報付き。",
+              "items": { "type": "unknown" }
+            }
           }
         }
       },

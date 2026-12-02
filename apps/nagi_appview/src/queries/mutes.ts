@@ -13,7 +13,7 @@ import {
 import { and, eq, inArray, notInArray, sql, type SQL } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 import { assertAppviewWritable } from "../privateSpace/guard.js";
-import { loadReportHides } from "./reportActions.js";
+import { getMutedContentViews } from "./mutedContents.js";
 import { normalizeTag, postLacksTags } from "./tags.js";
 
 /**
@@ -41,20 +41,67 @@ const MAX_TAG_LENGTH = 640;
  */
 export async function loadMutes(viewerDid?: string): Promise<MuteSet> {
   if (!viewerDid) return EMPTY_MUTES;
-  const [rows, hides] = await Promise.all([
-    db
-      .select({ subjectType: nagiMutes.subjectType, subject: nagiMutes.subject })
-      .from(nagiMutes)
-      .where(eq(nagiMutes.muterDid, viewerDid)),
-    loadReportHides(viewerDid),
-  ]);
+  const rows = await db
+    .select({ subjectType: nagiMutes.subjectType, subject: nagiMutes.subject })
+    .from(nagiMutes)
+    .where(eq(nagiMutes.muterDid, viewerDid));
+  const of = (type: string) => rows.flatMap((r) => (r.subjectType === type ? [r.subject] : []));
   return {
-    actors: rows.flatMap((r) => (r.subjectType === "actor" ? [r.subject] : [])),
-    tags: rows.flatMap((r) => (r.subjectType === "tag" ? [r.subject] : [])),
-    posts: hides.posts,
-    reactions: hides.reactions,
+    actors: of("actor"),
+    tags: of("tag"),
+    posts: of("post"),
+    reactions: of("reaction"),
     viewer: viewerDid,
   };
+}
+
+const AT_URI = /^at:\/\/did:[a-z]+:[^/\s]+\/[^/\s]+\/[^/\s]+$/;
+const DID_RE = /^did:[a-z]+:\S+$/;
+
+/**
+ * ミュートの対象を検証し、保存する形に揃える。setMute と space の取り込みで共通に使う。
+ * post・reaction・emoji は通報時に「自分には表示しない」を選んだもの（MOD-06）。
+ */
+export function normalizeMuteSubject(
+  ownerDid: string,
+  subjectType: unknown,
+  subject: unknown,
+): { subjectType: MuteSubjectType; subject: string } {
+  if (typeof subject !== "string" || subject.length > 2048)
+    throw new ApiError(400, "invalid_request", "subject must be a string");
+  switch (subjectType) {
+    case "actor":
+      if (!/^did:(plc|web):/.test(subject))
+        throw new ApiError(400, "invalid_request", "subject must be a DID");
+      if (subject === ownerDid)
+        throw new ApiError(400, "invalid_request", "Cannot mute yourself");
+      return { subjectType, subject };
+    case "tag": {
+      const tag = normalizeTag(subject);
+      // チャンネル名から移したタグは空白を含みうるので、空白は弾かない（解除できなくなる）。
+      if (!tag || tag.length > MAX_TAG_LENGTH)
+        throw new ApiError(400, "invalid_request", "subject must be a hashtag");
+      return { subjectType, subject: tag };
+    }
+    case "post":
+      if (!AT_URI.test(subject))
+        throw new ApiError(400, "invalid_request", "subject must be a post URI");
+      return { subjectType, subject };
+    case "reaction": {
+      const [reactor, uri, extra] = subject.split(" ");
+      if (!reactor || !DID_RE.test(reactor) || !uri || !AT_URI.test(uri) || extra !== undefined)
+        throw new ApiError(400, "invalid_request", "subject must be \"<reactor DID> <post URI>\"");
+      if (reactor === ownerDid)
+        throw new ApiError(400, "invalid_request", "Cannot mute your own reaction");
+      return { subjectType, subject };
+    }
+    case "emoji":
+      if (!AT_URI.test(subject) || subject.split("/")[3] !== "blue.moji.collection.item")
+        throw new ApiError(400, "invalid_request", "subject must be a Bluemoji URI");
+      return { subjectType, subject };
+    default:
+      throw new ApiError(400, "invalid_request", "Unknown subjectType");
+  }
 }
 
 /**
@@ -136,10 +183,14 @@ export const sibNotMuted = (mutes: MuteSet, apply: boolean) =>
 
 /** 設定画面のミュート一覧。認証した本人の分しか組み立てないこと。 */
 export async function getMutesView(viewerDid: string): Promise<MutesView> {
-  const mutes = await loadMutes(viewerDid);
+  const [mutes, contents] = await Promise.all([
+    loadMutes(viewerDid),
+    getMutedContentViews(viewerDid),
+  ]);
   return {
     actors: await fetchActorViews(mutes.actors),
     tags: [...mutes.tags].sort(),
+    contents,
   };
 }
 
@@ -172,23 +223,11 @@ async function fetchActorViews(dids: string[]): Promise<ActorView[]> {
 /** ミュートの設定・解除。updateSeen と同じく冪等（二重実行しても同じ結果になる）。 */
 export async function setMute(
   viewerDid: string,
-  subjectType: MuteSubjectType,
-  subject: string,
+  rawSubjectType: MuteSubjectType,
+  rawSubject: string,
   muted: boolean,
 ): Promise<{ muted: boolean }> {
-  if (subjectType === "actor") {
-    if (!/^did:(plc|web):/.test(subject))
-      throw new ApiError(400, "invalid_request", "subject must be a DID");
-    if (subject === viewerDid)
-      throw new ApiError(400, "invalid_request", "Cannot mute yourself");
-  } else if (subjectType === "tag") {
-    subject = normalizeTag(subject);
-    // チャンネル名から移したタグは空白を含みうるので、空白は弾かない（解除できなくなる）。
-    if (!subject || subject.length > MAX_TAG_LENGTH)
-      throw new ApiError(400, "invalid_request", "subject must be a hashtag");
-  } else {
-    throw new ApiError(400, "invalid_request", "Unknown subjectType");
-  }
+  const { subjectType, subject } = normalizeMuteSubject(viewerDid, rawSubjectType, rawSubject);
   await assertAppviewWritable(viewerDid);
   if (muted) {
     await db

@@ -605,9 +605,23 @@ export type DeleteAccountDataResult = { success: true };
  * ミュート対象の種別。actor は相手の DID、tag はハッシュタグ（先頭の # を除いた小文字）を指す。
  * 廃止したチャンネルのミュートは、チャンネル名の tag ミュートへ移した。
  */
-export type MuteSubjectType = "actor" | "tag";
+/**
+ * post・reaction・emoji は通報時に「自分には表示しない」を選んだもの（MOD-06）。
+ * reaction の subject は "<送り手DID> <投稿URI>"。
+ */
+export type MuteSubjectType = "actor" | "tag" | "post" | "reaction" | "emoji";
 /** 自分のミュート一覧。本人以外には決して返さない。 */
-export type MutesView = { actors: ActorView[]; tags: string[] };
+/** ミュートした投稿・リアクション・絵文字の1件（設定画面の表示用）。 */
+export type MutedContentView = {
+  subjectType: "post" | "reaction" | "emoji";
+  subject: string;
+  reactor?: ActorView;
+  post?: { author: ActorView; text: string };
+  emoji?: EmojiView;
+  emojiName?: string;
+  createdAt: string;
+};
+export type MutesView = { actors: ActorView[]; tags: string[]; contents?: MutedContentView[] };
 /** リアクションの通報で選ぶ送り手。reactions は付けた絵文字（新しい順）。 */
 export type ReactionSenderView = {
   actor: ActorView;

@@ -1,18 +1,14 @@
-import {
-  db,
-  nagiOperatorActions,
-  nagiReportHides,
-} from "@bsky-affirmative-bot/database";
+import { db, nagiOperatorActions } from "@bsky-affirmative-bot/database";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 
 /**
  * 通報の措置（nagi_client change add-report-actions）。
- * - 本人の非表示（MOD-06・API-18）: 通報した人にだけ対象を見えなくする。ミュートと同じく非公開。
+ * 通報した人にだけ対象を見えなくする「自分には表示しない」は、ミュートの種類（post・reaction・emoji）
+ * として mutes.ts が扱う（MOD-06・API-18）。
  * - 運営の全体措置（API-19・API-20）: Discord の通報通知から運営が取る。BAN は持たない。
  */
 
-export type ReportHideType = "post" | "reaction" | "emoji";
 export type OperatorTargetType = "post" | "reaction" | "emoji" | "emoji_author";
 export type OperatorAction = "blur" | "hide" | "exclude";
 
@@ -22,96 +18,6 @@ export const OPERATOR_BLUR_LABEL = "operator";
 /** リアクションの措置の鍵。その人がその投稿に付けたリアクション（付け直しを含む）。 */
 export const reactionKey = (reactorDid: string, subjectUri: string) =>
   `${reactorDid} ${subjectUri}`;
-
-export type ReportHideSet = {
-  posts: string[];
-  /** reactionKey の配列。 */
-  reactions: string[];
-  emojis: string[];
-};
-export const EMPTY_REPORT_HIDES: ReportHideSet = { posts: [], reactions: [], emojis: [] };
-
-/** 本人の非表示。除外の条件にだけ使い、本人以外の応答に含めないこと。 */
-export async function loadReportHides(viewerDid?: string): Promise<ReportHideSet> {
-  if (!viewerDid) return EMPTY_REPORT_HIDES;
-  const rows = await db
-    .select({
-      subjectType: nagiReportHides.subjectType,
-      subject: nagiReportHides.subject,
-      reactorDid: nagiReportHides.reactorDid,
-    })
-    .from(nagiReportHides)
-    .where(eq(nagiReportHides.ownerDid, viewerDid));
-  if (!rows.length) return EMPTY_REPORT_HIDES;
-  return {
-    posts: rows.flatMap((r) => (r.subjectType === "post" ? [r.subject] : [])),
-    reactions: rows.flatMap((r) =>
-      r.subjectType === "reaction" ? [reactionKey(r.reactorDid, r.subject)] : [],
-    ),
-    emojis: rows.flatMap((r) => (r.subjectType === "emoji" ? [r.subject] : [])),
-  };
-}
-
-export type ReportHideInput =
-  | { subjectType: "post"; subject: string }
-  | { subjectType: "reaction"; subject: string; reactorDid: string }
-  | { subjectType: "emoji"; subject: string };
-
-export async function saveReportHide(ownerDid: string, input: ReportHideInput) {
-  await db
-    .insert(nagiReportHides)
-    .values({
-      ownerDid,
-      subjectType: input.subjectType,
-      subject: input.subject,
-      reactorDid: input.subjectType === "reaction" ? input.reactorDid : "",
-    })
-    .onConflictDoNothing();
-}
-
-export function parseReportHideInput(body: unknown): ReportHideInput {
-  const value = (body ?? {}) as Record<string, unknown>;
-  const { subjectType, subject, reactorDid } = value;
-  if (typeof subject !== "string" || !subject.startsWith("at://") || subject.length > 2048)
-    throw new ApiError(400, "invalid_request", "subject must be an AT-URI");
-  if (subjectType === "post" || subjectType === "emoji") return { subjectType, subject };
-  if (subjectType === "reaction") {
-    if (typeof reactorDid !== "string" || !/^did:[a-z]+:\S+$/.test(reactorDid))
-      throw new ApiError(400, "invalid_request", "reactorDid must be a DID");
-    return { subjectType, subject, reactorDid };
-  }
-  throw new ApiError(400, "invalid_request", "subjectType is invalid");
-}
-
-/** 本人の非表示の解除。冪等。 */
-export async function deleteReportHide(ownerDid: string, body: unknown) {
-  const input = parseReportHideInput(body);
-  await db
-    .delete(nagiReportHides)
-    .where(
-      and(
-        eq(nagiReportHides.ownerDid, ownerDid),
-        eq(nagiReportHides.subjectType, input.subjectType),
-        eq(nagiReportHides.subject, input.subject),
-        eq(nagiReportHides.reactorDid, input.subjectType === "reaction" ? input.reactorDid : ""),
-      ),
-    );
-  return {};
-}
-
-/** 本人の非表示の一覧（設定画面）。認証した本人の分しか組み立てないこと。 */
-export async function listReportHides(ownerDid: string) {
-  return db
-    .select({
-      subjectType: nagiReportHides.subjectType,
-      subject: nagiReportHides.subject,
-      reactorDid: nagiReportHides.reactorDid,
-      createdAt: nagiReportHides.createdAt,
-    })
-    .from(nagiReportHides)
-    .where(eq(nagiReportHides.ownerDid, ownerDid))
-    .orderBy(desc(nagiReportHides.createdAt));
-}
 
 /** 指定した鍵のうち、運営の措置があるものと、その措置。 */
 export async function operatorActionsFor(

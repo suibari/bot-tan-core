@@ -54,8 +54,8 @@ const muteFilter = (mutedActors: string[]) =>
 
 /**
  * 通報の措置で隠したものの通知を除く（MOD-06・API-19）。未読数と必ず同じ条件を使うこと。
- * - 運営が全体非表示にしたリアクション（送り手・投稿の組）と、本人が非表示にしたリアクション
- * - 運営が全体非表示にした投稿・本人が非表示にした投稿が理由の通知（自分の投稿は除く）
+ * - 運営が全体非表示にしたリアクション（送り手・投稿の組）と、本人がミュートしたリアクション
+ * - 運営が全体非表示にした投稿・本人がミュートした投稿が理由の通知（自分の投稿は除く）
  */
 const reportActionFilter = (did: string) => [
   sql`not (${nagiNotifications.type} = 'reaction' and exists (
@@ -64,11 +64,10 @@ const reportActionFilter = (did: string) => [
       and operator_action.target_key = ${nagiNotifications.actorDid} || ' ' || ${nagiNotifications.subjectUri}
   ))`,
   sql`not (${nagiNotifications.type} = 'reaction' and exists (
-    select 1 from nagi.report_hides as report_hide
-    where report_hide.owner_did = ${did}
-      and report_hide.subject_type = 'reaction'
-      and report_hide.subject = ${nagiNotifications.subjectUri}
-      and report_hide.reactor_did = ${nagiNotifications.actorDid}
+    select 1 from nagi.mutes as content_mute
+    where content_mute.muter_did = ${did}
+      and content_mute.subject_type = 'reaction'
+      and content_mute.subject = ${nagiNotifications.actorDid} || ' ' || ${nagiNotifications.subjectUri}
   ))`,
   sql`(${nagiNotifications.actorDid} = ${did} or not exists (
     select 1 from nagi.operator_actions as operator_action
@@ -77,10 +76,10 @@ const reportActionFilter = (did: string) => [
       and operator_action.target_key = ${nagiNotifications.reasonUri}
   ))`,
   sql`not exists (
-    select 1 from nagi.report_hides as report_hide
-    where report_hide.owner_did = ${did}
-      and report_hide.subject_type = 'post'
-      and report_hide.subject = ${nagiNotifications.reasonUri}
+    select 1 from nagi.mutes as content_mute
+    where content_mute.muter_did = ${did}
+      and content_mute.subject_type = 'post'
+      and content_mute.subject = ${nagiNotifications.reasonUri}
   )`,
 ];
 

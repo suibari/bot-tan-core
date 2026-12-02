@@ -15,11 +15,11 @@ const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig, PgTable } = await import("drizzle-orm/pg-core");
 const { is } = await import("drizzle-orm");
-const { createReport, getReportHides, resetReportRateLimit } = await import(
-  "../src/queries/reports.js"
+const { resetReportRateLimit } = await import("../src/queries/reports.js");
+const { getMutesView, setMute } = await import("../src/queries/mutes.js");
+const { recordOperatorAction, revertOperatorAction, reactionKey } = await import(
+  "../src/queries/reportActions.js"
 );
-const { deleteReportHide, recordOperatorAction, revertOperatorAction, reactionKey } =
-  await import("../src/queries/reportActions.js");
 const { getReactionViews } = await import("../src/queries/reactions.js");
 const { fetchPostRows, hydratePostViews } = await import("../src/queries/timeline.js");
 const { searchEmojis } = await import("../src/services/emoji.js");
@@ -42,16 +42,15 @@ before(async () => {
         .join(", ")})`,
     );
   }
-  await client`alter table nagi.report_hides alter column reactor_did set default ''`;
-  await client`alter table nagi.report_hides alter column created_at set default now()`;
+  await client`alter table nagi.mutes alter column created_at set default now()`;
   await client`alter table nagi.operator_actions alter column created_at set default now()`;
-  await client`create unique index on nagi.report_hides (owner_did, subject_type, subject, reactor_did)`;
+  await client`create unique index on nagi.mutes (muter_did, subject_type, subject)`;
   await client`create unique index on nagi.operator_actions (target_type, target_key)`;
 });
 beforeEach(async () => {
   if (!testUrl) return;
   resetReportRateLimit();
-  await client`truncate nagi.posts, nagi.reactions, nagi.mutes, nagi.report_hides,
+  await client`truncate nagi.posts, nagi.reactions, nagi.mutes, nagi.private_spaces,
     nagi.operator_actions, nagi.emojis, nagi.notifications, nagi.actors, nagi.age_assurance`;
 });
 after(() => client.end());
@@ -85,27 +84,30 @@ async function emoji(did: string, name: string) {
 const operator = (targetType: "post" | "reaction" | "emoji" | "emoji_author", targetKey: string, action: "blur" | "hide" | "exclude") =>
   recordOperatorAction({ targetType, targetKey, action, actor: "mod (1)" });
 
-test("通報が届いたら、通報者には投稿を見えなくし、一覧と解除ができる（MOD-06）", { skip }, async () => {
+test("投稿をミュートすると一覧に出て、解除できる（MOD-06・API-18）", { skip }, async () => {
   await post(otherPost, other, "気になる投稿");
-  await createReport(me, { subject: { uri: otherPost }, reason: "harassment", hideForMe: true });
-  const { items } = await getReportHides(me);
-  assert.deepEqual(items.map((i) => [i.subjectType, i.subject]), [["post", otherPost]]);
-  assert.equal(items[0].post?.text, "気になる投稿");
-  await deleteReportHide(me, { subjectType: "post", subject: otherPost });
-  assert.deepEqual((await getReportHides(me)).items, []);
+  await setMute(me, "post", otherPost, true);
+  const { contents } = await getMutesView(me);
+  assert.deepEqual(contents?.map((i) => [i.subjectType, i.subject]), [["post", otherPost]]);
+  assert.equal(contents?.[0].post?.text, "気になる投稿");
+  await setMute(me, "post", otherPost, false);
+  assert.deepEqual((await getMutesView(me)).contents, []);
 });
 
-test("リアクションを通報して非表示にすると、自分の投稿の表示と通知から除く", { skip }, async () => {
+test("リアクションをミュートすると、自分の投稿の表示と通知から除く", { skip }, async () => {
   await post(myPost, me, "自分の投稿");
   await react(reactor, myPost);
   await react("did:plc:friend", myPost);
   await client`insert into nagi.notifications (id, recipient_did, type, actor_did, subject_uri, reason_uri, created_at, group_key)
     values (gen_random_uuid(), ${me}, 'reaction', ${reactor}, ${myPost}, ${`at://${reactor}/com.suibari.nagi.reaction/🎉`}, now(), gen_random_uuid())`;
-  await createReport(me, { subject: { uri: myPost, reactor }, reason: "harassment", hideForMe: true });
+  await setMute(me, "reaction", reactionKey(reactor, myPost), true);
 
   const reactions = (await getReactionViews([myPost], me)).get(myPost);
   assert.deepEqual(reactions?.[0].reactors.map((a) => a.did), ["did:plc:friend"]);
   assert.equal((await getNotifications(me, 10)).items.length, 0);
+  const { contents } = await getMutesView(me);
+  assert.equal(contents?.[0].reactor?.did, reactor);
+  assert.equal(contents?.[0].post?.text, "自分の投稿");
 });
 
 test("運営が全体非表示にしたリアクションは送り手にだけ残す（API-19）", { skip }, async () => {

@@ -89,8 +89,7 @@ import {
   putBookmark,
   putBookmarkFolder,
 } from "../queries/bookmarks.js";
-import { createReport, getReactionSenders, getReportHides } from "../queries/reports.js";
-import { deleteReportHide } from "../queries/reportActions.js";
+import { createReport, getReactionSenders } from "../queries/reports.js";
 import { getMyNagi } from "../queries/myNagi.js";
 import {
   claimAnniversaryCards,
@@ -349,29 +348,6 @@ xrpc.get(
       res
         .set("Cache-Control", "private, no-store")
         .json(await getReactionSenders(req.viewerDid!, String(req.query.uri ?? "")));
-    } catch (e) {
-      next(e);
-    }
-  },
-);
-// 通報して自分にだけ見えなくしたもの（本人だけ、MOD-06）。
-xrpc.get(
-  `/${NAGI.getReportHides}`,
-  requiredServiceAuth(NAGI.getReportHides),
-  async (req, res, next) => {
-    try {
-      res.set("Cache-Control", "private, no-store").json(await getReportHides(req.viewerDid!));
-    } catch (e) {
-      next(e);
-    }
-  },
-);
-xrpc.post(
-  `/${NAGI.deleteReportHide}`,
-  requiredServiceAuth(NAGI.deleteReportHide),
-  async (req, res, next) => {
-    try {
-      res.json(await deleteReportHide(req.viewerDid!, req.body));
     } catch (e) {
       next(e);
     }
