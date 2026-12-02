@@ -111,11 +111,17 @@ fi
 
 if [ "$RESTART_BOT" = true ]; then
     echo "♻️  Restarting Bot Server..."
+    # 起動回数の上限（scripts/systemd/bot-login.conf）は手動の restart も数える。
+    # 短時間のデプロイが重なっても拒否されないよう、先に数え直す。
+    sudo systemctl reset-failed bsky-bot.service 2>/dev/null || true
     sudo systemctl restart bsky-bot.service
 fi
 
 if [ "$RESTART_NAGI_BOT" = true ]; then
     echo "♻️  Restarting Nagi Bot Server..."
+    # 起動回数の上限（scripts/systemd/bot-login.conf）は手動の restart も数える。
+    # 短時間のデプロイが重なっても拒否されないよう、先に数え直す。
+    sudo systemctl reset-failed nagi-bot.service 2>/dev/null || true
     sudo systemctl restart nagi-bot.service
 fi
 
