@@ -211,7 +211,7 @@ export const config = {
   // config.dev（NODE_ENV=development）のときだけ効く。
   privateSpaceAllowInsecure: isDev && process.env.NAGI_PRIVATE_SPACE_ALLOW_INSECURE === "true",
   // DID の解決先。試験でローカルの PLC を使うときだけ指定する。未指定なら plc.directory。
-  plcUrl: process.env.NAGI_PLC_URL || undefined,
+  plcUrl: isDev ? process.env.NAGI_PLC_URL || undefined : undefined,
   // 内部エンドポイント(/internal)専用のループバックポート。nagi_bot_server と同じく
   // 127.0.0.1 に束縛して OS にアクセス制御させるので、共有シークレットは持たない。
   internalPort: integer("NAGI_APPVIEW_INTERNAL_PORT", 3004, 1, 65_535),

@@ -69,6 +69,8 @@ import {
 } from "@bsky-affirmative-bot/database";
 import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, eq, inArray, like, or, sql } from "drizzle-orm";
+import { withDidLock, withPrivateSpaceLock } from "../ingest/didLock.js";
+import { forgetSpaceSession } from "../privateSpace/sessions.js";
 
 const NAGI_BOT_SERVER_URL =
   process.env.NAGI_BOT_SERVER_URL || "http://localhost:3003";
@@ -135,8 +137,17 @@ async function deleteBotSchemaData(tx: Tx, did: string) {
 }
 
 export async function deleteAccountData(did: string) {
+  return withPrivateSpaceLock(did, () => withDidLock(did, async () => {
+    const result = await purgeAccountData(did);
+    forgetSpaceSession(did);
+    return result;
+  }));
+}
+
+async function purgeAccountData(did: string) {
   await purgeDiaryRecords(did);
   await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${did}))`);
     const postUri = `at://${did}/${NAGI.post}/%`;
     const reactionUri = `at://${did}/${NAGI.reaction}/%`;
     const newsUri = `at://${did}/${NAGI.news}/%`;

@@ -23,6 +23,7 @@ import {
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { asc, eq, sql } from "drizzle-orm";
 import { config } from "../config.js";
+import { withPrivateSpaceLock } from "../ingest/didLock.js";
 import { ApiError } from "../middleware/errors.js";
 import { toPrivateSpaceRecords, type PrivateRows } from "./records.js";
 import { loadPrivateStorage, storageMode, type StorageRow } from "./guard.js";
@@ -60,7 +61,7 @@ export async function beginPrivateSpaceMigration(
   if (space !== nagiPrivateSpaceUri(did))
     throw new ApiError(400, "invalid_request", "space must be your own Nagi private space");
   const spaceUri = space as string;
-  return db.transaction(async (tx) => {
+  return withPrivateSpaceLock(did, () => db.transaction(async (tx) => {
     // ブックマーク・下書き・非公開リストの書き込みと同じロック。門番の確認から書き込みまでの
     // 間に移行が始まって、書き出しから漏れる行ができないようにする。
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${did}))`);
@@ -78,7 +79,7 @@ export async function beginPrivateSpaceMigration(
       })
       .returning();
     return statusView(row);
-  });
+  }));
 }
 
 /**
@@ -89,13 +90,16 @@ export async function beginPrivateSpaceMigration(
 export async function abortPrivateSpaceMigration(
   did: string,
 ): Promise<PrivateSpaceStatusView> {
-  forgetSpaceSession(did);
-  const [row] = await db
-    .update(nagiPrivateSpaces)
-    .set({ storage: "appview", changedAt: new Date(), dirtyAt: null })
-    .where(eq(nagiPrivateSpaces.did, did))
-    .returning();
-  return statusView(row);
+  return withPrivateSpaceLock(did, () => db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${did}))`);
+    forgetSpaceSession(did);
+    const [row] = await tx
+      .update(nagiPrivateSpaces)
+      .set({ storage: "appview", changedAt: new Date(), dirtyAt: null })
+      .where(eq(nagiPrivateSpaces.did, did))
+      .returning();
+    return statusView(row);
+  }));
 }
 
 export async function loadPrivateRows(did: string): Promise<PrivateRows> {

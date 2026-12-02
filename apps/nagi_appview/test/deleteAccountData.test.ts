@@ -7,6 +7,8 @@ process.env.NAGI_BOT_DID ??= "did:plc:bot";
 const database = await import("@bsky-affirmative-bot/database");
 const { getTableConfig, PgDialect } = await import("drizzle-orm/pg-core");
 const { deleteAccountData } = await import("../src/services/deleteAccountData.js");
+const { withPrivateSpaceLock } = await import("../src/ingest/didLock.js");
+const { getSpaceSession, setSpaceSession } = await import("../src/privateSpace/sessions.js");
 
 test("退会で botたんの自動リアクション台帳も本人分を消す", async (t) => {
   const did = "did:plc:leaving";
@@ -14,6 +16,7 @@ test("退会で botたんの自動リアクション台帳も本人分を消す"
   const deletes: Array<{ table: string; sql: string; params: unknown[] }> = [];
   // DB を使わずに発行される delete を記録する。select は常に空。
   const tx = {
+    execute: async () => undefined,
     select: () => {
       const chain: any = {
         from: () => chain,
@@ -44,6 +47,32 @@ test("退会で botたんの自動リアクション台帳も本人分を消す"
   );
 });
 
+test("退会は実行中の Space 同期を待ち、終了時に credential を消す", async (t) => {
+  const did = "did:plc:space-owner";
+  setSpaceSession(did, {
+    target: {
+      did,
+      space: `at:space/${did}/com.suibari.nagi.private/self`,
+      pdsUrl: new URL("https://pds.example"),
+      kemKey: "did:key:fixture",
+    },
+    credential: "fixture",
+    expiresAt: new Date(Date.now() + 600_000),
+  });
+  const transaction = t.mock.method(database.db, "transaction", async () => undefined);
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }));
+  const finishSync = Promise.withResolvers<void>();
+  const syncing = withPrivateSpaceLock(did, () => finishSync.promise);
+  const deleting = deleteAccountData(did);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(transaction.mock.callCount(), 0);
+  finishSync.resolve();
+  await syncing;
+  assert.deepEqual(await deleting, { success: true });
+  assert.equal(transaction.mock.callCount(), 1);
+  assert.equal(getSpaceSession(did), undefined);
+});
+
 test("退会でこっそり投稿の翻訳キャッシュは消し、他人が付けたリアクションは残す", async (t) => {
   const did = "did:plc:leaving";
   // こっそり投稿の URI は AppView の authority なので `at://${did}/...` では引けない。
@@ -51,6 +80,7 @@ test("退会でこっそり投稿の翻訳キャッシュは消し、他人が�
   const dialect = new PgDialect();
   const deletes: Array<{ table: string; sql: string; params: unknown[] }> = [];
   const tx = {
+    execute: async () => undefined,
     select: () => {
       const chain: any = {
         from: () => chain,
@@ -96,6 +126,7 @@ test("退会で置いたカードは残し、提供者と「〜からもらっ�
   const updates: Array<{ table: string; set: any; sql: string; params: unknown[] }> = [];
   const inserts: Array<{ table: string; values: any }> = [];
   const tx = {
+    execute: async () => undefined,
     select: () => {
       const chain: any = {
         from: (table: any) => {

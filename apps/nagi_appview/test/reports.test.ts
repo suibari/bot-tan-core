@@ -4,8 +4,10 @@ import test from "node:test";
 process.env.NAGI_BOT_DID ??= "did:plc:bot";
 process.env.ALLOW_DEV_APPVIEW_NOTIFICATIONS = "true";
 process.env.NAGI_REPORT_DISCORD_WEBHOOK_URL = "https://discord.example/reports";
+process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/test";
 
-const { parseReportInput, takeReportSlot, resetReportRateLimit } = await import(
+const { db, nagiReactions } = await import("@bsky-affirmative-bot/database");
+const { createReport, parseReportInput, takeReportSlot, resetReportRateLimit } = await import(
   "../src/queries/reports.js"
 );
 const { buildReportPayload, sendReport } = await import(
@@ -92,6 +94,30 @@ test("リアクションの通報には、リアクション先の投稿を添�
   const names = payload.embeds[0].fields.map((field) => field.name);
   assert.ok(names.includes("絵文字"));
   assert.ok(names.includes("リアクション先の投稿"));
+});
+
+test("リアクション通報の照合と送信は投稿所有者だけに許す", async (t) => {
+  const owner = "did:plc:author";
+  let reactionLookups = 0;
+  t.mock.method(db, "select", () => ({
+    from: (table: unknown) => ({
+      where: () => {
+        if (table === nagiReactions) {
+          reactionLookups++;
+          return Promise.resolve([{ uri: REACTION, emoji: "🎉" }]);
+        }
+        return { limit: async () => [{ did: owner, uri: POST, text: "公開投稿" }] };
+      },
+    }),
+  }));
+  const send = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 204 }));
+  const input = { subject: { uri: POST, reactor: "did:plc:reactor" }, reason: "spam" };
+  await assert.rejects(createReport("did:plc:reader", input), { status: 404 });
+  assert.equal(reactionLookups, 0);
+  assert.equal(send.mock.callCount(), 0);
+  assert.deepEqual(await createReport(owner, input), {});
+  assert.equal(reactionLookups, 1);
+  assert.equal(send.mock.callCount(), 1);
 });
 
 test("Webhook が失敗したら呼び出し側へ失敗を返す", async () => {

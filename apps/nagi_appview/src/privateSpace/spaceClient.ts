@@ -6,9 +6,10 @@ import {
   createSpaceSigHeaders,
   encapsulate,
   formatMacRequest,
-  parseSpaceToken,
+  spaceHostAud,
   verifyCommit,
   verifyRepoStarFull,
+  verifySpaceToken,
   type SpaceCommit,
   type VerifiedRecord,
 } from "@atproto/space";
@@ -27,6 +28,8 @@ import { config } from "../config.js";
  */
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_JSON_BYTES = 64 * 1024;
+const MAX_REPO_BYTES = 32 * 1024 * 1024;
 
 const resolver = new IdResolver(config.plcUrl ? { plcUrl: config.plcUrl } : {});
 const fetcher: typeof fetch = config.privateSpaceAllowInsecure
@@ -111,10 +114,50 @@ async function call(
     throw new SpaceRequestError(method, 0, undefined, String(error));
   }
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
-    throw new SpaceRequestError(method, response.status, body.error, body.message ?? "");
+    const body = await readJson(response).catch(() => undefined);
+    const error = typeof body?.error === "string" && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(body.error)
+      ? body.error
+      : undefined;
+    throw new SpaceRequestError(method, response.status, error, "PDS request failed");
   }
   return response;
+}
+
+export async function readSpaceBody(response: Response, limit: number): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = response.body?.getReader();
+  if (!reader) return new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    if (Number(response.headers.get("content-length")) > limit)
+      throw new Error("Space response exceeds size limit");
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new Error("Space response exceeds size limit");
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+}
+
+async function readJson(response: Response): Promise<Record<string, unknown>> {
+  const value: unknown = JSON.parse(new TextDecoder().decode(await readSpaceBody(response, MAX_JSON_BYTES)));
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Invalid Space response");
+  return value as Record<string, unknown>;
 }
 
 export type SpaceNotify = { endpoint: string; token: string };
@@ -130,6 +173,19 @@ export async function authorizeSync(
   notify?: SpaceNotify,
 ): Promise<SpaceCredential> {
   const keypair = await getCredentialKey();
+  const getSigningKey = (iss: string, forceRefresh: boolean) => {
+    if (iss !== target.did) throw new Error("Space token issuer must match the account");
+    return resolver.did.resolveAtprotoKey(iss, forceRefresh);
+  };
+  try {
+    await verifySpaceToken("delegation", delegationToken, {
+      getSigningKey,
+      aud: spaceHostAud(target.did as `did:${string}`),
+      sub: target.space,
+    });
+  } catch {
+    throw new SpaceRequestError("authorizeSpaceSync", 400, "InvalidDelegationToken", "Delegation could not be verified");
+  }
   const response = await call(target, "com.atproto.space.authorizeSpaceSync", {
     body: {
       space: target.space,
@@ -138,9 +194,18 @@ export async function authorizeSync(
       ...(notify ? { notify } : {}),
     },
   });
-  const { credential } = (await response.json()) as { credential: string };
-  const { exp } = parseSpaceToken("credential", credential).payload;
-  return { credential, expiresAt: new Date(exp * 1000) };
+  try {
+    const { credential } = await readJson(response);
+    if (typeof credential !== "string") throw new Error("Missing Space credential");
+    const { payload } = await verifySpaceToken("credential", credential, {
+      getSigningKey,
+      sub: target.space,
+    });
+    if (payload.cnf.kid !== keypair.did()) throw new Error("Space credential key does not match");
+    return { credential, expiresAt: new Date(payload.exp * 1000) };
+  } catch {
+    throw new SpaceRequestError("authorizeSpaceSync", 502, "InvalidCredential", "Credential could not be verified");
+  }
 }
 
 /**
@@ -208,7 +273,7 @@ export async function fetchLatestCommit(
     if (isRepoNotFound(error)) return null;
     throw error;
   }
-  const body = (await response.json()) as { commit: unknown };
+  const body = await readJson(response);
   const commit = jsonToLex(body.commit as never) as unknown as SpaceCommit;
   verifyCommit(commit, { ...verifyParams(target), ...encapsulation, headers: response.headers });
   return commit;
@@ -235,7 +300,7 @@ export async function fetchRepo(
     if (isRepoNotFound(error)) return { commit: null, records: [] };
     throw error;
   }
-  const body = new Uint8Array(await response.arrayBuffer());
+  const body = await readSpaceBody(response, MAX_REPO_BYTES);
   return verifyRepoStarFull([body], {
     ...verifyParams(target),
     ...encapsulation,

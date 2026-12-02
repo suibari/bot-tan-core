@@ -20,6 +20,7 @@ import { BOOKMARK_FOLDER_LIMIT, BOOKMARK_LIMIT } from "../queries/bookmarks.js";
 import { DRAFT_LIMIT } from "../queries/drafts.js";
 import { PRIVATE_LIST_LIMIT } from "../queries/privateList.js";
 import { refreshBlueskyPushRecipient } from "../services/blueskyPush.js";
+import { loadPrivateStorage, storageMode, type StorageRow } from "./guard.js";
 import type { ParsedPrivateRecord } from "./records.js";
 
 /**
@@ -41,9 +42,10 @@ const newestFirst = <T>(items: T[], at: (item: T) => Date) =>
 export type ApplyResult = { applied: number; skipped: number };
 
 export async function applySpaceSnapshot(
-  did: string,
+  expected: StorageRow,
   records: ParsedPrivateRecord[],
-): Promise<ApplyResult> {
+): Promise<ApplyResult | undefined> {
+  const { did } = expected;
   const of = <K extends ParsedPrivateRecord["kind"]>(kind: K) =>
     records.filter((record): record is Of<K> => record.kind === kind);
   const single = <K extends ParsedPrivateRecord["kind"]>(kind: K) => of(kind)[0];
@@ -57,9 +59,16 @@ export async function applySpaceSnapshot(
     .where(eq(nagiNotificationPreferences.did, did))
     .limit(1);
 
-  await db.transaction(async (tx) => {
+  const appliedToCurrentSpace = await db.transaction(async (tx) => {
     // 従来の書き込み API と同じロック。取り込みの途中に AppView 側の書き込みが割り込まないようにする。
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${did}))`);
+    const current = await loadPrivateStorage(did, tx);
+    if (
+      !current ||
+      storageMode(current) !== "space" ||
+      current.notifyToken !== expected.notifyToken ||
+      current.changedAt.getTime() !== expected.changedAt.getTime()
+    ) return false;
 
     // ミュート
     const mutes = new Map(of("mute").map((m) => [`${m.subjectType}\u0000${m.subject}`, m]));
@@ -211,7 +220,9 @@ export async function applySpaceSnapshot(
       await tx.insert(nagiFeedTabs).values({ did, tabs: tabs.tabs, updatedAt: tabs.updatedAt });
       applied++;
     }
+    return true;
   });
+  if (!appliedToCurrentSpace) return undefined;
 
   // 日記の区切りは履歴（いつから効くか）を伴うので、専用の保存処理を通す。値が変わったときだけ。
   // 自動検出のタイムゾーンは AppView が正本なので触らない。
