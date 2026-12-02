@@ -13,7 +13,8 @@
     "backfill": "tsx --env-file=../../.env scripts/backfill-from-repos.ts",
     "moderation:reprocess-invalid": "tsx --env-file=../../.env scripts/reprocessRejectedInput.ts",
     "test:push": "tsx --env-file=../../.env scripts/testPush.ts",
-    "trilines:purge-unshared": "tsx --env-file=../../.env scripts/purgeUnsharedTrilines.ts"
+    "trilines:purge-unshared": "tsx --env-file=../../.env scripts/purgeUnsharedTrilines.ts",
+    "emoji:restore-moderated": "tsx --env-file=../../.env scripts/restoreModeratedEmojis.ts"
   },
   "dependencies": {
     "@atproto/common": "^0.7.2",

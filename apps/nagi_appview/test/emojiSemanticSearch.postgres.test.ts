@@ -15,7 +15,8 @@ process.env.OLLAMA_EMBED_BASE_URL = "http://embed.test/v1";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
-const { searchEmojisSemantic } = await import("../src/services/emoji.js");
+const { EMOJI_REJECTED_LABEL, resolveEmojiAliases, searchEmojis, searchEmojisSemantic } =
+  await import("../src/services/emoji.js");
 const { syncUnicodeEmojis } = await import("../src/services/unicodeEmojiIndex.js");
 
 const DIMENSIONS = 1024;
@@ -76,15 +77,20 @@ async function emoji(
     distance?: number;
     adultOnly?: boolean;
     indexedAt?: string;
+    /** null は判定待ち。既定は判定済み（allow）。 */
+    moderationVersion?: string | null;
+    moderationLabels?: string[];
   } = {},
 ) {
   const did = opts.did ?? "did:plc:alice";
   const uri = `at://${did}/blue.moji.collection.item/${name.replaceAll(":", "")}-${++seq}`;
   const formats = { version: 1, asset: { kind: "blob", value: "bafkrei", mediaType: "image/png" } };
   await client`insert into nagi.emojis
-    (uri, cid, did, name, formats, adult_only, moderation_labels, created_at, indexed_at,
+    (uri, cid, did, name, formats, adult_only, moderation_labels, moderation_version, created_at, indexed_at,
      search_text, search_text_cid, embedding)
-    values (${uri}, 'cid', ${did}, ${name}, ${JSON.stringify(formats)}::jsonb, ${opts.adultOnly ?? false}, '{}',
+    values (${uri}, 'cid', ${did}, ${name}, ${JSON.stringify(formats)}::jsonb, ${opts.adultOnly ?? false},
+      ${opts.moderationLabels ?? []},
+      ${opts.moderationVersion === undefined ? "test-rule" : opts.moderationVersion},
       '2026-10-01T00:00:00Z', ${opts.indexedAt ?? "2026-10-01T00:00:00Z"},
       ${opts.searchText ?? null}, 'cid',
       ${opts.distance === undefined ? null : literal(vectorAt(opts.distance))}::vector)`;
@@ -226,4 +232,25 @@ test("Unicode 絵文字の同期は全件を入れ、変わらない行の埋め
   assert.equal(byEmoji["🔥"].cleared, true);
   assert.equal(byEmoji["🌸"].cleared, false);
   assert.notEqual(byEmoji["🌸"].data_version, "old");
+});
+
+test("判定を通っていない絵文字は候補に出さない（API-17）", { skip: !testUrl }, async () => {
+  await emoji(":neko-ok:");
+  await emoji(":neko-pending:", { moderationVersion: null });
+  await emoji(":neko-legacy:", { moderationVersion: "legacy" });
+  await emoji(":neko-labeled:", { moderationLabels: ["sexual"] });
+  await emoji(":neko-rejected:", { moderationLabels: [EMOJI_REJECTED_LABEL] });
+
+  assert.deepEqual(names(await searchEmojis({ q: "neko", limit: 10 })), [":neko-ok:"]);
+  embedAvailable = false;
+  assert.deepEqual(
+    names(await searchEmojisSemantic({ q: "neko", limit: 10, includeUnicode: false })),
+    [":neko-ok:"],
+  );
+  const aliases = await resolveEmojiAliases([
+    { name: ":neko-ok:" },
+    { name: ":neko-rejected:" },
+  ]);
+  assert.equal(aliases[0].emoji?.name, ":neko-ok:");
+  assert.equal(aliases[1].emoji, undefined);
 });
