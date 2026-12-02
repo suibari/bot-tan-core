@@ -407,9 +407,33 @@ Homebrew が 0.2.10 以降を出したら、`brew upgrade goat && brew link --ov
 - 通し確認: 実 PDS 0.6.0 とブラウザで、移行（不一致0）と、下書きの画像/ALT/CW の復元を確認した。
 - マージ時の作業: deploy.sh による lexicon の再公開（`private/draft.json`、goat 0.2.10）。DB の変更と再認可は無い。
 
+### 第3段：リアクション（12/2）
+
+公開 repo のリアクション（`com.suibari.nagi.reaction`）は、`listRecords` や firehose から誰が誰に付けたかを辿れる。
+移行した人のリアクションを本人の space に置く。クライアント側の仕様は nagi_client の
+`openspec/changes/move-reactions-to-private-space/`（FEED-13・FEED-14・API-13・API-14）。
+
+- `com.suibari.nagi.private.reaction` を足し、space type の `collections` に加えた。中身は公開のリアクションと同じ。
+  rkey は `"reaction" + U+0000 + subject + U+0000 + emojiKey` の SHA-256（emojiKey は `nagiReactions.emojiKey` と同じ）。
+- 取り込みは `privateSpace/reactions.ts`。行は公開のリアクションと同じ `nagiReactions` に置き、URI を
+  `at:space/...` にする。検証・Bluemoji の解決・重複判定・通知は `applyMutation`（`spaceRecordUri`）をそのまま通す。
+  表示・おすすめ・年表・分析・biorhythm の統計（`totalReactions`・時間別の集計）はテーブルを共有するので、そのまま数えられる。
+- 未移行の人と Spaces 未対応の PDS の人は、今までどおり公開 repo に書く。過去の公開リアクションもそのまま受け付ける。
+- 「Nagi に戻す」の後も space のリアクションは有効なまま。戻した人の受け渡し（`syncPrivateSpace`）も受け付け、
+  リアクションだけを取り込む（移したデータは AppView のコピーが正本なので、space の中身で上書きしない）。
+- 照合（`reconcileRepo`）は公開 repo と突き合わせるので、`at://` のリアクションだけを対象にした。
+  含めると、公開 repo に無い space のリアクションを消してしまう。
+- 移行の書き出しと照合にはリアクションを含めない（AppView のテーブルから書き出すものではないため）。
+- 送り手を所有者にだけ返す処理（`groupReactionViews`）は以前からあり、変えていない。
+- `collections` を足したので、PDS がトークン発行時に展開する都合上、移行済みの人は space へのリアクションで
+  権限不足になりうる。クライアントは公開 repo へ逃がさず、再認可へ案内する。
+- マージ時の作業: deploy.sh による lexicon の再公開（`private.json`・`private/reaction.json`）。DB の変更は無い。
+  クライアント（nagi_client の PR）は、この AppView が本番に出てから出す。
+
 ### 残り
 
 - 第2段の PR。マージはオーナー。
+- 第3段の PR（AppView → クライアントの順に出す）。
 
 ---
 

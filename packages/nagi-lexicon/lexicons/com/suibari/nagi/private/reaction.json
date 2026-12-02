@@ -1,0 +1,39 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.private.reaction",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "非公開のリアクション。com.suibari.nagi.reaction と同じ中身を本人の space に置き、送り手と宛先を公開 repo に残さない。rkey は \"reaction\" + U+0000 + subject の URI + U+0000 + 絵文字のキー（Unicode は NFC の文字、Bluemoji は item の URI）の UTF-8 を SHA-256 にかけた小文字16進。",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "subject",
+          "emoji",
+          "createdAt"
+        ],
+        "properties": {
+          "subject": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef"
+          },
+          "emoji": {
+            "type": "string",
+            "description": "A single Unicode emoji, or the colon-wrapped alias of the referenced Bluemoji (fallback text).",
+            "maxGraphemes": 34,
+            "maxLength": 64
+          },
+          "bluemoji": {
+            "type": "ref",
+            "ref": "com.suibari.nagi.reaction#bluemojiRef"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

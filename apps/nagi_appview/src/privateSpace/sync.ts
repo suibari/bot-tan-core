@@ -18,6 +18,7 @@ import {
   toPrivateSpaceRecords,
   type ParsedPrivateRecord,
 } from "./records.js";
+import { applySpaceReactions, type SpaceReaction } from "./reactions.js";
 import { forgetSpaceSession, getSpaceSession, setSpaceSession } from "./sessions.js";
 import {
   authorizeSync,
@@ -51,22 +52,30 @@ function notifyFor(row: StorageRow): SpaceNotify | undefined {
   return { endpoint, token: row.notifyToken };
 }
 
+/**
+ * space のレコードを、移行で移したデータ（parsed）とリアクション（reactions）に分ける。
+ * リアクションは AppView のテーブルから書き出したものではないので、移行の照合には含めない。
+ */
 function parseAll(did: string, records: VerifiedRecord[]) {
   const parsed: ParsedPrivateRecord[] = [];
+  const reactions: SpaceReaction[] = [];
   let skipped = 0;
   for (const record of records) {
     try {
       // STAR から読んだ値は CID や blob が lex のオブジェクトになっている。JSON の形
       // （{ $link } など）へそろえてから検証し、そのまま DB の jsonb に入れられるようにする。
       const value = lexToJson(record.record as never);
-      parsed.push(parsePrivateSpaceRecord(record.collection, record.rkey, value, parseContext(did)));
+      const result = parsePrivateSpaceRecord(record.collection, record.rkey, value, parseContext(did));
+      if (result.kind === "reaction")
+        reactions.push({ rkey: result.rkey, cid: String(record.cid), value: result.value });
+      else parsed.push(result);
     } catch (error) {
       if (!(error instanceof InvalidPrivateRecord)) throw error;
       skipped++;
       console.warn(`[PRIVATE_SPACE] skipped record of ${did}: ${error.message}`);
     }
   }
-  return { parsed, skipped };
+  return { parsed, reactions, skipped };
 }
 
 const describe = (error: unknown) =>
@@ -88,8 +97,9 @@ async function handOff(did: string, delegationToken: unknown): Promise<StorageRo
   )
     throw new ApiError(400, "invalid_request", "delegationToken is required");
   const row = await loadPrivateStorage(did);
-  if (!row || storageMode(row) === "appview")
-    throw new ApiError(409, "not_migrating", "Private data is not stored in your PDS");
+  // Nagi に戻した人（行が残っていて保存先が appview）も受け付ける。space に書いたリアクションを
+  // 取り消したときに取り込ませるため（API-13）。一度も移行していない人には space が無い。
+  if (!row) throw new ApiError(409, "not_migrating", "Private data is not stored in your PDS");
   try {
     const target = await resolveSpaceTarget(did, row.spaceUri);
     const credential = await authorizeSync(target, delegationToken, notifyFor(row));
@@ -110,13 +120,26 @@ async function handOff(did: string, delegationToken: unknown): Promise<StorageRo
 export type SyncOutcome = "synced" | "unchanged" | "no_credential" | "not_space" | "failed";
 
 /**
+ * 保存先が space なら全部を、Nagi に戻した人（appview）ならリアクションだけを取り込む。
+ * 戻した人の移したデータは AppView のコピーが正本なので、space の中身で上書きしない。
+ */
+const syncScope = (row: StorageRow | undefined) => {
+  if (!row) return undefined;
+  const mode = storageMode(row);
+  if (mode === "space") return "all" as const;
+  if (mode === "appview") return "reactions" as const;
+  return undefined;
+};
+
+/**
  * space を取り込んで AppView のコピーを置き換える。同じ人の取り込みは直列にする
  * （通知と受け渡しが同時に来ても、古い snapshot が新しいものを上書きしないように）。
  */
 export async function syncNow(did: string): Promise<SyncOutcome> {
   return withDidLock(`private-space:${did}`, async () => {
     const row = await loadPrivateStorage(did);
-    if (storageMode(row) !== "space") return "not_space";
+    const scope = syncScope(row);
+    if (!scope) return "not_space";
     const session = getSpaceSession(did);
     if (!session) {
       await db.update(nagiPrivateSpaces).set({ dirtyAt: new Date() }).where(eq(nagiPrivateSpaces.did, did));
@@ -132,8 +155,10 @@ export async function syncNow(did: string): Promise<SyncOutcome> {
         return "unchanged";
       }
       const { commit, records } = await fetchRepo(session.target, session.credential);
-      const { parsed, skipped } = parseAll(did, records);
-      const result = await applySpaceSnapshot(did, parsed);
+      const { parsed, reactions, skipped } = parseAll(did, records);
+      const result =
+        scope === "all" ? await applySpaceSnapshot(did, parsed) : { applied: 0, skipped: 0 };
+      await applySpaceReactions(did, reactions);
       await db
         .update(nagiPrivateSpaces)
         .set({
@@ -165,7 +190,7 @@ export async function syncPrivateSpace(
   delegationToken: unknown,
 ): Promise<PrivateSpaceStatusView & { outcome: SyncOutcome }> {
   const row = await handOff(did, delegationToken);
-  const outcome = storageMode(row) === "space" ? await syncNow(did) : "not_space";
+  const outcome = syncScope(row) ? await syncNow(did) : "not_space";
   return { ...statusView(await loadPrivateStorage(did)), outcome };
 }
 

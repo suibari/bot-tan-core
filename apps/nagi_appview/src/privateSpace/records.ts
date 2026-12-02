@@ -48,6 +48,7 @@ import {
   bookmarkRkey,
   listMemberRkey,
   muteRkey,
+  reactionRkey,
   SELF_RKEY,
 } from "./rkeys.js";
 
@@ -286,7 +287,18 @@ export type ParsedPrivateRecord =
     }
   | { kind: "emojiFavorites"; choices: EmojiFavorite[]; updatedAt: Date }
   | { kind: "tagFavorites"; tags: string[]; updatedAt: Date }
-  | { kind: "feedTabs"; tabs: FeedTab[]; updatedAt: Date };
+  | { kind: "feedTabs"; tabs: FeedTab[]; updatedAt: Date }
+  | {
+      /**
+       * 非公開のリアクション。中身の検証（絵文字・Bluemoji の解決）と取り込みは、公開の
+       * リアクションと同じ applyMutation が行う。ここでは形と rkey だけを確かめる。
+       * 移行の書き出し・照合の対象ではない（AppView のテーブルから書き出すものではないため）。
+       */
+      kind: "reaction";
+      rkey: string;
+      subjectUri: string;
+      value: Record<string, unknown>;
+    };
 
 /** blob の参照（lexToJson を通した JSON の形）。 */
 export type BlobRefJson = {
@@ -573,6 +585,24 @@ export function parsePrivateSpaceRecord(
         tabs: guard(() => parseFeedTabs(record.tabs)),
         updatedAt: date("updatedAt"),
       };
+    case NAGI_PRIVATE.reaction: {
+      const subject = record.subject as { uri?: unknown; cid?: unknown } | undefined;
+      if (
+        !subject ||
+        typeof subject.uri !== "string" ||
+        !subject.uri.startsWith("at://") ||
+        typeof subject.cid !== "string"
+      )
+        return fail("subject must be a strong ref");
+      if (typeof record.emoji !== "string" || !record.emoji) return fail("emoji must be a string");
+      const bluemoji = record.bluemoji as { uri?: unknown } | undefined;
+      if (bluemoji !== undefined && typeof bluemoji?.uri !== "string")
+        return fail("bluemoji must reference an item");
+      const emojiKey = bluemoji ? (bluemoji.uri as string) : record.emoji.normalize("NFC");
+      if (rkey !== reactionRkey(subject.uri, emojiKey)) fail("rkey does not match subject");
+      date("createdAt");
+      return { kind: "reaction", rkey, subjectUri: subject.uri, value: record };
+    }
     default:
       return fail("unknown collection");
   }
