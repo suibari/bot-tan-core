@@ -9,6 +9,7 @@ const user = (i: number, picked = false): AdventCandidateUser => ({
   did: `did:plc:u${i}`,
   picked,
   joinedThisMonth: false,
+  active: true,
   posts: [
     { uri: `at://u${i}/p/1`, cid: "c", did: `did:plc:u${i}`, text: `post ${i}`, valence: 4, createdAt: Date.UTC(2026, 7, 1) },
   ],
@@ -70,6 +71,21 @@ test("12月に始めた人だけの回を先に見せる", async () => {
     },
   });
   assert.deepEqual(calls, [["post 9"], ["post 0"], ["post 1"]]);
+});
+
+test("しばらく投稿していない人は、最近の人の後・選出済みの人の前に見せる", async () => {
+  const away = { ...user(5), active: false, joinedThisMonth: true };
+  const calls: string[][] = [];
+  await pickAdventCard({
+    day: 4,
+    ranked: [away, user(0), user(1, true)],
+    names: new Map(),
+    picker: async (input) => {
+      calls.push(input.candidates.map((c) => c.text));
+      return result(0);
+    },
+  });
+  assert.deepEqual(calls, [["post 0"], ["post 5"], ["post 1"]]);
 });
 
 test("回ごと不採用のときだけ、その回のポストを記録する", async () => {

@@ -10,9 +10,11 @@ import {
   type AdventPickResult,
 } from "@bsky-affirmative-bot/bot-brain";
 import {
+  ADVENT_ACTIVE_WINDOW_MS,
   ADVENT_POSTS_PER_USER,
   ADVENT_POSTS_SINCE,
   ADVENT_POST_TEXT_LIMIT,
+  adventCandidateTier,
   adventPublishAt,
   adventSelectAt,
   joinedInAdventMonth,
@@ -26,7 +28,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
  * アドベントカレンダーの1日ぶんのカードを選ぶ。
  *
  * 「計算はサーバ、読み解きと選択はモデル」の分担（ゼンカツ部長賞と同じ）。
- * サーバは除外条件と優先順位（未選出 > 12月に始めた人 > くじ）で候補者を並べ、
+ * サーバは除外条件と優先順位（未選出 > 最近の人 > 12月に始めた人 > くじ）で候補者を並べ、
  * 数人ずつモデルへ渡す。モデルが「どれも載せられない」と返したら次の数人へ進む。
  */
 
@@ -36,6 +38,15 @@ export const ADVENT_USERS_PER_BATCH = 6;
 const MAX_BATCHES = 5;
 /** 気分の足切り（-5〜+5）。まずはっきり嬉しいものから。 */
 const VALENCE_STEPS = [3, 2] as const;
+/**
+ * 選び方の段。まず未選出の最近の人だけで足切りを +3 → +2 とゆるめ、それでも決まらなければ
+ * しばらく投稿していない人・選出済みの人まで広げて +3 → +2 をやり直す。
+ * 気分の足切りより「いま Nagi にいる人」を優先するため、この順にしている。
+ */
+const SELECT_STEPS = [
+  ...VALENCE_STEPS.map((minValence) => ({ minValence, recentOnly: true })),
+  ...VALENCE_STEPS.map((minValence) => ({ minValence, recentOnly: false })),
+];
 /** 短すぎるポストは「もの・できごと」が読み取れない。 */
 const MIN_TEXT_LENGTH = 12;
 
@@ -56,6 +67,7 @@ type CandidateRow = {
   created_at: string | Date;
   joined_at: string | Date;
   picked: boolean;
+  active: boolean;
 };
 
 /**
@@ -69,6 +81,9 @@ type CandidateRow = {
  * - すでにカードになったポスト、その年に botたんが「どれも載せられない」と判断した回のポスト
  *
  * 3行日記は posts に射影済みなので、そのまま対象になる。
+ *
+ * 「最近の人」（active）は、上限時刻の直前 ADVENT_ACTIVE_WINDOW_MS に Nagi へ投稿したか
+ * で見る。こっそりや返信も数える（カードに載せるかではなく、いま使っているかの判定なので）。
  */
 export async function loadAdventCandidates(input: {
   year: number;
@@ -92,7 +107,9 @@ export async function loadAdventCandidates(input: {
   ];
   // AGENTS.md: raw sql に Date を直接補間しない。ISO 文字列＋明示キャスト。
   const since = new Date(ADVENT_POSTS_SINCE).toISOString();
-  const until = (input.until ?? adventSelectAt(input.year, input.day)).toISOString();
+  const untilDate = input.until ?? adventSelectAt(input.year, input.day);
+  const until = untilDate.toISOString();
+  const activeSince = new Date(untilDate.getTime() - ADVENT_ACTIVE_WINDOW_MS).toISOString();
   const excluded = botDids();
   const rows = await db.execute<CandidateRow>(sql`
     with eligible as (
@@ -142,7 +159,14 @@ export async function loadAdventCandidates(input: {
            ${history ? sql`false` : sql`exists (
              select 1 from nagi.advent_cards c
               where c.did = e.did and c.year = ${input.year}
-           )`} as picked
+           )`} as picked,
+           exists (
+             select 1 from nagi.posts recent
+              where recent.did = e.did
+                and recent.deleted_at is null
+                and recent.record_created_at >= ${activeSince}::timestamptz
+                and recent.record_created_at < ${until}::timestamptz
+           ) as active
       from eligible e
      where e.rank <= ${ADVENT_POSTS_PER_USER}
   `);
@@ -164,6 +188,7 @@ export async function loadAdventCandidates(input: {
       joinedThisMonth: history?.isNewcomer
         ? history.isNewcomer(joinedAt)
         : joinedInAdventMonth(input.year, joinedAt),
+      active: Boolean(row.active),
       posts: [],
     };
     user.posts.push(post);
@@ -185,8 +210,18 @@ export type AdventHistory = {
 /** モデルに1回見せた結果。シミュレーションの記録用。 */
 export type AdventBatchLog = {
   minValence: number;
+  /** 未選出の最近の人だけに絞った段か。 */
+  recentOnly: boolean;
   rejectedAll?: boolean;
-  candidates: { did: string; name: string; text: string; valence: number; picked: boolean; newcomer: boolean }[];
+  candidates: {
+    did: string;
+    name: string;
+    text: string;
+    valence: number;
+    picked: boolean;
+    newcomer: boolean;
+    active: boolean;
+  }[];
   pick: number;
 };
 
@@ -214,19 +249,21 @@ export async function pickAdventCard(input: {
   maxBatches?: number;
   /** モデルに見せたポスト。足切りをゆるめてやり直すとき、同じものを見せ直さない。 */
   shown?: Set<string>;
-  onBatch?: (log: Omit<AdventBatchLog, "minValence">) => void;
+  onBatch?: (log: Omit<AdventBatchLog, "minValence" | "recentOnly">) => void;
   /** モデルが回ごと不採用にしたポスト。その年はもう候補にしない。 */
   onReject?: (uris: string[]) => Promise<void> | void;
 }): Promise<{ post: AdventCandidatePost; result: AdventPickResult } | undefined> {
   const picker = input.picker ?? generateAdventPick;
   const maxBatches = input.maxBatches ?? MAX_BATCHES;
   // 優先度の違う人を同じ回に混ぜない。混ぜるとモデルが後回しにすべき人を選びうるので、
-  // 「12月に始めた人を優先」「選ばれた人は候補がある限り後回し」が守れない。
-  // 回の順: 未選出の新規 → 未選出 → 選出済み。
-  const tier = (user: AdventCandidateUser) => (user.picked ? 2 : user.joinedThisMonth ? 0 : 1);
-  const batches = [0, 1, 2]
+  // 「最近の人を優先」「12月に始めた人を優先」「選ばれた人は候補がある限り後回し」が守れない。
+  // 回の順は adventCandidateTier（未選出の最近の新規 → 未選出の最近 → 未選出の離れた人 → 選出済み）。
+  const batches = [0, 1, 2, 3]
     .flatMap((level) =>
-      chunk(input.ranked.filter((user) => tier(user) === level), ADVENT_USERS_PER_BATCH),
+      chunk(
+        input.ranked.filter((user) => adventCandidateTier(user) === level),
+        ADVENT_USERS_PER_BATCH,
+      ),
     )
     .slice(0, maxBatches);
   for (const users of batches) {
@@ -251,6 +288,7 @@ export async function pickAdventCard(input: {
         valence: post.valence,
         picked: Boolean(byDid.get(post.did)?.picked),
         newcomer: Boolean(byDid.get(post.did)?.joinedThisMonth),
+        active: Boolean(byDid.get(post.did)?.active),
       })),
     });
     if (result.pick >= 1 && posts[result.pick - 1])
@@ -269,8 +307,8 @@ export async function chooseAdventCard(
   options: { history?: AdventHistory; until?: Date; onBatch?: (log: AdventBatchLog) => void } = {},
 ) {
   const shown = new Set<string>();
-  for (const minValence of VALENCE_STEPS) {
-    const users = await loadAdventCandidates({
+  for (const { minValence, recentOnly } of SELECT_STEPS) {
+    const loaded = await loadAdventCandidates({
       year,
       day,
       minValence,
@@ -278,6 +316,9 @@ export async function chooseAdventCard(
       history: options.history,
       until: options.until,
     });
+    const users = recentOnly
+      ? loaded.filter((user) => adventCandidateTier(user) <= 1)
+      : loaded;
     if (!users.length) continue;
     const ranked = rankAdventCandidates(users, `${year}-12-${day}`);
     const profiles = await db
@@ -300,7 +341,8 @@ export async function chooseAdventCard(
       ranked,
       names,
       shown,
-      onBatch: options.onBatch && ((log) => options.onBatch!({ ...log, minValence })),
+      onBatch:
+        options.onBatch && ((log) => options.onBatch!({ ...log, minValence, recentOnly })),
       onReject: async (uris) => {
         if (history) {
           for (const uri of uris) history.rejectedUris.add(uri);

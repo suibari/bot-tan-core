@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   adventDueDays,
   adventOpenedDay,
+  adventCandidateTier,
   adventPublishAt,
   joinedInAdventMonth,
   rankAdventCandidates,
@@ -36,6 +37,7 @@ const user = (did: string, extra: Partial<AdventCandidateUser> = {}): AdventCand
   did,
   picked: false,
   joinedThisMonth: false,
+  active: true,
   posts: [post(did, 3)],
   ...extra,
 });
@@ -54,6 +56,29 @@ test("未選出 > 12月に始めた人 > くじ の順。選ばれた人は最�
     ranked.map((u) => u.did),
     ["did:c", "did:b", "did:a"],
   );
+});
+
+test("最近の人 > しばらく投稿していない人。12月に始めた人でも離れていれば後ろ", () => {
+  const ranked = rankAdventCandidates(
+    [
+      user("did:away-new", { active: false, joinedThisMonth: true }),
+      user("did:away", { active: false }),
+      user("did:here"),
+      user("did:picked", { picked: true }),
+    ],
+    "2026-12-04",
+  );
+  assert.deepEqual(ranked.map((u) => u.did).slice(0, 1), ["did:here"]);
+  assert.deepEqual(new Set(ranked.map((u) => u.did).slice(1, 3)), new Set(["did:away-new", "did:away"]));
+  assert.equal(ranked.at(-1)?.did, "did:picked");
+  assert.deepEqual(ranked.map(adventCandidateTier), [1, 2, 2, 3]);
+});
+
+test("段は 未選出の最近の新規 → 未選出の最近 → 未選出の離れた人 → 選出済み", () => {
+  assert.equal(adventCandidateTier(user("a", { joinedThisMonth: true })), 0);
+  assert.equal(adventCandidateTier(user("a")), 1);
+  assert.equal(adventCandidateTier(user("a", { active: false, joinedThisMonth: true })), 2);
+  assert.equal(adventCandidateTier(user("a", { picked: true, joinedThisMonth: true })), 3);
 });
 
 test("くじは同じ日なら同じ並び、日が変わると変わりうる", () => {
