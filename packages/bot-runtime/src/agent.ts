@@ -17,10 +17,27 @@ export function assertBotPdsAccessAllowed(
   assertExternalAccountAccessAllowed("Bot PDS login", "ALLOW_DEV_BOT_PDS_WRITES", env);
 }
 
+/**
+ * botたんのアカウントがある PDS。createSession はここへ送る。
+ * 自前の PDS へ移したら BOT_PDS_URL を変える（bsky-bot と nagi-bot は同じアカウントなので共通）。
+ * 移行後に bsky.social のままだと、元の PDS が AccountDeactivated を返してログインできない。
+ */
+export function botPdsServiceUrl(
+  env: { BOT_PDS_URL?: string } = { BOT_PDS_URL: process.env.BOT_PDS_URL },
+): string {
+  const value = env.BOT_PDS_URL?.trim();
+  if (!value) return "https://bsky.social";
+  const url = new URL(value);
+  if (url.protocol !== "https:") {
+    throw new Error(`BOT_PDS_URL must be https: ${value}`);
+  }
+  return url.origin;
+}
+
 export function createBotAgent({
   identifier,
   password,
-  service = "https://bsky.social",
+  service = botPdsServiceUrl(),
 }: BotAgentOptions) {
   const agent = new AtpAgent({ service });
   let accessJwt: string | null = null;
