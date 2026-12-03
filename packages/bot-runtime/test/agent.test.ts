@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertBotPdsAccessAllowed, botPdsServiceUrl, createBotAgent } from "../src/agent.js";
+import { assertBotPdsAccessAllowed, botPdsServiceUrl, BSKY_APPVIEW_PROXY, createBotAgent } from "../src/agent.js";
 
 test("bot PDS login is closed by default in development and when NODE_ENV is absent", () => {
   for (const nodeEnv of ["development", undefined, "test"]) {
@@ -53,4 +53,9 @@ test("the bot PDS defaults to bsky.social and follows BOT_PDS_URL after a migrat
   assert.equal(botPdsServiceUrl({ BOT_PDS_URL: "https://pds.example.com/" }), "https://pds.example.com");
   assert.throws(() => botPdsServiceUrl({ BOT_PDS_URL: "http://pds.example.com" }), /must be https/);
   assert.throws(() => botPdsServiceUrl({ BOT_PDS_URL: "pds.example.com" }));
+});
+
+test("the bot agent asks the PDS to proxy app.bsky reads to the Bluesky AppView", () => {
+  const runtime = createBotAgent({ identifier: "did:plc:example", password: "unused", service: "https://pds.example.com" });
+  assert.equal(runtime.agent.proxy, BSKY_APPVIEW_PROXY);
 });

@@ -34,12 +34,19 @@ export function botPdsServiceUrl(
   return url.origin;
 }
 
+/** bot が読み取りに使う AppView。 */
+export const BSKY_APPVIEW_PROXY = "did:web:api.bsky.app#bsky_appview" as const;
+
 export function createBotAgent({
   identifier,
   password,
   service = botPdsServiceUrl(),
 }: BotAgentOptions) {
   const agent = new AtpAgent({ service });
+  // app.bsky.* の読み取りを AppView へ中継させる。bsky.social の PDS はヘッダー無しでも中継するが、
+  // 自前の PDS（Tranquil）は atproto-proxy が無いと MethodNotImplemented を返す（2026-12-04 移行時）。
+  // com.atproto.repo.* などの書き込みは、ヘッダーがあっても PDS 自身が処理する。
+  agent.configureProxy(BSKY_APPVIEW_PROXY);
   let accessJwt: string | null = null;
   let refreshJwt: string | null = null;
 
