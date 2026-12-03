@@ -86,6 +86,13 @@
             },
             "reviewLang": {
               "type": "string"
+            },
+            "weekdays": {
+              "type": "array",
+              "items": {
+                "type": "unknown"
+              },
+              "description": "月〜日の投稿数。本人にだけ返す。"
             }
           }
         }

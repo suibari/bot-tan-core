@@ -49,6 +49,8 @@ export type WrappedStats = {
   weeks: WrappedWeek[];
   /** 0〜23時の投稿数。 */
   hours: number[];
+  /** 月〜日の投稿数（本人のタイムゾーン）。この項目より前に作った集計には無い。 */
+  weekdays?: number[];
   words: WrappedTermCount[];
   emojis: WrappedEmojiCount[];
 };
@@ -151,14 +153,22 @@ export function extractWords(text: string): string[] {
 const EMOJI_GRAPHEME = /\p{Extended_Pictographic}|\p{Regional_Indicator}{2}/u;
 const EMOJI_PRESENTATION = /\p{Emoji_Presentation}|️|\p{Regional_Indicator}/u;
 
+/**
+ * 数えるときの形。肌の色と異体字セレクタの違いで別の絵文字にしない一方、
+ * 文字表示が既定の1文字（☀ など）には異体字セレクタを付け、絵文字として表示されるようにする。
+ */
+export function displayEmoji(segment: string): string {
+  const base = segment.replace(/[\u{1F3FB}-\u{1F3FF}\uFE0F]/gu, "");
+  return [...base].length === 1 && !/\p{Emoji_Presentation}/u.test(base) ? `${base}\uFE0F` : base;
+}
+
 /** 本文の Unicode 絵文字（書記素単位）。©や™のような文字表示の記号は数えない。 */
 export function extractUnicodeEmojis(text: string): string[] {
   const segmenter = new Intl.Segmenter("ja", { granularity: "grapheme" });
   const emojis: string[] = [];
   for (const { segment } of segmenter.segment(text)) {
     if (!EMOJI_GRAPHEME.test(segment) || !EMOJI_PRESENTATION.test(segment)) continue;
-    // 肌の色や異体字セレクタの違いで別の絵文字にしない。
-    emojis.push(segment.replace(/[\u{1F3FB}-\u{1F3FF}️]/gu, ""));
+    emojis.push(displayEmoji(segment));
   }
   return emojis;
 }
@@ -205,6 +215,7 @@ export function computeWrappedStats(input: {
   const topWords = input.top ?? WRAPPED_TOP_WORDS;
   const topEmojis = input.top ?? WRAPPED_TOP_EMOJIS;
   const hours = Array.from({ length: 24 }, () => 0);
+  const weekdays = Array.from({ length: 7 }, () => 0);
   const weekValues = new Map<string, number[]>();
   const words = new Map<string, { value: string; count: number }>();
   const emojis = new Map<string, { value: { emoji: string; emojiUri?: string }; count: number }>();
@@ -218,6 +229,8 @@ export function computeWrappedStats(input: {
   for (const post of input.posts) {
     const local = localParts(post.createdAt, input.timeZone);
     hours[local.hour] += 1;
+    // localParts の weekday は日曜=0。月曜始まりに並べ替える。
+    weekdays[(local.weekday + 6) % 7] += 1;
     const week = weekStartOf(local.date);
     const values = weekValues.get(week) ?? [];
     if (post.valence !== null) values.push(post.valence);
@@ -258,6 +271,7 @@ export function computeWrappedStats(input: {
     postCount: input.posts.length,
     weeks,
     hours,
+    weekdays,
     words: topCounts(words, topWords).map(({ value, count }) => ({ term: value, count })),
     emojis: topCounts(emojis, topEmojis).map(({ value, count }) => ({ ...value, count })),
   };

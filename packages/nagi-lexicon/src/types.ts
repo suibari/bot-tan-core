@@ -1588,8 +1588,10 @@ export type WrappedView = {
   to?: string;
   /** 週ごとの気分。本人にだけ返す（SEASON-05）。 */
   weeks?: WrappedWeekView[];
-  /** 0〜23時の投稿数。本人にだけ返す（SEASON-05）。 */
+  /** 0〜23時の投稿数。本人にだけ返す（SEASON-13）。 */
   hours?: number[];
+  /** 月〜日の投稿数。本人にだけ返す（SEASON-13）。 */
+  weekdays?: number[];
   words?: WrappedTermView[];
   emojis?: WrappedEmojiView[];
   review?: string;

@@ -51,6 +51,8 @@ test("言葉は機能語・URL・メンション・タグを除く", () => {
 
 test("絵文字は書記素で数え、肌の色と文字表示の記号は分けない", () => {
   assert.deepEqual(extractUnicodeEmojis("よかった🎉🎉👍🏽 ©"), ["🎉", "🎉", "👍"]);
+  // 絵文字として書かれた ☀️ は異体字セレクタ付きで数え（白黒の文字にならない）、素の ☀ は文字として数えない。
+  assert.deepEqual(extractUnicodeEmojis("☀️と☀"), ["☀\uFE0F"]);
   assert.deepEqual(
     extractCustomEmojis([
       { features: [{ $type: "com.suibari.nagi.richtext#bluemoji", name: "neko", ref: { uri: "at://did:plc:a/blue.moji.collection.item/neko" } }] },
@@ -71,6 +73,8 @@ test("送ったリアクションは投稿の絵文字と同じ順位にまと�
     to: "2026-03-08",
   });
   assert.equal(stats.hours[21], 2);
+  // 3/2 は月曜、3/3 は火曜。
+  assert.deepEqual(stats.weekdays, [1, 1, 0, 0, 0, 0, 0]);
   assert.equal(stats.hours.reduce((a, b) => a + b, 0), 2);
   assert.deepEqual(stats.emojis[0], { emoji: "🎉", count: 2 });
   const week = stats.weeks.find((w) => w.start === "2026-03-02");

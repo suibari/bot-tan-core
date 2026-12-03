@@ -4,6 +4,7 @@ import {
   WRAPPED_MIN_YEAR,
   isWrappedSnapshotTaken,
   wrappedWeight,
+  displayEmoji,
   wrappedYear,
   type WrappedStats,
 } from "@bsky-affirmative-bot/shared-configs";
@@ -67,6 +68,7 @@ export function toWrappedView(input: {
             median === undefined ? { start } : { start, median, q1, q3 },
           ),
           hours: stats.hours,
+          ...(stats.weekdays ? { weekdays: stats.weekdays } : {}),
         }
       : {}),
     words: stats.words.map(({ term, count }) => ({
@@ -75,7 +77,7 @@ export function toWrappedView(input: {
       ...(owner ? { count } : {}),
     })),
     emojis: stats.emojis.map(({ emoji, emojiUri, count }) => ({
-      emoji,
+      emoji: emojiUri ? emoji : displayEmoji(emoji),
       ...(emojiUri ? { emojiUri } : {}),
       weight: wrappedWeight(count, maxEmoji),
       ...(owner ? { count } : {}),
