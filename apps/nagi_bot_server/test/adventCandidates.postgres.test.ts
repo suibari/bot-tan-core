@@ -25,6 +25,7 @@ const tables = [
   database.nagiProfiles,
   database.nagiAdventCards,
   database.nagiAdventRejections,
+  database.nagiOperatorActions,
 ];
 
 before(async () => {
@@ -43,7 +44,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.posts, nagi.post_moods, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_rejections`;
+  await client`truncate nagi.posts, nagi.post_moods, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_rejections, nagi.operator_actions`;
 });
 after(() => client.end());
 
@@ -193,4 +194,19 @@ test("その日すでに見せたポストは除ける", { skip }, async () => {
   const b = await post("did:plc:alice");
   const users = await loadAdventCandidates({ year: 2026, day: 1, minValence: 3, excludeUris: [a] });
   assert.deepEqual(users.flatMap((u) => u.posts.map((p) => p.uri)), [b]);
+});
+
+test("非公開の活動も数え、運営の措置がある本文はカード候補から外す", { skip }, async () => {
+  const did = "did:plc:alice";
+  await actor(did);
+  const publicPost = await post(did);
+  const privateRoot = await post(did, { kossori: true });
+  await post(did, { root: privateRoot, parent: privateRoot, at: "2026-11-29T00:00:00Z" });
+  const moderated = await post(did, { valence: 5 });
+  await client`insert into nagi.operator_actions (target_type, target_key, action, actor, created_at)
+    values ('post', ${moderated}, 'hide', 'moderator fixture', now())`;
+
+  const [candidate] = await loadAdventCandidates({ year: 2026, day: 1, minValence: 3 });
+  assert.equal(candidate.active, true);
+  assert.deepEqual(candidate.posts.map((item) => item.uri), [publicPost]);
 });
