@@ -1575,9 +1575,9 @@ export type SeasonalSeen = { event: SeasonalEvent; year: number };
 
 /** ふりかえりの1週。気分は -5〜+5（本人の修正を優先）の中央値と中央50%帯。 */
 export type WrappedWeekView = { start: string; median?: number; q1?: number; q3?: number };
-/** 回数は本人にだけ付く（SEASON-05）。 */
-export type WrappedTermView = { term: string; count?: number };
-export type WrappedEmojiView = { emoji: string; emojiUri?: string; count?: number };
+/** weight はワードクラウドの大きさの段階（1〜5）。回数は本人にだけ付く（SEASON-05）。 */
+export type WrappedTermView = { term: string; weight: number; count?: number };
+export type WrappedEmojiView = { emoji: string; emojiUri?: string; weight: number; count?: number };
 export type WrappedView = {
   year: number;
   actor: ActorView;
@@ -1586,8 +1586,9 @@ export type WrappedView = {
   shared: boolean;
   from?: string;
   to?: string;
+  /** 週ごとの気分。本人にだけ返す（SEASON-05）。 */
   weeks?: WrappedWeekView[];
-  /** 0〜23時の多さ。最大を1とした相対値で、件数ではない。 */
+  /** 0〜23時の投稿数。本人にだけ返す（SEASON-05）。 */
   hours?: number[];
   words?: WrappedTermView[];
   emojis?: WrappedEmojiView[];
@@ -1595,7 +1596,8 @@ export type WrappedView = {
   reviewLang?: "ja" | "en";
 };
 
-export type OmikujiItemView = { key: string; labelJa: string; labelEn: string };
+/** 項目と、その欄に書く botたんの一言（SEASON-10）。一言は書けたあとに付く。 */
+export type OmikujiItemView = { key: string; labelJa: string; labelEn: string; commentJa?: string; commentEn?: string };
 export type OmikujiPaperView = {
   year: number;
   title: string;

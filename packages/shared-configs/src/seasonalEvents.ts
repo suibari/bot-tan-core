@@ -56,8 +56,20 @@ export function isWrappedSnapshotTaken(year: number, now: Date = new Date()): bo
   return now.getTime() >= wrappedSnapshotAt(year).getTime();
 }
 
-/** よく使った言葉・絵文字の上位の数。 */
-export const WRAPPED_TOP_COUNT = 5;
+/** よく使った言葉・絵文字の上位の数（ワードクラウドに出す数）。 */
+export const WRAPPED_TOP_WORDS = 30;
+export const WRAPPED_TOP_EMOJIS = 15;
+/** ワードクラウドの大きさの段階。シェアした画面で回数を推し量れないよう、重みはこの段階に丸める。 */
+export const WRAPPED_WEIGHT_STEPS = 5;
+
+/**
+ * 回数から、ワードクラウドの大きさの段階（1〜WRAPPED_WEIGHT_STEPS）を決める。
+ * 最大との比の平方根で段階に分ける（上位だけが極端に大きくならないように）。
+ */
+export function wrappedWeight(count: number, max: number): number {
+  if (max <= 0 || count <= 0) return 1;
+  return Math.max(1, Math.min(WRAPPED_WEIGHT_STEPS, Math.ceil(Math.sqrt(count / max) * WRAPPED_WEIGHT_STEPS)));
+}
 
 /** 初凪の年（JST の暦年）。 */
 export function omikujiYear(now: Date = new Date()): number {

@@ -2289,8 +2289,11 @@ export const nagiOmikujiDraws = nagiSchema.table(
     title: text("title").notNull(),
     /** 特によかった3項目のキー（OMIKUJI_ITEMS）。 */
     items: text("items").array().notNull(),
+    /** 締めの一言。 */
     commentJa: text("comment_ja"),
     commentEn: text("comment_en"),
+    /** 項目ごとの欄に書く一言。[{ key, ja, en }]（items と同じ順）。 */
+    itemComments: jsonb("item_comments"),
     /** 解説の生成。pending / processing / ready / failed。 */
     commentState: text("comment_state").default("pending").notNull(),
     attempts: integer("attempts").default(0).notNull(),

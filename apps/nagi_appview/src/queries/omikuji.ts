@@ -32,12 +32,25 @@ export function parseOmikujiYear(value: unknown, now = new Date()): number {
 }
 
 export function toPaper(row: DrawRow): OmikujiPaperView {
+  const lines = Array.isArray(row.itemComments)
+    ? (row.itemComments as Array<{ key?: unknown; ja?: unknown; en?: unknown }>)
+    : [];
   return {
     year: row.year,
     title: row.title,
     items: row.items.flatMap((key) => {
       const item = omikujiItemByKey(key);
-      return item ? [{ key, labelJa: item.labelJa, labelEn: item.labelEn }] : [];
+      if (!item) return [];
+      const line = lines.find((l) => l.key === key);
+      return [
+        {
+          key,
+          labelJa: item.labelJa,
+          labelEn: item.labelEn,
+          ...(typeof line?.ja === "string" ? { commentJa: line.ja } : {}),
+          ...(typeof line?.en === "string" ? { commentEn: line.en } : {}),
+        },
+      ];
     }),
     ...(row.commentJa ? { commentJa: row.commentJa } : {}),
     ...(row.commentEn ? { commentEn: row.commentEn } : {}),

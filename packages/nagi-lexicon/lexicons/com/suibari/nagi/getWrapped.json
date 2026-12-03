@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "ふりかえり（年末の1年のまとめ）。本人には回数を含めて返す。本人以外には、本人がシェアしている間だけ回数を除いて返し、シェアしていなければ NotFound。",
+      "description": "ふりかえり（年末の1年のまとめ）。本人には週ごとの気分・時間帯ごとの投稿数・言葉と絵文字の回数を含めて返す。本人以外には、本人がシェアしている間だけ、気分と時間帯を除き、言葉と絵文字は大きさの段階（weight）だけで返す。シェアしていなければ NotFound。",
       "parameters": {
         "type": "params",
         "required": [
@@ -59,14 +59,15 @@
               "type": "array",
               "items": {
                 "type": "unknown"
-              }
+              },
+              "description": "週ごとの気分。本人にだけ返す。"
             },
             "hours": {
               "type": "array",
               "items": {
                 "type": "unknown"
               },
-              "description": "0〜23時の多さ（最大を1とした相対値）。件数ではない。"
+              "description": "0〜23時の投稿数。本人にだけ返す。"
             },
             "words": {
               "type": "array",

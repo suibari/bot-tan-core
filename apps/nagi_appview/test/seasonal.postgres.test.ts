@@ -78,14 +78,16 @@ async function wrapped(did: string, state = "ready", shared = false) {
     values (${did}, 2026, ${state}, ${JSON.stringify(stats)}::jsonb, ${"いい1年だったね。"}, 'ja', ${shared ? new Date().toISOString() : null})`;
 }
 
-test("本人には回数を返し、時間帯は相対値で件数を返さない（SEASON-05）", { skip }, async () => {
+test("本人には気分・時間帯ごとの件数・回数を返す（SEASON-05）", { skip }, async () => {
   await wrapped("did:plc:a");
   const view = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:a", now: afterSnapshot });
   assert.equal(view.status, "ready");
-  assert.deepEqual(view.words, [{ term: "カレー", count: 9 }]);
+  assert.deepEqual(view.words, [{ term: "カレー", weight: 5, count: 9 }]);
   assert.equal(view.emojis?.[0].count, 30);
-  assert.equal(view.hours?.[2], 0.5);
-  assert.equal(view.hours?.[23], 1);
+  assert.equal(view.emojis?.[1].weight, 2);
+  assert.equal(view.hours?.[2], 4);
+  assert.equal(view.hours?.[23], 8);
+  assert.equal(view.weeks?.[0].median, 1);
   assert.equal(view.review, "いい1年だったね。");
   assert.equal(JSON.stringify(view).includes("postCount"), false);
 });
@@ -98,8 +100,11 @@ test("シェアしていなければ他人には NotFound、シェア中は回�
 
   await putWrappedShare("did:plc:a", 2026, true);
   const view = await getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot });
-  assert.deepEqual(view.words, [{ term: "カレー" }]);
+  assert.deepEqual(view.words, [{ term: "カレー", weight: 5 }]);
   assert.equal(view.emojis?.some((e) => "count" in e), false);
+  // 気分と時間帯は本人だけ。
+  assert.equal(view.weeks, undefined);
+  assert.equal(view.hours, undefined);
   assert.equal(await getSharedWrappedYear("did:plc:a"), 2026);
 
   await putWrappedShare("did:plc:a", 2026, false);
@@ -206,4 +211,18 @@ test("すべての段が埋まると段が増える", { skip }, async () => {
   }
   const board = await getOmikujiBoard(2027, undefined, newYear);
   assert.equal(board.rows, 4);
+});
+
+test("項目ごとの一言を、その項目の欄に返す（SEASON-10）", { skip }, async () => {
+  await client`insert into nagi.omikuji_draws (did, year, title, items, comment_ja, comment_en, item_comments, comment_state, slot, record_uri, drawn_at, updated_at)
+    values ('did:plc:c', 2027, '大吉', ${["study", "wish", "love"]}, '締め', 'closing',
+      ${JSON.stringify([{ key: "wish", ja: "願いが叶う", en: "wishes" }, { key: "study", ja: "学びが実る", en: "study" }, { key: "love", ja: "縁がある", en: "love" }])}::jsonb,
+      'ready', 3, 'at://did:plc:c/com.suibari.nagi.omikuji/2027', now(), now())`;
+  const view = await getOmikuji("did:plc:c", 2027);
+  assert.ok(!("muted" in view));
+  assert.deepEqual(
+    view.items.map((item) => [item.key, item.commentJa]),
+    [["study", "学びが実る"], ["wish", "願いが叶う"], ["love", "縁がある"]],
+  );
+  assert.equal(view.commentJa, "締め");
 });

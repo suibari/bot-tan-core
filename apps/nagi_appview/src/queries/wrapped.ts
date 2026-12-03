@@ -3,6 +3,7 @@ import type { ActorView, WrappedView } from "@bsky-affirmative-bot/nagi-lexicon"
 import {
   WRAPPED_MIN_YEAR,
   isWrappedSnapshotTaken,
+  wrappedWeight,
   wrappedYear,
   type WrappedStats,
 } from "@bsky-affirmative-bot/shared-configs";
@@ -34,15 +35,10 @@ async function loadActor(did: string): Promise<ActorView> {
   };
 }
 
-/** 0〜23時の件数を、最大を1とした相対値にする（件数は誰にも返さない）。 */
-export function relativeHours(hours: number[]): number[] {
-  const max = Math.max(0, ...hours);
-  return hours.map((count) => (max ? Math.round((count / max) * 100) / 100 : 0));
-}
-
 /**
- * 保存した集計を応答の形にする。SEASON-05: 回数は本人にだけ付ける。
- * 時間帯の件数と週ごとの投稿数は本人にも返さない。
+ * 保存した集計を応答の形にする（SEASON-05）。
+ * 気分（週ごと）と時間帯ごとの件数、言葉と絵文字の回数は本人にだけ返す。
+ * シェア向けには、言葉と絵文字の大きさの段階（weight）だけを返す。
  */
 export function toWrappedView(input: {
   year: number;
@@ -56,6 +52,8 @@ export function toWrappedView(input: {
   if (!row || (row.state !== "ready" && row.state !== "failed"))
     return { year: input.year, actor: input.actor, status: "preparing", shared };
   const stats = row.stats as WrappedStats;
+  const maxWord = Math.max(0, ...stats.words.map((w) => w.count));
+  const maxEmoji = Math.max(0, ...stats.emojis.map((e) => e.count));
   return {
     year: input.year,
     actor: input.actor,
@@ -63,14 +61,23 @@ export function toWrappedView(input: {
     shared,
     from: stats.from,
     to: stats.to,
-    weeks: stats.weeks.map(({ start, median, q1, q3 }) =>
-      median === undefined ? { start } : { start, median, q1, q3 },
-    ),
-    hours: relativeHours(stats.hours),
-    words: stats.words.map(({ term, count }) => (owner ? { term, count } : { term })),
+    ...(owner
+      ? {
+          weeks: stats.weeks.map(({ start, median, q1, q3 }) =>
+            median === undefined ? { start } : { start, median, q1, q3 },
+          ),
+          hours: stats.hours,
+        }
+      : {}),
+    words: stats.words.map(({ term, count }) => ({
+      term,
+      weight: wrappedWeight(count, maxWord),
+      ...(owner ? { count } : {}),
+    })),
     emojis: stats.emojis.map(({ emoji, emojiUri, count }) => ({
       emoji,
       ...(emojiUri ? { emojiUri } : {}),
+      weight: wrappedWeight(count, maxEmoji),
       ...(owner ? { count } : {}),
     })),
     ...(row.review ? { review: row.review } : {}),

@@ -6,7 +6,7 @@
  * （本人には言葉・絵文字の回数だけ、シェアした画面には一切出さない）。
  */
 
-import { WRAPPED_TOP_COUNT } from "./seasonalEvents.js";
+import { WRAPPED_TOP_EMOJIS, WRAPPED_TOP_WORDS } from "./seasonalEvents.js";
 
 export type WrappedPostInput = {
   text: string;
@@ -199,9 +199,11 @@ export function computeWrappedStats(input: {
   timeZone: string;
   from: string;
   to: string;
+  /** 言葉と絵文字の上位の数。省略すると WRAPPED_TOP_WORDS / WRAPPED_TOP_EMOJIS。 */
   top?: number;
 }): WrappedStats {
-  const top = input.top ?? WRAPPED_TOP_COUNT;
+  const topWords = input.top ?? WRAPPED_TOP_WORDS;
+  const topEmojis = input.top ?? WRAPPED_TOP_EMOJIS;
   const hours = Array.from({ length: 24 }, () => 0);
   const weekValues = new Map<string, number[]>();
   const words = new Map<string, { value: string; count: number }>();
@@ -256,8 +258,8 @@ export function computeWrappedStats(input: {
     postCount: input.posts.length,
     weeks,
     hours,
-    words: topCounts(words, top).map(({ value, count }) => ({ term: value, count })),
-    emojis: topCounts(emojis, top).map(({ value, count }) => ({ ...value, count })),
+    words: topCounts(words, topWords).map(({ value, count }) => ({ term: value, count })),
+    emojis: topCounts(emojis, topEmojis).map(({ value, count }) => ({ ...value, count })),
   };
 }
 

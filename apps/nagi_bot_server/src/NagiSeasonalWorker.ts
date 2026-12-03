@@ -107,7 +107,11 @@ export async function processOmikujiComment(target?: { did: string; year: number
     const comment = await generateNagiOmikuji({ title: job.title, items: job.items });
     await db
       .update(nagiOmikujiDraws)
-      .set({ ...comment, commentState: "ready", leaseExpiresAt: null, lastError: null, updatedAt: new Date() })
+      .set({
+        commentJa: comment.commentJa,
+        commentEn: comment.commentEn,
+        itemComments: comment.items,
+        commentState: "ready", leaseExpiresAt: null, lastError: null, updatedAt: new Date() })
       .where(key);
     console.log(`[INFO][OMIKUJI] ${NAGI_OMIKUJI_PROMPT_VERSION} comment ready for ${job.did}`);
   } catch (error) {
