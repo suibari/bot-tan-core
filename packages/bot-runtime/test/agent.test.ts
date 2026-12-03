@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertBotPdsAccessAllowed, createBotAgent } from "../src/agent.js";
+import { assertBotPdsAccessAllowed, botPdsServiceUrl, createBotAgent } from "../src/agent.js";
 
 test("bot PDS login is closed by default in development and when NODE_ENV is absent", () => {
   for (const nodeEnv of ["development", undefined, "test"]) {
@@ -45,4 +45,12 @@ test("the actual bot login stops before contacting the PDS in development", asyn
     if (oldOverride === undefined) delete process.env.ALLOW_DEV_BOT_PDS_WRITES;
     else process.env.ALLOW_DEV_BOT_PDS_WRITES = oldOverride;
   }
+});
+
+test("the bot PDS defaults to bsky.social and follows BOT_PDS_URL after a migration", () => {
+  assert.equal(botPdsServiceUrl({}), "https://bsky.social");
+  assert.equal(botPdsServiceUrl({ BOT_PDS_URL: "  " }), "https://bsky.social");
+  assert.equal(botPdsServiceUrl({ BOT_PDS_URL: "https://pds.example.com/" }), "https://pds.example.com");
+  assert.throws(() => botPdsServiceUrl({ BOT_PDS_URL: "http://pds.example.com" }), /must be https/);
+  assert.throws(() => botPdsServiceUrl({ BOT_PDS_URL: "pds.example.com" }));
 });
