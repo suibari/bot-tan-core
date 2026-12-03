@@ -1,7 +1,8 @@
+import { operatorVisibility } from "./postVisibility.js";
 import { db, nagiActors, nagiPosts, nagiProfiles } from "@bsky-affirmative-bot/database";
 import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { ADULT_LABELS } from "../services/moderation/index.js";
-import { loadMutes, muteVisibility, operatorVisibility, type MuteSet } from "./mutes.js";
+import { loadMutes, muteVisibility, type MuteSet } from "./mutes.js";
 import { getReactionViews } from "./reactions.js";
 import { decodeCursor, encodeCursor } from "./timeline.js";
 

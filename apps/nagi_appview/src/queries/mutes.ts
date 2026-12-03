@@ -159,19 +159,6 @@ export function muteVisibility(
 }
 
 /**
- * 運営が全体非表示にした投稿を、作者本人以外の一覧から除く（API-19）。
- * 一覧からは消し、スレッドでは表示対象外の印として残す（timeline の hydrate が扱う）。
- */
-export function operatorVisibility(viewerDid?: string): SQL {
-  return sql`(${viewerDid ? sql`${nagiPosts.did} = ${viewerDid} or ` : sql``}not exists (
-    select 1 from nagi.operator_actions as operator_action
-    where operator_action.target_type = 'post'
-      and operator_action.action = 'hide'
-      and operator_action.target_key = ${nagiPosts.uri}
-  ))`;
-}
-
-/**
  * 会話グループ化の代表選出 `not exists (... sib ...)` に足す条件。
  * これが無いと、スレッドの最新投稿がミュート相手だったときに代表が1件も残らず、
  * スレッドごと TL から消える（1つ前の非ミュート投稿へフォールバックさせるための条件）。

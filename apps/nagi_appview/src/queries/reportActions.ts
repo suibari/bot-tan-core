@@ -1,5 +1,5 @@
-import { db, nagiOperatorActions } from "@bsky-affirmative-bot/database";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { db, nagiOperatorActions, nagiReactions } from "@bsky-affirmative-bot/database";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 
 /**
@@ -18,6 +18,14 @@ export const OPERATOR_BLUR_LABEL = "operator";
 /** リアクションの措置の鍵。その人がその投稿に付けたリアクション（付け直しを含む）。 */
 export const reactionKey = (reactorDid: string, subjectUri: string) =>
   `${reactorDid} ${subjectUri}`;
+
+/** 通報の照合・送り手一覧には、運営が本人以外から隠した反応を出さない。 */
+export const reportableReaction = sql`not exists (
+  select 1 from nagi.operator_actions as operator_action
+  where operator_action.target_type = 'reaction'
+    and operator_action.action = 'hide'
+    and operator_action.target_key = ${nagiReactions.did} || ' ' || ${nagiReactions.subjectUri}
+)`;
 
 /** 指定した鍵のうち、運営の措置があるものと、その措置。 */
 export async function operatorActionsFor(
@@ -55,7 +63,7 @@ export type OperatorActionInput = {
 export function parseOperatorActionInput(body: unknown): OperatorActionInput {
   const value = (body ?? {}) as Record<string, unknown>;
   const { targetType, targetKey, action, actor } = value;
-  if (typeof targetType !== "string" || !(targetType in ALLOWED))
+  if (typeof targetType !== "string" || !Object.hasOwn(ALLOWED, targetType))
     throw new ApiError(400, "invalid_request", "targetType is invalid");
   const type = targetType as OperatorTargetType;
   if (typeof action !== "string" || !ALLOWED[type].includes(action as OperatorAction))

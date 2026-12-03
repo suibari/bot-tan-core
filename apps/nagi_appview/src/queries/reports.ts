@@ -7,9 +7,11 @@ import {
   nagiReactions,
 } from "@bsky-affirmative-bot/database";
 import { BLUEMOJI_ITEM, NAGI, type ReactionSenderView } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
+import { operatorVisibility, searchPostVisibility } from "./postVisibility.js";
+import { reportableReaction } from "./reportActions.js";
 import { emojiView, resolveEmoji } from "../services/emoji.js";
 import {
   REPORT_REASONS,
@@ -145,30 +147,15 @@ export function resetReportRateLimit() {
  */
 async function visiblePost(uri: string, viewerDid: string) {
   const [post] = await db
-    .select({
-      uri: nagiPosts.uri,
-      did: nagiPosts.did,
-      text: nagiPosts.text,
-      replyRootUri: nagiPosts.replyRootUri,
-      kossori: nagiPosts.kossori,
-    })
+    .select({ uri: nagiPosts.uri, did: nagiPosts.did, text: nagiPosts.text })
     .from(nagiPosts)
-    .where(eq(nagiPosts.uri, uri))
+    .where(and(
+      eq(nagiPosts.uri, uri),
+      isNull(nagiPosts.deletedAt),
+      searchPostVisibility(viewerDid),
+      operatorVisibility(viewerDid),
+    ))
     .limit(1);
-  if (!post) return undefined;
-  const rootUri = post.replyRootUri ?? post.uri;
-  const root =
-    rootUri === post.uri
-      ? post
-      : (
-          await db
-            .select({ did: nagiPosts.did, kossori: nagiPosts.kossori })
-            .from(nagiPosts)
-            .where(eq(nagiPosts.uri, rootUri))
-            .limit(1)
-        )[0];
-  if (!root) return undefined;
-  if (root.kossori && root.did !== viewerDid) return undefined;
   return post;
 }
 
@@ -237,7 +224,11 @@ export async function createReport(
       })
       .from(nagiReactions)
       .where(
-        and(eq(nagiReactions.subjectUri, post.uri), eq(nagiReactions.did, input.reactorDid)),
+        and(
+          eq(nagiReactions.subjectUri, post.uri),
+          eq(nagiReactions.did, input.reactorDid),
+          reportableReaction,
+        ),
       );
     if (!reactions.length) throw new ApiError(404, "not_found", "Reaction not found");
     // Bluemoji の作者はリアクションした人と別のことがある。候補から外す対象は作者のほう。
@@ -309,7 +300,11 @@ export async function getReactionSenders(
     .leftJoin(nagiActors, eq(nagiActors.did, nagiReactions.did))
     .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiReactions.did))
     .leftJoin(nagiEmojis, eq(nagiEmojis.uri, nagiReactions.emojiUri))
-    .where(and(eq(nagiReactions.subjectUri, post.uri), ne(nagiReactions.did, viewerDid)))
+    .where(and(
+      eq(nagiReactions.subjectUri, post.uri),
+      ne(nagiReactions.did, viewerDid),
+      reportableReaction,
+    ))
     .orderBy(desc(nagiReactions.indexedAt), desc(nagiReactions.uri));
   const byDid = new Map<string, ReactionSenderView>();
   for (const row of rows) {

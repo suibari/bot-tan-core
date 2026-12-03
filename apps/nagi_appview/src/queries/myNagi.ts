@@ -7,7 +7,8 @@ import {
   homeRootVisibility,
 } from "./timeline.js";
 import { loadPrivateListMemberDids } from "./privateList.js";
-import { loadMutes, muteVisibility, operatorVisibility } from "./mutes.js";
+import { loadMutes, muteVisibility } from "./mutes.js";
+import { operatorVisibility } from "./postVisibility.js";
 
 /**
  * my Nagi の「リスト動向」セクション。

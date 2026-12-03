@@ -32,7 +32,8 @@ import {
   semanticConditions,
   type SearchMode,
 } from "./hybridSearch.js";
-import { loadMutes, muteVisibility, operatorVisibility } from "./mutes.js";
+import { loadMutes, muteVisibility } from "./mutes.js";
+import { operatorVisibility } from "./postVisibility.js";
 
 const encodeCursor = (offset: number) =>
   Buffer.from(String(offset)).toString("base64url");
