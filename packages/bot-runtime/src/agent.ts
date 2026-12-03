@@ -85,6 +85,7 @@ export function createBotAgent(
       if (session.did !== identifier ||
           (agent.pdsUrl && agent.pdsUrl.href !== `${canonicalOrigin}/`)) {
         canonicalOrigin = undefined;
+        agent.sessionManager.session = undefined;
         throw new Error("Bot session DID or PDS did not match the verified identity");
       }
     },

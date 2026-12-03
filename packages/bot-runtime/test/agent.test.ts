@@ -118,6 +118,7 @@ test("Bluesky の共通入口と確認済みの PDS を使い、SDK の更新時
   const entryway = "https://bsky.social";
   const hostedPds = "https://test-unit.bsky.network";
   let refreshedDid = botDid;
+  let refreshedOrigin = hostedPds;
   let expired = true;
   const requests: string[] = [];
   const runtime = createBotAgent(
@@ -137,7 +138,7 @@ test("Bluesky の共通入口と確認済みの PDS を使い、SDK の更新時
           assert.equal(url.origin, entryway);
           assert.match(req.headers.get("authorization") ?? "", /^Bearer test-refresh-/);
           expired = false;
-          return Response.json(testSession(refreshedDid, "renewed", hostedPds));
+          return Response.json(testSession(refreshedDid, "renewed", refreshedOrigin));
         }
         assert.equal(url.origin, hostedPds);
         if (expired) return Response.json({ error: "ExpiredToken" }, { status: 401 });
@@ -156,4 +157,12 @@ test("Bluesky の共通入口と確認済みの PDS を使い、SDK の更新時
   refreshedDid = otherDid;
   await assert.rejects(runtime.createOrRefreshSession(), /ExpiredToken/);
   assert.equal(runtime.agent.hasSession, false);
+
+  await runtime.login();
+  expired = true;
+  refreshedDid = botDid;
+  refreshedOrigin = "https://another-pds.example.test";
+  await assert.rejects(runtime.createOrRefreshSession(), /ExpiredToken/);
+  assert.equal(runtime.agent.hasSession, false);
+  assert.ok(requests.every((origin) => origin === entryway || origin === hostedPds));
 });
