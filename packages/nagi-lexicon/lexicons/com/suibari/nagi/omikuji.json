@@ -1,0 +1,34 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.omikuji",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "初凪のおみくじを紐に結んだことの控え。**権威ではない。** 内容（タイトル・項目・botたんの解説）は AppView が引いたときに決めて固定し、このレコードの値は表示に使わない。rkey は年（\"2027\"）。消すと紐から外れる。",
+      "record": {
+        "type": "object",
+        "required": [
+          "year",
+          "slot",
+          "createdAt"
+        ],
+        "properties": {
+          "year": {
+            "type": "integer",
+            "minimum": 2027
+          },
+          "slot": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "結んだ結び目（0 始まり）。AppView が先着で割り当てた値と照合する。"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

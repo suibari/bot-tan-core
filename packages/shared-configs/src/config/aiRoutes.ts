@@ -298,6 +298,12 @@ export const AI_FEATURES = {
   NAGI_CHRONICLE_MONTH: "ollama-chat",
   // 年表の「そのころ世の中では」。**月ごとに全体で1回**だけ走る（人数には比例しない）。
   NAGI_CHRONICLE_NEWS: "ollama-chat",
+  // ふりかえりの botたんの総評。本人の1年ぶんの公開投稿をまとめて読むので、年表と同じく
+  // **必ずローカルで回す。** 12/26 に全員ぶんが積まれるが、待っている人はいない（ワーカーで順に）。
+  NAGI_WRAPPED_REVIEW: "ollama-chat",
+  // 初凪のおみくじの解説。利用者の情報は渡さない（タイトルと3項目だけ）。
+  // 引いた本人が紙を開いて待っているので standard。1人1年1回。
+  NAGI_OMIKUJI: "lite-standard",
   // 日記の感情グラフ用に、投稿1件ずつの気分を -5〜+5 で採点する。**必ずローカルで回す。**
   // 全投稿に走り（過去分のバックフィルも同じワーカーが兼ねる）、本人しか見ない値なので外へ出す理由が無い。
   NAGI_POST_MOOD: "ollama-chat",

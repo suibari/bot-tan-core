@@ -1,0 +1,120 @@
+import {
+  SYSTEM_INSTRUCTION,
+  TONE_RULES_JA,
+} from "@bsky-affirmative-bot/shared-configs";
+import { assertSourcedUrls, createUrlAllowance } from "./urlGuard.js";
+import { rejectChronicleTone } from "./generateChronicleMonth.js";
+import { generateContentWithRetry } from "./util.js";
+
+/**
+ * ふりかえりの botたんの総評（nagi_client openspec SEASON-05）。
+ *
+ * 材料は「その年の公開投稿の抜粋（月ごと）」と「集計の結論」だけ。こっそり投稿は呼び出し側で
+ * 除いてある。送ったリアクションは**絵文字の傾向だけ**を渡し、宛先と相手の投稿は渡さない
+ * （誰に何を付けたかが総評から分かってしまうため）。
+ *
+ * 本人がシェアすると公開されるので、材料に無い URL を出さない。
+ */
+export const NAGI_WRAPPED_PROMPT_VERSION = "nagi-wrapped-v1";
+
+export interface WrappedReviewMonth {
+  /** "YYYY-MM"。 */
+  month: string;
+  /** その月の公開投稿の抜粋（気分の大きく動いたものを中心に、数件）。 */
+  excerpts: string[];
+  /** その月の気分の傾向をことばで（サーバが中央値から決める）。 */
+  moodWord?: string;
+}
+
+export interface WrappedReviewInput {
+  displayName: string;
+  year: number;
+  japanese: boolean;
+  months: WrappedReviewMonth[];
+  /** よく使った言葉（順位順）。 */
+  words: string[];
+  /** よく使った絵文字（投稿と送ったリアクションをまとめた順位順）。カスタム絵文字は ":name:"。 */
+  emojis: string[];
+  /** よくいた時間帯をことばで（例: 「夜11時ごろ」）。 */
+  peakTime: string;
+  /** 投稿が少なく、短い一言にするとき。 */
+  brief: boolean;
+}
+
+export function buildWrappedReviewInstruction(input: WrappedReviewInput): string {
+  const lang = input.japanese ? "日本語" : "英語";
+  const length = input.brief
+    ? input.japanese
+      ? "2〜3文、120字以内"
+      : "2〜3 sentences, within 240 characters"
+    : input.japanese
+      ? "4〜6段落、600〜900字"
+      : "4–6 paragraphs, 1200–1800 characters";
+  return `
+# いまやること
+${input.displayName} さんの、${input.year}年の Nagi での1年をふりかえる「botたんの総評」を${lang}で書きます。
+本人が年末に読み、望めばシェアして他の人にも読まれます。
+
+# 最重要
+* 材料に書かれていないことを足さないこと。**推測で補わない。**
+* 抜粋に出てくる家族・友人・他の人がやったことを、本人がやったことにしない。
+* まだ終わっていないこと（「〜したい」「〜する予定」）を、終わったことにしない。
+* 抜粋をそのまま長く引用しない。言い換えて、ひとつの1年の物語としてまとめること。
+
+# 書き方
+* 長さは ${length}。段落の間は空行。
+* 1年の流れ（季節や月の移り変わり）をなぞり、印象的だったことを2〜4つ拾うこと。
+* よく使った言葉・絵文字・よくいた時間帯は、その人らしさとして自然に織り込むこと（全部使わなくてよい）。
+* 最後は、来年もいっしょに過ごしたい気持ちで締めること。
+
+# 絶対に書かないこと（このアプリは全肯定がコンセプトです）
+* **数字・回数・件数・順位を書かない。** 「〇回」「1位」「投稿が多かった/少なかった」は書かない。
+* **他の人や去年と比べない。** 連続日数やストリークに触れない。
+* 足りなかったこと・できなかったことを指摘しない。
+* 誰にリアクションしたか、誰の投稿に反応したかには触れない。
+* URL・ハッシュタグ・メンションを書かない。
+${TONE_RULES_JA}
+`;
+}
+
+export function buildWrappedReviewMaterial(input: WrappedReviewInput): string {
+  const months = input.months
+    .map((m) => {
+      const mood = m.moodWord ? `（気分: ${m.moodWord}）` : "";
+      return `## ${m.month}${mood}\n${m.excerpts.map((e) => `- ${e}`).join("\n")}`;
+    })
+    .join("\n\n");
+  return `<year subject="${input.displayName}" year="${input.year}">
+<traits>
+よく使った言葉: ${input.words.join("、") || "なし"}
+よく使った絵文字: ${input.emojis.join(" ") || "なし"}
+よくいた時間帯: ${input.peakTime}
+</traits>
+<posts>
+${months}
+</posts>
+</year>`;
+}
+
+export async function generateWrappedReview(input: WrappedReviewInput): Promise<string> {
+  const material = buildWrappedReviewMaterial(input);
+  const response = await generateContentWithRetry(
+    {
+      // 本人の1年ぶんの投稿をまとめて読むので、年表と同じく必ずローカルで回す。
+      feature: "NAGI_WRAPPED_REVIEW",
+      contents: [material],
+      maxTextLength: null,
+      config: {
+        systemInstruction: `${SYSTEM_INSTRUCTION}\n${buildWrappedReviewInstruction(input)}`,
+        maxOutputTokens: 2048,
+        temperature: 0.6,
+      },
+    },
+    3,
+  );
+  const review = (response.text ?? "").trim();
+  if (!review) throw new Error("Empty wrapped review");
+  if (rejectChronicleTone(review)) throw new Error("Wrapped review counted or compared");
+  assertSourcedUrls(review, createUrlAllowance({ materials: [material] }), "nagi-wrapped");
+  return review;
+}

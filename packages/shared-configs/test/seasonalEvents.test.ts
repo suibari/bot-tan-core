@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  isHatsunagiMenuSeason,
+  isOmikujiDrawSeason,
+  isWrappedTabSeason,
+  omikujiRowCount,
+  wrappedSnapshotAt,
+  wrappedYear,
+} from "../src/seasonalEvents.js";
+import {
+  computeWrappedStats,
+  extractCustomEmojis,
+  extractUnicodeEmojis,
+  extractWords,
+} from "../src/wrappedStats.js";
+
+const jst = (iso: string) => new Date(`${iso}+09:00`);
+
+test("ふりかえりは 12/25 24:00 JST で固定し、タブは 12/26〜1/31", () => {
+  assert.equal(wrappedSnapshotAt(2026).toISOString(), "2026-12-25T15:00:00.000Z");
+  assert.equal(isWrappedTabSeason(jst("2026-12-25T23:59:59")), false);
+  assert.equal(isWrappedTabSeason(jst("2026-12-26T00:00:00")), true);
+  assert.equal(isWrappedTabSeason(jst("2027-01-31T23:59:59")), true);
+  assert.equal(isWrappedTabSeason(jst("2027-02-01T00:00:00")), false);
+  assert.equal(wrappedYear(jst("2027-01-10T12:00:00")), 2026);
+});
+
+test("初凪は 1/1〜1/7 に引けて、メニューは 1/15 まで", () => {
+  assert.equal(isOmikujiDrawSeason(jst("2026-12-31T23:59:59")), false);
+  assert.equal(isOmikujiDrawSeason(jst("2027-01-01T00:00:00")), true);
+  assert.equal(isOmikujiDrawSeason(jst("2027-01-08T00:00:00")), false);
+  assert.equal(isHatsunagiMenuSeason(jst("2027-01-15T23:59:59")), true);
+  assert.equal(isHatsunagiMenuSeason(jst("2027-01-16T00:00:00")), false);
+});
+
+test("紐は3段から始まり、すべて埋まると1段足す", () => {
+  assert.equal(omikujiRowCount(0), 3);
+  assert.equal(omikujiRowCount(23), 3);
+  assert.equal(omikujiRowCount(24), 4);
+  assert.equal(omikujiRowCount(32), 5);
+});
+
+test("言葉は機能語・URL・メンション・タグを除く", () => {
+  const words = extractWords("今日はカレーを作った！ https://example.com #ごはん @alice.bsky.social とても美味しかった");
+  assert.ok(words.includes("カレー"));
+  assert.ok(!words.some((w) => w.includes("example")));
+  assert.ok(!words.includes("ごはん"));
+  assert.ok(!words.includes("は"));
+});
+
+test("絵文字は書記素で数え、肌の色と文字表示の記号は分けない", () => {
+  assert.deepEqual(extractUnicodeEmojis("よかった🎉🎉👍🏽 ©"), ["🎉", "🎉", "👍"]);
+  assert.deepEqual(
+    extractCustomEmojis([
+      { features: [{ $type: "com.suibari.nagi.richtext#bluemoji", name: "neko", ref: { uri: "at://did:plc:a/blue.moji.collection.item/neko" } }] },
+    ]),
+    [{ emoji: ":neko:", emojiUri: "at://did:plc:a/blue.moji.collection.item/neko" }],
+  );
+});
+
+test("送ったリアクションは投稿の絵文字と同じ順位にまとめ、時間帯には使わない", () => {
+  const stats = computeWrappedStats({
+    posts: [
+      { text: "うれしい🎉", createdAt: jst("2026-03-02T21:30:00"), valence: 3 },
+      { text: "ねむい", createdAt: jst("2026-03-03T21:10:00"), valence: -1 },
+    ],
+    reactions: [{ emoji: "🎉", emojiUri: null }, { emoji: "🙏", emojiUri: null }],
+    timeZone: "Asia/Tokyo",
+    from: "2026-03-01",
+    to: "2026-03-08",
+  });
+  assert.equal(stats.hours[21], 2);
+  assert.equal(stats.hours.reduce((a, b) => a + b, 0), 2);
+  assert.deepEqual(stats.emojis[0], { emoji: "🎉", count: 2 });
+  const week = stats.weeks.find((w) => w.start === "2026-03-02");
+  assert.equal(week?.median, 1);
+  assert.equal(stats.weeks[0].start, "2026-02-23");
+  assert.equal(stats.weeks[0].median, undefined);
+});

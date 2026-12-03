@@ -2214,6 +2214,109 @@ export const nagiAdventJobs = nagiSchema.table(
 );
 
 /**
+ * ふりかえり（nagi_client openspec SEASON-04〜07）の1人1年ぶんの結果。
+ *
+ * 12/25 24:00 JST を過ぎたら botたんのワーカーが集計（stats）を作り、総評（review）を書く。
+ * 集計はその時点の公開投稿と送ったリアクションで固定し、あとから投稿や気分を直しても作り直さない。
+ * shared_at が入っている間だけ、本人以外にも（回数を除いて）返す。
+ */
+export const nagiWrappedResults = nagiSchema.table(
+  "wrapped_results",
+  {
+    did: text("did").notNull(),
+    year: integer("year").notNull(),
+    /** pending: 総評待ち / processing: 生成中 / ready: 表示できる / failed: 総評を諦めた（集計は出す）/ empty: その年の公開投稿が無い。 */
+    state: text("state").default("pending").notNull(),
+    /** WrappedStats（shared-configs）。回数も含む。 */
+    stats: jsonb("stats").notNull(),
+    /**
+     * 総評の材料（WrappedReviewInput）。集計と同じ時点で作って固定する。
+     * 総評を書くのが後になっても、12/26 以降の編集や削除を材料に混ぜないため。
+     */
+    reviewInput: jsonb("review_input"),
+    review: text("review"),
+    /** 総評の言語（"ja" / "en"）。 */
+    reviewLang: text("review_lang"),
+    promptVersion: text("prompt_version"),
+    sharedAt: timestamp("shared_at", { withTimezone: true }),
+    attempts: integer("attempts").default(0).notNull(),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.did, t.year] }),
+    index("nagi_wrapped_results_state_idx").on(t.state, t.nextAttemptAt),
+  ],
+);
+
+/**
+ * 季節イベントの既読（ふりかえり・初凪）。メニューとタブの点に使う。
+ * アドカレと同じく getPreferences / putPreferences で読み書きし、専用の XRPC を作らない。
+ */
+export const nagiSeasonalReadStates = nagiSchema.table(
+  "seasonal_read_states",
+  {
+    did: text("did").notNull(),
+    /** "wrapped" / "hatsunagi"。 */
+    event: text("event").notNull(),
+    year: integer("year").notNull(),
+    seenAt: timestamp("seen_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.did, t.event, t.year] })],
+);
+
+/**
+ * 初凪のおみくじ（SEASON-08〜12）。1人1年1枚。
+ *
+ * 内容（タイトル・3項目・botたんの解説）は引いたときに AppView が決めて固定する。
+ * 本人の repo の com.suibari.nagi.omikuji は「結んだ」という申告で、表示には使わない
+ * （書き換えても紙の内容は変わらない）。record_uri が入っている間だけ紐に並べる。
+ */
+export const nagiOmikujiDraws = nagiSchema.table(
+  "omikuji_draws",
+  {
+    did: text("did").notNull(),
+    year: integer("year").notNull(),
+    title: text("title").notNull(),
+    /** 特によかった3項目のキー（OMIKUJI_ITEMS）。 */
+    items: text("items").array().notNull(),
+    commentJa: text("comment_ja"),
+    commentEn: text("comment_en"),
+    /** 解説の生成。pending / processing / ready / failed。 */
+    commentState: text("comment_state").default("pending").notNull(),
+    attempts: integer("attempts").default(0).notNull(),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastError: text("last_error"),
+    /** 結んだ結び目（0 始まり）。結ぶまで null。 */
+    slot: integer("slot"),
+    tiedAt: timestamp("tied_at", { withTimezone: true }),
+    recordUri: text("record_uri"),
+    recordCid: text("record_cid"),
+    drawnAt: timestamp("drawn_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.did, t.year] }),
+    uniqueIndex("nagi_omikuji_year_slot_idx").on(t.year, t.slot),
+    index("nagi_omikuji_comment_idx").on(t.commentState, t.nextAttemptAt),
+  ],
+);
+
+/**
  * アドカレの既読。メニューのバッジ（新しいカードが開いた）と、
  * 自分のカードの開封演出（1枚につき1回だけ）に使う。端末をまたいで効かせるため AppView に持つ。
  */

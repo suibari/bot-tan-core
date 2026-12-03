@@ -498,6 +498,15 @@ export function validateRecord(
       /^\d{4}-\d{2}-\d{2}-(?:08|14|20)$/.test(value.slotKey) &&
       date(value.createdAt)
     );
+  if (collection === NAGI.omikuji)
+    // 形だけ。引いたか・結び目が合うかは AppView が omikuji_draws を見て行う。
+    return (
+      Number.isInteger(value.year) &&
+      value.year >= 2027 &&
+      Number.isInteger(value.slot) &&
+      value.slot >= 0 &&
+      date(value.createdAt)
+    );
   if (collection === NAGI.cardGet)
     // 形だけ。実際に引いたかの照合は AppView が card_draws を見て行う（applyMutation 側）。
     return (

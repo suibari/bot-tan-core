@@ -527,6 +527,8 @@ export type ProfileDetail = ActorView & {
   interestKeywords?: string[];
   /** 名刺の更新日（= 分析の更新日時）。 */
   cardUpdatedAt?: string;
+  /** 本人がシェアしている最新のふりかえりの年（SEASON-07）。シェアしていなければ付かない。 */
+  sharedWrappedYear?: number;
 };
 export type ProfileNewsReactionItem = { kind: "news"; news: NewsView };
 /**
@@ -900,6 +902,10 @@ export type PreferencesView = {
   chronicleReadYears?: ChronicleReadYear[];
   /** 今年のアドカレの既読。まだ一度も見ていなければ付かない。旧 AppView も返さない。 */
   adventRead?: AdventReadState;
+  /** ふりかえり・初凪の既読（見た年）。旧 AppView は返さない。 */
+  seasonalSeen?: SeasonalSeen[];
+  /** 本人のふりかえりの結果ができている年。まだ無ければ付かない（未読の点はこれがあるときだけ出す）。 */
+  wrappedReadyYear?: number;
   readPositions: ReadPosition[];
   emojiFavorites: EmojiFavorite[];
   /** 未同期（まだ一度も書き込んでいない）なら undefined。 */
@@ -951,6 +957,8 @@ export type PutPreferencesInput = {
   /** 表示した年のハッシュ。現在の内容と一致する版だけを既読にする。 */
   chronicleReadYears?: ChronicleReadYear[];
   adventRead?: PutAdventReadInput;
+  /** 見た季節イベント。送ったものを既読に足すだけで、未読へは戻せない。 */
+  seasonalSeen?: SeasonalSeen[];
   readPositions?: ReadPosition[];
   emojiFavorites?: EmojiFavorite[];
   /** emojiFavorites を送るときは必須。保存済みより古ければ書き込まない。 */
@@ -1560,3 +1568,66 @@ export type PrivateSpaceRecordWrite = {
   value: Record<string, unknown>;
 };
 export type ExportPrivateDataView = { records: PrivateSpaceRecordWrite[] };
+
+/** 季節イベントの既読（SEASON-06 / SEASON-08）。 */
+export type SeasonalEvent = "wrapped" | "hatsunagi";
+export type SeasonalSeen = { event: SeasonalEvent; year: number };
+
+/** ふりかえりの1週。気分は -5〜+5（本人の修正を優先）の中央値と中央50%帯。 */
+export type WrappedWeekView = { start: string; median?: number; q1?: number; q3?: number };
+/** 回数は本人にだけ付く（SEASON-05）。 */
+export type WrappedTermView = { term: string; count?: number };
+export type WrappedEmojiView = { emoji: string; emojiUri?: string; count?: number };
+export type WrappedView = {
+  year: number;
+  actor: ActorView;
+  /** preparing: まだ botたんがまとめている / empty: その年の公開投稿が無い（どちらも集計と総評は付かない）。 */
+  status: "preparing" | "ready" | "empty";
+  shared: boolean;
+  from?: string;
+  to?: string;
+  weeks?: WrappedWeekView[];
+  /** 0〜23時の多さ。最大を1とした相対値で、件数ではない。 */
+  hours?: number[];
+  words?: WrappedTermView[];
+  emojis?: WrappedEmojiView[];
+  review?: string;
+  reviewLang?: "ja" | "en";
+};
+
+export type OmikujiItemView = { key: string; labelJa: string; labelEn: string };
+export type OmikujiPaperView = {
+  year: number;
+  title: string;
+  items: OmikujiItemView[];
+  commentJa?: string;
+  commentEn?: string;
+  /** writing: botたんが解説を書いている / failed: 書けなかった（タイトルと項目だけ出す）。 */
+  commentStatus: "writing" | "ready" | "failed";
+};
+export type OmikujiView = OmikujiPaperView & {
+  actor: ActorView;
+  slot: number;
+  tiedAt: string;
+};
+/** 結び目。閲覧者がミュートした相手なら actor を付けず muted を立てる（SEASON-11）。 */
+export type OmikujiKnotView = { slot: number; actor?: ActorView; muted?: boolean };
+export type OmikujiMineView = {
+  paper: OmikujiPaperView;
+  /** 結んだ場所。まだ結んでいなければ付かない。 */
+  slot?: number;
+  /** 本人の repo に控えが保存されて紐に並んでいるか。false なら書き込みをやり直す。 */
+  recordSaved: boolean;
+  /** 結んだあとに本人が控えを消した。紐には並ばず、結び直しもできない。 */
+  removed?: boolean;
+};
+export type OmikujiBoardView = {
+  year: number;
+  rows: number;
+  knotsPerRow: number;
+  drawOpen: boolean;
+  knots: OmikujiKnotView[];
+  /** 場所を取ったがまだ並んでいない結び目。選べないようにだけ使う。 */
+  reservedSlots: number[];
+  mine?: OmikujiMineView;
+};
