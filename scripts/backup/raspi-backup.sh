@@ -25,6 +25,10 @@ STAGE=/backup/staging
 PG_CONTAINER=postgres-db
 PG_USER=suibari_user
 PG_DB=suibari_db
+# Nagi PDS（pds.nagi.nexus、Tranquil）。~/nagi-pds の compose で動く。
+NAGI_PDS_DIR=/home/suibari/nagi-pds
+NAGI_PDS_DB_CONTAINER=nagi-pds-db-1
+NAGI_PDS_BLOBS_VOLUME=nagi-pds_blobs
 
 log() { echo "[raspi-backup] $*"; }
 
@@ -49,6 +53,27 @@ grep -q "TABLE DATA" "$STAGE/$PG_DB.toc"
 docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$PG_DB" -AtF $'\t' -c \
   "select schemaname || '.' || relname, n_live_tup from pg_stat_user_tables order by 1" \
   >"$STAGE/$PG_DB.rowcounts.tsv"
+
+# ---- 1b. Nagi PDS --------------------------------------------------------
+# botたん（did:plc:qcwhrvzx6wmi5hz775uyi6fh）のリポジトリが入っている。これを失うと botたんの
+# 投稿・フォロー・Nagi の記録がすべて消える（2026-12-04 に bsky.social から移した）。
+# blob は DB を書き出した後で restic が volume を直接読む。blob は参照するレコードより先に
+# 書かれるので、この順なら「DB にあるのに blob が無い」状態は保存されない。
+NAGI_PDS_BLOBS=""
+if docker ps --format '{{.Names}}' | grep -qx "$NAGI_PDS_DB_CONTAINER"; then
+  log "dumping nagi pds"
+  docker exec "$NAGI_PDS_DB_CONTAINER" pg_dump -U tranquil -Fc -Z 0 pds >"$STAGE/nagi_pds.dump"
+  docker exec -i "$NAGI_PDS_DB_CONTAINER" pg_restore --list <"$STAGE/nagi_pds.dump" >"$STAGE/nagi_pds.toc"
+  grep -q "TABLE DATA" "$STAGE/nagi_pds.toc"
+  docker exec "$NAGI_PDS_DB_CONTAINER" psql -U tranquil -d pds -AtF $'\t' -c \
+    "select schemaname || '.' || relname, n_live_tup from pg_stat_user_tables order by 1" \
+    >"$STAGE/nagi_pds.rowcounts.tsv"
+  NAGI_PDS_BLOBS="$(docker volume inspect "$NAGI_PDS_BLOBS_VOLUME" --format '{{.Mountpoint}}')"
+else
+  # 動いているはずのものが無いのは異常なので、黙って飛ばさず失敗させて通知する。
+  log "nagi pds db container is not running: $NAGI_PDS_DB_CONTAINER"
+  exit 1
+fi
 
 # ---- 2. SQLite -----------------------------------------------------------
 # 稼働中のファイルをそのままコピーすると壊れた状態で保存されうるので .backup を使う。
@@ -83,6 +108,11 @@ PATHS=(
   /home/suibari/work/docker-db/docker-compose.yml
   /home/suibari/work/docker-db/init-sql
   /etc/raspi-backup/env
+  "$NAGI_PDS_BLOBS"
+  # MASTER_KEY（DB 内のリポジトリ署名鍵を暗号化している）を含む。失うと DB があっても戻せない。
+  "$NAGI_PDS_DIR/.env"
+  "$NAGI_PDS_DIR/compose.yml"
+  "$NAGI_PDS_DIR/config.toml"
 )
 # 稼働中のサービスの .env（署名鍵や API キーを含む。restic で暗号化される）。
 # bot は URL_JETSTREAM で JetstreamProxy を使うので、そちらも復旧に要る。

@@ -13,6 +13,9 @@ Google Drive の `restic-raspi5` へ送る。
 | Postgres のロール | `pg_dumpall --globals-only` |
 | ラベラー `apps/labeler_server/label.db` | `sqlite3 .backup` と `PRAGMA integrity_check` |
 | `/pds` 配下の `*.sqlite` と `/pds/blocks` | 自前 PDS を立てたら自動で含まれる |
+| Nagi PDS（`pds.nagi.nexus`）の Postgres `pds` | `pg_dump -Fc -Z 0`（コンテナ `nagi-pds-db-1`）。止まっていたらバックアップ全体を失敗させる |
+| Nagi PDS の blob | Docker の volume `nagi-pds_blobs` をそのまま（DB を書き出した後に読む） |
+| Nagi PDS の `~/nagi-pds/{.env,compose.yml,config.toml}` | そのまま。`.env` の `MASTER_KEY` が無いと DB 内の署名鍵を開けない |
 | `.env`（本リポジトリ、`searxng/`、`JetstreamProxy`） | そのまま |
 | systemd のユニット、cloudflared、`docker-db` の compose、root と suibari の crontab、`/usr/local/bin/*.sh` | そのまま |
 
@@ -68,3 +71,11 @@ Drive API を有効にし、同意画面を「本番環境」（「テスト」�
    `pg_restore -d suibari_db /backup/staging/suibari_db.dump`
 4. `label.db` を `apps/labeler_server/` へ置く
 5. リポジトリを clone してビルドし、systemd のサービスと cloudflared を起動する
+6. Nagi PDS：`~/nagi-pds/` に `.env`・`compose.yml`・`config.toml` を戻し、
+   arm64 の Tranquil イメージ（`tranquil-pds:1271f0a2-arm64`、本家 main の 1271f0a2 をクロスビルド）を用意する。
+   `docker compose up -d db` の後に `pg_restore -U tranquil -d pds --no-owner /backup/staging/nagi_pds.dump`、
+   blob を volume `nagi-pds_blobs` へ戻してから `docker compose up -d app`。
+   botたんの DID は PLC でこの PDS（`https://pds.nagi.nexus`）を指しているので、cloudflared が戻れば元どおりになる
+
+Nagi PDS の分は、まだ `restore-drill.sh` の対象に入っていない（2026-12-04 時点）。
+
