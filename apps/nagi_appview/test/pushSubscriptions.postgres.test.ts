@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const testUrl = process.env.NAGI_PUSH_TEST_DATABASE_URL;
 if (testUrl) {
@@ -22,19 +25,28 @@ const {
 const migration = (name: string) =>
   readFileSync(new URL(`../../../packages/database/drizzle/${name}`, import.meta.url), "utf8")
     .split("--> statement-breakpoint");
+const prepare = fileURLToPath(new URL("../../../packages/database/scripts/prepareDrizzlePush.mjs", import.meta.url));
+const runPrepare = () => promisify(execFile)(process.execPath, [prepare]);
 
 before(async () => {
   if (!testUrl) return;
   await client`create schema if not exists nagi`;
   await client`drop table if exists nagi.push_subscriptions`;
-  // 本番と同じ順に当て、主キーの付け替え（0109）が既存の表に効くことも確かめる。
   for (const name of [
     "0017_nagi_push_subscriptions.sql",
     "0053_nagi_push_installations.sql",
-    "0109_nagi_push_subscriptions_per_account.sql",
   ]) {
     for (const statement of migration(name)) await client.unsafe(statement);
   }
+  const endpoint = "https://push.example/legacy";
+  const did = "did:plc:legacy";
+  await client`insert into nagi.push_subscriptions
+    (endpoint, recipient_did, p256dh, auth)
+    values (${endpoint}, ${did}, 'legacy-key', 'legacy-auth')`;
+  const results = await Promise.all([runPrepare(), runPrepare()]);
+  assert.equal(results.filter(({ stdout }) => stdout.includes("Widened push subscription primary key")).length, 1);
+  assert.equal(results.filter(({ stdout }) => stdout.includes("Push subscription primary key is already compatible")).length, 1);
+  assert.deepEqual(await listSubscriptions(did), [{ endpoint, p256dh: "legacy-key", auth: "legacy-auth" }]);
 });
 after(() => client.end());
 
@@ -112,4 +124,31 @@ test("installationを送らない旧クライアントも、アカウントご�
       [bob, null],
     ],
   );
+});
+
+test("capability で別の installation を置き換えず、旧クライアントの行は引き継げる", { skip }, async () => {
+  const did = "did:plc:installation-owner";
+  const device = `https://push.example/${randomUUID()}`;
+  const other = `https://push.example/${randomUUID()}`;
+  const legacy = `https://push.example/${randomUUID()}`;
+  const first = installation();
+  const second = installation();
+  await upsertSubscription(did, sub(device), first);
+  await upsertSubscription(did, sub(other), second);
+  await upsertSubscription(did, sub(legacy));
+
+  assert.deepEqual(await refreshSubscription(first, sub(other)), {
+    registered: false,
+    reason: "endpoint_conflict",
+  });
+  assert.deepEqual(await endpoints(did), [device, other, legacy].sort());
+  assert.deepEqual(await refreshSubscription(second, sub(other)), { registered: true });
+  assert.deepEqual(await refreshSubscription(first, sub(legacy)), { registered: true });
+  assert.deepEqual(await endpoints(did), [other, legacy].sort());
+  assert.deepEqual(await invalidateInstallation(first), { deleted: 1 });
+  assert.deepEqual(await refreshSubscription(first, sub(device)), {
+    registered: false,
+    reason: "invalid_capability",
+  });
+  assert.deepEqual(await endpoints(did), [other]);
 });

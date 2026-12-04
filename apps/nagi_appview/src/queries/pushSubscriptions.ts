@@ -36,7 +36,8 @@ export async function upsertSubscription(
         .where(
           eq(nagiPushSubscriptions.installationId, installation.installationId),
         )
-        .limit(1);
+        .limit(1)
+        .for("update");
 
       if (existingInstallation) {
         if (existingInstallation.recipientDid !== did) {
@@ -74,9 +75,9 @@ export async function upsertSubscription(
             invalidationReason: null,
           })
           .where(
-            eq(
-              nagiPushSubscriptions.installationId,
-              installation.installationId,
+            and(
+              eq(nagiPushSubscriptions.installationId, installation.installationId),
+              eq(nagiPushSubscriptions.recipientDid, did),
             ),
           );
         return { registered: true as const };
@@ -140,7 +141,8 @@ export async function refreshSubscription(
           isNull(nagiPushSubscriptions.invalidatedAt),
         ),
       )
-      .limit(1);
+      .limit(1)
+      .for("update");
     if (!current)
       return {
         registered: false as const,
@@ -148,13 +150,29 @@ export async function refreshSubscription(
       };
 
     if (current.endpoint !== sub.endpoint) {
-      // 移り先に同じ受取人の旧行があれば畳む。別アカウントの行は同じ端末の別購読なので残す。
+      // capability で操作できるのはこの installation。移り先に旧クライアントの行が
+      // あれば畳めるが、別の installation がある場合は本人認証で再登録してもらう。
+      const [destination] = await tx
+        .select({ installationId: nagiPushSubscriptions.installationId })
+        .from(nagiPushSubscriptions)
+        .where(
+          and(
+            eq(nagiPushSubscriptions.endpoint, sub.endpoint),
+            eq(nagiPushSubscriptions.recipientDid, current.recipientDid),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      if (destination?.installationId)
+        return { registered: false as const, reason: "endpoint_conflict" as const };
+
       await tx
         .delete(nagiPushSubscriptions)
         .where(
           and(
             eq(nagiPushSubscriptions.endpoint, sub.endpoint),
             eq(nagiPushSubscriptions.recipientDid, current.recipientDid),
+            isNull(nagiPushSubscriptions.installationId),
           ),
         );
     }
@@ -171,6 +189,7 @@ export async function refreshSubscription(
       .where(
         and(
           eq(nagiPushSubscriptions.installationId, installation.installationId),
+          eq(nagiPushSubscriptions.recipientDid, current.recipientDid),
           eq(nagiPushSubscriptions.capabilityHash, capabilityHash),
           isNull(nagiPushSubscriptions.invalidatedAt),
         ),

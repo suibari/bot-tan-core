@@ -1790,6 +1790,12 @@ xrpc.post(`/${NAGI.refreshPushSubscription}`, async (req, res, next) => {
       pushSubscriptionInput(req.body),
     );
     if (!result.registered) {
+      if (result.reason === "endpoint_conflict")
+        throw new ApiError(
+          409,
+          result.reason,
+          "Push endpoint belongs to another installation",
+        );
       throw new ApiError(
         401,
         "invalid_capability",

@@ -152,6 +152,7 @@ async function deliver(actorDid: string, target: BlueskyPushTarget): Promise<voi
     return buildBlueskyPushPayload({
       type: target.type,
       recordUri: target.recordUri,
+      recipientDid: target.recipientDid,
       actorName: actor.name,
       body: preview && (adult || !adultContent) ? postPushBody(preview) : "",
     });
