@@ -1,3 +1,4 @@
+import { getSharedWrappedYear } from "./wrapped.js";
 import {
   db,
   nagiActorAnalyses,
@@ -64,6 +65,7 @@ export async function getActorProfile(
     interestKeywords,
     [ageAssurance],
     zenkatsuChief,
+    sharedWrappedYear,
   ] = await Promise.all([
     db.select().from(nagiActors).where(eq(nagiActors.did, did)),
     db.select().from(nagiProfiles).where(eq(nagiProfiles.did, did)),
@@ -99,6 +101,7 @@ export async function getActorProfile(
       .limit(1),
     // 「今日のナギカツ部長」。
     isZenkatsuChief(did, now),
+    getSharedWrappedYear(did),
   ]);
   if (!actor && !profile && !stats?.postCount)
     throw new ApiError(404, "not_found", "Actor not found");
@@ -140,6 +143,7 @@ export async function getActorProfile(
     tags,
     interestKeywords: profileInterestKeywords(interestKeywords),
     cardUpdatedAt: analysis?.updatedAt?.toISOString(),
+    ...(sharedWrappedYear !== undefined ? { sharedWrappedYear } : {}),
   };
 }
 export async function getReactedFeed(opts: {

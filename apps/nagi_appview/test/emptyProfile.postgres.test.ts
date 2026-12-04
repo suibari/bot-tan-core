@@ -29,6 +29,8 @@ before(async () => {
     database.nagiReactions, database.nagiEmojis, database.nagiZenkatsuSubmissions,
     // 運営の措置（API-19）は投稿・リアクションの表示で必ず引く。
     database.nagiOperatorActions,
+    // シェアしているふりかえりの年（SEASON-07）はプロフィールで引く。
+    database.nagiWrappedResults,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';

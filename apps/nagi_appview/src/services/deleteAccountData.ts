@@ -17,6 +17,9 @@ import {
   nagiCardDraws,
   nagiCardGets,
   nagiRadioShares,
+  nagiOmikujiDraws,
+  nagiWrappedResults,
+  nagiSeasonalReadStates,
   nagiGuestCardDraws,
   nagiCardInstances,
   nagiCardBoardStock,
@@ -328,6 +331,10 @@ async function purgeAccountData(did: string) {
     await tx.delete(nagiCardGets).where(eq(nagiCardGets.did, did));
     // ラジオの公開。引用している他人のポストは「表示できません」になる。
     await tx.delete(nagiRadioShares).where(eq(nagiRadioShares.did, did));
+    // 季節イベント。おみくじを消すと紐の結び目も空く。
+    await tx.delete(nagiOmikujiDraws).where(eq(nagiOmikujiDraws.did, did));
+    await tx.delete(nagiWrappedResults).where(eq(nagiWrappedResults.did, did));
+    await tx.delete(nagiSeasonalReadStates).where(eq(nagiSeasonalReadStates.did, did));
 
     await tx.delete(nagiCardDraws).where(eq(nagiCardDraws.did, did));
     await tx

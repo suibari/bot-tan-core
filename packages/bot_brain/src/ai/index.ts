@@ -31,6 +31,8 @@ export * from './nagiRadioPostContext.js';
 export * from './nagiRadioCandidate.js';
 export * from './lastFmMoodSong.js';
 export * from './generateOmikuji.js';
+export * from './generateNagiOmikuji.js';
+export * from './generateWrappedReview.js';
 export * from './generateQuestion.js';
 export * from './generateQuestionsAnswer.js';
 export * from './questionThemes.js';

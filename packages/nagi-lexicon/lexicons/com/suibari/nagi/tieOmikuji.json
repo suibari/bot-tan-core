@@ -1,0 +1,48 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.tieOmikuji",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "引いたおみくじを結ぶ場所を取る。先着で、取られていれば SlotTaken。結んだあとは変えられない。クライアントはこのあと本人の repo に com.suibari.nagi.omikuji を書く。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "slot"
+          ],
+          "properties": {
+            "slot": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "unknown"
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        },
+        {
+          "name": "Closed"
+        },
+        {
+          "name": "SlotTaken"
+        },
+        {
+          "name": "NotDrawn"
+        },
+        {
+          "name": "AlreadyTied"
+        }
+      ]
+    }
+  }
+}
