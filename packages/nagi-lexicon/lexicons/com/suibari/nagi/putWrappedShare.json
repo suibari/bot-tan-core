@@ -1,0 +1,53 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.putWrappedShare",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "自分のふりかえりをシェアする・取り消す。シェアしている間だけ、ほかの人が getWrapped で読め、プロフィールにボタンが出る。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "year",
+            "shared"
+          ],
+          "properties": {
+            "year": {
+              "type": "integer"
+            },
+            "shared": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "shared"
+          ],
+          "properties": {
+            "shared": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        },
+        {
+          "name": "NotFound"
+        },
+        {
+          "name": "InvalidRequest"
+        }
+      ]
+    }
+  }
+}

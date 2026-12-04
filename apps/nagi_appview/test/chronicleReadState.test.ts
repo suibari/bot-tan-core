@@ -50,6 +50,9 @@ before(async () => {
     database.nagiBookmarkPreferences,
     database.nagiAgeAssurance,
     database.nagiAdventReadStates,
+    // ふりかえり・初凪の既読と、ふりかえりができている年（getPreferences が読む）。
+    database.nagiSeasonalReadStates,
+    database.nagiWrappedResults,
     database.nagiDiaryDayPreferences,
     database.nagiDiaryDaySchedules,
     database.nagiDiaries,

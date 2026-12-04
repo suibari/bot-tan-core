@@ -27,6 +27,15 @@ import { getDiaries, setPostMood } from "../queries/diaries.js";
 import { getRadioHistory, getRadioTrack, markRadioSeen } from "../queries/radio.js";
 import { getChronicle } from "../queries/chronicle.js";
 import { getAdventCalendar, parseAdventYear } from "../queries/advent.js";
+import { getWrapped, parseWrappedYear, putWrappedShare } from "../queries/wrapped.js";
+import {
+  drawOmikuji,
+  getOmikuji,
+  getOmikujiBoard,
+  parseOmikujiYear,
+  tieOmikuji,
+} from "../queries/omikuji.js";
+import { startOmikujiComment } from "../services/omikujiComment.js";
 import {
   getNewsItemByRkey,
   getPositiveNews,
@@ -66,6 +75,7 @@ import {
 } from "../services/linkMetadata.js";
 import {
   getEmoji,
+  getOperatorHiddenEmojis,
   searchEmojis,
   searchEmojisSemantic,
 } from "../services/emoji.js";
@@ -629,6 +639,19 @@ xrpc.get(
       res
         .set("Cache-Control", "public, max-age=60")
         .json(await getEmoji(String(req.query.uri ?? "")));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.get(
+  `/${NAGI.getOperatorHiddenEmojis}`,
+  optionalServiceAuth(NAGI.getOperatorHiddenEmojis),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "public, max-age=60")
+        .json(await getOperatorHiddenEmojis(req.query.uris));
     } catch (e) {
       next(e);
     }
@@ -1388,6 +1411,100 @@ xrpc.get(
           req.viewerDid ? "private, no-store" : "public, max-age=60",
         )
         .json(await getAdventCalendar(year, new Date(), req.viewerDid));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// ふりかえり（SEASON-04〜07）。本人には回数込み、ほかの人にはシェア中だけ回数を除いて返す。
+// シェアの取り消しをすぐ効かせるため、共有キャッシュには載せない。
+xrpc.get(
+  `/${NAGI.getWrapped}`,
+  optionalServiceAuth(NAGI.getWrapped),
+  async (req, res, next) => {
+    try {
+      if (typeof req.query.actor !== "string" || !req.query.actor)
+        throw new ApiError(400, "invalid_request", "actor is required");
+      const did = await resolveActorDid(req.query.actor);
+      const year = parseWrappedYear(req.query.year);
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await getWrapped({ did, year, ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}) }));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.putWrappedShare}`,
+  requiredServiceAuth(NAGI.putWrappedShare),
+  async (req, res, next) => {
+    try {
+      const shared = req.body?.shared;
+      if (typeof shared !== "boolean")
+        throw new ApiError(400, "invalid_request", "shared must be a boolean");
+      const year = parseWrappedYear(req.body?.year);
+      res.set("Cache-Control", "private, no-store").json(await putWrappedShare(req.viewerDid!, year, shared));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 初凪（SEASON-08〜12）。紐と結ばれたおみくじは公開情報なので認証は任意。
+xrpc.get(
+  `/${NAGI.getOmikujiBoard}`,
+  optionalServiceAuth(NAGI.getOmikujiBoard),
+  async (req, res, next) => {
+    try {
+      const year = parseOmikujiYear(req.query.year);
+      res
+        .set("Cache-Control", req.viewerDid ? "private, no-store" : "public, max-age=30")
+        .json(await getOmikujiBoard(year, req.viewerDid));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.get(
+  `/${NAGI.getOmikuji}`,
+  optionalServiceAuth(NAGI.getOmikuji),
+  async (req, res, next) => {
+    try {
+      if (typeof req.query.actor !== "string" || !req.query.actor)
+        throw new ApiError(400, "invalid_request", "actor is required");
+      const did = await resolveActorDid(req.query.actor);
+      const year = parseOmikujiYear(req.query.year);
+      // 控えを消したら OGP からもすぐ消えるよう、共有キャッシュは短く。
+      res
+        .set("Cache-Control", req.viewerDid ? "private, no-store" : "public, max-age=60")
+        .json(await getOmikuji(did, year, req.viewerDid));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.drawOmikuji}`,
+  requiredServiceAuth(NAGI.drawOmikuji),
+  async (req, res, next) => {
+    try {
+      const { mine, created } = await drawOmikuji(req.viewerDid!);
+      // 解説は botたんのサーバへ即時に頼む。落ちてもワーカーが回収する。
+      if (created || mine.paper.commentStatus === "writing") void startOmikujiComment(req.viewerDid!, mine.paper.year);
+      res.set("Cache-Control", "private, no-store").json(mine);
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.tieOmikuji}`,
+  requiredServiceAuth(NAGI.tieOmikuji),
+  async (req, res, next) => {
+    try {
+      const slot = req.body?.slot;
+      if (!Number.isInteger(slot)) throw new ApiError(400, "invalid_request", "slot must be an integer");
+      res.set("Cache-Control", "private, no-store").json(await tieOmikuji(req.viewerDid!, slot));
     } catch (e) {
       next(e);
     }

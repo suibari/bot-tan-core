@@ -64,6 +64,7 @@ jobs:
           NAGI_REGISTRATION_TEST_DATABASE_URL nagi_registration_test
           NAGI_REPLY_GATE_TEST_DATABASE_URL nagi_reply_gate_test
           NAGI_REPORT_TEST_DATABASE_URL nagi_report_test
+          NAGI_SEASONAL_TEST_DATABASE_URL nagi_seasonal_test
           ZENKATSU_TEST_DATABASE_URL zenkatsu_test
           DATABASES
       - name: Apply schema for tests that require it

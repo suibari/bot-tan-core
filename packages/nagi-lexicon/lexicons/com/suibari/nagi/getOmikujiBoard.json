@@ -1,0 +1,62 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getOmikujiBoard",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "初凪の紐。結ばれたおみくじの結び目と結んだ人を返す。公開情報なので未認証でも読める。認証した閲覧者には自分のおみくじ（mine）を付け、ミュートした相手は名前を伏せる。",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "year": {
+            "type": "integer"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "year",
+            "rows",
+            "knotsPerRow",
+            "drawOpen",
+            "knots",
+            "reservedSlots"
+          ],
+          "properties": {
+            "year": {
+              "type": "integer"
+            },
+            "rows": {
+              "type": "integer"
+            },
+            "knotsPerRow": {
+              "type": "integer"
+            },
+            "drawOpen": {
+              "type": "boolean",
+              "description": "いま引いて結べる期間か。"
+            },
+            "knots": {
+              "type": "array",
+              "items": {
+                "type": "unknown"
+              }
+            },
+            "reservedSlots": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "mine": {
+              "type": "unknown"
+            }
+          }
+        }
+      }
+    }
+  }
+}

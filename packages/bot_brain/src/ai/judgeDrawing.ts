@@ -9,7 +9,7 @@ import { safeFetch, type ImageRef } from "@bsky-affirmative-bot/shared-configs";
  *  - judgeDrawingGift   : Nagi。投稿者の気持ちが大きく動いていて、絵を贈る場面か
  *
  * どちらも判定であって発話ではないので、ペルソナ（SYSTEM_INSTRUCTION）は載せない
- * （judgeNameIntent と同じ理由）。ローカルの gemma で回す。
+ * ローカルの gemma で回す。
  *
  * **迷ったら描かない側へ倒す。** 絵は1枚ずつ GPU を占有し、同じ GPU の Ollama まで待たせる。
  * 見逃しは本人が言い直せば済むが、誤爆して投稿した絵は取り消せない。
@@ -79,8 +79,8 @@ const REQUEST_SCHEMA = {
 };
 
 /**
- * `addressee`（誰に頼んでいるか）を intent より先に答えさせる。judgeNameIntent の subject と
- * 同じ作法で、帰属先を明示的な出力にしておくと bot 以外を後段で機械的に弾ける。
+ * `addressee`（誰に頼んでいるか）を intent より先に答えさせる。帰属先を明示的な出力にして
+ * おくと、bot 以外を後段で機械的に弾ける。
  */
 export const DRAWING_REQUEST_SYSTEM = `SNSボット「botたん」宛ての投稿を読み、「投稿した人が、botたんに絵を描いてほしいと頼んでいるか」を判定してください。
 

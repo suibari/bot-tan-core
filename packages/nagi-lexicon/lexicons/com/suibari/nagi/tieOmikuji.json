@@ -1,0 +1,70 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.tieOmikuji",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "引いたおみくじを結ぶ場所を取る。先着で、取られていれば SlotTaken。結んだあとは変えられない。クライアントはこのあと本人の repo に com.suibari.nagi.omikuji を書く。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "slot"
+          ],
+          "properties": {
+            "slot": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "paper",
+            "recordSaved"
+          ],
+          "properties": {
+            "paper": {
+              "type": "unknown",
+              "description": "おみくじの紙（年・タイトル・項目・botたんの解説）。"
+            },
+            "slot": {
+              "type": "integer",
+              "description": "結んだ場所。まだ結んでいなければ付かない。"
+            },
+            "recordSaved": {
+              "type": "boolean",
+              "description": "本人の repo に控えが保存されて紐に並んでいるか。"
+            },
+            "removed": {
+              "type": "boolean",
+              "description": "結んだあとに本人が控えを消した。"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        },
+        {
+          "name": "Closed"
+        },
+        {
+          "name": "SlotTaken"
+        },
+        {
+          "name": "NotDrawn"
+        },
+        {
+          "name": "AlreadyTied"
+        }
+      ]
+    }
+  }
+}

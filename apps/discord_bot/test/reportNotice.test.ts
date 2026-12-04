@@ -49,7 +49,7 @@ test('buttons and targets follow the subject type', () => {
     targetKey: `did:plc:reactor ${POST}`,
     action: 'hide',
   });
-  // 候補から外す対象は、リアクションした人ではなく絵文字の作者。
+  // 作者単位の全体非表示の対象は、リアクションした人ではなく絵文字の作者。
   assert.deepEqual(reportTarget(reaction, 'exclude', 0), {
     targetType: 'emoji_author',
     targetKey: 'did:plc:maker',

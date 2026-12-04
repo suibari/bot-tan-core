@@ -4,6 +4,7 @@ import {
   isNagiRegistered,
   nagiCardGets,
   nagiRadioShares,
+  nagiOmikujiDraws,
   nagiChannels,
   nagiEmojis,
   nagiNews,
@@ -97,6 +98,8 @@ const USER_COLLECTIONS = [
   NAGI.cardGet,
   // ラジオの公開。クライアントは putRecord 直後に ensureRecord を呼ぶ。
   NAGI.radio,
+  // 初凪のおみくじの控え。クライアントは createRecord 直後に ensureRecord を呼ぶ。
+  NAGI.omikuji,
   // ゼンカツの提出。クライアントは createRecord 直後に ensureRecord を呼び、
   // Jetstream の到着を待たずに記録へ反映させる。
   NAGI.zenkatsu,
@@ -293,6 +296,17 @@ async function localRecords(
           tombstoned: row.deletedAt !== null,
         },
       ]),
+    );
+  }
+  if (collection === NAGI.omikuji) {
+    const rows = await db
+      .select({ uri: nagiOmikujiDraws.recordUri, cid: nagiOmikujiDraws.recordCid })
+      .from(nagiOmikujiDraws)
+      .where(eq(nagiOmikujiDraws.did, did));
+    return new Map(
+      rows
+        .filter((row): row is { uri: string; cid: string } => row.uri !== null && row.cid !== null)
+        .map((row) => [row.uri, { cid: row.cid, active: true, tombstoned: false }]),
     );
   }
   if (collection === NAGI.radio) {

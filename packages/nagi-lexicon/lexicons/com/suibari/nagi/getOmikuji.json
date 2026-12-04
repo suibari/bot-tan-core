@@ -1,0 +1,78 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getOmikuji",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "結ばれたおみくじ1枚（1人1年1枚）。シェアのリンク先と OGP 画像も読む。レコードを消したおみくじは NotFound。ミュートした相手のものは muted だけを返す。",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "actor"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "format": "at-identifier"
+          },
+          "year": {
+            "type": "integer"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "muted": {
+              "type": "boolean",
+              "description": "閲覧者がミュートした相手のおみくじ。このときほかの項目は付かない。"
+            },
+            "year": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "unknown"
+              }
+            },
+            "commentJa": {
+              "type": "string"
+            },
+            "commentEn": {
+              "type": "string"
+            },
+            "commentStatus": {
+              "type": "string",
+              "knownValues": [
+                "writing",
+                "ready",
+                "failed"
+              ]
+            },
+            "actor": {
+              "type": "unknown"
+            },
+            "slot": {
+              "type": "integer"
+            },
+            "tiedAt": {
+              "type": "string",
+              "format": "datetime"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotFound"
+        }
+      ]
+    }
+  }
+}

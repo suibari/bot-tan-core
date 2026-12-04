@@ -68,7 +68,7 @@ export type ModerationConfig = {
   appviewOverrideUrl: string;
   /** 運営の全体措置（API-19・API-20）を記録・取り消す AppView の内部 API。 */
   appviewReportActionUrl: string;
-  /** 作者単位の除外の確認に出す、作者の絵文字数。 */
+  /** 作者単位の全体非表示の確認に出す、作者の絵文字数。 */
   appviewEmojiAuthorUrl: string;
 };
 
@@ -127,7 +127,7 @@ async function relayNotice(
     if (!embeds.length) embeds.push({});
     embeds[0] = { ...embeds[0], footer: { text: noticeFooter(uri, cid) } };
     const row = releaseRow(moderationCustomId('allow'));
-    // 絵文字の自動判定には、作者単位で候補から外すボタンも付ける（API-20）。
+    // 絵文字の自動判定には、作者単位で全体非表示にするボタンも付ける（API-20）。
     if (emojiAuthorOfUri(uri))
       row.components.push(
         buttonJson(applyButton(null, 'exclude', 0)) as unknown as (typeof row.components)[number],
@@ -354,7 +354,7 @@ async function handleReportButton(
     }
     await interaction.deferUpdate();
     await applyToNotice(original, config, interaction.user.tag, actor, found, 'exclude', parsed.index, false);
-    await interaction.editReply({ content: '✅ 候補から外しました。', components: [] });
+    await interaction.editReply({ content: '✅ この人の絵文字をすべて全体非表示にしました。', components: [] });
     return;
   }
 

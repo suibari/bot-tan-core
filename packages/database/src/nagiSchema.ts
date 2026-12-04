@@ -1193,8 +1193,9 @@ export const nagiMutes = nagiSchema.table(
  * target_type と target_key:
  * - post: 投稿の URI。action は blur（全体にぼかす）か hide（全体非表示）。
  * - reaction: "<送り手DID> <投稿URI>"。その人がその投稿に付けたリアクションを、付け直しも含めて hide。
- * - emoji: Bluemoji の URI。hide（候補から外し、画像の代わりに名前で表示）。
- * - emoji_author: 絵文字の作者の DID。exclude（既存・今後の絵文字を本人以外の候補から外す）。
+ * - emoji: Bluemoji の URI。hide（全体非表示）。
+ * - emoji_author: 絵文字の作者の DID。hide（既存・今後の絵文字すべてを全体非表示）。
+ *   全体非表示にする前の記録は exclude のまま残ることがあり、同じ扱いにする。
  * 投稿と絵文字は URI に結び付け、編集されても外れない。元に戻すと行を消す。
  */
 export const nagiOperatorActions = nagiSchema.table(
@@ -1215,7 +1216,7 @@ export const nagiOperatorActions = nagiSchema.table(
       "nagi_operator_actions_target_check",
       sql`(${t.targetType} = 'post' AND ${t.action} IN ('blur', 'hide'))
         OR (${t.targetType} IN ('reaction', 'emoji') AND ${t.action} = 'hide')
-        OR (${t.targetType} = 'emoji_author' AND ${t.action} = 'exclude')`,
+        OR (${t.targetType} = 'emoji_author' AND ${t.action} IN ('hide', 'exclude'))`,
     ),
   ],
 );
@@ -1733,12 +1734,12 @@ export const nagiReadPositions = nagiSchema.table(
  * permission-set の再公開コストに見合わない（お気に入り絵文字と同じ判断）。
  *
  * DID をキーにしているので Bluesky 側のリプライからも同じ行を引ける。
- * ただし**書き込むのは Nagi 側だけ**（Bsky bot は撤退方針のため、
- * Bluesky から呼び方を変える経路は作らない）。
+ * 書き込むのは Nagi の設定画面（AppView の preferences）だけ。
  *
- * source は由来。declared = 本人が会話で申告、manual = 設定画面で本人が入力。
- * model / prompt_version は declared のときの判定の出所で、
- * 変な呼び名が入ったときにどの判定が通したかを追うために持つ。
+ * source は由来。manual = 設定画面で本人が入力。declared = 会話から判定して
+ * 書いていたころの行（2026-12-04 廃止）。画像だけの投稿から「怒った」を
+ * 呼び名として拾うなど判定が安定しなかったため、会話からは書かない。
+ * model / prompt_version は declared の行がどの判定で入ったかを追うために残している。
  */
 export const nagiPreferredNames = nagiSchema.table("preferred_names", {
   did: text("did").primaryKey(),
@@ -2211,6 +2212,112 @@ export const nagiAdventJobs = nagiSchema.table(
       .notNull(),
   },
   (t) => [primaryKey({ columns: [t.year, t.day] })],
+);
+
+/**
+ * ふりかえり（nagi_client openspec SEASON-04〜07）の1人1年ぶんの結果。
+ *
+ * 12/25 24:00 JST を過ぎたら botたんのワーカーが集計（stats）を作り、総評（review）を書く。
+ * 集計はその時点の公開投稿と送ったリアクションで固定し、あとから投稿や気分を直しても作り直さない。
+ * shared_at が入っている間だけ、本人以外にも（回数を除いて）返す。
+ */
+export const nagiWrappedResults = nagiSchema.table(
+  "wrapped_results",
+  {
+    did: text("did").notNull(),
+    year: integer("year").notNull(),
+    /** pending: 総評待ち / processing: 生成中 / ready: 表示できる / failed: 総評を諦めた（集計は出す）/ empty: その年の公開投稿が無い。 */
+    state: text("state").default("pending").notNull(),
+    /** WrappedStats（shared-configs）。回数も含む。 */
+    stats: jsonb("stats").notNull(),
+    /**
+     * 総評の材料（WrappedReviewInput）。集計と同じ時点で作って固定する。
+     * 総評を書くのが後になっても、12/26 以降の編集や削除を材料に混ぜないため。
+     */
+    reviewInput: jsonb("review_input"),
+    review: text("review"),
+    /** 総評の言語（"ja" / "en"）。 */
+    reviewLang: text("review_lang"),
+    promptVersion: text("prompt_version"),
+    sharedAt: timestamp("shared_at", { withTimezone: true }),
+    attempts: integer("attempts").default(0).notNull(),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.did, t.year] }),
+    index("nagi_wrapped_results_state_idx").on(t.state, t.nextAttemptAt),
+  ],
+);
+
+/**
+ * 季節イベントの既読（ふりかえり・初凪）。メニューとタブの点に使う。
+ * アドカレと同じく getPreferences / putPreferences で読み書きし、専用の XRPC を作らない。
+ */
+export const nagiSeasonalReadStates = nagiSchema.table(
+  "seasonal_read_states",
+  {
+    did: text("did").notNull(),
+    /** "wrapped" / "hatsunagi"。 */
+    event: text("event").notNull(),
+    year: integer("year").notNull(),
+    seenAt: timestamp("seen_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.did, t.event, t.year] })],
+);
+
+/**
+ * 初凪のおみくじ（SEASON-08〜12）。1人1年1枚。
+ *
+ * 内容（タイトル・3項目・botたんの解説）は引いたときに AppView が決めて固定する。
+ * 本人の repo の com.suibari.nagi.omikuji は「結んだ」という申告で、表示には使わない
+ * （書き換えても紙の内容は変わらない）。record_uri が入っている間だけ紐に並べる。
+ */
+export const nagiOmikujiDraws = nagiSchema.table(
+  "omikuji_draws",
+  {
+    did: text("did").notNull(),
+    year: integer("year").notNull(),
+    title: text("title").notNull(),
+    /** 特によかった3項目のキー（OMIKUJI_ITEMS）。 */
+    items: text("items").array().notNull(),
+    /** 締めの一言。 */
+    commentJa: text("comment_ja"),
+    commentEn: text("comment_en"),
+    /** 項目ごとの欄に書く一言。[{ key, ja, en }]（items と同じ順）。 */
+    itemComments: jsonb("item_comments"),
+    /** 解説の生成。pending / processing / ready / failed。 */
+    commentState: text("comment_state").default("pending").notNull(),
+    attempts: integer("attempts").default(0).notNull(),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastError: text("last_error"),
+    /** 結んだ結び目（0 始まり）。結ぶまで null。 */
+    slot: integer("slot"),
+    tiedAt: timestamp("tied_at", { withTimezone: true }),
+    recordUri: text("record_uri"),
+    recordCid: text("record_cid"),
+    drawnAt: timestamp("drawn_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.did, t.year] }),
+    uniqueIndex("nagi_omikuji_year_slot_idx").on(t.year, t.slot),
+    index("nagi_omikuji_comment_idx").on(t.commentState, t.nextAttemptAt),
+  ],
 );
 
 /**

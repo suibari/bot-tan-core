@@ -49,6 +49,9 @@ function httpsOrigin(value: string): string {
   return url.origin;
 }
 
+/** bot が読み取りに使う AppView。 */
+export const BSKY_APPVIEW_PROXY = "did:web:api.bsky.app#bsky_appview" as const;
+
 export function createBotAgent(
   { identifier, password, service = botPdsServiceUrl() }: BotAgentOptions,
   { resolvePds = resolvePdsUrl, fetch: send = globalThis.fetch } = {},
@@ -90,6 +93,8 @@ export function createBotAgent(
       }
     },
   });
+  // app.bsky.* の読み取りは PDS から AppView に中継する。
+  agent.configureProxy(BSKY_APPVIEW_PROXY);
 
   async function loginOnce() {
     assertBotPdsAccessAllowed();

@@ -3,6 +3,8 @@ import {
   parseAdventReadInput,
   putAdventReadState,
 } from "./advent.js";
+import { getSeasonalSeen, parseSeasonalSeen, putSeasonalSeen } from "./seasonalRead.js";
+import { getWrappedReadyYear } from "./wrapped.js";
 import {
   putChronicleReadYears,
   getChronicleReadYears,
@@ -418,6 +420,8 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
     bookmarkRows,
     chronicleRows,
     adventRead,
+    seasonalSeen,
+    wrappedReadyYear,
   ] = await Promise.all([
     db
       .select({
@@ -480,6 +484,8 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
       .limit(1),
     getChronicleReadYears(did),
     getAdventReadState(did),
+    getSeasonalSeen(did),
+    getWrappedReadyYear(did),
   ]);
   const favoritesRow = favorites[0];
   const feedTabsRow = feedTabs[0];
@@ -493,6 +499,8 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
   return {
     chronicleReadYears: chronicleRows,
     ...(adventRead ? { adventRead } : {}),
+    seasonalSeen,
+    ...(wrappedReadyYear !== undefined ? { wrappedReadyYear } : {}),
     readPositions: positions
       .filter((row) => isSection(row.section))
       .map((row) => ({
@@ -601,6 +609,7 @@ export async function putPreferences(
   const readPositions = parseReadPositions(input.readPositions);
   const chronicleReadYears = parseChronicleReadYears(input.chronicleReadYears);
   const adventRead = parseAdventReadInput(input.adventRead);
+  const seasonalSeen = parseSeasonalSeen(input.seasonalSeen);
   const hasFavorites = input.emojiFavorites !== undefined;
   const emojiFavorites = hasFavorites
     ? parseEmojiFavorites(input.emojiFavorites)
@@ -683,6 +692,7 @@ export async function putPreferences(
 
   await putChronicleReadYears(did, chronicleReadYears);
   if (adventRead) await putAdventReadState(did, adventRead);
+  await putSeasonalSeen(did, seasonalSeen);
 
   if (readPositions.length) {
     await db

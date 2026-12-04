@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertBotPdsAccessAllowed, botPdsServiceUrl, createBotAgent } from "../src/agent.js";
+import { assertBotPdsAccessAllowed, botPdsServiceUrl, BSKY_APPVIEW_PROXY, createBotAgent } from "../src/agent.js";
 
 test("bot PDS login is closed by default in development and when NODE_ENV is absent", () => {
   for (const nodeEnv of ["development", undefined, "test"]) {
@@ -132,15 +132,18 @@ test("Bluesky の共通入口と確認済みの PDS を使い、SDK の更新時
         requests.push(url.origin);
         if (url.pathname.endsWith(".createSession")) {
           assert.equal(url.origin, entryway);
+          assert.equal(req.headers.get("atproto-proxy"), null);
           return Response.json(testSession(botDid, "initial", hostedPds));
         }
         if (url.pathname.endsWith(".refreshSession")) {
           assert.equal(url.origin, entryway);
+          assert.equal(req.headers.get("atproto-proxy"), null);
           assert.match(req.headers.get("authorization") ?? "", /^Bearer test-refresh-/);
           expired = false;
           return Response.json(testSession(refreshedDid, "renewed", refreshedOrigin));
         }
         assert.equal(url.origin, hostedPds);
+        assert.equal(req.headers.get("atproto-proxy"), BSKY_APPVIEW_PROXY);
         if (expired) return Response.json({ error: "ExpiredToken" }, { status: 401 });
         return Response.json({ feed: [] });
       },
@@ -165,4 +168,9 @@ test("Bluesky の共通入口と確認済みの PDS を使い、SDK の更新時
   await assert.rejects(runtime.createOrRefreshSession(), /ExpiredToken/);
   assert.equal(runtime.agent.hasSession, false);
   assert.ok(requests.every((origin) => origin === entryway || origin === hostedPds));
+});
+
+test("the bot agent asks the PDS to proxy app.bsky reads to the Bluesky AppView", () => {
+  const runtime = createBotAgent({ identifier: "did:plc:example", password: "unused", service: "https://pds.example.com" });
+  assert.equal(runtime.agent.proxy, BSKY_APPVIEW_PROXY);
 });

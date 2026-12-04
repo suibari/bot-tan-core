@@ -42,6 +42,7 @@ import {
 } from "../queries/zenkatsu.js";
 import { indexCardGet, removeCardGet } from "../queries/cardNews.js";
 import { indexRadioShare, removeRadioShare } from "../queries/radioShares.js";
+import { indexOmikujiRecord, removeOmikujiRecord } from "../queries/omikuji.js";
 import { indexEmoji, resolveEmoji, type EmojiRow } from "../services/emoji.js";
 import { dispatchPushAll, type PushJob } from "../services/pushDispatch.js";
 import { notifyOperatorEdited } from "../services/reports/notify.js";
@@ -241,6 +242,7 @@ export async function applyMutation(
       NAGI.zenkatsu,
       NAGI.cardGet,
       NAGI.radio,
+      NAGI.omikuji,
     ].includes(collection)
   )
     return { cursorAdvanced: false };
@@ -480,6 +482,9 @@ export async function applyMutation(
       if (collection === NAGI.radio)
         // 公開をやめた。引用しているポストは残り、引用カードは「表示できません」になる。
         await removeRadioShare(tx, uri);
+      if (collection === NAGI.omikuji)
+        // 紐から外す。引いた記録は残るので、引き直しはできない（SEASON-09/11）。
+        await removeOmikujiRecord(tx, uri);
       if (collection === NAGI.profile)
         await tx.delete(nagiProfiles).where(eq(nagiProfiles.did, did));
       if (collection === BLUEMOJI_ITEM)
@@ -822,6 +827,18 @@ export async function applyMutation(
           console.info(
             `[INFO] cardGet record rejected (${result.reason}): ${uri}`,
           );
+      }
+      if (collection === NAGI.omikuji) {
+        // AppView が割り当てた年と結び目に一致する控えだけを索引する。内容は控えから読まない。
+        const result = await indexOmikujiRecord(tx, {
+          uri,
+          cid: commit.cid,
+          did,
+          rkey: commit.rkey,
+          record: value,
+        });
+        if (!result.indexed)
+          console.info(`[INFO] omikuji record rejected (${result.reason}): ${uri}`);
       }
       if (collection === NAGI.radio) {
         // 本人の ready な放送と照合できたものだけを索引する。他人の回は引けない。

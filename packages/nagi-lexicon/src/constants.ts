@@ -68,6 +68,8 @@ export const NAGI = {
   deleteAccountData: "com.suibari.nagi.deleteAccountData",
   searchEmojis: "com.suibari.nagi.searchEmojis",
   getEmoji: "com.suibari.nagi.getEmoji",
+  /** 渡した絵文字のうち運営が全体非表示にしたもの（作者単位を含む、API-21）。認証不要。 */
+  getOperatorHiddenEmojis: "com.suibari.nagi.getOperatorHiddenEmojis",
   getDiaries: "com.suibari.nagi.getDiaries",
   /** 感情グラフの点（自分の投稿の気分）を本人が直す。valence を省くと LLM の値に戻す。 */
   setPostMood: "com.suibari.nagi.setPostMood",
@@ -211,6 +213,21 @@ export const NAGI = {
    * なくこの手続きを通す。URI は著者 DID を含まない AppView 発行の不透明なものになる。
    */
   createKossoriPost: "com.suibari.nagi.createKossoriPost",
+  /**
+   * ふりかえり（年末の1年のまとめ）。本人には回数込み、他人にはシェア中だけ回数抜きで返す。
+   * 既読は getPreferences の seasonalSeen が持つ。
+   */
+  getWrapped: "com.suibari.nagi.getWrapped",
+  putWrappedShare: "com.suibari.nagi.putWrappedShare",
+  /**
+   * 初凪のおみくじ。内容は AppView が引いたときに決めて固定し、本人の repo の
+   * com.suibari.nagi.omikuji は「結んだ」という控え（cardGet と同じく権威ではない）。
+   */
+  omikuji: "com.suibari.nagi.omikuji",
+  getOmikujiBoard: "com.suibari.nagi.getOmikujiBoard",
+  getOmikuji: "com.suibari.nagi.getOmikuji",
+  drawOmikuji: "com.suibari.nagi.drawOmikuji",
+  tieOmikuji: "com.suibari.nagi.tieOmikuji",
   createReport: "com.suibari.nagi.createReport",
   /** リアクションの通報で選ぶ送り手の全件。投稿の所有者にだけ返す。 */
   getReactionSenders: "com.suibari.nagi.getReactionSenders",
@@ -276,6 +293,7 @@ export const NAGI_COLLECTIONS = [
   NAGI.news,
   NAGI.bluemoji,
   NAGI.radio,
+  NAGI.omikuji,
   BLUEMOJI_ITEM,
 ] as const;
 export const STANDARD_SITE_DOCUMENT = "site.standard.document";
@@ -312,6 +330,7 @@ export const NAGI_INGEST_COLLECTIONS = [
   NAGI.channel,
   NAGI.cardGet,
   NAGI.radio,
+  NAGI.omikuji,
 ] as const;
 /**
  * 利用登録で記録する、利用規約・プライバシーポリシーの版。nagi_client の

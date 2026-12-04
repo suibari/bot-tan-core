@@ -18,6 +18,7 @@ import { processNagiZenkatsuJob, startNagiZenkatsuWorker } from "./NagiZenkatsuW
 import { startNagiZenkatsuAwardWorker } from "./NagiZenkatsuAwardWorker.js";
 import { startNagiAdventWorker } from "./NagiAdventWorker.js";
 import { startNagiChronicleWorker } from "./NagiChronicleWorker.js";
+import { processOmikujiComment, startNagiOmikujiWorker, startNagiWrappedWorker } from "./NagiSeasonalWorker.js";
 import { startNagiPostMoodWorker } from "./NagiPostMoodWorker.js";
 import { processChronicleMonth, processChronicleWeek } from "./NagiChronicleFeature.js";
 import { chronicleWeekStart, isChronicleDate } from "./chronicleWeek.js";
@@ -103,6 +104,9 @@ async function start() {
   startNagiChronicleWorker();
   // アドベントカレンダー（12/1〜25）。公開（JST 0:00）の1時間前に、その日のカードを選ぶ。
   startNagiAdventWorker();
+  // ふりかえりの集計と総評、初凪のおみくじの解説。
+  startNagiWrappedWorker();
+  startNagiOmikujiWorker();
   // 日記の感情グラフ。投稿ごとの気分を採点する（過去分のバックフィルも兼ねる）。
   startNagiPostMoodWorker();
   // 動的枠の「おすすめの理由」を先に計算しておく（リクエスト経路でLLMを呼ばないため）。
@@ -159,6 +163,17 @@ async function start() {
       return;
     }
     void processNagiZenkatsuJob(uri).catch(console.error);
+    res.status(202).json({ ok: true });
+  });
+  // AppView がおみくじを引いた直後に呼ぶ。生成完了を HTTP 応答で待たせない。
+  app.post("/omikuji/run", (req, res) => {
+    const did = req.body?.did;
+    const year = req.body?.year;
+    if (typeof did !== "string" || !did.startsWith("did:") || !Number.isInteger(year)) {
+      res.status(400).json({ error: "did and year are required" });
+      return;
+    }
+    void processOmikujiComment({ did, year }).catch(console.error);
     res.status(202).json({ ok: true });
   });
   app.post("/news", async (req, res) => {
