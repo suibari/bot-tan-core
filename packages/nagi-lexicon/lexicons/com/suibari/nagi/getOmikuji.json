@@ -23,7 +23,49 @@
       "output": {
         "encoding": "application/json",
         "schema": {
-          "type": "unknown"
+          "type": "object",
+          "properties": {
+            "muted": {
+              "type": "boolean",
+              "description": "閲覧者がミュートした相手のおみくじ。このときほかの項目は付かない。"
+            },
+            "year": {
+              "type": "integer"
+            },
+            "title": {
+              "type": "string"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "unknown"
+              }
+            },
+            "commentJa": {
+              "type": "string"
+            },
+            "commentEn": {
+              "type": "string"
+            },
+            "commentStatus": {
+              "type": "string",
+              "knownValues": [
+                "writing",
+                "ready",
+                "failed"
+              ]
+            },
+            "actor": {
+              "type": "unknown"
+            },
+            "slot": {
+              "type": "integer"
+            },
+            "tiedAt": {
+              "type": "string",
+              "format": "datetime"
+            }
+          }
         }
       },
       "errors": [
