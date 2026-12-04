@@ -93,6 +93,30 @@ test("投稿をミュートすると一覧に出て、解除できる（MOD-06�
   assert.deepEqual((await getMutesView(me)).contents, []);
 });
 
+test("設定には解除用の対象だけ残し、閲覧できない投稿の本文は載せない", { skip }, async () => {
+  const privateReply = `at://${reactor}/com.suibari.nagi.post/private-reply`;
+  const hiddenPost = `at://${other}/com.suibari.nagi.post/hidden`;
+  const deletedPost = `at://${other}/com.suibari.nagi.post/deleted`;
+  const pendingPost = `at://${other}/com.suibari.nagi.post/pending`;
+  await post(otherPost, other, "private root fixture");
+  await post(privateReply, reactor, "private reply fixture");
+  await post(hiddenPost, other, "moderated fixture");
+  await post(deletedPost, other, "deleted fixture");
+  await post(pendingPost, other, "pending fixture");
+  await client`update nagi.posts set kossori = true where uri = ${otherPost}`;
+  await client`update nagi.posts set reply_root_uri = ${otherPost} where uri = ${privateReply}`;
+  await client`update nagi.posts set deleted_at = now() where uri = ${deletedPost}`;
+  await client`update nagi.posts set moderation_version = null where uri = ${pendingPost}`;
+  await operator("post", hiddenPost, "hide");
+  const muted = [otherPost, privateReply, hiddenPost, deletedPost, pendingPost];
+  for (const uri of muted) await setMute(me, "post", uri, true);
+  const { contents = [] } = await getMutesView(me);
+  assert.deepEqual(new Set(contents.map((item) => item.subject)), new Set(muted));
+  assert.ok(contents.every((item) => item.post === undefined));
+  await setMute(other, "post", otherPost, true);
+  assert.equal((await getMutesView(other)).contents?.[0].post?.text, "private root fixture");
+});
+
 test("リアクションをミュートすると、自分の投稿の表示と通知から除く", { skip }, async () => {
   await post(myPost, me, "自分の投稿");
   await react(reactor, myPost);

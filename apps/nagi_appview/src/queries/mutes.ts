@@ -15,6 +15,7 @@ import { ApiError } from "../middleware/errors.js";
 import { assertAppviewWritable } from "../privateSpace/guard.js";
 import { getMutedContentViews } from "./mutedContents.js";
 import { normalizeTag, postLacksTags } from "./tags.js";
+export { operatorVisibility } from "./postVisibility.js";
 
 /**
  * ビューアのミュート対象。**このデータが本人以外のレスポンスへ混ざらないよう注意すること**
@@ -156,19 +157,6 @@ export function muteVisibility(
     );
   }
   return conditions;
-}
-
-/**
- * 運営が全体非表示にした投稿を、作者本人以外の一覧から除く（API-19）。
- * 一覧からは消し、スレッドでは表示対象外の印として残す（timeline の hydrate が扱う）。
- */
-export function operatorVisibility(viewerDid?: string): SQL {
-  return sql`(${viewerDid ? sql`${nagiPosts.did} = ${viewerDid} or ` : sql``}not exists (
-    select 1 from nagi.operator_actions as operator_action
-    where operator_action.target_type = 'post'
-      and operator_action.action = 'hide'
-      and operator_action.target_key = ${nagiPosts.uri}
-  ))`;
 }
 
 /**

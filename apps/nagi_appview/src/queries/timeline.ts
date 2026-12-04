@@ -37,7 +37,6 @@ import {
   EMPTY_MUTES,
   loadMutes,
   muteVisibility,
-  operatorVisibility,
   sibNotMuted,
   type MuteSet,
 } from "./mutes.js";
@@ -52,6 +51,8 @@ import { postHasAnyTag } from "./tags.js";
 import { crosspostView } from "./crosspost.js";
 import { isQuotablePostUri, trilinesView } from "./trilines.js";
 import { getRadioQuoteViews } from "./radioShares.js";
+import { ADULT_LABELS_ARRAY, adultContentVisibility, operatorVisibility, searchPostVisibility } from "./postVisibility.js";
+export { ADULT_LABELS_ARRAY, adultContentVisibility, searchPostVisibility } from "./postVisibility.js";
 export const encodeCursor = (date: Date, uri: string) =>
   Buffer.from(JSON.stringify([date.toISOString(), uri])).toString("base64url");
 export const decodeCursor = (cursor?: string): [Date, string] | undefined => {
@@ -137,49 +138,6 @@ export function kossoriVisibility(viewerDid?: string): SQL {
 export function sharedFeedVisibility(): SQL {
   return searchPostVisibility();
 }
-
-/** 検索用。本人のこっそりを含めるが、ルート未解決の返信は隠す。 */
-export function searchPostVisibility(viewerDid?: string): SQL {
-  const rootVisible = viewerDid
-    ? sql`(not ${nagiPosts.kossori} or ${nagiPosts.did} = ${viewerDid})`
-    : sql`not ${nagiPosts.kossori}`;
-  const threadVisible = viewerDid
-    ? sql`(not thread_root.kossori or thread_root.did = ${viewerDid})`
-    : sql`not thread_root.kossori`;
-  return sql`
-    case
-      when ${nagiPosts.replyRootUri} is null then ${rootVisible}
-      else coalesce((
-        select ${threadVisible}
-        from nagi.posts as thread_root
-        where thread_root.uri = ${nagiPosts.replyRootUri}
-          and thread_root.deleted_at is null
-      ), false)
-    end
-  `;
-}
-
-/**
- * 未成年ビューアに成人向けコンテンツを渡さないためのフィルタ。
- *
- * クライアント設定（warn/hide/ignore）とは別物で、これはサーバ側の強制。未成年は
- * 設定で解除できない。判定待ち（moderation_version IS NULL）も落とすのは、判定が
- * 非同期になったことで生じる数秒の露出窓を、守るべき相手にだけ閉じるため。
- * 18歳の誕生日を過ぎれば getAgeAssurance が成人を返すので自動的に外れる。
- */
-export function adultContentVisibility(isAdult: boolean): SQL[] {
-  if (isAdult) return [];
-  return [
-    sql`${nagiPosts.moderationVersion} is not null`,
-    sql`not (${nagiPosts.moderationLabels} && ${ADULT_LABELS_ARRAY})`,
-    sql`not (${nagiPosts.selfLabels} && ${ADULT_LABELS_ARRAY})`,
-  ];
-}
-
-/** 上の式で使う text[] リテラル。ニュース側（positiveNews.ts）も同じ配列を使う。 */
-export const ADULT_LABELS_ARRAY = sql`${sql.raw(
-  `array[${ADULT_LABELS.map((label) => `'${label}'`).join(",")}]::text[]`,
-)}`;
 
 /** 未成年ビューアが見てはいけない行か。SQL を通らない経路の最後の砦。 */
 export function isAdultOnlyRow(post: typeof nagiPosts.$inferSelect): boolean {
