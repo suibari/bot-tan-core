@@ -136,6 +136,10 @@ export async function loadAdventCandidates(input: {
          and p.moderation_version is not null
          and cardinality(p.moderation_labels) = 0
          and cardinality(p.self_labels) = 0
+         and not exists (
+           select 1 from nagi.operator_actions action
+            where action.target_type = 'post' and action.target_key = p.uri
+         )
          and cardinality(pr.moderation_labels) = 0
          and position('||' in p.text) = 0
          and char_length(btrim(p.text)) >= ${MIN_TEXT_LENGTH}
