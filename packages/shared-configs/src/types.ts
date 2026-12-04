@@ -231,6 +231,11 @@ export type UserInfoGemini = {
    * 返信は日記を書いたこと自体を全肯定し、各行にも触れる（generateAffirmativeWord）。
    */
   trilinesDiary?: string[];
+  /**
+   * Nagi の返事の長さ設定（preferences の replyLength）。未指定は従来の長さ。
+   * 3行日記には効かせない（日記の返事は各行に触れる形が決まっているため）。
+   */
+  replyLength?: 'short' | 'normal' | 'long';
   isSubscriber?: boolean;
   botContext?: BotContext;
   /**

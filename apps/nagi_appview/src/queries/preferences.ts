@@ -32,6 +32,7 @@ import {
   EMOJI_FAVORITES_LIMIT,
   FEED_TAB_KINDS,
   FEED_TABS_LIMIT,
+  NAGI_REPLY_LENGTHS,
   NAGI_SUPPORTED_LANGUAGES,
   READ_POSITION_SECTIONS,
   TAG_FAVORITE_MAX_LENGTH,
@@ -39,6 +40,7 @@ import {
   type EmojiFavorite,
   type FeedTab,
   type FeedTabKind,
+  type NagiReplyLength,
   type PreferencesView,
   type PutPreferencesInput,
   type ReadPosition,
@@ -393,6 +395,12 @@ function parsePreferredName(input: unknown): string | null | undefined {
   return name;
 }
 
+export function parseReplyLength(input: unknown): NagiReplyLength | undefined {
+  if (input === undefined) return undefined;
+  if (!NAGI_REPLY_LENGTHS.includes(input as NagiReplyLength)) invalid("replyLength");
+  return input as NagiReplyLength;
+}
+
 function parseReplyFreq(input: unknown): number | undefined {
   if (input === undefined) return undefined;
   if (
@@ -458,7 +466,7 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
       .where(eq(nagiPreferredNames.did, did))
       .limit(1),
     db
-      .select({ reply_freq: followers.reply_freq })
+      .select({ reply_freq: followers.reply_freq, reply_length: followers.reply_length })
       .from(followers)
       .where(eq(followers.did, did))
       .limit(1),
@@ -532,6 +540,9 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
       ? { tagFavoritesUpdatedAt: tagFavoritesRow.updatedAt.toISOString() }
       : {}),
     replyFreq: followerRow?.reply_freq != null ? followerRow.reply_freq : 100,
+    replyLength: NAGI_REPLY_LENGTHS.includes(followerRow?.reply_length as NagiReplyLength)
+      ? (followerRow!.reply_length as NagiReplyLength)
+      : "normal",
     // 未設定なら省略する。クライアントはこれを「表示名で呼ばれる」の合図に使う。
     ...(preferredName ? { preferredName } : {}),
     ...(languageRow
@@ -633,6 +644,7 @@ export async function putPreferences(
     : undefined;
   const preferredName = parsePreferredName(input.preferredName);
   const replyFreq = parseReplyFreq(input.replyFreq);
+  const replyLength = parseReplyLength(input.replyLength);
   const hasLanguagePreferences = input.languagePreferences !== undefined;
   const languagePreferences = hasLanguagePreferences
     ? parseLanguagePreferences(input.languagePreferences)
@@ -759,6 +771,19 @@ export async function putPreferences(
           },
         });
     }
+  }
+
+  if (replyLength !== undefined) {
+    await db
+      .insert(followers)
+      .values({ did, reply_length: replyLength })
+      .onConflictDoUpdate({
+        target: followers.did,
+        set: {
+          reply_length: sql`excluded.reply_length`,
+          updated_at: sql`now()`,
+        },
+      });
   }
 
   if (replyFreq !== undefined) {

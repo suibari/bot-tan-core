@@ -37,6 +37,8 @@ export const followers = affirmativeBotSchema.table("followers", {
   is_ai_only: integer("is_ai_only").default(0),
   last_uranai_at: timestamp("last_uranai_at"),
   reply_freq: integer("reply_freq").default(100),
+  // Nagi の返事の長さ（short / normal / long）。null は normal として扱う。
+  reply_length: text("reply_length"),
   last_conv_at: timestamp("last_conv_at"),
   conv_history: jsonb("conv_history"),
   conv_root_cid: text("conv_root_cid"),
@@ -69,7 +71,12 @@ export const followers = affirmativeBotSchema.table("followers", {
   regular_level: integer("regular_level").default(0),
   last_regular_badge_at: timestamp("last_regular_badge_at"),
   room_interaction_count: integer("room_interaction_count").default(0),
-});
+}, (table) => [
+  check(
+    "followers_reply_length_check",
+    sql`${table.reply_length} is null or ${table.reply_length} in ('short', 'normal', 'long')`,
+  ),
+]);
 
 export const posts = affirmativeBotSchema.table("posts", {
   did:        text("did").primaryKey(),
