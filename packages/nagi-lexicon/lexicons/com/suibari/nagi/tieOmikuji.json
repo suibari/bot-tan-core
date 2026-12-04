@@ -23,7 +23,29 @@
       "output": {
         "encoding": "application/json",
         "schema": {
-          "type": "unknown"
+          "type": "object",
+          "required": [
+            "paper",
+            "recordSaved"
+          ],
+          "properties": {
+            "paper": {
+              "type": "unknown",
+              "description": "おみくじの紙（年・タイトル・項目・botたんの解説）。"
+            },
+            "slot": {
+              "type": "integer",
+              "description": "結んだ場所。まだ結んでいなければ付かない。"
+            },
+            "recordSaved": {
+              "type": "boolean",
+              "description": "本人の repo に控えが保存されて紐に並んでいるか。"
+            },
+            "removed": {
+              "type": "boolean",
+              "description": "結んだあとに本人が控えを消した。"
+            }
+          }
         }
       },
       "errors": [
