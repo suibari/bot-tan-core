@@ -11,7 +11,6 @@
     "start": "node --env-file=../../.env dist/index.js",
     "dev": "tsx watch --env-file=../../.env src/index.ts",
     "analysis": "tsx --env-file=../../.env scripts/runAnalysis.ts",
-    "eval:name-intent": "tsx --env-file=../../.env scripts/evalNameIntent.ts",
     "analysis:backfill": "tsx --env-file=../../.env scripts/backfillNagiAnalysis.ts",
     "diary:backfill": "tsx --env-file=../../.env scripts/backfillNagiDiary.ts",
     "diary:activity:backfill": "tsx --env-file=../../.env scripts/backfillDiaryPostCounts.ts",

@@ -114,7 +114,6 @@ const EXPECTED: Record<AiFeatureKey, [model: string, tier: "flex" | "standard" |
   NAGI_ZENKATSU: [LITE, "standard"],
   NAGI_ZENKATSU_AWARD: [LITE, "standard"],
   NAGI_ADVENT_PICK: [LITE, "standard"],
-  NAGI_NAME_INTENT: [LITE, "standard"],
   NAGI_DRAWING_GIFT: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],
   NAGI_CHRONICLE_MONTH: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],
   NAGI_CHRONICLE_NEWS: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],

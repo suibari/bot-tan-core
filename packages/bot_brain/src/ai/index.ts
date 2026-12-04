@@ -41,7 +41,6 @@ export * from './generateRecommendedSong.js';
 export * from './generateWhimsicalPost.js';
 export * from './generateWhimsicalReply.js';
 export * from './judgeCheerSubject.js';
-export * from './judgeNameIntent.js';
 export * from './generateNagiWelcome.js';
 export * from './judgeDrawing.js';
 export * from './generateBotDiary.js';

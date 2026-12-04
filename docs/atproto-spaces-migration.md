@@ -67,7 +67,7 @@ AppView に残す。space に置くのは本人が選んだタイムゾーンと
 | `notifications` / `reaction_notice_ledger` | AppView が生成するもの。台帳は消してはいけない |
 | `push_subscriptions` | 端末ごとの宛先と capability の秘密。サーバから送るのでサーバに置く |
 | `age_assurance` | 法令対応の記録。本人が書き換えられてはいけない |
-| `preferred_names` | `source = declared` は**botたんが会話から書く**。AppView は本人の PDS へ書く権限（OAuth）を持たないので、正本を移せない。設定画面の入力（`manual`）だけ移すと出所が二つになるため、まとめて残す |
+| `preferred_names` | `source = declared` は**botたんが会話から書いていた**（2026-12-04 廃止、既存行は残る）。AppView は本人の PDS へ書く権限（OAuth）を持たないので、正本を移せない。設定画面の入力（`manual`）だけ移すと出所が二つになるため、まとめて残す |
 | `diary_day_schedules` | AppView が設定から導出する履歴。過去の区切りを固定する役割なので本人が書き換えられると困る |
 | `actor_analyses` / `actor_interest_*` / `chronicle_events` 等 | AppView が生成した派生データ。本人のエクスポート対象にはするが、正本は AppView |
 | モデレーション・ジョブ・埋め込み | 運営側のデータ |
