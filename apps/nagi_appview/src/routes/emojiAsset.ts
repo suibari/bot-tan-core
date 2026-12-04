@@ -8,7 +8,7 @@ import { DID, resolvePdsUrl } from "../util/pds.js";
 import { emojiAssetHeaders } from "../util/emojiAssetHeaders.js";
 import { readEmojiBlob } from "../util/emojiBlob.js";
 import { resolveEmojiAsset } from "../services/emoji.js";
-import { operatorActionsFor } from "../queries/reportActions.js";
+import { operatorHiddenEmojis } from "../queries/reportActions.js";
 
 const RKEY = /^[A-Za-z0-9._:~-]{1,512}$/;
 const CID = /^[A-Za-z0-9]+$/;
@@ -37,8 +37,8 @@ export const getEmojiAsset: RequestHandler = async (req, res, next) => {
     if (!DID.test(did) || !RKEY.test(rkey) || !CID.test(cid))
       throw new ApiError(400, "invalid_request", "Invalid emoji asset");
     const uri = `at://${did}/blue.moji.collection.item/${rkey}`;
-    // API-19: 運営が全体非表示にした絵文字は配信しない。クライアントは名前の文字で表示する。
-    if ((await operatorActionsFor("emoji", [uri])).has(uri))
+    // API-19・API-20: 運営が全体非表示にした絵文字（作者単位を含む）は配信しない。
+    if ((await operatorHiddenEmojis([uri])).has(uri))
       throw new ApiError(404, "not_found", "Emoji asset not found");
     let [row] = await db
       .select({ formats: nagiEmojis.formats })

@@ -1193,8 +1193,9 @@ export const nagiMutes = nagiSchema.table(
  * target_type と target_key:
  * - post: 投稿の URI。action は blur（全体にぼかす）か hide（全体非表示）。
  * - reaction: "<送り手DID> <投稿URI>"。その人がその投稿に付けたリアクションを、付け直しも含めて hide。
- * - emoji: Bluemoji の URI。hide（候補から外し、画像の代わりに名前で表示）。
- * - emoji_author: 絵文字の作者の DID。exclude（既存・今後の絵文字を本人以外の候補から外す）。
+ * - emoji: Bluemoji の URI。hide（全体非表示）。
+ * - emoji_author: 絵文字の作者の DID。hide（既存・今後の絵文字すべてを全体非表示）。
+ *   全体非表示にする前の記録は exclude のまま残ることがあり、同じ扱いにする。
  * 投稿と絵文字は URI に結び付け、編集されても外れない。元に戻すと行を消す。
  */
 export const nagiOperatorActions = nagiSchema.table(
@@ -1215,7 +1216,7 @@ export const nagiOperatorActions = nagiSchema.table(
       "nagi_operator_actions_target_check",
       sql`(${t.targetType} = 'post' AND ${t.action} IN ('blur', 'hide'))
         OR (${t.targetType} IN ('reaction', 'emoji') AND ${t.action} = 'hide')
-        OR (${t.targetType} = 'emoji_author' AND ${t.action} = 'exclude')`,
+        OR (${t.targetType} = 'emoji_author' AND ${t.action} IN ('hide', 'exclude'))`,
     ),
   ],
 );

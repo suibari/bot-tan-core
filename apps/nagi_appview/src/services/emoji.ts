@@ -5,6 +5,7 @@ import {
   embedSearchQuery,
   nagiEmojis,
   nagiUnicodeEmojis,
+  notOperatorHiddenEmoji,
 } from "@bsky-affirmative-bot/database";
 import {
   BLUEMOJI_ITEM,
@@ -40,6 +41,7 @@ import {
   normalizeEmojiText,
 } from "./emojiSearchText.js";
 import { resolvePdsUrl } from "../util/pds.js";
+import { operatorHiddenEmojis } from "../queries/reportActions.js";
 
 /**
  * 表示に使う列。検索用の embedding（1024次元）と読み取り文は一覧のたびに運ばない。
@@ -84,12 +86,7 @@ const suggestableEmoji = and(
   isNotNull(nagiEmojis.moderationVersion),
   sql<boolean>`${nagiEmojis.moderationVersion} <> 'legacy'`,
   sql<boolean>`cardinality(${nagiEmojis.moderationLabels}) = 0`,
-  // API-19・API-20: 運営が全体非表示にした絵文字と、作者単位で候補から外した人の絵文字。
-  sql<boolean>`not exists (
-    select 1 from nagi.operator_actions as operator_action
-    where (operator_action.target_type = 'emoji' and operator_action.target_key = ${nagiEmojis.uri})
-       or (operator_action.target_type = 'emoji_author' and operator_action.target_key = ${nagiEmojis.did})
-  )`,
+  notOperatorHiddenEmoji(),
 )!;
 
 /** 作者単位の除外の確認用。その人の取り込み済みの絵文字の数。 */
@@ -247,6 +244,22 @@ export async function getEmoji(uri: string) {
   const view = row ? emojiView(row) : null;
   if (!view) throw new ApiError(404, "not_found", "Emoji not found");
   return { emoji: view };
+}
+
+const OPERATOR_HIDDEN_QUERY_LIMIT = 50;
+
+/**
+ * API-21: 渡した絵文字の URI のうち全体非表示のものを返す。渡されていない絵文字や作者は
+ * 返さない（措置を受けた作者を列挙させないため、一覧の API は持たない）。
+ */
+export async function getOperatorHiddenEmojis(raw: unknown) {
+  const values = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).map(String);
+  if (!values.length || values.length > OPERATOR_HIDDEN_QUERY_LIMIT)
+    throw new ApiError(400, "invalid_request", `uris must have 1-${OPERATOR_HIDDEN_QUERY_LIMIT} items`);
+  if (values.some((uri) => !uri.startsWith("at://") || uri.split("/")[3] !== BLUEMOJI_ITEM))
+    throw new ApiError(400, "invalid_request", "Invalid Bluemoji URI");
+  const hidden = await operatorHiddenEmojis(values);
+  return { uris: [...new Set(values)].filter((uri) => hidden.has(uri)) };
 }
 
 /**

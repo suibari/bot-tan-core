@@ -41,7 +41,7 @@ import {
   notificationListFilter,
 } from "../services/notificationPreferences.js";
 import { giftLedgerIdOf, loadGiftCards } from "./cardBoard.js";
-import { operatorActionsFor } from "./reportActions.js";
+import { operatorHiddenEmojis } from "./reportActions.js";
 
 /**
  * ミュート相手からの通知を除く条件。行は残すので、ミュートを解除すれば過去分も復活する。
@@ -258,8 +258,7 @@ export async function getNotifications(did: string, limit: number) {
         .leftJoin(nagiEmojis, eq(nagiEmojis.uri, nagiReactions.emojiUri))
         .where(inArray(nagiReactions.uri, reactionUris))
     : [];
-  const operatorEmojis = await operatorActionsFor(
-    "emoji",
+  const operatorEmojis = await operatorHiddenEmojis(
     reactionRows.flatMap((r) => (r.emojiUri ? [r.emojiUri] : [])),
   );
   const reactionByUri = new Map(
