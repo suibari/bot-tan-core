@@ -64,7 +64,14 @@ export async function getAdventCalendar(
       nagiPosts,
       and(eq(nagiPosts.uri, nagiAdventCards.postUri), isNull(nagiPosts.deletedAt)),
     )
-    .where(and(eq(nagiAdventCards.year, year), lte(nagiAdventCards.publishAt, now)))
+    .where(and(
+      eq(nagiAdventCards.year, year),
+      lte(nagiAdventCards.publishAt, now),
+      sql`not exists (
+        select 1 from nagi.operator_actions action
+        where action.target_type = 'post' and action.target_key = ${nagiAdventCards.postUri}
+      )`,
+    ))
     .orderBy(asc(nagiAdventCards.day));
   // SEASON-03: ミュートした相手のカードは中身を返さず、日付だけを伏せた日として返す。
   const { actors: mutedActors } = await loadMutes(viewerDid);

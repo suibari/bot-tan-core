@@ -24,7 +24,8 @@ import {
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
-import { kossoriVisibility } from "../queries/timeline.js";
+import { operatorVisibility } from "../queries/mutes.js";
+import { searchPostVisibility } from "../queries/timeline.js";
 import { hasContentWarning } from "../util/contentWarning.js";
 
 export const TRANSLATION_CACHE_VERSION = 4;
@@ -84,7 +85,7 @@ export const shouldStartEnglishPrewarm = (
 
 /**
  * 翻訳してよい投稿の条件。翻訳 API は未サインインでも使える（viewer が居ない）ので、
- * こっそりスレッドと削除済みの投稿は誰が叩いても訳さない。キャッシュ済みの訳も返さない。
+ * こっそりスレッド・削除済み・運営が全体非表示にした投稿は誰が叩いても訳さない。キャッシュ済みの訳も返さない。
  *
  * 他人の PDS に残ったリアクションレコードには、こっそり投稿の URI が載っていることがある。
  * URI を知っていても本文を引けないことは、ここが担保する。
@@ -93,7 +94,8 @@ export const translatablePosts = (uris: string[]) =>
   and(
     inArray(nagiPosts.uri, uris),
     isNull(nagiPosts.deletedAt),
-    kossoriVisibility(undefined),
+    searchPostVisibility(),
+    operatorVisibility(),
   );
 
 function targetLanguage(value: unknown): Language {

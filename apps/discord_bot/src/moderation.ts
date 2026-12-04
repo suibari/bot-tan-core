@@ -332,7 +332,8 @@ async function handleReportButton(
   config: ModerationConfig,
   parsed: NonNullable<ReturnType<typeof parseReportCustomId>>,
 ): Promise<void> {
-  if (!isModerator(interaction, config)) {
+  const noticeChannels = [config.channelId, config.reportChannelId];
+  if (!noticeChannels.includes(interaction.channelId) || !isModerator(interaction, config)) {
     await interaction.reply({ content: '❌ 措置を取れるのはモデレーターだけです。', ephemeral: true });
     return;
   }

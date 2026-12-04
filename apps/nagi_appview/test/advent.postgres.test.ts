@@ -29,6 +29,7 @@ before(async () => {
     database.nagiAdventCards,
     database.nagiAdventReadStates,
     database.nagiMutes,
+    database.nagiOperatorActions,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     await client.unsafe(`create schema if not exists ${quote(schema)}`);
@@ -46,7 +47,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.posts, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_read_states, nagi.mutes`;
+  await client`truncate nagi.posts, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_read_states, nagi.mutes, nagi.operator_actions`;
 });
 after(() => client.end());
 
@@ -110,4 +111,14 @@ test("閲覧者がミュートした相手のカードは中身を返さず伏�
   const anonymous = await getAdventCalendar(2026, at);
   assert.deepEqual(anonymous.cards.map((c) => c.day), [1, 2]);
   assert.equal(anonymous.mutedDays, undefined);
+});
+
+test("公開済みでも運営が措置した投稿を元にしたカードは返さない", { skip }, async () => {
+  const uri = "at://did:plc:a/p/1";
+  const now = new Date("2026-12-02T16:00:00Z");
+  await card(1, "did:plc:a", uri);
+  assert.equal((await getAdventCalendar(2026, now)).cards.length, 1);
+  await client`insert into nagi.operator_actions (target_type, target_key, action, actor, created_at)
+    values ('post', ${uri}, 'hide', 'moderator fixture', now())`;
+  assert.deepEqual((await getAdventCalendar(2026, now)).cards, []);
 });

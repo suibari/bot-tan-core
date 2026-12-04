@@ -382,7 +382,7 @@ test("only Nagi post URIs may be seeded", () => {
   assert.equal(isNagiPostUri(undefined), false);
 });
 
-test("kossori threads and deleted posts are never translated, even from cache", () => {
+test("kossori, missing roots, and deleted or operator-hidden posts are excluded before translation cache lookup", () => {
   // 翻訳 API は未サインインでも叩けるので、他人の PDS に残ったリアクションレコードから
   // こっそり投稿の URI を拾われても、本文（とその訳）を返してはいけない。
   const rendered = db
@@ -392,8 +392,10 @@ test("kossori threads and deleted posts are never translated, even from cache", 
     .toSQL();
   const text = rendered.sql.replace(/\s+/g, " ");
   assert.ok(text.includes('"nagi"."posts"."deleted_at" is null'), text);
-  // viewer なしの kossoriVisibility：ルートのこっそりは誰にも当たらず、返信はルートで判定する。
-  assert.ok(text.includes('not "nagi"."posts"."kossori" or false'), text);
+  // 返信の可視性をルートで解決できない場合も伏せる。
+  assert.ok(text.includes('then not "nagi"."posts"."kossori"'), text);
+  assert.ok(text.includes("else coalesce("), text);
+  assert.ok(text.includes("operator_action.action = 'hide'"), text);
   assert.ok(text.includes("thread_root.kossori"), text);
   assert.ok(
     rendered.params.every((param) => !(param instanceof Date)),
