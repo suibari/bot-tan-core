@@ -1733,12 +1733,12 @@ export const nagiReadPositions = nagiSchema.table(
  * permission-set の再公開コストに見合わない（お気に入り絵文字と同じ判断）。
  *
  * DID をキーにしているので Bluesky 側のリプライからも同じ行を引ける。
- * ただし**書き込むのは Nagi 側だけ**（Bsky bot は撤退方針のため、
- * Bluesky から呼び方を変える経路は作らない）。
+ * 書き込むのは Nagi の設定画面（AppView の preferences）だけ。
  *
- * source は由来。declared = 本人が会話で申告、manual = 設定画面で本人が入力。
- * model / prompt_version は declared のときの判定の出所で、
- * 変な呼び名が入ったときにどの判定が通したかを追うために持つ。
+ * source は由来。manual = 設定画面で本人が入力。declared = 会話から判定して
+ * 書いていたころの行（2026-12-04 廃止）。画像だけの投稿から「怒った」を
+ * 呼び名として拾うなど判定が安定しなかったため、会話からは書かない。
+ * model / prompt_version は declared の行がどの判定で入ったかを追うために残している。
  */
 export const nagiPreferredNames = nagiSchema.table("preferred_names", {
   did: text("did").primaryKey(),

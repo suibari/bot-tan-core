@@ -219,7 +219,7 @@ export async function buildNagiReplyContext(job: any) {
     quoteRows,
   ] = await Promise.all([
       loadNagiReplyAuthor(job.authorDid),
-      // 本人が「こう呼んで」と申告していればそれを使う（無ければ displayName）。
+      // 本人が設定画面で呼び名を入れていればそれを使う（無ければ displayName）。
       loadPreferredName(job.authorDid),
       // 本人の記憶は「フィルタ」ではなく「係数」で効かせる。その人との記憶が無くても
       // 全体の記憶は残るので、初対面でも思い出の引き出しが空にならない。
