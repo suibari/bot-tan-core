@@ -17,6 +17,7 @@ import {
   diaryDateOf,
   diaryDayWindow,
   POST_MOOD_VERSION,
+  rankInteractionTargets,
   type DiaryDayHistory,
 } from "@bsky-affirmative-bot/shared-configs";
 import {
@@ -74,30 +75,12 @@ export function rankDiaryInteractionActors(
   actorDid: string,
   limit = INVOLVED_ACTOR_LIMIT,
 ): string[] {
-  const totals = new Map<string, { count: number; latest: number }>();
-  for (const event of events) {
-    const at = event.eventAt.getTime();
-    if (
-      event.targetDid === actorDid ||
-      at < window.start.getTime() ||
-      at > window.end.getTime()
-    )
-      continue;
-    const current = totals.get(event.targetDid);
-    totals.set(event.targetDid, {
-      count: (current?.count ?? 0) + 1,
-      latest: Math.max(current?.latest ?? 0, at),
-    });
-  }
-  return [...totals]
-    .sort(
-      ([leftDid, left], [rightDid, right]) =>
-        right.count - left.count ||
-        right.latest - left.latest ||
-        leftDid.localeCompare(rightDid),
-    )
-    .slice(0, limit)
-    .map(([did]) => did);
+  const inWindow = events.flatMap((event) =>
+    event.eventAt < window.start || event.eventAt > window.end
+      ? []
+      : [{ targetDid: event.targetDid, at: event.eventAt }],
+  );
+  return rankInteractionTargets(inWindow, actorDid, limit).map(({ did }) => did);
 }
 
 async function loadDiaryInteractions(

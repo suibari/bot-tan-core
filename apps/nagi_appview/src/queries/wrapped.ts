@@ -1,5 +1,5 @@
 import { db, nagiActors, nagiProfiles, nagiWrappedResults } from "@bsky-affirmative-bot/database";
-import type { ActorView, WrappedView } from "@bsky-affirmative-bot/nagi-lexicon";
+import type { ActorView, WrappedPersonView, WrappedView } from "@bsky-affirmative-bot/nagi-lexicon";
 import {
   WRAPPED_MIN_YEAR,
   isWrappedSnapshotTaken,
@@ -9,7 +9,9 @@ import {
   type WrappedStats,
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
+import { loadMutes } from "./mutes.js";
 
 /** 受け付けるふりかえりの年。省略は直近（1月は前年）。 */
 export function parseWrappedYear(value: unknown, now = new Date()): number {
@@ -36,9 +38,56 @@ async function loadActor(did: string): Promise<ActorView> {
   };
 }
 
+function avatarUrl(did: string, cid: string | null | undefined): string | undefined {
+  return cid ? `/api/blob/${encodeURIComponent(did)}/${cid}` : undefined;
+}
+
+/**
+ * よく関わった人（SEASON-05・13）。順位と回数は固定した集計のまま、名前とアバターは今のものを使う。
+ * 閲覧者がミュートした相手と、もう使われていないアカウントは除き、補充はしない。
+ */
+async function loadWrappedPeople(
+  people: Array<{ did: string; count: number }>,
+  viewerDid: string,
+): Promise<WrappedPersonView[]> {
+  if (!people.length) return [];
+  const [rows, mutes] = await Promise.all([
+    db
+      .select({
+        did: nagiActors.did,
+        handle: nagiActors.handle,
+        status: nagiActors.status,
+        displayName: nagiProfiles.displayName,
+        avatarCid: nagiProfiles.avatarCid,
+      })
+      .from(nagiActors)
+      .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiActors.did))
+      .where(inArray(nagiActors.did, people.map((p) => p.did))),
+    loadMutes(viewerDid),
+  ]);
+  const actors = new Map(rows.filter((r) => r.status === "active").map((r) => [r.did, r]));
+  const visible = people.filter((p) => actors.has(p.did) && !mutes.actors.includes(p.did));
+  const max = Math.max(0, ...visible.map((p) => p.count));
+  return visible.map(({ did, count }) => {
+    const row = actors.get(did)!;
+    const avatar = avatarUrl(did, row.avatarCid);
+    return {
+      actor: {
+        did,
+        handle: row.handle ?? did,
+        ...(row.displayName ? { displayName: row.displayName } : {}),
+        ...(avatar ? { avatar } : {}),
+        ...(did === config.botDid ? { isBot: true } : {}),
+      },
+      weight: wrappedWeight(count, max),
+      count,
+    };
+  });
+}
+
 /**
  * 保存した集計を応答の形にする（SEASON-05）。
- * 気分（週ごと）と時間帯ごとの件数、言葉と絵文字の回数は本人にだけ返す。
+ * 気分（週ごと）と時間帯ごとの件数、言葉と絵文字の回数、よく関わった人は本人にだけ返す。
  * シェア向けには、言葉と絵文字の大きさの段階（weight）だけを返す。
  */
 export function toWrappedView(input: {
@@ -46,6 +95,8 @@ export function toWrappedView(input: {
   actor: ActorView;
   owner: boolean;
   row?: { state: string; stats: unknown; review: string | null; reviewLang: string | null; sharedAt: Date | null };
+  /** 本人向けのよく関わった人。本人以外の応答には渡さない。 */
+  people?: WrappedPersonView[];
 }): WrappedView {
   const { row, owner } = input;
   const shared = !!row?.sharedAt;
@@ -69,6 +120,7 @@ export function toWrappedView(input: {
           ),
           hours: stats.hours,
           ...(stats.weekdays ? { weekdays: stats.weekdays } : {}),
+          ...(input.people?.length ? { people: input.people } : {}),
         }
       : {}),
     words: stats.words.map(({ term, count }) => ({
@@ -106,7 +158,12 @@ export async function getWrapped(input: {
   if (!owner && !row?.sharedAt) throw new ApiError(404, "not_found", "Wrapped not found");
   if (owner && !isWrappedSnapshotTaken(input.year, input.now ?? new Date()))
     throw new ApiError(404, "not_found", "Wrapped not found");
-  return toWrappedView({ year: input.year, actor: await loadActor(input.did), owner, row });
+  const stats = row?.stats as WrappedStats | undefined;
+  const people =
+    owner && row?.state !== "empty" && stats?.people?.length
+      ? await loadWrappedPeople(stats.people, input.did)
+      : undefined;
+  return toWrappedView({ year: input.year, actor: await loadActor(input.did), owner, row, people });
 }
 
 /** シェアする・取り消す。結果ができていないうちはシェアできない。 */

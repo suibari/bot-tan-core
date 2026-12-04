@@ -70,6 +70,13 @@ const stats = {
   hours: [0, 0, 4, ...Array.from({ length: 20 }, () => 0), 8],
   words: [{ term: "カレー", count: 9 }],
   emojis: [{ emoji: "🎉", count: 30 }, { emoji: ":neko:", emojiUri: "at://did:plc:a/blue.moji.collection.item/neko", count: 3 }],
+  people: [
+    { did: "did:plc:bot", count: 40 },
+    { did: "did:plc:b", count: 20 },
+    { did: "did:plc:muted", count: 12 },
+    { did: "did:plc:gone", count: 8 },
+    { did: "did:plc:c", count: 1 },
+  ],
 };
 const afterSnapshot = new Date("2026-12-26T01:00:00+09:00");
 
@@ -90,6 +97,32 @@ test("本人には気分・時間帯ごとの件数・回数を返す（SEASON-0
   assert.equal(view.weeks?.[0].median, 1);
   assert.equal(view.review, "いい1年だったね。");
   assert.equal(JSON.stringify(view).includes("postCount"), false);
+});
+
+async function actor(did: string, status = "active") {
+  await client`insert into nagi.actors (did, handle, pds_url, status, resolved_at)
+    values (${did}, ${did.slice(8) + ".test"}, 'https://pds', ${status}, now())`;
+  await client`insert into nagi.profiles (did, display_name, avatar_cid, created_at, indexed_at)
+    values (${did}, ${"name-" + did.slice(8)}, 'bafyavatar', now(), now())`;
+}
+
+test("本人にはよく関わった人を返し、ミュートした相手と消えたアカウントは除く（SEASON-05・13）", { skip }, async () => {
+  for (const did of ["did:plc:a", "did:plc:bot", "did:plc:b", "did:plc:muted", "did:plc:c"]) await actor(did);
+  await actor("did:plc:gone", "deleted");
+  await client`insert into nagi.mutes (muter_did, subject_type, subject, created_at)
+    values ('did:plc:a', 'actor', 'did:plc:muted', now())`;
+  await wrapped("did:plc:a", "ready", true);
+  const view = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:a", now: afterSnapshot });
+  assert.deepEqual(
+    view.people?.map((p) => [p.actor.did, p.count, p.weight]),
+    [["did:plc:bot", 40, 5], ["did:plc:b", 20, 4], ["did:plc:c", 1, 1]],
+  );
+  assert.equal(view.people?.[1].actor.displayName, "name-b");
+  assert.equal(view.people?.[1].actor.avatar, "/api/blob/did%3Aplc%3Ab/bafyavatar");
+
+  const shared = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:b", now: afterSnapshot });
+  assert.equal(shared.people, undefined);
+  assert.equal(JSON.stringify(shared).includes("did:plc:bot"), false);
 });
 
 test("シェアしていなければ他人には NotFound、シェア中は回数を除いて返す（SEASON-07）", { skip }, async () => {
