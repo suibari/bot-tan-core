@@ -16,6 +16,7 @@ import {
   db,
   nagiBotAutoReactions,
   nagiEmojis,
+  notOperatorHiddenEmoji,
   nagiMutes,
   nagiPosts,
   nagiReactions,
@@ -214,7 +215,8 @@ export function buildAutoReactionRecord(
 
 /**
  * 安全に見せられるカスタム絵文字。adultOnly・自動判定のラベル付き・判定待ち・
- * 表示不能な資産は除く（表示可否の式は AppView の services/emoji.ts displayableEmoji と同じ）。
+ * 表示不能な資産、運営が全体非表示にした絵文字（作者単位を含む）は除く
+ * （表示可否の式は AppView の services/emoji.ts displayableEmoji と同じ）。
  */
 const safeEmoji = () =>
   and(
@@ -222,6 +224,7 @@ const safeEmoji = () =>
     sql<boolean>`cardinality(${nagiEmojis.moderationLabels}) = 0`,
     isNotNull(nagiEmojis.moderationVersion),
     ne(nagiEmojis.moderationVersion, "skipped"),
+    notOperatorHiddenEmoji(),
     sql<boolean>`
       ${nagiEmojis.formats}->>'version' = '1'
       and ${nagiEmojis.formats}->'asset'->>'kind' in ('blob', 'bytes')

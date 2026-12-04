@@ -17,12 +17,11 @@ const { getTableConfig, PgTable } = await import("drizzle-orm/pg-core");
 const { is } = await import("drizzle-orm");
 const { resetReportRateLimit } = await import("../src/queries/reports.js");
 const { getMutesView, setMute } = await import("../src/queries/mutes.js");
-const { recordOperatorAction, revertOperatorAction, reactionKey } = await import(
-  "../src/queries/reportActions.js"
-);
+const { recordOperatorAction, revertOperatorAction, reactionKey, parseOperatorActionInput } =
+  await import("../src/queries/reportActions.js");
 const { getReactionViews } = await import("../src/queries/reactions.js");
 const { fetchPostRows, hydratePostViews } = await import("../src/queries/timeline.js");
-const { searchEmojis } = await import("../src/services/emoji.js");
+const { searchEmojis, getOperatorHiddenEmojis } = await import("../src/services/emoji.js");
 const { getNotifications } = await import("../src/queries/notifications.js");
 
 const skip = testUrl ? false : "NAGI_REPORT_TEST_DATABASE_URL が未設定";
@@ -148,7 +147,7 @@ test("全体非表示の投稿は他の人には表示対象外、作者には�
   assert.deepEqual(blurred.moderationLabels, ["operator"]);
 });
 
-test("全体非表示の絵文字と作者単位で外した人の絵文字は候補に出さない（API-19・API-20）", { skip }, async () => {
+test("全体非表示の絵文字と作者単位で全体非表示にした人の絵文字は候補に出さない（API-19・API-20）", { skip }, async () => {
   const hidden = await emoji("did:plc:a", "neko-hidden");
   await emoji("did:plc:a", "neko-ok");
   await emoji("did:plc:spam", "neko-spam1");
@@ -165,4 +164,54 @@ test("全体非表示の絵文字と作者単位で外した人の絵文字は�
     (await searchEmojis({ q: "neko", limit: 10 })).emojis.map((e) => e.name),
     [":neko-ok:"],
   );
+});
+
+async function reactWithEmoji(did: string, subject: string, emojiUri: string) {
+  const name = emojiUri.split("/").pop()!;
+  await client`insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_key, emoji_uri, created_at, indexed_at)
+    values (${`at://${did}/com.suibari.nagi.reaction/${name}`}, 'cid', ${did}, ${subject}, ${`:${name}:`}, ${emojiUri}, ${emojiUri}, now(), now())`;
+}
+
+test("作者単位の全体非表示は、その人の絵文字のリアクションに operatorHidden を付ける（API-20）", { skip }, async () => {
+  await post(otherPost, other, "投稿");
+  const spam = await emoji("did:plc:spam", "okotta");
+  const ok = await emoji("did:plc:a", "neko");
+  await reactWithEmoji(reactor, otherPost, spam);
+  await reactWithEmoji("did:plc:friend", otherPost, ok);
+  // 導入前の記録（exclude）も全体非表示として扱う。
+  await operator("emoji_author", "did:plc:spam", "exclude");
+
+  const reactions = (await getReactionViews([otherPost], me)).get(otherPost) ?? [];
+  const byName = new Map(reactions.map((r) => [r.bluemoji?.name, r.bluemoji?.operatorHidden ?? false]));
+  assert.equal(byName.get(":okotta:"), true);
+  assert.equal(byName.get(":neko:"), false);
+
+  await revertOperatorAction("emoji_author", "did:plc:spam");
+  const reverted = (await getReactionViews([otherPost], me)).get(otherPost) ?? [];
+  assert.equal(reverted.some((r) => r.bluemoji?.operatorHidden), false);
+});
+
+test("全体非表示の照会は、渡したURIのうち全体非表示のものだけを返す（API-21）", { skip }, async () => {
+  const hidden = await emoji("did:plc:a", "hidden");
+  const ok = await emoji("did:plc:a", "ok");
+  const byAuthor = await emoji("did:plc:spam", "spam1");
+  const notAsked = await emoji("did:plc:spam", "spam2");
+  await operator("emoji", hidden, "hide");
+  await operator("emoji_author", "did:plc:spam", "hide");
+
+  const { uris } = await getOperatorHiddenEmojis([hidden, ok, byAuthor]);
+  assert.deepEqual(uris.sort(), [byAuthor, hidden].sort());
+  assert.equal(uris.includes(notAsked), false);
+  await assert.rejects(() => getOperatorHiddenEmojis([]), /uris/);
+  await assert.rejects(() => getOperatorHiddenEmojis(["at://did:plc:a/com.suibari.nagi.post/x"]), /Bluemoji/);
+});
+
+test("作者単位の措置は、旧ボタンの exclude を受けても hide として記録する", () => {
+  const input = parseOperatorActionInput({
+    targetType: "emoji_author",
+    targetKey: "did:plc:spam",
+    action: "exclude",
+    actor: "mod (1)",
+  });
+  assert.equal(input.action, "hide");
 });

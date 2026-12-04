@@ -68,6 +68,8 @@ export const NAGI = {
   deleteAccountData: "com.suibari.nagi.deleteAccountData",
   searchEmojis: "com.suibari.nagi.searchEmojis",
   getEmoji: "com.suibari.nagi.getEmoji",
+  /** 渡した絵文字のうち運営が全体非表示にしたもの（作者単位を含む、API-21）。認証不要。 */
+  getOperatorHiddenEmojis: "com.suibari.nagi.getOperatorHiddenEmojis",
   getDiaries: "com.suibari.nagi.getDiaries",
   /** 感情グラフの点（自分の投稿の気分）を本人が直す。valence を省くと LLM の値に戻す。 */
   setPostMood: "com.suibari.nagi.setPostMood",

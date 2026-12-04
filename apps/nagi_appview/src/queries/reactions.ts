@@ -11,7 +11,7 @@ import type { ReactionView } from "@bsky-affirmative-bot/nagi-lexicon";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { emojiView } from "../services/emoji.js";
 import { loadMutes } from "./mutes.js";
-import { operatorActionsFor, reactionKey } from "./reportActions.js";
+import { operatorActionsFor, operatorHiddenEmojis, reactionKey } from "./reportActions.js";
 import { groupReactionViews } from "./reactionViews.js";
 
 /**
@@ -67,10 +67,7 @@ export async function getReactionViews(
       "reaction",
       rows.map((row) => reactionKey(row.did, row.subjectUri)),
     ),
-    operatorActionsFor(
-      "emoji",
-      rows.flatMap((row) => (row.emojiUri ? [row.emojiUri] : [])),
-    ),
+    operatorHiddenEmojis(rows.flatMap((row) => (row.emojiUri ? [row.emojiUri] : []))),
   ]);
 
   return groupReactionViews(

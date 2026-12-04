@@ -1,5 +1,5 @@
 import { db, nagiOperatorActions } from "@bsky-affirmative-bot/database";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 
 /**
@@ -7,6 +7,8 @@ import { ApiError } from "../middleware/errors.js";
  * 通報した人にだけ対象を見えなくする「自分には表示しない」は、ミュートの種類（post・reaction・emoji）
  * として mutes.ts が扱う（MOD-06・API-18）。
  * - 運営の全体措置（API-19・API-20）: Discord の通報通知から運営が取る。BAN は持たない。
+ * 作者単位の措置（emoji_author）は、その作者の絵文字すべての全体非表示として扱う。
+ * 導入前の記録は action が "exclude" のまま残っていることがあるので、action は見ない。
  */
 
 export type OperatorTargetType = "post" | "reaction" | "emoji" | "emoji_author";
@@ -38,11 +40,39 @@ export async function operatorActionsFor(
   return new Map(rows.map((r) => [r.key, r.action as OperatorAction]));
 }
 
+/** Bluemoji の URI（at://<作者DID>/...）から作者の DID を取り出す。 */
+const emojiAuthorDid = (uri: string) => uri.split("/")[2] ?? "";
+
+/** 指定した絵文字の URI のうち、全体非表示（作者単位を含む）のもの（API-19・API-20）。 */
+export async function operatorHiddenEmojis(uris: readonly string[]): Promise<Set<string>> {
+  const unique = [...new Set(uris)];
+  if (!unique.length) return new Set();
+  const authors = [...new Set(unique.map(emojiAuthorDid).filter(Boolean))];
+  const rows = await db
+    .select({ type: nagiOperatorActions.targetType, key: nagiOperatorActions.targetKey })
+    .from(nagiOperatorActions)
+    .where(
+      or(
+        and(eq(nagiOperatorActions.targetType, "emoji"), inArray(nagiOperatorActions.targetKey, unique)),
+        authors.length
+          ? and(
+              eq(nagiOperatorActions.targetType, "emoji_author"),
+              inArray(nagiOperatorActions.targetKey, authors),
+            )
+          : undefined,
+      ),
+    );
+  const emojis = new Set(rows.flatMap((r) => (r.type === "emoji" ? [r.key] : [])));
+  const hiddenAuthors = new Set(rows.flatMap((r) => (r.type === "emoji_author" ? [r.key] : [])));
+  return new Set(unique.filter((uri) => emojis.has(uri) || hiddenAuthors.has(emojiAuthorDid(uri))));
+}
+
 const ALLOWED: Record<OperatorTargetType, OperatorAction[]> = {
   post: ["blur", "hide"],
   reaction: ["hide"],
   emoji: ["hide"],
-  emoji_author: ["exclude"],
+  // "exclude" は作者単位の措置を全体非表示にする前の Discord ボタンが送る。"hide" として記録する。
+  emoji_author: ["hide", "exclude"],
 };
 
 export type OperatorActionInput = {
@@ -64,7 +94,8 @@ export function parseOperatorActionInput(body: unknown): OperatorActionInput {
     throw new ApiError(400, "invalid_request", "targetKey is required");
   if (typeof actor !== "string" || !actor)
     throw new ApiError(400, "invalid_request", "actor is required");
-  return { targetType: type, targetKey, action: action as OperatorAction, actor };
+  const normalized = type === "emoji_author" ? "hide" : (action as OperatorAction);
+  return { targetType: type, targetKey, action: normalized, actor };
 }
 
 /** 措置を記録する。同じ対象への措置は新しいもので置き換える（ぼかし→非表示など）。 */

@@ -75,6 +75,7 @@ import {
 } from "../services/linkMetadata.js";
 import {
   getEmoji,
+  getOperatorHiddenEmojis,
   searchEmojis,
   searchEmojisSemantic,
 } from "../services/emoji.js";
@@ -638,6 +639,19 @@ xrpc.get(
       res
         .set("Cache-Control", "public, max-age=60")
         .json(await getEmoji(String(req.query.uri ?? "")));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.get(
+  `/${NAGI.getOperatorHiddenEmojis}`,
+  optionalServiceAuth(NAGI.getOperatorHiddenEmojis),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "public, max-age=60")
+        .json(await getOperatorHiddenEmojis(req.query.uris));
     } catch (e) {
       next(e);
     }

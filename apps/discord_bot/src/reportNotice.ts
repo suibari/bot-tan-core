@@ -114,7 +114,7 @@ export function reportButtons(subject: ReportSubject): ButtonSpec[] {
   (subject.a ?? []).forEach((did, index) =>
     buttons.push({
       customId: reportCustomId('exclude', index),
-      label: `この人の絵文字を候補から外す（${shortDid(did)}）`,
+      label: `この人の絵文字をすべて全体非表示（${shortDid(did)}）`,
       style: 'secondary',
     }),
   );
@@ -124,12 +124,12 @@ export function reportButtons(subject: ReportSubject): ButtonSpec[] {
 const ACTION_LABEL: Record<ReportButtonAction, string> = {
   blur: '全体にぼかしました',
   hide: '全体非表示にしました',
-  exclude: '絵文字を候補から外しました',
+  exclude: 'この人の絵文字をすべて全体非表示にしました',
 };
 const UNDO_LABEL: Record<ReportButtonAction, string> = {
   blur: 'ぼかしを元に戻す',
   hide: '全体非表示を元に戻す',
-  exclude: '候補に戻す',
+  exclude: '作者の全体非表示を元に戻す',
 };
 
 export const undoButton = (action: ReportButtonAction, index?: number): ButtonSpec => ({
@@ -141,7 +141,7 @@ export const undoButton = (action: ReportButtonAction, index?: number): ButtonSp
 const UNDONE_LABEL: Record<ReportButtonAction, string> = {
   blur: 'ぼかしを元に戻しました',
   hide: '全体非表示を元に戻しました',
-  exclude: '絵文字を候補に戻しました',
+  exclude: '作者の全体非表示を元に戻しました',
 };
 
 export function actionResultLine(target: OperatorTarget, actor: string, undone = false): string {
@@ -152,12 +152,12 @@ export function actionResultLine(target: OperatorTarget, actor: string, undone =
     : `✅ ${ACTION_LABEL[target.action]}${extra}${who}。`;
 }
 
-/** 作者単位の除外の確認文。広く効くので、件数とこれからの分も外れることを示す。 */
+/** 作者単位の全体非表示の確認文。広く効くので、件数とこれからの分も対象になることを示す。 */
 export function excludeConfirmText(did: string, count: number): string {
   return [
-    `⚠️ ${did} の絵文字を、本人以外の候補から外します。`,
+    `⚠️ ${did} の絵文字を、すべて全体非表示にします。`,
     `・取り込み済みの ${count} 件と、これから登録する絵文字が対象です。`,
-    '・その人の絵文字を使ったリアクションや本文の表示はそのまま残ります。アカウントは止めません。',
+    '・本人を含む全員の候補から外れ、その人の絵文字を使ったリアクションも表示されなくなります。画像の配信も止めます。アカウントは止めません。',
     '実行しますか？',
   ].join('\n');
 }
@@ -203,7 +203,7 @@ export function applyButton(subject: ReportSubject | null, action: ReportButtonA
   return (
     fromSubject ?? {
       customId: reportCustomId(action, index),
-      label: action === 'exclude' ? 'この人の絵文字を候補から外す' : action === 'blur' ? '全体にぼかす' : '全体非表示',
+      label: action === 'exclude' ? 'この人の絵文字をすべて全体非表示' : action === 'blur' ? '全体にぼかす' : '全体非表示',
       style: action === 'hide' ? 'danger' : 'secondary',
     }
   );
