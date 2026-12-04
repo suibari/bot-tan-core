@@ -1578,6 +1578,8 @@ export type WrappedWeekView = { start: string; median?: number; q1?: number; q3?
 /** weight はワードクラウドの大きさの段階（1〜5）。回数は本人にだけ付く（SEASON-05）。 */
 export type WrappedTermView = { term: string; weight: number; count?: number };
 export type WrappedEmojiView = { emoji: string; emojiUri?: string; weight: number; count?: number };
+/** よく関わった人。本人にだけ返す（SEASON-13）。weight はアバターの大きさの段階（1〜5）。 */
+export type WrappedPersonView = { actor: ActorView; weight: number; count: number };
 export type WrappedView = {
   year: number;
   actor: ActorView;
@@ -1594,6 +1596,8 @@ export type WrappedView = {
   weekdays?: number[];
   words?: WrappedTermView[];
   emojis?: WrappedEmojiView[];
+  /** よく関わった人。本人にだけ返す（SEASON-13）。 */
+  people?: WrappedPersonView[];
   review?: string;
   reviewLang?: "ja" | "en";
 };

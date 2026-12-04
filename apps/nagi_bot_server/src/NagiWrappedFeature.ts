@@ -20,11 +20,12 @@ import {
   localParts,
   wrappedPeriodStart,
   wrappedSnapshotAt,
+  type InteractionEvent,
   type WrappedPostInput,
   type WrappedStats,
 } from "@bsky-affirmative-bot/shared-configs";
-import { and, asc, eq, gte, isNull, lt, notExists, or, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { and, asc, eq, gte, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
+import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 /**
  * ふりかえり（nagi_client openspec SEASON-04/05）。
@@ -44,7 +45,66 @@ export type WrappedMaterial = {
   timeZone: string;
   posts: Array<WrappedPostInput & { uri: string }>;
   reactions: Array<{ emoji: string; emojiUri: string | null }>;
+  /** 本人から他の人への関わり（よく関わった人）。総評の材料には渡さない（SEASON-05）。 */
+  interactions: InteractionEvent[];
 };
+
+/** 投稿そのもの、またはそのスレッドのルートがこっそりでないこと。 */
+type KossoriColumns = { kossori: AnyPgColumn; replyRootUri: AnyPgColumn };
+function notKossori(post: KossoriColumns, root: { kossori: AnyPgColumn }) {
+  return and(
+    eq(post.kossori, false),
+    or(isNull(post.replyRootUri), eq(sql`coalesce(${root.kossori}, false)`, false)),
+  );
+}
+
+/**
+ * よく関わった人の材料（SEASON-04）。リアクション・返信・引用を数え、日記の「関わった人」と同じ
+ * 数え方にする。相手の投稿がこっそり（スレッド）なら数えない。こっそりの作者を名前つきで出さないため。
+ */
+async function loadWrappedInteractions(did: string, from: Date, until: Date): Promise<InteractionEvent[]> {
+  const target = alias(nagiPosts, "target");
+  const targetRoot = alias(nagiPosts, "target_root");
+  const ownRoot = alias(nagiPosts, "own_root");
+  const ownPublic = and(
+    eq(nagiPosts.did, did),
+    isNull(nagiPosts.deletedAt),
+    eq(nagiPosts.appviewOnly, false),
+    notKossori(nagiPosts, ownRoot),
+    gte(nagiPosts.recordCreatedAt, from),
+    lt(nagiPosts.recordCreatedAt, until),
+  );
+  const [reactionRows, replyRows, quoteRows] = await Promise.all([
+    db
+      .select({ targetDid: target.did, at: nagiReactions.createdAt })
+      .from(nagiReactions)
+      .innerJoin(target, eq(target.uri, nagiReactions.subjectUri))
+      .leftJoin(targetRoot, eq(targetRoot.uri, target.replyRootUri))
+      .where(
+        and(
+          eq(nagiReactions.did, did),
+          ne(target.did, did),
+          notKossori(target, targetRoot),
+          gte(nagiReactions.createdAt, from),
+          lt(nagiReactions.createdAt, until),
+        ),
+      ),
+    db
+      .select({ targetDid: target.did, at: nagiPosts.recordCreatedAt })
+      .from(nagiPosts)
+      .leftJoin(ownRoot, eq(ownRoot.uri, nagiPosts.replyRootUri))
+      .innerJoin(target, eq(target.uri, nagiPosts.replyParentUri))
+      .where(and(ownPublic, ne(target.did, did))),
+    db
+      .select({ targetDid: target.did, at: nagiPosts.recordCreatedAt })
+      .from(nagiPosts)
+      .leftJoin(ownRoot, eq(ownRoot.uri, nagiPosts.replyRootUri))
+      .innerJoin(target, eq(target.uri, nagiPosts.quoteUri))
+      .leftJoin(targetRoot, eq(targetRoot.uri, target.replyRootUri))
+      .where(and(ownPublic, ne(target.did, did), notKossori(target, targetRoot))),
+  ]);
+  return [...reactionRows, ...replyRows, ...quoteRows];
+}
 
 /**
  * その年の公開投稿（SEASON-04）。こっそり投稿は、スレッドのルートが持つ kossori で判定する
@@ -54,7 +114,7 @@ export async function loadWrappedMaterial(did: string, year: number): Promise<Wr
   const from = wrappedPeriodStart(year);
   const until = wrappedSnapshotAt(year);
   const root = alias(nagiPosts, "root");
-  const [posts, reactions, [pref], [profile]] = await Promise.all([
+  const [posts, reactions, interactions, [pref], [profile]] = await Promise.all([
     db
       .select({
         uri: nagiPosts.uri,
@@ -89,6 +149,7 @@ export async function loadWrappedMaterial(did: string, year: number): Promise<Wr
           lt(nagiReactions.createdAt, until),
         ),
       ),
+    loadWrappedInteractions(did, from, until),
     db
       .select({ manual: nagiDiaryDayPreferences.manualTimezone, detected: nagiDiaryDayPreferences.detectedTimezone })
       .from(nagiDiaryDayPreferences)
@@ -111,6 +172,7 @@ export async function loadWrappedMaterial(did: string, year: number): Promise<Wr
       valence: p.valence === null ? null : Number(p.valence),
     })),
     reactions,
+    interactions,
   };
 }
 
@@ -122,10 +184,12 @@ export function wrappedRange(material: WrappedMaterial, year: number): { from: s
   return { from: firstDate > yearStart ? firstDate : yearStart, to: `${year}-12-25` };
 }
 
-export function buildWrappedStats(material: WrappedMaterial, year: number): WrappedStats {
+export function buildWrappedStats(material: WrappedMaterial, year: number, did: string): WrappedStats {
   return computeWrappedStats({
     posts: material.posts,
     reactions: material.reactions,
+    interactions: material.interactions,
+    selfDid: did,
     timeZone: material.timeZone,
     ...wrappedRange(material, year),
   });
@@ -210,7 +274,7 @@ export async function sweepWrapped(year: number, now: Date, limit: number): Prom
   let created = 0;
   for (const { did } of candidates) {
     const material = await loadWrappedMaterial(did, year);
-    const stats = buildWrappedStats(material, year);
+    const stats = buildWrappedStats(material, year, did);
     // 投稿の無い人は「対象外」として行だけ作り、毎回の sweep で拾い直さない。
     await db
       .insert(nagiWrappedResults)

@@ -1,12 +1,13 @@
 /**
  * ふりかえり（nagi_client openspec SEASON-04/05）の集計。DB に依存しない純粋な計算だけを置く。
  *
- * 入力は「その年の公開投稿」と「送ったリアクション」。こっそり投稿を除くのは呼び出し側の責任。
+ * 入力は「その年の公開投稿」「送ったリアクション」「本人から他の人への関わり」。
+ * こっそり投稿を除くのは呼び出し側の責任。
  * ここでは件数を数えるが、どの数値を誰に見せるかは AppView の応答で決める
  * （本人には言葉・絵文字の回数だけ、シェアした画面には一切出さない）。
  */
 
-import { WRAPPED_TOP_EMOJIS, WRAPPED_TOP_WORDS } from "./seasonalEvents.js";
+import { WRAPPED_TOP_EMOJIS, WRAPPED_TOP_PEOPLE, WRAPPED_TOP_WORDS } from "./seasonalEvents.js";
 
 export type WrappedPostInput = {
   text: string;
@@ -21,6 +22,38 @@ export type WrappedReactionInput = {
   emoji: string;
   emojiUri: string | null;
 };
+
+/** 本人から他の人への関わり（リアクション・返信・引用の1回）。 */
+export type InteractionEvent = { targetDid: string; at: Date };
+export type InteractionRank = { did: string; count: number; latest: number };
+
+/**
+ * 関わった相手の順位。日記の「関わった人」とふりかえりの「よく関わった人」で共有する。
+ * 回数の多い順、同数なら最後に関わった時刻の新しい順、それでも並べば DID 順。
+ */
+export function rankInteractionTargets(
+  events: InteractionEvent[],
+  selfDid: string,
+  limit: number,
+): InteractionRank[] {
+  const totals = new Map<string, { count: number; latest: number }>();
+  for (const event of events) {
+    if (event.targetDid === selfDid) continue;
+    const at = event.at.getTime();
+    const current = totals.get(event.targetDid);
+    totals.set(event.targetDid, {
+      count: (current?.count ?? 0) + 1,
+      latest: Math.max(current?.latest ?? 0, at),
+    });
+  }
+  return [...totals]
+    .sort(
+      ([leftDid, left], [rightDid, right]) =>
+        right.count - left.count || right.latest - left.latest || leftDid.localeCompare(rightDid),
+    )
+    .slice(0, limit)
+    .map(([did, { count, latest }]) => ({ did, count, latest }));
+}
 
 export type WrappedWeek = {
   /** 週の初日（月曜）"YYYY-MM-DD"（本人のタイムゾーン）。 */
@@ -53,7 +86,11 @@ export type WrappedStats = {
   weekdays?: number[];
   words: WrappedTermCount[];
   emojis: WrappedEmojiCount[];
+  /** よく関わった人（本人から多く関わった順）。この項目より前に作った集計には無い。 */
+  people?: WrappedPersonCount[];
 };
+
+export type WrappedPersonCount = { did: string; count: number };
 
 /** 指定タイムゾーンでの日付と時。Intl が知らないゾーンなら Asia/Tokyo に倒す。 */
 export function localParts(date: Date, timeZone: string): { date: string; hour: number; weekday: number } {
@@ -209,6 +246,9 @@ export function computeWrappedStats(input: {
   timeZone: string;
   from: string;
   to: string;
+  /** 本人から他の人への関わり。selfDid と組で渡す。 */
+  interactions?: InteractionEvent[];
+  selfDid?: string;
   /** 言葉と絵文字の上位の数。省略すると WRAPPED_TOP_WORDS / WRAPPED_TOP_EMOJIS。 */
   top?: number;
 }): WrappedStats {
@@ -274,6 +314,13 @@ export function computeWrappedStats(input: {
     weekdays,
     words: topCounts(words, topWords).map(({ value, count }) => ({ term: value, count })),
     emojis: topCounts(emojis, topEmojis).map(({ value, count }) => ({ ...value, count })),
+    ...(input.selfDid
+      ? {
+          people: rankInteractionTargets(input.interactions ?? [], input.selfDid, WRAPPED_TOP_PEOPLE).map(
+            ({ did, count }) => ({ did, count }),
+          ),
+        }
+      : {}),
   };
 }
 

@@ -59,6 +59,8 @@ export function isWrappedSnapshotTaken(year: number, now: Date = new Date()): bo
 /** よく使った言葉・絵文字の上位の数（ワードクラウドに出す数）。 */
 export const WRAPPED_TOP_WORDS = 30;
 export const WRAPPED_TOP_EMOJIS = 15;
+/** よく関わった人の上位の数（SEASON-05）。 */
+export const WRAPPED_TOP_PEOPLE = 30;
 /** ワードクラウドの大きさの段階。シェアした画面で回数を推し量れないよう、重みはこの段階に丸める。 */
 export const WRAPPED_WEIGHT_STEPS = 5;
 

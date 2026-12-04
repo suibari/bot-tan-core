@@ -13,6 +13,7 @@ import {
   extractCustomEmojis,
   extractUnicodeEmojis,
   extractWords,
+  rankInteractionTargets,
 } from "../src/wrappedStats.js";
 
 const jst = (iso: string) => new Date(`${iso}+09:00`);
@@ -81,4 +82,29 @@ test("送ったリアクションは投稿の絵文字と同じ順位にまと�
   assert.equal(week?.median, 1);
   assert.equal(stats.weeks[0].start, "2026-02-23");
   assert.equal(stats.weeks[0].median, undefined);
+});
+
+test("よく関わった人は回数の多い順、同数なら最後に関わった順で、自分は数えない（SEASON-05）", () => {
+  const events = [
+    { targetDid: "did:plc:bob", at: jst("2026-03-01T10:00:00") },
+    { targetDid: "did:plc:bob", at: jst("2026-03-02T10:00:00") },
+    { targetDid: "did:plc:carol", at: jst("2026-03-01T10:00:00") },
+    { targetDid: "did:plc:dave", at: jst("2026-03-05T10:00:00") },
+    { targetDid: "did:plc:me", at: jst("2026-03-06T10:00:00") },
+  ];
+  assert.deepEqual(
+    rankInteractionTargets(events, "did:plc:me", 10).map(({ did, count }) => [did, count]),
+    [["did:plc:bob", 2], ["did:plc:dave", 1], ["did:plc:carol", 1]],
+  );
+  const stats = computeWrappedStats({
+    posts: [],
+    reactions: [],
+    interactions: Array.from({ length: 40 }, (_, i) => ({ targetDid: `did:plc:u${i}`, at: jst("2026-03-01T10:00:00") })),
+    selfDid: "did:plc:me",
+    timeZone: "Asia/Tokyo",
+    from: "2026-03-01",
+    to: "2026-03-08",
+  });
+  assert.equal(stats.people?.length, 30);
+  assert.deepEqual(stats.people?.[0], { did: "did:plc:u0", count: 1 });
 });
