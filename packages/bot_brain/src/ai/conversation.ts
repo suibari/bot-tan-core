@@ -14,6 +14,7 @@ import {
 import { UserInfoGemini, GeminiScore } from '@bsky-affirmative-bot/shared-configs';
 import { formatBotContext, memoryAgeLabel, ollamaUsageFields } from './util.js';
 import { assertSourcedUrls, createUrlAllowance } from './urlGuard.js';
+import { conversationLengthRule } from './replyLength.js';
 import type { GeminiRequestOptions } from './util.js';
 import { toServiceTier } from './aiRoute.js';
 import { generateContentForProvider } from './generationClient.js';
@@ -195,7 +196,7 @@ export const buildConversationPrompt = (userinfo: UserInfoGemini) => {
 
 # 会話の進め方
 - 最新のメッセージに直接応え、ユーザの言葉や直前の自分の返答を長く言い換えて繰り返さないでください。
-- 日常会話は原則2〜4文、300文字以内で簡潔に返してください。質問への説明など、正確な回答に必要な場合だけ長くできます。
+${conversationLengthRule(userinfo.replyLength, true) ?? '- 日常会話は原則2〜4文、300文字以内で簡潔に返してください。質問への説明など、正確な回答に必要な場合だけ長くできます。'}
 - 質問は会話を自然に前へ進める場合だけ、最大1つにしてください。毎回質問で終える必要はありません。
 - 会話履歴で自分がすでに尋ねた内容と同じ、または意味的にほぼ同じ質問を、表現を変えて再質問してはいけません。
 - ユーザが以前の質問に答えず別の話題へ進んだ場合、その質問を蒸し返さないでください。
@@ -229,7 +230,7 @@ ${TONE_RULES_JA}
 
 # Conversation style
 - Respond directly to the latest message. Do not extensively paraphrase the user or repeat your previous response.
-- For casual conversation, use 2–4 sentences and stay within 300 characters when practical. Be longer only when an accurate explanation requires it.
+${conversationLengthRule(userinfo.replyLength, false) ?? '- For casual conversation, use 2–4 sentences and stay within 300 characters when practical. Be longer only when an accurate explanation requires it.'}
 - Ask at most one question, and only when it naturally moves the conversation forward. You do not need to end every reply with a question.
 - Never re-ask a question that you already asked in the conversation history, including a semantically equivalent rewording.
 - If the user did not answer an earlier question and moved on, do not bring that question back.

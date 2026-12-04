@@ -17,6 +17,11 @@
               "maximum": 100,
               "description": "botたんからの返信確率（0〜100%）。Bluesky側のfreq設定と共用。"
             },
+            "replyLength": {
+              "type": "string",
+              "knownValues": ["short", "normal", "long"],
+              "description": "Nagiの通常の投稿・返信へのbotたんの返事の長さ。未設定はnormal。"
+            },
             "preferredName": {
               "type": "string",
               "maxLength": 120,

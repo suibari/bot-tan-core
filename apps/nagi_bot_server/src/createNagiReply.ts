@@ -3,7 +3,9 @@ import {
   generateAffirmativeWord,
   createPredefinedReply,
   assertUsableReply,
+  limitReplyLength,
   type GeminiUsage,
+  type ReplyLength,
 } from "@bsky-affirmative-bot/bot-brain";
 import {
   botBiothythmManager,
@@ -37,6 +39,7 @@ import type { NagiReplyMode } from "./nagiAiQuota.js";
 import { nagiAiRouteForAttempt } from "./nagiReplyRetry.js";
 import { appendNagiWelcome, createNagiWelcomeLine } from "./nagiWelcome.js";
 import type { NagiAiRouteDetails } from "./nagiReplyRetry.js";
+import { loadNagiReplyLength } from "./nagiReplyLength.js";
 
 configureBotContext({
   surface: "nagi",
@@ -110,6 +113,7 @@ async function generateConversationReply(
   langStr: string,
   beforeRequest: (() => Promise<void>) | undefined,
   aiRoute: NagiAiRouteDetails,
+  replyLength: ReplyLength,
 ) {
   const did = job.authorDid;
   const userText = context.posts[0] ?? "";
@@ -135,6 +139,7 @@ async function generateConversationReply(
       followUp: context.followUp,
       botContext: await getBotContext(),
       langStr,
+      replyLength,
     } as any,
     // 肯定返信と同じく、再試行ラダーが選んだモデル/tierを明示する。
     // 渡さないと BSKY_CONVERSATION のルートに落ち、ワーカーのログと実態がずれる。
@@ -148,11 +153,20 @@ async function generateConversationReply(
       },
     },
   );
-  const comment = result.text_bot ?? "";
+  const generatedComment = result.text_bot ?? "";
   const newHistory: ConversationTurn[] = result.new_history ?? [];
-  assertUsableReply(comment, context.preferredName || context.follower.displayName, {
+  assertUsableReply(generatedComment, context.preferredName || context.follower.displayName, {
     truncated,
   });
+  // 会話の記憶にも、実際に送った（切った後の）本文を残す。
+  const comment = limitReplyLength(generatedComment, replyLength);
+  if (comment !== generatedComment) {
+    for (let i = newHistory.length - 1; i >= 0; i--) {
+      if (newHistory[i].role !== "model") continue;
+      newHistory[i] = { role: "model", parts: [{ text: comment }] };
+      break;
+    }
+  }
 
   // 最後の user ターンをプロンプト全文から純粋な入力テキストのみに置換する。
   for (let i = newHistory.length - 1; i >= 0; i--) {
@@ -245,6 +259,9 @@ export async function createNagiReply(
     replyAuthorHandle = context.follower.handle;
     replyName = context.preferredName || context.follower.displayName;
     const aiRoute = options.aiRoute ?? nagiAiRouteForAttempt(1);
+    const diaryLines = trilinesDiaryLines(job.sourceUri, record);
+    // 日記の返事は各行に触れる形が決まっているので、長さの設定を効かせない（PROFILE-02）。
+    const replyLength = diaryLines ? undefined : await loadNagiReplyLength(job.authorDid);
     let affirmativeTruncated = false;
     console.log("[INFO][NAGI] Gemini reply context:", {
       ...context.diagnostics,
@@ -257,6 +274,7 @@ export async function createNagiReply(
           language.name,
           options.beforeGeminiRequest,
           aiRoute,
+          replyLength ?? "normal",
         )
       : await generateAffirmativeWord(
           {
@@ -276,7 +294,8 @@ export async function createNagiReply(
             notableMemory: context.notableMemory,
             followUp: context.followUp,
             // 3行日記なら、日記を書いたこと自体と各行の両方を肯定させる。
-            trilinesDiary: trilinesDiaryLines(job.sourceUri, record),
+            trilinesDiary: diaryLines,
+            replyLength,
             botContext: await getBotContext(),
             langStr: language.name,
           } as any,
@@ -297,6 +316,7 @@ export async function createNagiReply(
         context.preferredName || context.follower.displayName,
         { truncated: affirmativeTruncated },
       );
+      generated = { ...generated, comment: limitReplyLength(generated.comment, replyLength) };
     }
   }
 

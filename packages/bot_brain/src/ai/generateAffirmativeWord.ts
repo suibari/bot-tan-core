@@ -7,6 +7,7 @@ import { selectReplyNetaDirective, type ReplyNetaDirective } from './chaosDirect
 import { scorePostMood, type PostMood } from './scorePostMood.js';
 import { careTierForValence, selectCareAngle, type CareAngle, type CareTier } from './careAngles.js';
 import type { GeminiRequestOptions } from './util.js';
+import { replyLengthStyle } from './replyLength.js';
 import {
   getWhatDay,
   TONE_RULES_JA,
@@ -494,6 +495,18 @@ export const buildAffirmativeInstructions = async (
     styleJa = '長さはあなたが決めてください。短くても長くてもかまいませんが、下の「長さについて」を必ず守ること。';
     styleEn =
       'You decide the length. Short or long is fine, but you must follow the rules under "About length" below.';
+  }
+
+  // Nagi の長さ設定。日記は各行に触れる形が決まっているので対象外。短文への返事は
+  // もともと1〜2文なので、そこは「ふつう」で長くしない。
+  const shortPostStyle = !hasImages && postLength > 0 && postLength <= 30;
+  if (!diaryLines.length && !(shortPostStyle && userinfo.replyLength === 'normal')) {
+    const lengthJa = replyLengthStyle(userinfo.replyLength, true);
+    const lengthEn = replyLengthStyle(userinfo.replyLength, false);
+    if (lengthJa && lengthEn) {
+      styleJa = hasImages ? `すべての画像に触れてください。${lengthJa}` : lengthJa;
+      styleEn = hasImages ? `Touch on every image. ${lengthEn}` : lengthEn;
+    }
   }
 
   return userinfo.langStr === '日本語'
