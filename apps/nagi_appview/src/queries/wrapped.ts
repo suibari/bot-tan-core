@@ -2,6 +2,7 @@ import { db, nagiActors, nagiProfiles, nagiWrappedResults } from "@bsky-affirmat
 import type { ActorView, WrappedPersonView, WrappedView } from "@bsky-affirmative-bot/nagi-lexicon";
 import {
   WRAPPED_MIN_YEAR,
+  WRAPPED_PUBLIC_REVIEW_VERSION,
   isWrappedSnapshotTaken,
   wrappedWeight,
   displayEmoji,
@@ -94,7 +95,7 @@ export function toWrappedView(input: {
   year: number;
   actor: ActorView;
   owner: boolean;
-  row?: { state: string; stats: unknown; review: string | null; reviewLang: string | null; sharedAt: Date | null };
+  row?: Pick<typeof nagiWrappedResults.$inferSelect, "state" | "stats" | "review" | "reviewLang" | "promptVersion" | "sharedAt">;
   /** 本人向けのよく関わった人。本人以外の応答には渡さない。 */
   people?: WrappedPersonView[];
 }): WrappedView {
@@ -106,6 +107,7 @@ export function toWrappedView(input: {
   const stats = row.stats as WrappedStats;
   const maxWord = Math.max(0, ...stats.words.map((w) => w.count));
   const maxEmoji = Math.max(0, ...stats.emojis.map((e) => e.count));
+  const review = owner || row.promptVersion === WRAPPED_PUBLIC_REVIEW_VERSION ? row.review : null;
   return {
     year: input.year,
     actor: input.actor,
@@ -134,8 +136,8 @@ export function toWrappedView(input: {
       weight: wrappedWeight(count, maxEmoji),
       ...(owner ? { count } : {}),
     })),
-    ...(row.review ? { review: row.review } : {}),
-    ...(row.reviewLang === "ja" || row.reviewLang === "en" ? { reviewLang: row.reviewLang } : {}),
+    ...(review ? { review } : {}),
+    ...(review && (row.reviewLang === "ja" || row.reviewLang === "en") ? { reviewLang: row.reviewLang } : {}),
   };
 }
 

@@ -11,6 +11,7 @@ if (testUrl) {
   process.env.DATABASE_URL = "postgres://user:pass@localhost:5432/nagi_seasonal_test";
 }
 const database = await import("@bsky-affirmative-bot/database");
+const { WRAPPED_PUBLIC_REVIEW_VERSION } = await import("@bsky-affirmative-bot/shared-configs");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
 const { getWrapped, putWrappedShare, getSharedWrappedYear, getWrappedReadyYear } = await import(
@@ -138,6 +139,12 @@ test("シェアしていなければ他人には NotFound、シェア中は回�
   // 気分と時間帯は本人だけ。
   assert.equal(view.weeks, undefined);
   assert.equal(view.hours, undefined);
+  assert.equal(view.review, undefined);
+  assert.equal(view.reviewLang, undefined);
+  await client`update nagi.wrapped_results set prompt_version = ${WRAPPED_PUBLIC_REVIEW_VERSION}`;
+  const updated = await getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot });
+  assert.equal(updated.review, "いい1年だったね。");
+  assert.equal(updated.reviewLang, "ja");
   assert.equal(await getSharedWrappedYear("did:plc:a"), 2026);
 
   await putWrappedShare("did:plc:a", 2026, false);
