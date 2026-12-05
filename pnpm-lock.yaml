@@ -120,6 +120,9 @@ importers:
       '@bsky-affirmative-bot/nagi-lexicon':
         specifier: workspace:*
         version: link:../../packages/nagi-lexicon
+      '@bsky-affirmative-bot/nagi-linkcard':
+        specifier: workspace:*
+        version: link:../../packages/nagi-linkcard
       '@bsky-affirmative-bot/shared-configs':
         specifier: workspace:*
         version: link:../../packages/shared-configs
