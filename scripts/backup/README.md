@@ -77,5 +77,8 @@ Drive API を有効にし、同意画面を「本番環境」（「テスト」�
    blob を volume `nagi-pds_blobs` へ戻してから `docker compose up -d app`。
    botたんの DID は PLC でこの PDS（`https://pds.nagi.nexus`）を指しているので、cloudflared が戻れば元どおりになる
 
-Nagi PDS の分は、まだ `restore-drill.sh` の対象に入っていない（2026-12-04 時点）。
+`restore-drill.sh` は Nagi PDS も確かめる。postgres:18 の一時コンテナへ DB を戻して行数を突き合わせ、
+botたんのアカウントとレコード数、DB にある blob が全件ファイルとして戻っているか、`.env` の鍵を見る。
+手元に Tranquil のイメージ（`TRANQUIL_IMAGE`、既定 `tranquil-pds:1271f0a2`）があれば、戻したデータで
+起動して `getLatestCommit` と `getBlob` が返るかまで見る（crawlers は空、localhost だけで待ち受ける）。
 
