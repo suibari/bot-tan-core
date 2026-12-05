@@ -35,10 +35,10 @@ chmod 700 "$WORK"
 cleanup() {
   if [ "${KEEP:-0}" = 1 ]; then
     echo "KEEP=1: $WORK とコンテナ $CONTAINER を残しました。確認後に消してください:"
-    echo "  docker rm -f $CONTAINER $PDS_CONTAINER $PDS_APP_CONTAINER; docker network rm $PDS_NETWORK; rm -rf $WORK"
+    echo "  docker rm -fv $CONTAINER $PDS_CONTAINER $PDS_APP_CONTAINER; docker network rm $PDS_NETWORK; rm -rf $WORK"
     return
   fi
-  docker rm -f "$CONTAINER" "$PDS_CONTAINER" "$PDS_APP_CONTAINER" >/dev/null 2>&1 || true
+  docker rm -fv "$CONTAINER" "$PDS_CONTAINER" "$PDS_APP_CONTAINER" >/dev/null 2>&1 || true
   docker network rm "$PDS_NETWORK" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -59,7 +59,7 @@ echo "作成日時: $(cat "$STAGE/created_at")"
 echo "復元にかかった時間: $(($(date +%s) - started)) 秒"
 
 step "Postgres を一時コンテナへ戻す"
-docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+docker rm -fv "$CONTAINER" >/dev/null 2>&1 || true
 docker run -d --name "$CONTAINER" \
   -e POSTGRES_USER="$PG_USER" -e POSTGRES_DB="$PG_DB" \
   -e POSTGRES_PASSWORD="$(head -c 24 /dev/urandom | base64)" \
@@ -131,7 +131,7 @@ if [ ! -f "$STAGE/nagi_pds.dump" ]; then
   fail "nagi_pds.dump がありません（2026-12-04 より前のスナップショット？）"
 else
   docker network create "$PDS_NETWORK" >/dev/null 2>&1 || true
-  docker rm -f "$PDS_CONTAINER" >/dev/null 2>&1 || true
+  docker rm -fv "$PDS_CONTAINER" >/dev/null 2>&1 || true
   docker run -d --name "$PDS_CONTAINER" --network "$PDS_NETWORK" --network-alias db \
     -e POSTGRES_USER=tranquil -e POSTGRES_DB=pds -e POSTGRES_PASSWORD=drill \
     "$PDS_PG_IMAGE" >/dev/null
@@ -194,7 +194,7 @@ else
     # 外へは何も知らせない設定で起動する（crawlers を空、ポートは localhost の空きポートだけ）。
     sed -e 's/^crawlers = .*/crawlers = []/' "$PDS_DIR/config.toml" >"$WORK/pds-drill.toml"
     grep -q '^crawlers = \[\]' "$WORK/pds-drill.toml" || printf '\n[firehose]\ncrawlers = []\n' >>"$WORK/pds-drill.toml"
-    docker rm -f "$PDS_APP_CONTAINER" >/dev/null 2>&1 || true
+    docker rm -fv "$PDS_APP_CONTAINER" >/dev/null 2>&1 || true
     docker run -d --name "$PDS_APP_CONTAINER" --network "$PDS_NETWORK" \
       --env-file "$PDS_DIR/.env" \
       -e DATABASE_URL=postgres://tranquil:drill@db:5432/pds \
