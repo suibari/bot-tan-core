@@ -80,5 +80,6 @@ Drive API を有効にし、同意画面を「本番環境」（「テスト」�
 `restore-drill.sh` は Nagi PDS も確かめる。postgres:18 の一時コンテナへ DB を戻して行数を突き合わせ、
 botたんのアカウントとレコード数、DB にある blob が全件ファイルとして戻っているか、`.env` の鍵を見る。
 手元に Tranquil のイメージ（`TRANQUIL_IMAGE`、既定 `tranquil-pds:1271f0a2`）があれば、戻したデータで
-起動して `getLatestCommit` と `getBlob` が返るかまで見る（crawlers は空、localhost だけで待ち受ける）。
+起動して `getLatestCommit` と `getBlob` が返るかまで見る。DB と PDS は実行ごとに作る隔離ネットワークで通信し、
+ポートは公開しない。Docker Engine が隔離ネットワークを作れない場合は起動せずに終了する。
 
