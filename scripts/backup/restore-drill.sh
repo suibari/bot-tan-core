@@ -5,7 +5,7 @@
 #   RESTIC_PASSWORD_FILE=~/.config/restic/raspi5.pass \
 #   scripts/backup/restore-drill.sh [snapshot]
 #
-# 必要なもの: restic, rclone（Drive の remote 設定済み）, docker, sqlite3
+# 必要なもの: restic, rclone（Drive の remote 設定済み）, Docker Engine, sqlite3
 # Nagi PDS の起動確認は、手元に Tranquil のイメージ（TRANQUIL_IMAGE、既定 tranquil-pds:1271f0a2）が
 # あるときだけ行う。無ければ DB・blob・設定の確認までで止める。
 # 復元したファイルには .env などの秘密情報が含まれるので、終了時に必ず消す。
@@ -18,19 +18,19 @@ set -euo pipefail
 export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE
 
 SNAPSHOT="${1:-latest}"
-CONTAINER=nagi-restore-drill
+WORK="$(mktemp -d -t restore-drill.XXXXXX)"
+chmod 700 "$WORK"
+CONTAINER="nagi-${WORK##*/}"
 PG_IMAGE=pgvector/pgvector:pg16
 PG_USER=suibari_user
 PG_DB=suibari_db
 # Nagi PDS（pds.nagi.nexus）。本番と同じ postgres:18 に戻す。
-PDS_CONTAINER=nagi-restore-drill-pds
-PDS_APP_CONTAINER=nagi-restore-drill-pds-app
-PDS_NETWORK=nagi-restore-drill
+PDS_CONTAINER="$CONTAINER-pds"
+PDS_APP_CONTAINER="$CONTAINER-pds-app"
+PDS_NETWORK="$CONTAINER"
 PDS_PG_IMAGE=postgres:18-alpine
 TRANQUIL_IMAGE="${TRANQUIL_IMAGE:-tranquil-pds:1271f0a2}"
 BOT_DID=did:plc:qcwhrvzx6wmi5hz775uyi6fh
-WORK="$(mktemp -d -t restore-drill.XXXXXX)"
-chmod 700 "$WORK"
 
 cleanup() {
   if [ "${KEEP:-0}" = 1 ]; then
@@ -59,8 +59,7 @@ echo "作成日時: $(cat "$STAGE/created_at")"
 echo "復元にかかった時間: $(($(date +%s) - started)) 秒"
 
 step "Postgres を一時コンテナへ戻す"
-docker rm -fv "$CONTAINER" >/dev/null 2>&1 || true
-docker run -d --name "$CONTAINER" \
+docker run -d --name "$CONTAINER" --network none \
   -e POSTGRES_USER="$PG_USER" -e POSTGRES_DB="$PG_DB" \
   -e POSTGRES_PASSWORD="$(head -c 24 /dev/urandom | base64)" \
   "$PG_IMAGE" >/dev/null
@@ -130,8 +129,9 @@ PDS_BLOBS="$WORK/var/lib/docker/volumes/nagi-pds_blobs/_data"
 if [ ! -f "$STAGE/nagi_pds.dump" ]; then
   fail "nagi_pds.dump がありません（2026-12-04 より前のスナップショット？）"
 else
-  docker network create "$PDS_NETWORK" >/dev/null 2>&1 || true
-  docker rm -fv "$PDS_CONTAINER" >/dev/null 2>&1 || true
+  # DB と PDS の間だけ通信を許す。失敗した場合は復元済みの設定で PDS を起動しない。
+  docker network create --driver bridge --internal --ipv6=false \
+    --opt com.docker.network.bridge.gateway_mode_ipv4=isolated "$PDS_NETWORK" >/dev/null
   docker run -d --name "$PDS_CONTAINER" --network "$PDS_NETWORK" --network-alias db \
     -e POSTGRES_USER=tranquil -e POSTGRES_DB=pds -e POSTGRES_PASSWORD=drill \
     "$PDS_PG_IMAGE" >/dev/null
@@ -191,27 +191,30 @@ else
   if ! docker image inspect "$TRANQUIL_IMAGE" >/dev/null 2>&1; then
     echo "スキップ: イメージ $TRANQUIL_IMAGE が手元にありません"
   else
-    # 外へは何も知らせない設定で起動する（crawlers を空、ポートは localhost の空きポートだけ）。
+    # crawlers を空にし、ポートは公開しない。確認は隔離ネットワーク内の DB コンテナから行う。
     sed -e 's/^crawlers = .*/crawlers = []/' "$PDS_DIR/config.toml" >"$WORK/pds-drill.toml"
     grep -q '^crawlers = \[\]' "$WORK/pds-drill.toml" || printf '\n[firehose]\ncrawlers = []\n' >>"$WORK/pds-drill.toml"
-    docker rm -fv "$PDS_APP_CONTAINER" >/dev/null 2>&1 || true
-    docker run -d --name "$PDS_APP_CONTAINER" --network "$PDS_NETWORK" \
+    docker run -d --name "$PDS_APP_CONTAINER" --network "$PDS_NETWORK" --network-alias pds \
       --env-file "$PDS_DIR/.env" \
       -e DATABASE_URL=postgres://tranquil:drill@db:5432/pds \
       -v "$WORK/pds-drill.toml:/etc/tranquil-pds/config.toml:ro" \
       -v "$PDS_BLOBS:/var/lib/tranquil-pds/blobs:ro" \
-      -p 127.0.0.1::3000 \
       "$TRANQUIL_IMAGE" --config /etc/tranquil-pds/config.toml >/dev/null
-    port=$(docker port "$PDS_APP_CONTAINER" 3000/tcp | head -n1 | sed 's/.*://')
+    pds_get() {
+      docker exec "$PDS_CONTAINER" wget -q -T 5 -O - "http://pds:3000/xrpc/$1"
+    }
     for _ in $(seq 60); do
-      curl -fs "http://127.0.0.1:$port/xrpc/_health" >/dev/null 2>&1 && break
+      pds_get _health >/dev/null 2>&1 && break
       sleep 1
     done
-    commit=$(curl -fs "http://127.0.0.1:$port/xrpc/com.atproto.sync.getLatestCommit?did=$BOT_DID" || true)
+    commit=$(pds_get "com.atproto.sync.getLatestCommit?did=$BOT_DID" || true)
     if [ -n "$commit" ]; then echo "getLatestCommit: $commit"; else fail "戻した PDS が botたんのコミットを返しません"; fi
     key=$(head -n1 "$WORK/pds_blob_keys.txt")
-    code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/xrpc/com.atproto.sync.getBlob?did=$BOT_DID&cid=$key" || true)
-    if [ "$code" = 200 ]; then echo "getBlob: 200"; else fail "戻した PDS が blob を返しません（HTTP $code）"; fi
+    if pds_get "com.atproto.sync.getBlob?did=$BOT_DID&cid=$key" >/dev/null; then
+      echo "getBlob: OK"
+    else
+      fail "戻した PDS が blob を返しません"
+    fi
   fi
 fi
 
