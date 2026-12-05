@@ -11,6 +11,7 @@ export function note(overrides: Partial<MisskeyNote> = {}): MisskeyNote {
     text: "今日はケーキを焼いたよ",
     cw: null,
     visibility: "public",
+    localOnly: false,
     replyId: null,
     renoteId: null,
     mentions: [],
