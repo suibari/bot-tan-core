@@ -167,12 +167,12 @@ else
   [ "${bot_records:-0}" -ge 2000000 ] || fail "botたんのレコードが少なすぎます（$bot_records 件）"
 
   step "Nagi PDS: blob が全件ファイルとして戻っているか"
-  # 置き場所は <CID の先頭8文字>/<残り>（2026-12-04 の Tranquil main 1271f0a2）。
+  # 置き場所は <CID の先頭9文字>/<残り>（2026-12-04 の Tranquil main 1271f0a2、例 bafkreia2/5pft…）。
   pds_q "select storage_key from blobs" >"$WORK/pds_blob_keys.txt"
   total=$(wc -l <"$WORK/pds_blob_keys.txt")
   missing=0
   while IFS= read -r key; do
-    [ -f "$PDS_BLOBS/${key:0:8}/${key:8}" ] || missing=$((missing + 1))
+    [ -f "$PDS_BLOBS/${key:0:9}/${key:9}" ] || missing=$((missing + 1))
   done <"$WORK/pds_blob_keys.txt"
   echo "DB の blob $total 件、ファイルが無いもの $missing 件"
   [ "$total" -gt 0 ] || fail "DB に blob が1件もありません"
