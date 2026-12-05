@@ -23,6 +23,9 @@ function jstMidnight(year: number, month: number, day: number): Date {
 /** 受け付けるふりかえりの最初の年。 */
 export const WRAPPED_MIN_YEAR = 2026;
 
+/** 本人限定の気分・時間帯を材料から外した総評の生成バージョン。 */
+export const WRAPPED_PUBLIC_REVIEW_VERSION = "nagi-wrapped-v2";
+
 /** その年のふりかえりの集計の起点（1/1 0:00 JST）。 */
 export function wrappedPeriodStart(year: number): Date {
   return jstMidnight(year, 1, 1);

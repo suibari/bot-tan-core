@@ -15,15 +15,11 @@ import { generateContentWithRetry } from "./util.js";
  *
  * 本人がシェアすると公開されるので、材料に無い URL を出さない。
  */
-export const NAGI_WRAPPED_PROMPT_VERSION = "nagi-wrapped-v1";
-
 export interface WrappedReviewMonth {
   /** "YYYY-MM"。 */
   month: string;
-  /** その月の公開投稿の抜粋（気分の大きく動いたものを中心に、数件）。 */
+  /** その月の公開投稿の抜粋。 */
   excerpts: string[];
-  /** その月の気分の傾向をことばで（サーバが中央値から決める）。 */
-  moodWord?: string;
 }
 
 export interface WrappedReviewInput {
@@ -35,8 +31,6 @@ export interface WrappedReviewInput {
   words: string[];
   /** よく使った絵文字（投稿と送ったリアクションをまとめた順位順）。カスタム絵文字は ":name:"。 */
   emojis: string[];
-  /** よくいた時間帯をことばで（例: 「夜11時ごろ」）。 */
-  peakTime: string;
   /** 投稿が少なく、短い一言にするとき。 */
   brief: boolean;
 }
@@ -64,7 +58,7 @@ ${input.displayName} さんの、${input.year}年の Nagi での1年をふりか
 # 書き方
 * 長さは ${length}。段落の間は空行。
 * 1年の流れ（季節や月の移り変わり）をなぞり、印象的だったことを2〜4つ拾うこと。
-* よく使った言葉・絵文字・よくいた時間帯は、その人らしさとして自然に織り込むこと（全部使わなくてよい）。
+* よく使った言葉と絵文字は、その人らしさとして自然に織り込むこと（全部使わなくてよい）。
 * 最後は、来年もいっしょに過ごしたい気持ちで締めること。
 
 # 絶対に書かないこと（このアプリは全肯定がコンセプトです）
@@ -72,6 +66,7 @@ ${input.displayName} さんの、${input.year}年の Nagi での1年をふりか
 * **他の人や去年と比べない。** 連続日数やストリークに触れない。
 * 足りなかったこと・できなかったことを指摘しない。
 * 誰にリアクションしたか、誰の投稿に反応したかには触れない。
+* 気分の集計や、よく投稿した時間帯を推測しない。
 * URL・ハッシュタグ・メンションを書かない。
 ${TONE_RULES_JA}
 `;
@@ -79,16 +74,12 @@ ${TONE_RULES_JA}
 
 export function buildWrappedReviewMaterial(input: WrappedReviewInput): string {
   const months = input.months
-    .map((m) => {
-      const mood = m.moodWord ? `（気分: ${m.moodWord}）` : "";
-      return `## ${m.month}${mood}\n${m.excerpts.map((e) => `- ${e}`).join("\n")}`;
-    })
+    .map((m) => `## ${m.month}\n${m.excerpts.map((e) => `- ${e}`).join("\n")}`)
     .join("\n\n");
   return `<year subject="${input.displayName}" year="${input.year}">
 <traits>
 よく使った言葉: ${input.words.join("、") || "なし"}
 よく使った絵文字: ${input.emojis.join(" ") || "なし"}
-よくいた時間帯: ${input.peakTime}
 </traits>
 <posts>
 ${months}
