@@ -1405,6 +1405,7 @@ xrpc.get(
       const year = parseAdventYear(req.query.year);
       // 0:00 の公開をまたいで古い一覧が残らないよう、キャッシュは短く。
       res
+        .vary("Authorization")
         .set(
           "Cache-Control",
           req.viewerDid ? "private, no-store" : "public, max-age=60",
