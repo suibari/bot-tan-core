@@ -9,6 +9,7 @@ import {
   discoverMoodSongCandidates,
   filterArtistTracks,
   interestMusicTags,
+  isLikelySong,
   parseSongDiscoveryAnalysis,
   buildMoodSongComment,
   extractAnimeWorkMention,
@@ -370,7 +371,7 @@ test("投稿判定が j-pop の回は、本人の関心ジャンルを軸にし�
   assert.deepEqual(allowed.map((song) => song.title), ["会いたかった"]);
 });
 
-test("投稿からジャンルが判定できたら、関心ジャンルより投稿を優先する", async () => {
+test("投稿からジャンルが判定できたら、関心ジャンルより投稿を優先し、そのジャンルの曲だけを候補にする", async () => {
   const deps = moodDeps({}, [
     known("ポリリズム", "Perfume", ["calm"]),
     known("メルト", "ryo", [], { genreTags: ["vocaloid"] }),
@@ -381,7 +382,8 @@ test("投稿からジャンルが判定できたら、関心ジャンルより�
     analyze: async (input, lang) => ({ ...(await deps.analyze(input, lang)), genre: "vocaloid" }),
     interestMusicTags: ["idol"],
   });
-  assert.deepEqual(allowed.map((song) => song.title).sort(), ["ポリリズム", "メルト"]);
+  // ムードだけ合う曲（ポリリズム）は、ジャンル指定の依頼には出さない。
+  assert.deepEqual(allowed.map((song) => song.title), ["メルト"]);
 });
 
 test("日本語の人には、日本の曲でないランキング曲を後ろへ寄せる", async () => {
@@ -549,6 +551,32 @@ test("アニメの明示時は公式OP/EDを候補にし、歌手の無い主題
   assert.equal(allowed[0]?.selectionBasis?.kind, "anime");
 });
 
+test("AnimeThemes が落ちていたら、作品名のストア検索でいちばん多い歌手の曲を使う", async () => {
+  let searched = "";
+  const { allowed } = await discoverMoodSongCandidates("ぼっち・ざ・ろっく！の曲が聴きたい", "日本語", {
+    ...moodDeps({}),
+    analyze: async () => ({
+      request: { ...noSignals, anime: { mentionedName: "ぼっち・ざ・ろっく", searchQuery: "Bocchi the Rock!", genericFranchise: false } },
+      history: noSignals, tags: ["energetic"],
+    }),
+    searchAnime: async () => { throw new Error("AnimeThemes HTTP 503"); },
+    searchTracks: async (term) => {
+      searched = term;
+      return [
+        track("青春コンプレックス", "結束バンド", { rank: 1 }),
+        track("ワタシダケユウレイ ORIGINAL COVER INST Ver.", "カバー歌手", { rank: 2 }),
+        track("星座になれたら", "結束バンド", { rank: 3 }),
+        track("星座になれたら [ピアノアレンジ]", "ピアノ奏者", { rank: 4 }),
+        track("星座になれたら [ピアノアレンジ]", "ピアノ奏者", { rank: 5 }),
+        track("押入れより愛をこめて", "後藤ひとり", { rank: 6, album: "オリジナルサウンドトラック" }),
+      ];
+    },
+  });
+  assert.equal(searched, "ぼっち・ざ・ろっく");
+  assert.deepEqual(allowed.map((song) => song.artist), ["結束バンド", "結束バンド"]);
+  assert.equal(allowed[0]?.selectionBasis?.kind, "anime");
+});
+
 test("ランキングの取得に失敗しても、ほかの経路と実績プールで続ける", async () => {
   const { allowed } = await discoverMoodSongCandidates("穏やか", "日本語", {
     ...moodDeps({}, [known("ポリリズム", "Perfume", ["calm"])]),
@@ -586,4 +614,21 @@ test("カタログの遮断中は LLM の分析・安全確認も API も呼ば�
   assert.deepEqual(result.allowed, []);
   assert.equal(result.screenedOutCount, 0);
   assert.deepEqual(result.tags, []);
+});
+
+test("環境音・作業用BGMは曲として扱わない", () => {
+  assert.equal(isLikelySong(track("雨音(自然音)", "ヒーリング・ライフ")), false);
+  assert.equal(isLikelySong(track("渋谷カフェで人気なジャズBGM", "NEKO魂-作業用ジャズのおすすめミュージック-")), false);
+  assert.equal(isLikelySong(track("Rain", "Sleep Sounds", { genre: "Healing" })), false);
+  assert.equal(isLikelySong(track("雨音はショパンの調べ", "小林麻美")), true);
+  assert.equal(isLikelySong(track("渋谷系", "ピチカート・ファイヴ", { genre: "J-Pop" })), true);
+});
+
+test("曲名検索の結果から環境音を外してから候補にする", async () => {
+  const { allowed } = await discoverMoodSongCandidates("雨音を聞いてる", "日本語", {
+    ...moodDeps({}),
+    analyze: async () => ({ request: noSignals, history: noSignals, tags: ["calm"], genre: null, titleQuery: "雨音" }),
+    searchTracks: async () => [track("雨音(自然音)", "ヒーリング・ライフ"), track("雨音はショパンの調べ", "小林麻美")],
+  });
+  assert.deepEqual(allowed.map((song) => song.title), ["雨音はショパンの調べ"]);
 });

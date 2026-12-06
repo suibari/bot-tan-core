@@ -488,7 +488,8 @@ ${topicResearch}` : ""}`,
     { role: "user", content: postText.trim().slice(0, 4_000) },
   ], {
     // JSON schema の必須配列・複数候補の番号を最後まで書ける出力枠を確保する。
-    maxTokens: Math.max(topicResearch ? 768 : 512, candidates.length * 24),
+    // researchedCandidates は日本語の曲名と URL で1曲あたり100トークンを超える。
+    maxTokens: Math.max(topicResearch ? 1_024 : 512, candidates.length * 24),
     temperature: 0.1,
     format: {
       type: "object",
@@ -500,7 +501,8 @@ ${topicResearch}` : ""}`,
         },
         researchedCandidates: {
           type: "array",
-          maxItems: 4,
+          // 題材資料が無いときに曲を書かせない（出力枠を食って JSON が途中で切れる）。
+          maxItems: topicResearch ? 4 : 0,
           items: {
             type: "object",
             properties: {
@@ -696,6 +698,22 @@ export async function itunesGenreChart(genre: string, langStr: LanguageName): Pr
 const JAPANESE_STORE_GENRES = new Set(["J-Pop", "アニメ", "歌謡曲", "演歌", "Anime"]);
 
 /**
+ * 曲名検索に混ざる、歌ではない音源（環境音・作業用BGM・ヒーリング集）。
+ * 「雨音」「渋谷」で曲名検索すると、上位がこうした音源で埋まる（#262 の評価）。
+ */
+const NON_SONG_PATTERN = /BGM|自然音|環境音|作業用|睡眠用|ヒーリング|リラクゼーション|ASMR|オルゴール|ホワイトノイズ|nature sounds?|white noise|sleep music|relaxing music|study music|healing music|meditation/iu;
+const NON_SONG_STORE_GENRES = new Set(["ヒーリング", "Healing", "Nature", "Relaxation", "Meditation", "New Age", "ニューエイジ", "環境音楽"]);
+
+/** 作品名で検索したときに混ざる、別人のカバー・アレンジ・劇伴。 */
+const COVER_PATTERN = /カバー|cover|アレンジ|arrange|\binst(?:rumental)?\b|オルゴール|ピアノ|piano|サウンドトラック|soundtrack|より\)|より」|karaoke|カラオケ/iu;
+
+/** 歌ではない音源（環境音・BGM集）を検索結果から外す。 */
+export function isLikelySong(track: CatalogTrack): boolean {
+  if (track.genre && NON_SONG_STORE_GENRES.has(track.genre)) return false;
+  return !NON_SONG_PATTERN.test(`${track.title} ${track.artist} ${track.album ?? ""}`);
+}
+
+/**
  * ムード枠（固有名詞の指定がないとき）の候補順を作る。
  *
  * 候補源は2つ。iTunes のジャンル別ランキング（鮮度）と、実績プール（過去に選んで公開した曲に
@@ -761,9 +779,9 @@ async function rankMoodFallback(
       ? 1
       : NON_JAPANESE_TRACK_FACTOR;
 
-  const sourcePools: TagPool[] = interestGenre
-    ? [genrePool]
-    : genreTag === "j-pop" ? [moodUnion, genrePool] : [genrePool, moodUnion];
+  // 投稿や興味でジャンルが決まっているときは、そのジャンルの曲だけを候補にし、ムードは加点に回す。
+  // ムード枠を並べると、ボカロの依頼にムードだけ合う J-POP が勝つ。
+  const sourcePools: TagPool[] = genreTag === "j-pop" ? [moodUnion, genrePool] : [genrePool];
   // 候補源が空（ランキングの欠け・実績プールが未投入）なら、ムード曲だけで組む。
   if (!sourcePools.some((pool) => pool.tracks.length)) {
     return rankTrackPools(moodPools, random, { trackFactor });
@@ -807,7 +825,9 @@ export async function discoverMoodSongCandidates(
 
   const excludedKeys = options.excludedSongKeys ?? new Set<string>();
   const random = options.random ?? Math.random;
-  const searchTracks = options.searchTracks ?? defaultSearchTracks(langStr);
+  const rawSearchTracks = options.searchTracks ?? defaultSearchTracks(langStr);
+  const searchTracks: typeof rawSearchTracks = async (term, searchOptions) =>
+    (await rawSearchTracks(term, searchOptions)).filter(isLikelySong);
   let knownSongs: readonly KnownSong[] = [];
   try {
     knownSongs = await (options.knownSongs ?? loadKnownSongs)();
@@ -836,10 +856,15 @@ export async function discoverMoodSongCandidates(
     source: SongSelectionBasis["source"],
   ): Promise<RankedSongCandidate[]> => {
     if (!mention) return [];
-    const animeResults = await (options.searchAnime ?? searchAnimeThemes)(mention.searchQuery);
-    const anime = chooseAnimeSearchResult(mention.searchQuery, animeResults);
-    if (!anime) return [];
-    const themes = await (options.themeSongs ?? getAnimeThemeSongs)(anime.name);
+    let themes: Awaited<ReturnType<typeof getAnimeThemeSongs>> = [];
+    try {
+      const animeResults = await (options.searchAnime ?? searchAnimeThemes)(mention.searchQuery);
+      const anime = chooseAnimeSearchResult(mention.searchQuery, animeResults);
+      if (anime) themes = await (options.themeSongs ?? getAnimeThemeSongs)(anime.name);
+    } catch (error) {
+      console.warn("[WARN][MOOD_SONG] AnimeThemes lookup failed, falling back to catalog search", error);
+    }
+    if (!themes.length) return animeCatalogPool(mention, source);
     const shuffled = themes
       .map((theme) => ({ theme, order: random() }))
       .sort((a, b) => a.order - b.order)
@@ -873,6 +898,30 @@ export async function discoverMoodSongCandidates(
         selectionBasis: { kind: "anime", label: mention.mentionedName, source },
       };
     }))).filter((track): track is RankedSongCandidate => track !== null);
+  };
+
+  /**
+   * AnimeThemes が落ちている・作品が見つからないときの代わり。作品名でストアを検索すると、
+   * 主題歌の歌手の曲が上位に並ぶ（「ぼっち・ざ・ろっく」なら結束バンド）。カバーやアレンジを除き、
+   * いちばん多く出てきた歌手の曲だけを使う。
+   */
+  const animeCatalogPool = async (
+    mention: SongDiscoveryMention,
+    source: SongSelectionBasis["source"],
+  ): Promise<RankedSongCandidate[]> => {
+    const tracks = (await searchTracks(mention.mentionedName, { limit: 25 }))
+      .filter((track) => !COVER_PATTERN.test(`${track.title} ${track.artist} ${track.album ?? ""}`));
+    const counts = new Map<string, number>();
+    for (const track of tracks) counts.set(identityPart(track.artist), (counts.get(identityPart(track.artist)) ?? 0) + 1);
+    const [topArtist, topCount] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? [];
+    // 1曲しか出ない歌手は、作品と関係の薄い検索ヒットとみなす。
+    if (!topArtist || !topCount || topCount < 2) return [];
+    const artistTracks = tracks.filter((track) => identityPart(track.artist) === topArtist);
+    return rankTrackPools([{ tag: `anime:${mention.mentionedName}`, tracks: artistTracks }], random).map((track) => ({
+      ...track,
+      tags: ["anime"],
+      selectionBasis: { kind: "anime", label: mention.mentionedName, source },
+    }));
   };
 
   const artistPool = async (
