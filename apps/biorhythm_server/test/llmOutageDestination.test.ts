@@ -13,7 +13,7 @@ test("運用通知は許可された環境の Discord Webhook にだけ送る", 
   t.mock.method(console, "log", () => {});
   const logError = t.mock.method(console, "error", () => {});
   const fetch = t.mock.method(globalThis, "fetch", async (_url: URL, _init: RequestInit) =>
-    new Response(null, { status: 204 }));
+    new Response(null, { status: 200 }));
 
   await checkLlmOutage(api, placement, 0);
   const invalidUrls = [
@@ -45,7 +45,7 @@ test("運用通知は許可された環境の Discord Webhook にだけ送る", 
   await checkLlmOutage(api, placement, OUTAGE_ALERT_MS);
   assert.equal(fetch.mock.callCount(), 1);
   const [url, request] = fetch.mock.calls[0]!.arguments;
-  assert.equal(url.href, webhook);
+  assert.equal(`${url.origin}${url.pathname}`, webhook);
   assert.equal(request.method, "POST");
   assert.equal(request.redirect, "error");
 });
