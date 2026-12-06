@@ -167,14 +167,12 @@ export async function checkLlmOutage(api: HealthPart, placement: HealthPart, now
       body: JSON.stringify({ content: formatOutageMessage(event, now) }),
       signal: AbortSignal.timeout(15_000),
     });
-    if (!response.ok) {
-      console.error(`[ERROR][LLM_OUTAGE] ${event.kind} の通知に失敗: HTTP ${response.status}`);
-      return;
-    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     markSent(tracker, event);
     console.log(`[INFO][LLM_OUTAGE] ${event.kind} を通知した`);
-  } catch {
+  } catch (error) {
     // fetch の例外には、トークンを含む URL が入ることがある。
-    console.error(`[ERROR][LLM_OUTAGE] ${event.kind} の通知に失敗: リクエストエラー`);
+    const status = error instanceof Error ? error.message.match(/^HTTP [1-5]\d{2}$/)?.[0] : undefined;
+    console.error(`[ERROR][LLM_OUTAGE] ${event.kind} の通知に失敗: ${status ?? "リクエストエラー"}`);
   }
 }
