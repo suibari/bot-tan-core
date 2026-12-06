@@ -32,7 +32,8 @@ export function classifyLlmAvailability(api: HealthPart, placement: HealthPart):
   reason?: string;
 } {
   if (api.state === "down") {
-    return { availability: "down", reason: `Ollama API に繋がらない（${api.lastError ?? "原因不明"}）` };
+    const status = api.lastError?.match(/^HTTP [1-5]\d{2}$/)?.[0];
+    return { availability: "down", reason: status ? `Ollama API に繋がらない（${status}）` : "Ollama API に繋がらない" };
   }
   if (placement.state === "down") {
     return { availability: "down", reason: "モデル配置のハートビートが途絶えている（LLM 機の監視サービスかトンネルが停止）" };
@@ -166,10 +167,14 @@ export async function checkLlmOutage(api: HealthPart, placement: HealthPart, now
       body: JSON.stringify({ content: formatOutageMessage(event, now) }),
       signal: AbortSignal.timeout(15_000),
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok) {
+      console.error(`[ERROR][LLM_OUTAGE] ${event.kind} の通知に失敗: HTTP ${response.status}`);
+      return;
+    }
     markSent(tracker, event);
     console.log(`[INFO][LLM_OUTAGE] ${event.kind} を通知した`);
-  } catch (error) {
-    console.error(`[ERROR][LLM_OUTAGE] ${event.kind} の通知に失敗:`, error);
+  } catch {
+    // fetch の例外には、トークンを含む URL が入ることがある。
+    console.error(`[ERROR][LLM_OUTAGE] ${event.kind} の通知に失敗: リクエストエラー`);
   }
 }
