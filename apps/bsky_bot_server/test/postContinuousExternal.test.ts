@@ -5,7 +5,7 @@ import { postContinuous } from "../src/bsky/postContinuous.js";
 
 test("DJの外部カードは分割返信の先頭へ添付し、返信ツリーを保つ", async () => {
   const records: AppBskyFeedPost.Record[] = [];
-  const external = { uri: "https://www.last.fm/music/Artist/_/Song", title: "Artist - Song", description: "Last.fm" };
+  const external = { uri: "https://open.spotify.com/search/Artist%20Song", title: "Artist - Song", description: "" };
   const result = await postContinuous("紹介文。".repeat(110), {
     uri: "at://request", cid: "request-cid",
     record: { $type: "app.bsky.feed.post", text: "DJ", createdAt: new Date().toISOString() },

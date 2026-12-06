@@ -388,6 +388,38 @@ export const bot_song_selections = affirmativeBotSchema.table(
 );
 
 /**
+ * botたんが覚えている曲（実績プール）。公開した選曲（bot_song_selections）を曲ごとにまとめ、
+ * ムード・ジャンル・歌唱言語のタグを付けて持つ。Last.fm のタグ別人気曲の代わりに、
+ * 「雰囲気から曲を探す」候補源にする（#262）。DJ・ラジオ以外の機能からも引けるよう、
+ * 用途や依頼者は持たない（誰の依頼で選んだかは bot_song_selections に残る）。
+ *
+ * 行は `scripts/tagKnownSongs.mts` が bot_song_selections から足し、Ollama でタグを付ける。
+ */
+export const bot_known_songs = affirmativeBotSchema.table(
+  "bot_known_songs",
+  {
+    song_key: text("song_key").primaryKey(),
+    title: text("title").notNull(),
+    artist: text("artist").notNull(),
+    /** MOOD_TAGS の値。曲を知らないときは空。 */
+    mood_tags: text("mood_tags").array().default(sql`'{}'::text[]`).notNull(),
+    /** GENRE_TAGS の値（日本語・英語の両方から）。 */
+    genre_tags: text("genre_tags").array().default(sql`'{}'::text[]`).notNull(),
+    /** 歌唱言語。ja / en / other。判定できなければ null。 */
+    sung_language: text("sung_language"),
+    selection_count: integer("selection_count").default(0).notNull(),
+    last_selected_at: timestamp("last_selected_at", { withTimezone: true }).notNull(),
+    /** タグを付けた時刻。null はまだ付けていない行。 */
+    tagged_at: timestamp("tagged_at", { withTimezone: true }),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check("bot_known_song_language_check", sql`${table.sung_language} is null or ${table.sung_language} in ('ja', 'en', 'other')`),
+    index("bot_known_song_untagged_idx").on(table.tagged_at),
+  ],
+);
+
+/**
  * 短期記憶。直近の出来事を1日1行にまとめたダイジェスト。
  *
  * **これは検索で引かない。** 「直近に何があったか」は類似度で引くものではなく、

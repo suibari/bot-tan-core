@@ -1,21 +1,20 @@
 import type { LanguageName } from "@bsky-affirmative-bot/shared-configs";
 import { getRecentBotSongSelections, type BotSongSelectionScope } from "@bsky-affirmative-bot/database";
 import {
-  getLastFmTrackInfo,
-  lastFmSongUrl,
-  warnUnlessLastFmUnavailable,
-  type LastFmTrackInfo,
-} from "../api/lastfm/index.js";
+  resolveSongCard,
+  songCardFromTrack,
+  warnUnlessCatalogPaused,
+  type SongCard,
+} from "../api/catalog/index.js";
 import {
-  buildLastFmMoodSongComment,
-  discoverLastFmMoodSongCandidates,
+  buildMoodSongComment,
+  discoverMoodSongCandidates,
   type MoodSongInput,
+  type RankedSongCandidate,
   type SongSelectionBasis,
-} from "./lastFmMoodSong.js";
+} from "./moodSong.js";
 import { songIdentityKey, songIdentityPart } from "./songIdentity.js";
 import type { NagiRadioSong } from "./generateNagiRadioComment.js";
-
-type SongCard = Pick<LinkedMoodSong, "title" | "artist" | "songKey" | "songUrl" | "thumbnailUrl">;
 
 /** ムード枠から外す期間。 */
 const AVOID_RECENT_ARTIST_MS = 7 * 24 * 60 * 60 * 1_000;
@@ -36,19 +35,33 @@ export function recentArtistSets(
   };
 }
 
-/** ジャケットと曲ページの両方が確認できた曲だけを渡す。 */
-function songCard(title: string, artist: string, info: LastFmTrackInfo): SongCard | null {
-  const songUrl = lastFmSongUrl(info.lastFmUrl);
-  if (!songUrl || !info.thumbnailUrl) return null;
-  const identity = { title: info.title || title, artist: info.artist || artist };
-  return { ...identity, songKey: songIdentityKey(identity), songUrl, thumbnailUrl: info.thumbnailUrl };
-}
+type LinkedCard = Pick<LinkedMoodSong, "title" | "artist" | "songKey" | "songUrl" | "thumbnailUrl">;
 
+const linkedCard = (card: SongCard): LinkedCard => ({
+  title: card.title, artist: card.artist, songKey: songIdentityKey(card),
+  songUrl: card.songUrl, thumbnailUrl: card.thumbnailUrl,
+});
+
+/** 手動で指定した曲（generateNagiRadioNow）のカード。ジャケットが無ければ null。 */
 export async function resolveNagiRadioSongLink(
   title: string, artist: string,
-  trackInfo: typeof getLastFmTrackInfo = getLastFmTrackInfo,
+  songCard: typeof resolveSongCard = resolveSongCard,
+  language: LanguageName = "日本語",
 ): Promise<NagiRadioSong | null> {
-  return songCard(title, artist, await trackInfo(title, artist));
+  const card = await songCard(title, artist, { language: language === "日本語" ? "日本語" : "English" });
+  return card ? linkedCard(card) : null;
+}
+
+/** 候補が検索やランキングでジャケットを持っていればそのまま、無ければ iTunes / Deezer で探す。 */
+async function candidateCard(
+  candidate: RankedSongCandidate,
+  language: LanguageName,
+  songCard: typeof resolveSongCard,
+): Promise<SongCard | null> {
+  return songCardFromTrack(candidate) ??
+    await songCard(candidate.title, candidate.artist, {
+      language: language === "日本語" ? "日本語" : "English", album: candidate.album,
+    });
 }
 
 /** DJとラジオ用の曲リンク。YouTubeの検索枠・動画の有無には依存しない。 */
@@ -57,12 +70,12 @@ export async function resolveLinkedMoodSong(
   language: LanguageName,
   scope: BotSongSelectionScope,
   deps: {
-    discover?: typeof discoverLastFmMoodSongCandidates;
+    discover?: typeof discoverMoodSongCandidates;
     getRecentSelections?: typeof getRecentBotSongSelections;
-    trackInfo?: typeof getLastFmTrackInfo;
+    songCard?: typeof resolveSongCard;
     excludeSongKeys?: ReadonlySet<string>;
     now?: Date;
-    comment?: typeof buildLastFmMoodSongComment;
+    comment?: typeof buildMoodSongComment;
     /** 本人の関心から引いた曲ジャンル（`interestMusicTags`）。 */
     interestMusicTags?: readonly string[];
     /** request の歌手指定も直近3回なら後回しにする（ラジオ用）。 */
@@ -71,7 +84,7 @@ export async function resolveLinkedMoodSong(
 ): Promise<LinkedMoodSong | null> {
   const recent = await (deps.getRecentSelections ?? getRecentBotSongSelections)(scope, deps.now);
   const excludedSongKeys = new Set([...recent.map((song) => song.songKey), ...(deps.excludeSongKeys ?? [])]);
-  const { allowed, contextualPostText } = await (deps.discover ?? discoverLastFmMoodSongCandidates)(input, language, {
+  const { allowed, contextualPostText } = await (deps.discover ?? discoverMoodSongCandidates)(input, language, {
     excludedSongKeys,
     interestMusicTags: deps.interestMusicTags,
     recentArtists: { ...recentArtistSets(recent, deps.now), demoteRequest: deps.demoteRequestArtist },
@@ -79,16 +92,17 @@ export async function resolveLinkedMoodSong(
   for (const candidate of allowed) {
     if (excludedSongKeys.has(songIdentityKey(candidate))) continue;
     try {
-      // 通常は選曲時のtrack.getInfoを再利用。追加された候補だけ補完する。
-      const info = candidate.info ?? await (deps.trackInfo ?? getLastFmTrackInfo)(candidate.title, candidate.artist);
-      const card = songCard(candidate.title, candidate.artist, info);
-      if (!card || excludedSongKeys.has(card.songKey)) continue;
-      const comment = await (deps.comment ?? buildLastFmMoodSongComment)(contextualPostText, language, { ...candidate, title: card.title, artist: card.artist });
-      return { ...card, url: card.songUrl, lastFmUrl: card.songUrl, comment,
+      // ジャケットが取れない曲は候補から落とす（2026-12 オーナー決定）。
+      const found = await candidateCard(candidate, language, deps.songCard ?? resolveSongCard);
+      if (!found) continue;
+      const card = linkedCard(found);
+      if (excludedSongKeys.has(card.songKey)) continue;
+      const comment = await (deps.comment ?? buildMoodSongComment)(contextualPostText, language, { ...candidate, title: card.title, artist: card.artist });
+      return { ...card, url: card.songUrl, comment,
         ...(candidate.animeTheme ? { animeTheme: candidate.animeTheme } : {}),
         ...(candidate.selectionBasis ? { selectionBasis: candidate.selectionBasis } : {}) };
     } catch (error) {
-      warnUnlessLastFmUnavailable("[WARN][MOOD_SONG] Last.fm song card lookup failed", error);
+      warnUnlessCatalogPaused("[WARN][MOOD_SONG] Song card lookup failed", error);
     }
   }
   return null;
@@ -98,7 +112,6 @@ export interface LinkedMoodSong extends NagiRadioSong {
   songUrl: string;
   thumbnailUrl: string;
   url: string;
-  lastFmUrl: string;
   comment: string;
   selectionBasis?: SongSelectionBasis;
 }

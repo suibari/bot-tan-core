@@ -5,12 +5,11 @@ import { buildDjSongReply } from "../src/features/djSongReply.js";
 
 const song = {
   title: "Song", artist: "Artist", songKey: "artist:song", comment: "Today's song!",
-  songUrl: "https://www.last.fm/music/Artist/_/Song", url: "https://www.last.fm/music/Artist/_/Song",
-  lastFmUrl: "https://www.last.fm/music/Artist/_/Song",
-  thumbnailUrl: "https://lastfm-img.freetls.fastly.net/i/u/300x300/cover.png",
+  songUrl: "https://open.spotify.com/search/Artist%20Song", url: "https://open.spotify.com/search/Artist%20Song",
+  thumbnailUrl: "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/cover.jpg/600x600bb.jpg",
 };
 
-test("DJはLast.fmリンクとAPI由来ジャケットを外部カードへ添付する", async () => {
+test("DJはSpotify検索リンクとカタログのジャケットを外部カードへ添付し、出典は書かない", async () => {
   const blob = { mimeType: "image/png" } as BlobRef;
   let downloaded = "";
   const reply = await buildDjSongReply(song, async (data, mimeType) => {
@@ -26,9 +25,9 @@ test("DJはLast.fmリンクとAPI由来ジャケットを外部カードへ添�
   if (typeof reply === "string") return;
   assert.equal(reply.external?.uri, song.url);
   assert.equal(reply.external?.thumb, blob);
-  assert.match(reply.text, /Source: Last.fm/);
-  assert.equal(reply.text.split(song.url).length - 1, 1);
-  assert.doesNotMatch(reply.text, /youtube/i);
+  assert.equal(reply.text, "Today's song!\ntitle: Song\nartist: Artist");
+  assert.equal(reply.external?.description, "");
+  assert.doesNotMatch(reply.text, /Source|Last\.fm|youtube|https?:/i);
 });
 
 test("画像取得失敗・HTML・サイズ超過では誤ったサムネイルを投稿しない", async () => {

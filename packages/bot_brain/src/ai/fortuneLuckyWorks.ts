@@ -1,10 +1,10 @@
 import { Type } from "@google/genai";
 import { generateContentWithRetry } from "./util.js";
 import {
-  getLastFmTopTracks,
-  warnUnlessLastFmUnavailable,
-  type LastFmTopTracksOptions,
-} from "../api/lastfm/index.js";
+  getItunesTopSongs,
+  ITUNES_GENRE_IDS,
+  warnUnlessCatalogPaused,
+} from "../api/catalog/index.js";
 import { gatewayWikipediaQuery } from "../api/searxng/index.js";
 
 /**
@@ -15,7 +15,7 @@ import { gatewayWikipediaQuery } from "../api/searxng/index.js";
  * （2026-11-29 の試行で作品系30件中およそ10件が架空・誤り。「レゲエの調べ（架空の
  * クラシック調レゲエ）」のように自分で架空と書いた例まであった）。
  *
- * - 音楽は Last.fm のタグ別人気曲からコードが選ぶ。曲名とアーティストは API の応答そのもの。
+ * - 音楽は iTunes のジャンル別ランキングからコードが選ぶ。曲名とアーティストは API の応答そのもの。
  * - 映画・アニメ・ゲーム・スポット・フード・動物は、モデルに候補を複数出させて Wikipedia で
  *   記事の有無（と種別）を確かめ、通ったものだけを使う。記事の冒頭はプロンプトへ渡し、
  *   選んだ理由も事実に寄せる。スポット・フード・動物も「下酒割温泉」「焼肉のパフェ」
@@ -31,7 +31,7 @@ export type LuckyWorkKind = LuckyKind;
 export type VerifiedLucky = {
   /** 画像へそのまま描く名称。 */
   name: string;
-  /** 理由を書かせるときの参考情報（Wikipedia の冒頭や Last.fm のタグ）。 */
+  /** 理由を書かせるときの参考情報（Wikipedia の冒頭など）。 */
   summary: string;
 };
 
@@ -353,34 +353,41 @@ ${requests.map((request) => candidateLine(request, ja)).join("\n")}
   }
 }
 
-/** 日本語の占いで使うタグ。city pop / japanese jazz は K-POP や海外勢が混ざるので外した。 */
-const MUSIC_TAGS_JA = ["j-pop", "j-rock", "anime", "japanese", "shibuya-kei", "visual kei"];
-const MUSIC_TAGS_EN = ["pop", "rock", "jazz", "classical", "electronic", "hip-hop", "rnb", "reggae", "country", "instrumental"];
+/**
+ * 占いで使う iTunes のジャンル（ITUNES_GENRE_IDS のキー）。日本語は日本のストア、英語は米国のストア。
+ * 日本のストアの J-Pop・アニメ・ロック・ヒップホップは邦楽が中心。
+ */
+const MUSIC_GENRES_JA = ["j-pop", "anime", "j-rock", "japanese hip-hop"];
+const MUSIC_GENRES_EN = ["pop", "rock", "jazz", "classical", "electronic", "hip-hop", "r&b", "reggae", "country"];
 
-/** Last.fm のタグ別人気曲から1曲選ぶ。失敗したら undefined。 */
+/** iTunes のジャンル別ランキングから1曲選ぶ。失敗したら undefined。 */
 export async function pickLuckyMusic(
   ja: boolean,
-  options: LastFmTopTracksOptions = {},
+  options: { fetchImpl?: typeof fetch; random?: () => number } = {},
 ): Promise<VerifiedLucky | undefined> {
-  const tags = ja ? MUSIC_TAGS_JA : MUSIC_TAGS_EN;
-  const tag = tags[Math.floor(Math.random() * tags.length)];
+  const random = options.random ?? Math.random;
+  const genres = ja ? MUSIC_GENRES_JA : MUSIC_GENRES_EN;
+  const genre = genres[Math.floor(random() * genres.length)]!;
+  const country = ja ? "jp" : "us";
+  const genreId = ITUNES_GENRE_IDS[country][genre];
+  if (!genreId) return undefined;
   try {
-    const tracks = await getLastFmTopTracks(tag, { limit: 50, ...options });
+    const tracks = await getItunesTopSongs(genreId, { country, limit: 50, fetchImpl: options.fetchImpl });
     if (tracks.length === 0) return undefined;
     const recent = recentLuckyNames("music");
     const fresh = tracks.filter((track) => !recent.includes(`${track.title} / ${track.artist}`));
     const pool = fresh.length > 0 ? fresh : tracks;
-    const track = pool[Math.floor(Math.random() * pool.length)];
+    const track = pool[Math.floor(random() * pool.length)]!;
     return {
       name: `${track.title} / ${track.artist}`,
-      // タグ名を渡すと「j-rockのタグで人気だから」と理由に書かれるので渡さない。
+      // ジャンル名を渡すと「J-Popのランキングで人気だから」と理由に書かれるので渡さない。
       // 曲の中身は分からないので、歌詞や曲調を作らせないよう明記する。
       summary: ja
         ? `${track.artist} の楽曲「${track.title}」。曲調や歌詞の情報は無いので、それらに触れず、曲名やアーティストから連想できる範囲で理由を書くこと。`
         : `"${track.title}" by ${track.artist}. No information about its sound or lyrics is available, so do not describe them; base the reason on the title or artist.`,
     };
   } catch (error) {
-    warnUnlessLastFmUnavailable(`[WARN][FORTUNE] Last.fm lookup failed for tag ${tag}:`, error);
+    warnUnlessCatalogPaused(`[WARN][FORTUNE] iTunes chart lookup failed for ${genre}:`, error);
     return undefined;
   }
 }

@@ -22,7 +22,7 @@ const song = {
   title: "again",
   artist: "YUI",
   url: "https://www.youtube.com/watch?v=stub",
-  lastFmUrl: "https://www.last.fm/music/YUI/_/again",
+  songUrl: "https://open.spotify.com/search/YUI%20again",
   thumbnailUrl: "https://image.example/jacket.jpg",
   comment: "曲の紹介文は定期ポストへ付けない",
   songKey: "internal-song-key",

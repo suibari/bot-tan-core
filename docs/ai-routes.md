@@ -20,10 +20,10 @@ SEARXNG_API_KEY=<共通出口APIのキー>
 
 `AI_ROUTE_<機能キー>` を明示した場合は全体既定より優先される。DJ・ラジオの曲選出はローカルLLMの1回の
 構造化解析で、投稿に明示されたアニメ作品・アーティスト・題材と気分タグをまとめて抽出する。
-アニメはAnimeThemesの公式OP/ED、アーティストはLast.fmの代表曲、題材はLast.fmとSearXNG、
-それ以外は気分タグから候補を作る。DJでは今回の依頼を優先しつつ直近20件も解析へ渡す。
+アニメはAnimeThemesの公式OP/ED、アーティストはiTunes Searchの歌手名検索（ストアの並び＝おおむね代表曲）、
+題材はiTunesの曲名検索・実績プールの曲名・SearXNG、それ以外は気分タグとジャンルから候補を作る。DJでは今回の依頼を優先しつつ直近20件も解析へ渡す。
 `COMMON_MOOD_SONG_LOCAL`は統合解析・安全確認・紹介文に使うローカル専用経路である。
-AnimeThemes / Last.fm経路が失敗してもGeminiへは戻らず、ローカル検査を通ったbot memory候補だけを試す。
+AnimeThemes / カタログ経路が失敗してもGeminiへは戻らず、ローカル検査を通ったbot memory候補だけを試す。
 
 **通常のGroundingに Gemini は使わない。** 検索は bot 機に同居させた自前の SearXNG
 （`searxng/compose.yml`、[共通出口API](search-egress.md)経由）で行い、本文取得も自前（`nagi-linkcard` の
@@ -32,10 +32,37 @@ AnimeThemes / Last.fm経路が失敗してもGeminiへは戻らず、ローカ�
 
 定期ポストの `MoodSongResolver` は、bot memory の曲候補をローカルで言語・安全確認し、
 YouTube APIで検証してからYouTubeリンクだけを本文へ載せる。`scheduled_post` スコープでは
-Last.fm候補取得を呼ばず、確認できる候補が無ければ曲を省略する。
-DJ・Nagiラジオは `resolveLinkedMoodSong` / `resolveNagiRadioSong` でLast.fmの曲ページと
-ジャケットを取得する。こちらはYouTube検索を必須にせず、日次枠を定期ポスト用に残す。
-Last.fm経路を有効にするには `LASTFM_API_KEY` とOllama接続設定が必要。
+カタログ候補を呼ばず、確認できる候補が無ければ曲を省略する。
+DJ・Nagiラジオは `resolveLinkedMoodSong` / `resolveNagiRadioSong` で曲カードを作る。
+ジャケットは iTunes Search と Deezer を並べて引き、歌手と曲名の両方が一致した結果だけを採る
+（`resolveSongCard`、NowPlayingAt の `artworkMatch.ts` をコピー）。再生先は Spotify の検索結果
+（`spotifySearchUrl`）。ジャケットが取れない曲は候補から落とす。どちらもキー不要で、
+YouTube検索を必須にせず、日次枠を定期ポスト用に残す。出典は本文にもカードにも出さない。
+
+気分（ムード）から曲を探す候補源は2つある（#262）。
+
+- **iTunes のジャンル別ランキング**（旧RSS `itunes.apple.com/{jp,us}/rss/topsongs/.../genre=<id>/json`）。
+  鮮度を担う。日本語は日本のストア、英語は米国のストア。対応表は `ITUNES_GENRE_IDS`。
+- **実績プール**（`affirmative_bot.bot_known_songs`、botたんが覚えている曲）。公開した選曲に
+  Ollama でムード・ジャンル・歌唱言語のタグを付けたもの。`pnpm known-songs:tag` で
+  `bot_song_selections` から足してタグを付ける（下記）。iTunes に対応ジャンルが無いタグ
+  （vocaloid・city pop・idol・visual kei・shibuya-kei）は実績プールだけで扱う。
+
+占いのラッキー曲も iTunes のジャンル別ランキングから選ぶ。
+
+投稿や興味でジャンルが決まっているときは、そのジャンルの曲だけを候補にし、ムードは順位の加点に使う。
+ストアの検索結果からは、環境音・作業用BGM・ヒーリング集（`isLikelySong`）を外す。
+アニメ作品の指定は AnimeThemes で OP/ED を引き、落ちている・作品が無いときは作品名でストアを検索して、
+カバー・アレンジ・劇伴を除いた中でいちばん多く出てきた歌手の曲を使う。
+
+実績プールのタグ付け:
+
+```sh
+# 書き込まない。公開済みの選曲を読み、タグを JSON に書き出す（評価用）
+pnpm known-songs:tag --out=tmp/known-songs.json
+# bot_song_selections から実績プールへ足し、未タグの行に付ける（本番はこちら）
+pnpm known-songs:tag --apply
+```
 
 曲の再選除外はUTCの時刻を基準にしたローリング30日で、ちょうど30日前の選出も含む。
 定期ポストは全体で1スコープ、DJはDIDごとに別スコープとする。選曲後は投稿前にDB予約を取り、
@@ -44,15 +71,16 @@ Last.fm経路を有効にするには `LASTFM_API_KEY` とOllama接続設定が�
 確定へ進み、確定DB更新だけが失敗しても`publishing`のまま30日間再選させない。全投稿先の失敗を
 確認できた場合だけ解放し、成否不明の例外では重複防止を優先して保護を残す。
 
-Last.fm、AnimeThemes、YouTubeの実通信は`MOOD_SONG_API_TIMEOUT_MS`（既定15秒）で打ち切り、
+iTunes、Deezer、AnimeThemes、YouTubeの実通信は`MOOD_SONG_API_TIMEOUT_MS`（既定15秒）で打ち切り、
 サービス・操作・成否・所要時間だけを`[MOOD_SONG_API]`ログへ残す。投稿本文、検索語、APIキーは
 ログへ出さない。Ollamaは既存の`OLLAMA_TEXT_TIMEOUT_MS`とは別管理である。
 
-Last.fm が HTTP 403、または API error 10（キーが無効）・26（キーの停止）・33（Pro が必要）を
-返したら、`LASTFM_CIRCUIT_COOLDOWN_MS`（既定6時間）の間はプロセス内の全メソッドの送信を止める。
-遮断の開始と解除だけを`[MOOD_SONG_API] service=lastfm circuit=open|closed`として1行ずつ残し、
-遮断中は候補探索（LLMの分析・安全確認を含む）と Nagi ラジオの選曲を飛ばす。期限が過ぎたら次の
-1件で様子を見て、また恒常エラーなら遮断し直す。
+iTunes と Deezer はプロセス内でサービスごとに直列化し、間隔を空ける（iTunes 3秒、Deezer 200ms）。
+429（iTunes は 403 も）は短く待ち、その間の送信は通信せずに失敗させる。連続5回の失敗で
+`CATALOG_CIRCUIT_COOLDOWN_MS`（既定30分）の間そのサービスを止め、開始と解除だけを
+`[MOOD_SONG_API] service=itunes|deezer circuit=open|closed`として1行ずつ残す。
+両方が止まっている間は候補探索（LLMの分析・安全確認を含む）と Nagi ラジオの選曲を飛ばす。
+Last.fm の 403 が1日1万行超の WARN になった（#262）のと同じことを起こさないため。
 
 構成は**用途によって非対称**である。
 

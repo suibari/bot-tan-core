@@ -13,13 +13,11 @@ import {
   searchYoutubeSong,
   type YoutubeSongMatch,
 } from "../api/youtube/index.js";
-import { isOllamaConfigured } from "../ollamaChat.js";
 import {
-  resolveLastFmMoodSong,
-  screenLastFmMoodSongCandidates,
+  screenMoodSongCandidates,
   normalizeMoodSongInput,
   type MoodSongInput,
-} from "./lastFmMoodSong.js";
+} from "./moodSong.js";
 import { songIdentityKey } from "./songIdentity.js";
 
 export interface MemorySongCandidate {
@@ -41,8 +39,6 @@ export interface GroundedMoodSong extends YoutubeSongMatch {
   artist: string;
   comment: string;
   songKey: string;
-  /** Last.fm由来の候補では、API利用条件に沿って出典リンクを併記する。 */
-  lastFmUrl?: string;
   /** AnimeThemes で作品とのOP/ED関係を確認した候補。 */
   animeTheme?: { animeName: string; type: "OP" | "ED"; sequence: number | null; slug?: string };
 }
@@ -132,17 +128,19 @@ async function screenMemorySongCandidates(
 ) {
   const pool = candidates.slice(0, 12).map((candidate, index) => ({
     ...candidate,
-    lastFmUrl: "",
     rank: index + 1,
     tags: ["bot-memory"],
     weight: 1 / (index + 1),
   }));
-  const assessment = await screenLastFmMoodSongCandidates(postText, pool, langStr);
+  const assessment = await screenMoodSongCandidates(postText, pool, langStr);
   const allowed = new Set(assessment.allowedIndices);
   return candidates.filter((_, index) => allowed.has(index));
 }
 
-/** 定期ポストは検査済みbot memory → YouTube。他用途ではLast.fm候補を優先する。 */
+/**
+ * 定期ポストの曲は、検査済みの bot memory → YouTube だけで選ぶ。
+ * DJ とラジオは `resolveLinkedMoodSong`（カタログの曲カード）を使い、ここは通らない。
+ */
 export async function resolveMoodSong(
   input: MoodSongInput,
   langStr: LanguageName,
@@ -154,7 +152,6 @@ export async function resolveMoodSong(
     excludeSongKeys?: ReadonlySet<string>;
     excludeVideoIds?: ReadonlySet<string>;
     now?: Date;
-    resolveLastFm?: typeof resolveLastFmMoodSong;
     screenMemory?: typeof screenMemorySongCandidates;
     /** 長い投稿群は全件から作った要約を検索に使う。 */
     memoryQueryText?: string;
@@ -172,21 +169,6 @@ export async function resolveMoodSong(
     ...(deps.excludeVideoIds ?? []),
   ]);
   const searchYoutube = deps.searchYoutube ?? searchYoutubeSong;
-
-  if (scope.purpose !== "scheduled_post" &&
-      (deps.resolveLastFm || (process.env.LASTFM_API_KEY && isOllamaConfigured()))) {
-    try {
-      const lastFm = await (deps.resolveLastFm ?? resolveLastFmMoodSong)(input, langStr, {
-        excludedSongKeys,
-        excludedVideoIds,
-        searchYoutube,
-      });
-      if (lastFm) return { ...lastFm, songKey: songKey(lastFm) };
-    } catch (error) {
-      // この経路にはYouTube検索も含まれる。Last.fmの障害と決め付けない。
-      console.error("[WARN][MOOD_SONG] Song discovery pipeline failed", error);
-    }
-  }
 
   const memories = await (deps.findCandidates ?? findMoodSongCandidates)(
     deps.memoryQueryText ?? postText, langStr);
