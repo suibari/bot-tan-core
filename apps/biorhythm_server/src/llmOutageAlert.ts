@@ -160,12 +160,17 @@ export async function checkLlmOutage(api: HealthPart, placement: HealthPart, now
   if (!event) return;
 
   try {
-    const response = await fetch(webhook, {
+    const deliveryUrl = new URL(webhook);
+    deliveryUrl.searchParams.set("wait", "true");
+    const response = await fetch(deliveryUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content: formatOutageMessage(event, now) }),
       signal: AbortSignal.timeout(15_000),
     });
+    // wait=true の応答本文は通知の成否に不要なので解放する。
+    void response.body?.cancel().catch(() => {});
+    if (response.ok && response.status !== 200) throw new Error(`Unexpected confirmation status: ${response.status}`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     markSent(tracker, event);
     console.log(`[INFO][LLM_OUTAGE] ${event.kind} を通知した`);
