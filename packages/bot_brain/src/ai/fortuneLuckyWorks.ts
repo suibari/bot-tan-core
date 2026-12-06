@@ -1,6 +1,10 @@
 import { Type } from "@google/genai";
 import { generateContentWithRetry } from "./util.js";
-import { getLastFmTopTracks, type LastFmTopTracksOptions } from "../api/lastfm/index.js";
+import {
+  getLastFmTopTracks,
+  warnUnlessLastFmUnavailable,
+  type LastFmTopTracksOptions,
+} from "../api/lastfm/index.js";
 import { gatewayWikipediaQuery } from "../api/searxng/index.js";
 
 /**
@@ -376,7 +380,7 @@ export async function pickLuckyMusic(
         : `"${track.title}" by ${track.artist}. No information about its sound or lyrics is available, so do not describe them; base the reason on the title or artist.`,
     };
   } catch (error) {
-    console.warn(`[WARN][FORTUNE] Last.fm lookup failed for tag ${tag}:`, error);
+    warnUnlessLastFmUnavailable(`[WARN][FORTUNE] Last.fm lookup failed for tag ${tag}:`, error);
     return undefined;
   }
 }

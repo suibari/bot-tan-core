@@ -773,3 +773,19 @@ test("直近3回に流した歌手の指定はムード枠の後ろへ回し、D
   assert.deepEqual(await order("request"), ["The Pillows", "いきものがかり"]);
   assert.deepEqual(await order("request", true), ["いきものがかり", "The Pillows"]);
 });
+
+test("Last.fm の遮断中は LLM の分析・安全確認も API も呼ばずに空で返す", async () => {
+  const called: string[] = [];
+  const result = await discoverLastFmMoodSongCandidates("穏やかな午後", "日本語", {
+    lastFmAvailable: () => false,
+    analyze: async () => { called.push("analyze"); throw new Error("must not analyze"); },
+    screen: async () => { called.push("screen"); throw new Error("must not screen"); },
+    topTracks: async () => { called.push("topTracks"); return []; },
+    searchTracks: async () => { called.push("searchTracks"); return []; },
+    trackInfo: async () => { called.push("trackInfo"); return { listeners: 0, summary: "", topTags: [] }; },
+  });
+  assert.deepEqual(called, []);
+  assert.deepEqual(result.allowed, []);
+  assert.equal(result.screenedOutCount, 0);
+  assert.deepEqual(result.tags, []);
+});

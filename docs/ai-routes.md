@@ -48,6 +48,12 @@ Last.fm、AnimeThemes、YouTubeの実通信は`MOOD_SONG_API_TIMEOUT_MS`（既�
 サービス・操作・成否・所要時間だけを`[MOOD_SONG_API]`ログへ残す。投稿本文、検索語、APIキーは
 ログへ出さない。Ollamaは既存の`OLLAMA_TEXT_TIMEOUT_MS`とは別管理である。
 
+Last.fm が HTTP 403、または API error 10（キーが無効）・26（キーの停止）・33（Pro が必要）を
+返したら、`LASTFM_CIRCUIT_COOLDOWN_MS`（既定6時間）の間はプロセス内の全メソッドの送信を止める。
+遮断の開始と解除だけを`[MOOD_SONG_API] service=lastfm circuit=open|closed`として1行ずつ残し、
+遮断中は候補探索（LLMの分析・安全確認を含む）と Nagi ラジオの選曲を飛ばす。期限が過ぎたら次の
+1件で様子を見て、また恒常エラーなら遮断し直す。
+
 構成は**用途によって非対称**である。
 
 | policy | 機能 | 検索のタイミング |

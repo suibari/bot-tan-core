@@ -4,8 +4,10 @@ import {
   getLastFmArtistTags,
   getLastFmTopTracks,
   getLastFmTrackInfo,
+  isLastFmAvailable,
   searchLastFmArtists,
   searchLastFmTracks,
+  warnUnlessLastFmUnavailable,
   type LastFmArtist,
   type LastFmTrack,
   type LastFmTrackInfo,
@@ -774,7 +776,7 @@ async function resolveAnimeThemeMoodSong(
     try {
       return { ...candidate, info: await trackInfo(candidate.title, candidate.artist) };
     } catch (error) {
-      console.warn(`[WARN][MOOD_SONG] Last.fm anime track.getInfo failed: ${candidate.artist} - ${candidate.title}`, error);
+      warnUnlessLastFmUnavailable(`[WARN][MOOD_SONG] Last.fm anime track.getInfo failed: ${candidate.artist} - ${candidate.title}`, error);
       return candidate;
     }
   }));
@@ -834,6 +836,8 @@ export type LastFmMoodSongOptions = {
   searchArtists?: typeof searchLastFmArtists;
   artistTopTracks?: typeof getLastFmArtistTopTracks;
   researchTopic?: typeof researchTopicSongs;
+  /** Last.fm が遮断中でないか。既定は本番 requester の状態。 */
+  lastFmAvailable?: () => boolean;
   /** 本人の関心から引いた曲ジャンル（`interestMusicTags`）。投稿判定が j-pop の回に軸にする。 */
   interestMusicTags?: readonly string[];
   /** 同じ人へ直近に流したアーティスト（`songIdentityPart` 済み）。 */
@@ -923,6 +927,10 @@ export async function discoverLastFmMoodSongCandidates(
   const contextualPostText = recentPosts.length
     ? `参考用の直近ポスト（新しい順）:\n${recentPosts.slice(0, 20).join("\n").slice(0, 4_000)}\n\n今回のDJ依頼:\n${postText}`
     : postText;
+  // 遮断中は候補源がほぼ全滅する。LLM の分析・安全確認も回さず、ログも足さずに空で返す。
+  if (!(options.lastFmAvailable ?? isLastFmAvailable)()) {
+    return { allowed: [] as RankedLastFmTrack[], screenedOutCount: 0, contextualPostText, tags: [] as LastFmMoodTag[] };
+  }
   let analysis: SongDiscoveryAnalysis;
   if (options.analyze) {
     analysis = await options.analyze(input, langStr);
@@ -1077,7 +1085,7 @@ export async function discoverLastFmMoodSongCandidates(
       }
       addPool(tracks, limit);
     } catch (error) {
-      console.warn(`[WARN][MOOD_SONG] ${label} candidate lookup failed`, error);
+      warnUnlessLastFmUnavailable(`[WARN][MOOD_SONG] ${label} candidate lookup failed`, error);
       priority += 1;
     }
   };
@@ -1116,7 +1124,7 @@ export async function discoverLastFmMoodSongCandidates(
       selectionBasis: { kind: "mood", label: analysis.tags.join(" / "), source: "fallback" },
     })));
   } catch (error) {
-    console.warn("[WARN][MOOD_SONG] Mood-tag candidate lookup failed", error);
+    warnUnlessLastFmUnavailable("[WARN][MOOD_SONG] Mood-tag candidate lookup failed", error);
   }
   deferredArtistPools.forEach((tracks) => addPool(tracks, 8));
 
@@ -1149,7 +1157,7 @@ export async function discoverLastFmMoodSongCandidates(
     try {
       info = await trackInfo(candidate.title, candidate.artist);
     } catch (error) {
-      console.warn(`[WARN][MOOD_SONG] Last.fm track.getInfo failed: ${candidate.artist} - ${candidate.title}`, error);
+      warnUnlessLastFmUnavailable(`[WARN][MOOD_SONG] Last.fm track.getInfo failed: ${candidate.artist} - ${candidate.title}`, error);
     }
     let artistMoodTags: string[] = [];
     if (analysis.titleQuery && candidate.selectionBasis?.kind === "mood" &&
@@ -1157,7 +1165,7 @@ export async function discoverLastFmMoodSongCandidates(
       try {
         artistMoodTags = await artistTags(candidate.artist);
       } catch (error) {
-        console.warn(`[WARN][MOOD_SONG] Last.fm artist.getInfo failed: ${candidate.artist}`, error);
+        warnUnlessLastFmUnavailable(`[WARN][MOOD_SONG] Last.fm artist.getInfo failed: ${candidate.artist}`, error);
       }
     }
     return { ...candidate, ...(info ? { info } : {}), ...(artistMoodTags.length ? { artistTags: artistMoodTags } : {}) };

@@ -161,3 +161,13 @@ test("DJ本文で本人を一度は呼びかけ、既存の呼びかけは重ね
   assert.equal(ensureRadioAddress("Suibari, let's listen.", "Suibari", "English"), "Suibari, let's listen.");
   assert.equal(ensureRadioAddress("今日はこの曲を。", null, "日本語"), "今日はこの曲を。");
 });
+
+test("shouldStop が true になったら残りの選曲試行を打ち切る", async () => {
+  const attempts: number[] = [];
+  const result = await selectNagiRadioCandidate(async (attempt) => {
+    attempts.push(attempt);
+    return null;
+  }, async () => null, 3, { shouldStop: (attempt) => attempt >= 1 });
+  assert.equal(result, null);
+  assert.deepEqual(attempts, [0]);
+});
