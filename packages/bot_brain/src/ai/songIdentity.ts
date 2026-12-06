@@ -1,4 +1,4 @@
-/** Last.fm と bot memory の曲重複判定で共通に使う、Postgres text に保存可能なキー。 */
+/** カタログ・実績プールと bot memory の曲重複判定で共通に使う、Postgres text に保存可能なキー。 */
 export const songIdentityPart = (value: string) => value
   .normalize("NFKC")
   .toLocaleLowerCase()

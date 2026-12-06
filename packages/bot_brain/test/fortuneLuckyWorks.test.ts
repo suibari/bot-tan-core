@@ -99,13 +99,29 @@ test("1種別の候補数を8件に収める", async () => {
   assert.equal(requests[0].length, 16);
 });
 
-test("ラッキーミュージックは Last.fm の曲名とアーティストをそのまま使い、タグ名は理由の材料に渡さない", async () => {
-  const fetchImpl = (async () => new Response(JSON.stringify({
-    tracks: { track: [{ name: "夜に駆ける", artist: { name: "YOASOBI" }, url: "https://www.last.fm/music/YOASOBI/_/x", "@attr": { rank: "1" } }] },
-  }), { status: 200 })) as unknown as typeof fetch;
-  const music = await pickLuckyMusic(true, { apiKey: "test", fetchImpl });
+test("ラッキーミュージックは iTunes ランキングの曲名とアーティストをそのまま使い、ジャンル名は理由の材料に渡さない", async () => {
+  const urls: string[] = [];
+  const fetchImpl = (async (url: string | URL) => {
+    urls.push(String(url));
+    return new Response(JSON.stringify({
+      feed: { entry: [{ "im:name": { label: "夜に駆ける" }, "im:artist": { label: "YOASOBI" }, category: { attributes: { label: "J-Pop" } } }] },
+    }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const music = await pickLuckyMusic(true, { fetchImpl, random: () => 0 });
   assert.equal(music?.name, "夜に駆ける / YOASOBI");
-  assert.doesNotMatch(music!.summary, /タグ|Last\.fm/);
+  assert.doesNotMatch(music!.summary, /J-Pop|ランキング|iTunes/);
+  assert.match(urls[0]!, /^https:\/\/itunes\.apple\.com\/jp\/rss\/topsongs\/limit=50\/genre=27\/json$/);
+});
+
+test("英語のラッキーミュージックは米国のストアを引く", async () => {
+  const urls: string[] = [];
+  const fetchImpl = (async (url: string | URL) => {
+    urls.push(String(url));
+    return new Response(JSON.stringify({ feed: { entry: { "im:name": { label: "Song" }, "im:artist": { label: "Artist" } } } }));
+  }) as unknown as typeof fetch;
+  const music = await pickLuckyMusic(false, { fetchImpl, random: () => 0 });
+  assert.equal(music?.name, "Song / Artist");
+  assert.match(urls[0]!, /\/us\/rss\/topsongs\/limit=50\/genre=14\/json$/);
 });
 
 test("複数の種別をまとめて確かめても Wikipedia へは2リクエスト（存在確認と冒頭）だけ", async () => {

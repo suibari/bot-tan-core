@@ -36,6 +36,7 @@ import {
   bot_memory_pronunciation_scans,
   bot_memory_usages,
   bot_song_selections,
+  bot_known_songs,
 } from './db.js';
 import { eq, desc, sql, gte, lte, and, gt, inArray, lt, isNull, exists, or } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -59,6 +60,7 @@ export {
   bot_memory_pronunciation_scans,
   bot_memory_usages,
   bot_song_selections,
+  bot_known_songs,
 };
 export * from './nagiSchema.js';
 export * from './health.js';
@@ -71,6 +73,7 @@ export * from './botMemoryPronunciation.js';
 export * from './researchJobs.js';
 export * from './drawingClaims.js';
 export * from './songSelections.js';
+export * from './knownSongs.js';
 export * from './polaritySamples.js';
 export * from './diaryDay.js';
 export * from './diaryJobs.js';

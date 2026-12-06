@@ -15,7 +15,7 @@ import {
 import {
   generateNagiRadioComments,
   interestMusicTags,
-  isLastFmAvailable,
+  isCatalogAvailable,
   nagiRadioSongInput,
   researchNagiRadioSong,
   resolveNagiRadioSong,
@@ -36,8 +36,9 @@ export async function generateNagiRadioForUser(
   now = new Date(),
   options: { preferredSong?: NagiRadioSong } = {},
 ): Promise<boolean> {
-  // Last.fm の遮断中は選曲できない。枠を掴まず、LLM も回さずに抜け、遮断明けの tick に任せる。
-  if (!options.preferredSong && !isLastFmAvailable()) return false;
+  // カタログ（iTunes / Deezer）が両方とも遮断中は曲カードを作れない。枠を掴まず、LLM も回さずに抜け、
+  // 遮断明けの tick に任せる。
+  if (!options.preferredSong && !isCatalogAvailable()) return false;
   const slotKey = currentRadioSlotKey(now);
   const stale = new Date(now.getTime() - LEASE_MS);
   const [claim] = await db.insert(nagiRadioTracks).values({
@@ -107,8 +108,8 @@ export async function generateNagiRadioForUser(
       },
       (candidate) => researchNagiRadioSong(candidate, language),
       3,
-      // 手動指定の曲がある1回目は Last.fm を使わない。
-      { shouldStop: (attempt) => !(attempt === 0 && options.preferredSong) && !isLastFmAvailable() },
+      // 手動指定の曲がある1回目はカタログを使わない。
+      { shouldStop: (attempt) => !(attempt === 0 && options.preferredSong) && !isCatalogAvailable() },
     );
     if (!selected) throw new Error("No eligible radio song link after three selection attempts");
     const { song, fact } = selected;
@@ -170,7 +171,7 @@ export async function updateNagiRadio(now = new Date()): Promise<void> {
     while (cursor < dids.length) {
       if (currentRadioSlotKey(new Date()) !== slotKey) return;
       // 途中で遮断されたら、残りの利用者は遮断明けの tick へ回す。
-      if (!isLastFmAvailable()) return;
+      if (!isCatalogAvailable()) return;
       const did = dids[cursor++];
       await generateNagiRadioForUser(did, new Date());
     }

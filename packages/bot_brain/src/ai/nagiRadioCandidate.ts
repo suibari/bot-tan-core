@@ -1,11 +1,12 @@
-import { lastFmSongUrl } from "../api/lastfm/index.js";
+import { isSpotifySearchUrl } from "@bsky-affirmative-bot/shared-configs";
+import { catalogImageUrl } from "../api/catalog/index.js";
 import type { NagiRadioFact, NagiRadioSong } from "./generateNagiRadioComment.js";
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
 /**
  * 選曲失敗だけ再試行する。背景情報の有無を理由に曲と検索を引き直さない。
- * `shouldStop` が true を返したら、残りの試行を打ち切る（Last.fm の遮断中など）。
+ * `shouldStop` が true を返したら、残りの試行を打ち切る（カタログの遮断中など）。
  */
 export async function selectNagiRadioCandidate(
   resolve: (attempt: number, excludedSongKeys: Set<string>, excludedVideoIds: Set<string>) => Promise<NagiRadioSong | null>,
@@ -28,7 +29,7 @@ export async function selectNagiRadioCandidate(
     if (!candidate) continue;
     excludedSongKeys.add(candidate.songKey);
     if (candidate.videoId) excludedVideoIds.add(candidate.videoId);
-    const hasSongCard = lastFmSongUrl(candidate.songUrl) && candidate.thumbnailUrl;
+    const hasSongCard = isSpotifySearchUrl(candidate.songUrl) && catalogImageUrl(candidate.thumbnailUrl);
     if (!hasSongCard && !VIDEO_ID.test(candidate.videoId ?? "")) continue;
     let fact: NagiRadioFact | null = null;
     try {
