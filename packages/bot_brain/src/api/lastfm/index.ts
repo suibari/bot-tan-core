@@ -1,5 +1,12 @@
 import { requestLastFm } from "./request.js";
 
+export {
+  isLastFmAvailable,
+  isLastFmUnavailableError,
+  LastFmUnavailableError,
+  warnUnlessLastFmUnavailable,
+} from "./request.js";
+
 const TOP_TRACKS_CACHE_MS = 6 * 60 * 60 * 1_000;
 const TRACK_INFO_CACHE_MS = 24 * 60 * 60 * 1_000;
 const TRACK_SEARCH_CACHE_MS = 24 * 60 * 60 * 1_000;

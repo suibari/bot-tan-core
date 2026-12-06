@@ -3,15 +3,20 @@ import type { NagiRadioFact, NagiRadioSong } from "./generateNagiRadioComment.js
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 
-/** 選曲失敗だけ再試行する。背景情報の有無を理由に曲と検索を引き直さない。 */
+/**
+ * 選曲失敗だけ再試行する。背景情報の有無を理由に曲と検索を引き直さない。
+ * `shouldStop` が true を返したら、残りの試行を打ち切る（Last.fm の遮断中など）。
+ */
 export async function selectNagiRadioCandidate(
   resolve: (attempt: number, excludedSongKeys: Set<string>, excludedVideoIds: Set<string>) => Promise<NagiRadioSong | null>,
   research: (song: NagiRadioSong) => Promise<NagiRadioFact | null>,
   attempts = 3,
+  options: { shouldStop?: (attempt: number) => boolean } = {},
 ): Promise<{ song: NagiRadioSong; fact: NagiRadioFact | null } | null> {
   const excludedSongKeys = new Set<string>();
   const excludedVideoIds = new Set<string>();
   for (let attempt = 0; attempt < attempts; attempt++) {
+    if (options.shouldStop?.(attempt)) break;
     let candidate: NagiRadioSong | null;
     try {
       candidate = await resolve(attempt, excludedSongKeys, excludedVideoIds);

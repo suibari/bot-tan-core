@@ -1,6 +1,11 @@
 import type { LanguageName } from "@bsky-affirmative-bot/shared-configs";
 import { getRecentBotSongSelections, type BotSongSelectionScope } from "@bsky-affirmative-bot/database";
-import { getLastFmTrackInfo, lastFmSongUrl, type LastFmTrackInfo } from "../api/lastfm/index.js";
+import {
+  getLastFmTrackInfo,
+  lastFmSongUrl,
+  warnUnlessLastFmUnavailable,
+  type LastFmTrackInfo,
+} from "../api/lastfm/index.js";
 import {
   buildLastFmMoodSongComment,
   discoverLastFmMoodSongCandidates,
@@ -83,7 +88,7 @@ export async function resolveLinkedMoodSong(
         ...(candidate.animeTheme ? { animeTheme: candidate.animeTheme } : {}),
         ...(candidate.selectionBasis ? { selectionBasis: candidate.selectionBasis } : {}) };
     } catch (error) {
-      console.warn("[WARN][MOOD_SONG] Last.fm song card lookup failed", error);
+      warnUnlessLastFmUnavailable("[WARN][MOOD_SONG] Last.fm song card lookup failed", error);
     }
   }
   return null;
