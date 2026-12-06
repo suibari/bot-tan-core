@@ -37,6 +37,8 @@ const knownSongs: KnownSong[] = knownPath
   ? (JSON.parse(readFileSync(knownPath, "utf8")) as { songs: KnownSong[] }).songs
   : [];
 const knownByKey = new Map(knownSongs.map((song) => [song.songKey, song]));
+const artistKey = (artist: string) => artist.normalize("NFKC").toLocaleLowerCase().replace(/\s+/gu, "");
+const japaneseArtists = new Set(knownSongs.filter((song) => song.sungLanguage === "ja").map((song) => artistKey(song.artist)));
 
 type Case = {
   id: string;
@@ -90,6 +92,7 @@ const hasJapanese = (value: string) => /[\p{Script=Hiragana}\p{Script=Katakana}\
 function japaneseEvidence(song: { title: string; artist: string }, card?: SongCard | null, candidate?: RankedSongCandidate) {
   const known = knownByKey.get(songIdentityKey(song));
   if (known?.sungLanguage === "ja") return "実績プール: ja";
+  if (japaneseArtists.has(artistKey(song.artist))) return "実績プール: 日本語の歌手";
   if (hasJapanese(`${song.artist}${song.title}`)) return "日本語の文字";
   const genre = card?.genre ?? candidate?.genre;
   if (genre && japaneseStoreGenres.has(genre)) return `ストアのジャンル: ${genre}`;
@@ -304,7 +307,7 @@ const html = `<!doctype html>
 <table class="api"><tr><th>サービス 操作</th><th>成功</th><th>失敗</th></tr>
 ${Object.entries(apiTotals).map(([key, value]) => `<tr><td>${esc(key)}</td><td>${value.ok}</td><td>${value.error}</td></tr>`).join("")}
 </table>
-<p><small>「洋楽」は、名義・曲名に日本語の文字が無く、ストアのジャンルも J-Pop・アニメでなく、実績プールの歌唱言語も ja でない曲。
+<p><small>「洋楽」は、名義・曲名に日本語の文字が無く、ストアのジャンルも J-Pop・アニメでなく、実績プールでも日本語の曲・歌手でない曲。
 ローマ字名義の邦楽（例: Perfume を Deezer から引いた場合）も洋楽に数えうるので、目視で確かめてほしい。</small></p>
 <h2>結果</h2>
 <div class="wrap">
@@ -321,3 +324,6 @@ mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, "report.html"), html);
 writeFileSync(join(outDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 console.log(JSON.stringify(summary, null, 2));
+
+// Ollama の呼び出し統計が DB 接続を開いたままにするので、明示的に終える。
+process.exit(process.exitCode ?? 0);

@@ -105,3 +105,6 @@ if (apply) {
   write();
   log(`wrote ${tagged.size} songs to ${out}`);
 }
+
+// Ollama の呼び出し統計が DB 接続を開いたままにするので、明示的に終える。
+process.exit(process.exitCode ?? 0);
