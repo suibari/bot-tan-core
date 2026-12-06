@@ -16,6 +16,7 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import { statfs } from "node:fs/promises";
+import { checkLlmOutage } from "./llmOutageAlert.js";
 
 /**
  * bot-tan.com のダッシュボードに出す死活監視。
@@ -697,7 +698,9 @@ export function startHealthMonitor(): () => void {
       probeDiskUsage(),
       probeSearchBudget(),
     ]);
-    await buildHealthSnapshot();
+    const snapshot = await buildHealthSnapshot();
+    const [api, placement] = snapshot.localLlm.parts;
+    if (api && placement) await checkLlmOutage(api, placement);
   };
 
   const timer = startWorkerLoop({ name: "BIO_HEALTH", intervalMs: PROBE_INTERVAL_MS, immediate: true, tick: runProbes });
