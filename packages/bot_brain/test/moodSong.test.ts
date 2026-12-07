@@ -20,6 +20,35 @@ import {
 } from "../src/ai/moodSong.js";
 import { songIdentityKey } from "../src/ai/songIdentity.js";
 
+test("こっそり投稿を含む選曲は固定ジャンルのランキングだけを引き、本文はローカル判定に使う", async () => {
+  const input = { postText: "公開投稿", recentPosts: ["非公開の思い出"] };
+  const mention = { mentionedName: "非公開の思い出", searchQuery: "非公開の思い出" };
+  const signals = { anime: mention, artist: mention, topic: mention };
+  const calls: string[] = [];
+  const result = await discoverMoodSongCandidates(input, "日本語", {
+    privateContext: true,
+    catalogAvailable: () => true,
+    knownSongs: async () => [],
+    analyze: async (received) => {
+      assert.deepEqual(received, input);
+      return { request: signals, history: signals, titleQuery: mention.searchQuery, tags: ["calm"], genre: "j-pop" };
+    },
+    searchTracks: async (term) => { calls.push(term); return []; },
+    searchAnime: async (term) => { calls.push(term); return []; },
+    researchTopic: async (term) => { calls.push(term); return ""; },
+    genreChart: async (genre) => {
+      calls.push(genre);
+      return [{ title: "公開曲", artist: "歌手", rank: 1, genre: "J-Pop" }];
+    },
+    screen: async (text) => {
+      assert.match(text, /非公開の思い出/);
+      return { allowedIndices: [0] };
+    },
+  });
+  assert.deepEqual(calls, ["j-pop"]);
+  assert.deepEqual(result.allowed.map((track) => track.title), ["公開曲"]);
+});
+
 test("AnimeThemesの検索結果と作品のOP/EDを整形する", async () => {
   let searchUrl = "";
   const anime = await searchAnimeThemes("Mobile Suit Gundam", {

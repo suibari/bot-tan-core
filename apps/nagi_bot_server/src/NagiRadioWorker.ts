@@ -83,6 +83,7 @@ export async function generateNagiRadioForUser(
     const songInput = context
       ? nagiRadioSongInput(posts.map((post) => post.text), context)
       : recalled!.text.slice(0, 3_400);
+    const privateContext = posts.some((post) => post.kossori) || recalled?.kossori === true;
     const commentPost = context ? posts[context.commentPostIndex] : null;
     const language = commentPost ? detectLanguage(commentPost.text,
       Array.isArray(commentPost.langs) ? commentPost.langs as string[] : undefined) : initialLanguage;
@@ -97,6 +98,7 @@ export async function generateNagiRadioForUser(
         const candidate = attempt === 0 && options.preferredSong ? options.preferredSong : await resolveNagiRadioSong(songInput, language, scope, {
           excludeSongKeys: excludedSongKeys,
           interestMusicTags: interests,
+          privateContext,
         });
         if (candidate) {
           // 手動指定の曲（preferredSong）には経路がない。

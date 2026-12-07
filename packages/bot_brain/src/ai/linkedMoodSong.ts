@@ -78,6 +78,7 @@ export async function resolveLinkedMoodSong(
     comment?: typeof buildMoodSongComment;
     /** 本人の関心から引いた曲ジャンル（`interestMusicTags`）。 */
     interestMusicTags?: readonly string[];
+    privateContext?: boolean;
     /** request の歌手指定も直近3回なら後回しにする（ラジオ用）。 */
     demoteRequestArtist?: boolean;
   } = {},
@@ -87,6 +88,7 @@ export async function resolveLinkedMoodSong(
   const { allowed, contextualPostText } = await (deps.discover ?? discoverMoodSongCandidates)(input, language, {
     excludedSongKeys,
     interestMusicTags: deps.interestMusicTags,
+    privateContext: deps.privateContext,
     recentArtists: { ...recentArtistSets(recent, deps.now), demoteRequest: deps.demoteRequestArtist },
   });
   for (const candidate of allowed) {

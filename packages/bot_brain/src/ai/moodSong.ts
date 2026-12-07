@@ -668,6 +668,8 @@ export type MoodSongDiscoveryOptions = {
   knownSongs?: () => Promise<readonly KnownSong[]>;
   /** カタログ（iTunes / Deezer）が遮断中でないか。既定は本番 requester の状態。 */
   catalogAvailable?: () => boolean;
+  /** こっそり投稿・記憶を含むとき、外部検索は固定ジャンルのランキングに限る。 */
+  privateContext?: boolean;
   /** 本人の関心から引いた曲ジャンル（`interestMusicTags`）。投稿判定が j-pop の回に軸にする。 */
   interestMusicTags?: readonly string[];
   /** 同じ人へ直近に流したアーティスト（`songIdentityPart` 済み）。 */
@@ -821,7 +823,10 @@ export async function discoverMoodSongCandidates(
   if (!(options.catalogAvailable ?? isCatalogAvailable)()) {
     return { allowed: [] as RankedSongCandidate[], screenedOutCount: 0, contextualPostText, tags: [] as MoodTag[] };
   }
-  const analysis = await (options.analyze ?? analyzeSongDiscovery)(input, langStr);
+  const detected = await (options.analyze ?? analyzeSongDiscovery)(input, langStr);
+  const analysis = options.privateContext
+    ? { ...detected, request: emptySignals(), history: emptySignals(), titleQuery: null }
+    : detected;
 
   const excludedKeys = options.excludedSongKeys ?? new Set<string>();
   const random = options.random ?? Math.random;
