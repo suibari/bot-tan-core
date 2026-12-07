@@ -41,8 +41,19 @@ DID ドキュメントは `https://nagi-api.suibari.com/.well-known/did.json` �
 ### 認証が要るAPIを呼ぶ
 
 1. **OAuth でサインインします。** 自分のクライアントの client_id で、利用者の PDS（認可サーバー）から認可を得ます。App Password でもセッションは作れますが、権限を絞れないため OAuth をおすすめします。
-   参考：[AT Protocol — OAuth](https://atproto.com/specs/oauth)、[OAuth の実装パターン](https://atproto.com/guides/oauth-patterns)
-2. **scope に Nagi の permission set を含めます。** `include:com.suibari.nagi.appviewAccess` を要求してください。permission set に含まれないRPC（[nagi-api.md](nagi-api.md) の PS 列が空のもの）は、`rpc:<NSID>?aud=*` を個別に要求します。
+   参考：[AT Protocol — OAuth](https://atproto.com/specs/oauth)、[OAuth の実装パターン](https://atproto.com/guides/oauth-patterns)、TypeScript のクライアントライブラリ（[ブラウザ向け](https://github.com/bluesky-social/atproto/tree/main/packages/oauth/oauth-client-browser)・[サーバー向け](https://github.com/bluesky-social/atproto/tree/main/packages/oauth/oauth-client-node)）
+2. **scope に Nagi の permission set を含めます。** `include:com.suibari.nagi.appviewAccess` を要求してください。permission set に含まれないRPC（[nagi-api.md](nagi-api.md) の PS 列が空のもの）は、`rpc:<NSID>?aud=*` を個別に要求します。client metadata の `scope` にも、サインイン時に要求するものをすべて書いてください。
+
+   ```text
+   atproto include:com.suibari.nagi.appviewAccess
+   ```
+
+   permission set に含まれないRPC（例：認証が任意の `searchNews`）を、認証付きで呼ぶ場合の例です。
+
+   ```text
+   atproto include:com.suibari.nagi.appviewAccess rpc:com.suibari.nagi.searchNews?aud=*
+   ```
+
    参考：[AT Protocol — Permissions（permission set）](https://atproto.com/specs/permission#permission-sets)
 3. **利用者の PDS へ `atproto-proxy` ヘッダーを付けて送ります。** 送り先は AppView ではなく利用者の PDS です。
 
