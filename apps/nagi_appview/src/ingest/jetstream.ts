@@ -272,7 +272,9 @@ export async function startJetstream() {
       clearInterval(stallTimer);
       clearTimers();
       stream?.close();
-      await queue.close();
+      // カーソルは処理し終えたイベントでしか進まない（loadCursor）。未処理の分は捨てても
+      // 次の起動で読み直すので、バックログの消化を停止の中で待たない。
+      await queue.close({ discardPending: true });
     },
     get queued() {
       return queue.size;

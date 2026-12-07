@@ -31,44 +31,35 @@ PUSH_DB=false
 PUBLISH_LEXICON=false
 
 # 判定ロジック
-if echo "$DIFF_FILES" | grep -q "packages/"; then
-    # 共有ライブラリが変わったらすべて再起動
-    RESTART_BOT=true
-    RESTART_NAGI_BOT=true
-    RESTART_BIO=true
-    RESTART_LABELER=true
-    RESTART_DISCORD=true
-    RESTART_NAGI_APPVIEW=true
-    RESTART_FEDI=true
+# 変更のあったワークスペースと、それに依存するアプリだけを再起動する（pnpm の `...[<commit>]`）。
+# テスト・文書・手動スクリプトだけの変更では再起動しない。再起動のたびに Nagi AppView の
+# API が止まるので、無関係な変更で止めない（#274）。
+CHANGED_PACKAGES=""
+if CHANGED_JSON="$(pnpm --filter "...[$OLD_COMMIT]" \
+    --changed-files-ignore-pattern "**/test/**" \
+    --changed-files-ignore-pattern "**/scripts/**" \
+    --changed-files-ignore-pattern "**/*.md" \
+    ls --depth -1 --json 2>/dev/null)"; then
+    CHANGED_PACKAGES="$(printf '%s' "$CHANGED_JSON" \
+        | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{for(const p of JSON.parse(s||"[]"))console.log(p.name)})')"
+    echo "Changed workspaces: $(echo $CHANGED_PACKAGES)"
+else
+    # 判定に失敗したら、取りこぼすより全部再起動する。
+    echo "⚠️  Failed to detect changed workspaces; restarting everything." >&2
+    CHANGED_PACKAGES="bsky-bot-server nagi-bot-server biorhythm-server labeler-server @bsky-affirmative-bot/discord-bot nagi-appview fedi-bot-server"
 fi
 
-if echo "$DIFF_FILES" | grep -q "apps/bsky_bot_server/"; then
-    RESTART_BOT=true
-fi
+changed() {
+    echo "$CHANGED_PACKAGES" | tr ' ' '\n' | grep -qxF "$1"
+}
 
-if echo "$DIFF_FILES" | grep -q "apps/nagi_bot_server/"; then
-    RESTART_NAGI_BOT=true
-fi
-
-if echo "$DIFF_FILES" | grep -q "apps/biorhythm_server/"; then
-    RESTART_BIO=true
-fi
-
-if echo "$DIFF_FILES" | grep -q "apps/labeler_server/"; then
-    RESTART_LABELER=true
-fi
-
-if echo "$DIFF_FILES" | grep -q "apps/discord_bot/"; then
-    RESTART_DISCORD=true
-fi
-
-if echo "$DIFF_FILES" | grep -q "apps/nagi_appview/"; then
-    RESTART_NAGI_APPVIEW=true
-fi
-
-if echo "$DIFF_FILES" | grep -q "apps/fedi_bot_server/"; then
-    RESTART_FEDI=true
-fi
+changed bsky-bot-server && RESTART_BOT=true
+changed nagi-bot-server && RESTART_NAGI_BOT=true
+changed biorhythm-server && RESTART_BIO=true
+changed labeler-server && RESTART_LABELER=true
+changed @bsky-affirmative-bot/discord-bot && RESTART_DISCORD=true
+changed nagi-appview && RESTART_NAGI_APPVIEW=true
+changed fedi-bot-server && RESTART_FEDI=true
 
 # 検索 gateway（searxng/）。唯一 systemd ではなく Docker で動かしている。
 if echo "$DIFF_FILES" | grep -Eq "^searxng/|^scripts/deploy-searxng\.sh$"; then

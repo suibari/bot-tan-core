@@ -1,6 +1,7 @@
 import { db } from "@bsky-affirmative-bot/database";
 import { sql } from "drizzle-orm";
 import { config } from "../config.js";
+import { settleWithin } from "../util/settleWithin.js";
 import { reconcileRepo } from "./reconcileRepo.js";
 
 const PRIORITY_THROTTLE_MS = 15 * 60_000;
@@ -18,6 +19,8 @@ let timer: NodeJS.Timeout | undefined;
 let stopped = true;
 let activeTick: Promise<void> | undefined;
 let degraded = false;
+/** 停止時に処理中の照合を切り上げさせる。startReconcileWorker のたびに作り直す。 */
+let abort = new AbortController();
 
 const sweepIntervalMs = () =>
   (degraded
@@ -112,11 +115,14 @@ async function listActiveFirstDids(): Promise<string[]> {
 }
 
 async function runDid(did: string): Promise<void> {
+  const signal = abort.signal;
   try {
-    await reconcileRepo(did);
+    await reconcileRepo(did, undefined, { signal });
     lastSuccess.set(did, Date.now());
     retries.delete(did);
   } catch (error) {
+    // 停止で切り上げただけ。失敗として数えず、次の巡回に任せる。
+    if (signal.aborted) return;
     const previous = retries.get(did)?.attempts ?? 0;
     const attempts = previous + 1;
     console.error("[ERROR][reconcile] Repository reconciliation failed", {
@@ -186,15 +192,26 @@ const scheduleTick = () => {
 export function startReconcileWorker() {
   if (!stopped) return;
   stopped = false;
+  abort = new AbortController();
   nextSweepAt = Date.now() + Math.floor(Math.random() * 5 * 60_000);
   timer = setInterval(scheduleTick, TICK_MS);
   scheduleTick();
 }
 
-export async function stopReconcileWorker(): Promise<void> {
+/**
+ * 処理中の照合はレコード1件の切れ目で切り上げさせ、`graceMs` までだけ待つ。
+ *
+ * 以前は照合が終わるまで待っていた。照合は PDS を読みながらリポジトリ1つに数秒〜数十秒
+ * かかるので、2026-12-07 のデプロイでは停止に34秒かかり、その間 API が止まっていた。
+ * 照合は冪等で、途中で止めても次の巡回が続きをやり直すので、待つ必要はない。
+ *
+ * @returns 猶予内に全部止まったら true
+ */
+export async function stopReconcileWorker(graceMs = 3_000): Promise<boolean> {
   stopped = true;
   if (timer) clearInterval(timer);
   timer = undefined;
-  await activeTick;
-  await Promise.allSettled(inFlight.values());
+  abort.abort();
+  return settleWithin([activeTick, ...inFlight.values()], graceMs);
 }
+

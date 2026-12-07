@@ -39,6 +39,8 @@ import {
   startReconcileWorker,
   stopReconcileWorker,
 } from "./ingest/reconcileWorker.js";
+import { closeHttpServer } from "./util/closeHttpServer.js";
+import { settleWithin } from "./util/settleWithin.js";
 const app = express();
 app.set("trust proxy", 1);
 // 開発環境では数えない（middleware/rateLimit.ts）。
@@ -104,56 +106,10 @@ app.use(notFound);
 app.use(errorHandler);
 logAiRouteTable({ prefixes: ["OLLAMA_"] });
 await initializeDatabases();
-const stream = await startJetstream();
-// Bluesky の通知の Push。VAPID が無い環境では始めない。失敗しても AppView は止めない。
-const blueskyPush = await startBlueskyPush().catch((error) => {
-  console.error("[ERROR][BLUESKY_PUSH] failed to start:", error);
-  return undefined;
-});
-const appviewHeartbeat = setInterval(() => {
-  // 投稿済みなのに AppView に無い botたんの返信数。監視ダッシュボードが読む。
-  reportHeartbeat("nagi-appview", { ...unindexedBotReplies() }).catch((error) =>
-    console.error("[ERROR][APPVIEW] Failed to report heartbeat:", error),
-  );
-}, 30_000);
-appviewHeartbeat.unref();
-reportHeartbeat("nagi-appview").catch(() => {});
-// NL検索(意味検索)用の投稿本文埋め込みを非同期生成（既存投稿のバックフィルも兼ねる）。
-// OLLAMA_BASE_URL 未設定なら実質 no-op。
-startEmbeddingWorker();
-startModerationWorker();
-// 絵文字の意味検索。Unicode 絵文字の検索表を同期し、カスタム絵文字の画像を読み取る。
-// 同期に失敗しても起動は止めない（Unicode 絵文字が検索に出ないだけ）。
-syncUnicodeEmojis().catch((error) =>
-  console.error("[ERROR][UNICODE_EMOJI] sync failed:", error),
-);
-const emojiCaptionWorker = startEmojiCaptionWorker();
-// did→handle/pds を解決して nagiActors をインデックス（searchActors とハンドル表示に必要）。
-startActorResolveWorker();
-startReconcileWorker();
-// botたんの返信が AppView に載り損ねていないかの監視と回収。
-const botReplyIndexWorker = startBotReplyIndexWorker();
-// 絵文字の生成。1 tick で1枚描く。IMAGEGEN_BASE_URL 未設定なら no-op。
-const emojiGenerationWorker = startWorkerLoop({
-  name: "EMOJI_GEN",
-  intervalMs: 5_000,
-  immediate: true,
-  tick: () => emojiGenerationTick(),
-});
-// 非公開 space の回収。即時の取り込みは受け渡し（syncPrivateSpace）と通知が担うので、
-// ここは通知の取り込みに失敗した人を拾い直すだけ。間隔は体感の待ち時間に乗らない。
-const privateSpaceWorker = startWorkerLoop({
-  name: "PRIVATE_SPACE",
-  intervalMs: 60_000,
-  tick: () => privateSpaceTick(),
-});
-// 本番機がうっかり NODE_ENV=development で起動していたら、ここで気づけるようにする。
-// 開発補助は config.dev に集約してあるので、この1行が「何が開いているか」の一覧になる。
-if (config.dev) {
-  console.warn(
-    `[dev] development mode is ON (trustViewerHeader=${config.devTrustViewer}, rateLimit=${config.rateLimitEnabled}). Never run production like this.`,
-  );
-}
+
+// 待ち受けは DB がつながった時点で始める。Jetstream・Push・各 worker の起動を待つと、
+// その分だけ再起動のたびに API が到達不能になる（#274）。取り込みの開始が数秒遅れても
+// API の応答には関係しない。
 const onListen = () =>
   console.log(
     `Nagi AppView listening on ${config.host ?? "(default)"}:${config.port}`,
@@ -179,28 +135,105 @@ const internalServer = internalApp.listen(
 );
 
 let shuttingDown = false;
-const shutdown = async () => {
+const timers: Array<NodeJS.Timeout | undefined> = [];
+let stream: Awaited<ReturnType<typeof startJetstream>> | undefined;
+let blueskyPush: Awaited<ReturnType<typeof startBlueskyPush>> | undefined;
+
+/** HTTP の処理中リクエスト・取り込み・照合を待つ上限。過ぎたものは次の起動に任せる。 */
+const SHUTDOWN_GRACE_MS = 3_000;
+/** 何かが固まっても、ここで必ず抜ける。systemd の TimeoutStopSec（15秒）より短くする。 */
+const SHUTDOWN_DEADLINE_MS = 8_000;
+
+/**
+ * 停止はできるだけ早く終える。停止にかかる時間がそのまま API の到達不能時間になる。
+ *
+ * - 照合は冪等で、途中で止めても次の巡回がやり直す（stopReconcileWorker）。
+ * - Jetstream は DB のカーソルから `jetstreamReplaySeconds` 巻き戻して読み直すので、
+ *   処理待ちの列を捨てても欠落しない。
+ * - 各 worker の DB 書き込みはそれぞれトランザクションなので、exit で半端な行は残らない。
+ */
+const shutdown = async (signal: string) => {
   if (shuttingDown) return;
   shuttingDown = true;
-  clearInterval(appviewHeartbeat);
-  clearInterval(botReplyIndexWorker);
-  clearInterval(emojiGenerationWorker);
-  clearInterval(privateSpaceWorker);
-  clearInterval(emojiCaptionWorker);
-  const serverClosed = new Promise<void>((resolve) =>
-    server.close(() => resolve()),
-  );
-  const internalClosed = new Promise<void>((resolve) =>
-    internalServer.close(() => resolve()),
-  );
-  await Promise.allSettled([
-    serverClosed,
-    internalClosed,
-    stream.close(),
-    blueskyPush?.close(),
-    stopReconcileWorker(),
+  const startedAt = Date.now();
+  setTimeout(() => {
+    console.error("[ERROR][APPVIEW] shutdown deadline exceeded; exiting");
+    process.exit(1);
+  }, SHUTDOWN_DEADLINE_MS).unref();
+  for (const timer of timers) clearInterval(timer);
+  const [, , reconcileStopped, ingestStopped] = await Promise.all([
+    closeHttpServer(server, SHUTDOWN_GRACE_MS),
+    closeHttpServer(internalServer, SHUTDOWN_GRACE_MS),
+    stopReconcileWorker(SHUTDOWN_GRACE_MS),
+    settleWithin([stream?.close(), blueskyPush?.close()], SHUTDOWN_GRACE_MS),
   ]);
+  console.log("[INFO][APPVIEW] shutdown complete", {
+    signal,
+    durationMs: Date.now() - startedAt,
+    reconcileStopped,
+    ingestStopped,
+  });
   process.exit(0);
 };
-process.on("SIGTERM", () => void shutdown());
-process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));
+
+stream = await startJetstream();
+// Bluesky の通知の Push。VAPID が無い環境では始めない。失敗しても AppView は止めない。
+blueskyPush = await startBlueskyPush().catch((error) => {
+  console.error("[ERROR][BLUESKY_PUSH] failed to start:", error);
+  return undefined;
+});
+/** 取り込み以外の worker 群。起動の途中で停止が始まっていたら起こさない。 */
+const startWorkers = () => {
+  const appviewHeartbeat = setInterval(() => {
+    // 投稿済みなのに AppView に無い botたんの返信数。監視ダッシュボードが読む。
+    reportHeartbeat("nagi-appview", { ...unindexedBotReplies() }).catch((error) =>
+      console.error("[ERROR][APPVIEW] Failed to report heartbeat:", error),
+    );
+  }, 30_000);
+  appviewHeartbeat.unref();
+  timers.push(appviewHeartbeat);
+  reportHeartbeat("nagi-appview").catch(() => {});
+  // NL検索(意味検索)用の投稿本文埋め込みを非同期生成（既存投稿のバックフィルも兼ねる）。
+  // OLLAMA_BASE_URL 未設定なら実質 no-op。
+  startEmbeddingWorker();
+  startModerationWorker();
+  // 絵文字の意味検索。Unicode 絵文字の検索表を同期し、カスタム絵文字の画像を読み取る。
+  // 同期に失敗しても起動は止めない（Unicode 絵文字が検索に出ないだけ）。
+  syncUnicodeEmojis().catch((error) =>
+    console.error("[ERROR][UNICODE_EMOJI] sync failed:", error),
+  );
+  timers.push(startEmojiCaptionWorker());
+  // did→handle/pds を解決して nagiActors をインデックス（searchActors とハンドル表示に必要）。
+  startActorResolveWorker();
+  startReconcileWorker();
+  // botたんの返信が AppView に載り損ねていないかの監視と回収。
+  timers.push(startBotReplyIndexWorker());
+  // 絵文字の生成。1 tick で1枚描く。IMAGEGEN_BASE_URL 未設定なら no-op。
+  timers.push(
+    startWorkerLoop({
+      name: "EMOJI_GEN",
+      intervalMs: 5_000,
+      immediate: true,
+      tick: () => emojiGenerationTick(),
+    }),
+  );
+  // 非公開 space の回収。即時の取り込みは受け渡し（syncPrivateSpace）と通知が担うので、
+  // ここは通知の取り込みに失敗した人を拾い直すだけ。間隔は体感の待ち時間に乗らない。
+  timers.push(
+    startWorkerLoop({
+      name: "PRIVATE_SPACE",
+      intervalMs: 60_000,
+      tick: () => privateSpaceTick(),
+    }),
+  );
+};
+if (!shuttingDown) startWorkers();
+// 本番機がうっかり NODE_ENV=development で起動していたら、ここで気づけるようにする。
+// 開発補助は config.dev に集約してあるので、この1行が「何が開いているか」の一覧になる。
+if (config.dev) {
+  console.warn(
+    `[dev] development mode is ON (trustViewerHeader=${config.devTrustViewer}, rateLimit=${config.rateLimitEnabled}). Never run production like this.`,
+  );
+}
