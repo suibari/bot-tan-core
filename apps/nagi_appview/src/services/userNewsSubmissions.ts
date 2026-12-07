@@ -12,10 +12,11 @@ import { and, count, desc, eq, gte, isNull, ne, sql } from "drizzle-orm";
 import { config } from "../config.js";
 import { wakeModerationWorker } from "../ingest/moderationWorker.js";
 import { ensurePdsRecord } from "../ingest/reconcileRepo.js";
-import { ApiError } from "../middleware/errors.js";
+import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { toApiError } from "../util/linkCardError.js";
 import {
   jstDayStart,
+  msUntilNextJstDay,
   normalizeNewsUrl,
   submissionStatus,
   validateNewsReviewSubject,
@@ -131,7 +132,12 @@ export async function requestNewsReview(
       .from(nagiNewsReviewJobs)
       .where(and(eq(nagiNewsReviewJobs.did, viewerDid), gte(nagiNewsReviewJobs.requestedAt, jstDayStart(now))));
     if (Number(usage?.value ?? 0) >= config.userNewsDailyLimit)
-      throw new ApiError(429, "news_daily_limit", "Daily news submission limit reached");
+      // 枠は JST の日付で区切るので、次の 0 時まで待ってもらう。
+      throw rateLimitedError(
+        "news_daily_limit",
+        "Daily news submission limit reached",
+        msUntilNextJstDay(now),
+      );
 
     // 同じ記事の同時追加を1件に絞る。worker の承認トランザクションと同じ鍵。
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`news:${canonicalUrl}`}))`);

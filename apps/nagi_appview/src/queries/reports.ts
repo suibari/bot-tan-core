@@ -9,7 +9,7 @@ import {
 import { BLUEMOJI_ITEM, NAGI, type ReactionSenderView } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { config } from "../config.js";
-import { ApiError } from "../middleware/errors.js";
+import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { operatorVisibility } from "./mutes.js";
 import { searchPostVisibility } from "./timeline.js";
 import { reportableReaction } from "./reportActions.js";
@@ -135,6 +135,13 @@ export function takeReportSlot(did: string, now = Date.now()): boolean {
   sent.push(now);
   recent.set(did, sent);
   return true;
+}
+
+/** 送信枠が1つ空くまでの残りミリ秒。いちばん古い送信が窓から外れる時刻まで。 */
+export function reportRetryAfterMs(did: string, now = Date.now()): number {
+  const sent = (recent.get(did) ?? []).filter((at) => now - at < RATE_WINDOW_MS);
+  if (sent.length < RATE_LIMIT) return 0;
+  return Math.max(0, Math.min(...sent) + RATE_WINDOW_MS - now);
 }
 
 /** テスト用。 */
@@ -263,7 +270,11 @@ async function deliver(
   notice: ReportNotice,
 ): Promise<Record<string, never>> {
   if (!takeReportSlot(viewerDid))
-    throw new ApiError(429, "rate_limited", "Too many reports. Please try again later.");
+    throw rateLimitedError(
+      "rate_limited",
+      "Too many reports. Please try again later.",
+      reportRetryAfterMs(viewerDid),
+    );
   try {
     await sendReport(notice);
   } catch (error) {

@@ -18,6 +18,10 @@ export const jstDayStart = (now: Date): Date => {
   return new Date(Math.floor((now.getTime() + offset) / 86_400_000) * 86_400_000 - offset);
 };
 
+/** 投稿枠が戻る JST の次の 0 時までの残りミリ秒。 */
+export const msUntilNextJstDay = (now: Date): number =>
+  jstDayStart(now).getTime() + 86_400_000 - now.getTime();
+
 export function validateNewsReviewSubject(viewerDid: string, subject: { uri: string; cid: string }) {
   const parsed = parseRecordUri(subject.uri);
   if (!parsed || parsed.did !== viewerDid || parsed.collection !== NAGI.news)

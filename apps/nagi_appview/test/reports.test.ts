@@ -7,7 +7,7 @@ process.env.NAGI_REPORT_DISCORD_WEBHOOK_URL = "https://discord.example/reports";
 process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/test";
 
 const { db, nagiReactions } = await import("@bsky-affirmative-bot/database");
-const { createReport, parseReportInput, takeReportSlot, resetReportRateLimit } = await import(
+const { createReport, parseReportInput, takeReportSlot, reportRetryAfterMs, resetReportRateLimit } = await import(
   "../src/queries/reports.js"
 );
 const { buildReportPayload, sendReport } = await import(
@@ -57,6 +57,16 @@ test("1時間に10件を超える通報は断る", () => {
   assert.equal(takeReportSlot("did:plc:a", now + 10), false);
   assert.equal(takeReportSlot("did:plc:b", now + 10), true);
   assert.equal(takeReportSlot("did:plc:a", now + 60 * 60_000 + 1), true);
+});
+
+test("通報の枠が空くまでの時間は、いちばん古い送信が1時間から外れるまで", () => {
+  resetReportRateLimit();
+  const now = Date.parse("2026-11-05T00:00:00Z");
+  for (let i = 0; i < 9; i++) takeReportSlot("did:plc:a", now + i * 60_000);
+  assert.equal(reportRetryAfterMs("did:plc:a", now + 9 * 60_000), 0);
+  takeReportSlot("did:plc:a", now + 9 * 60_000);
+  assert.equal(reportRetryAfterMs("did:plc:a", now + 30 * 60_000), 30 * 60_000);
+  assert.equal(reportRetryAfterMs("did:plc:b", now), 0);
 });
 
 const notice = {
