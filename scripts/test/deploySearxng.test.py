@@ -9,6 +9,31 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# deploy.sh は `pnpm --filter "...[<commit>]" ls --json` で再起動するアプリを決める。
+# スタブはその応答を差分から組み立てる（実際の pnpm で確かめた対応）。
+APP_PACKAGES = {
+    'apps/bsky_bot_server/': 'bsky-bot-server',
+    'apps/nagi_bot_server/': 'nagi-bot-server',
+    'apps/biorhythm_server/': 'biorhythm-server',
+    'apps/labeler_server/': 'labeler-server',
+    'apps/discord_bot/': '@bsky-affirmative-bot/discord-bot',
+    'apps/nagi_appview/': 'nagi-appview',
+    'apps/fedi_bot_server/': 'fedi-bot-server',
+}
+
+
+def changed_packages(diff):
+    """pnpm の `...[<commit>]` と同じく、変更のあったワークスペースとその依存元を返す。"""
+    names = []
+    for path in filter(None, diff.splitlines()):
+        if '/test/' in path or '/scripts/' in path or path.endswith('.md'):
+            continue  # deploy.sh が --changed-files-ignore-pattern で外すもの
+        if path.startswith('packages/'):
+            # 共有パッケージはアプリすべてから使われている（bot_brain で確認済み）。
+            names += list(APP_PACKAGES.values())
+        names += [name for prefix, name in APP_PACKAGES.items() if path.startswith(prefix)]
+    return [{'name': name} for name in dict.fromkeys(names)]
+
 
 class DeployTests(unittest.TestCase):
     def run_deploy(self, diff="", failure="", missing_env=False, needs_sudo=False):
@@ -34,6 +59,9 @@ with open(os.environ['CALL_LOG'], 'a') as log:
 if name == 'git':
     if args[:1] == ['rev-parse']: print('test-head')
     if args[:1] == ['diff']: print(os.environ['TEST_DIFF'])
+if name == 'pnpm' and 'ls' in args:
+    if os.environ.get('FAILURE') == 'pnpm-ls': sys.exit(1)
+    print(os.environ['TEST_PNPM_LS'])
 if name == 'sudo':
     if args[0] == '-n': args = args[1:]
     os.environ['UNDER_SUDO'] = '1'
@@ -52,6 +80,7 @@ if name == 'docker':
             log = root / 'calls.jsonl'
             env = {**os.environ, 'PATH': str(root / 'bin') + ':' + os.environ['PATH'],
                    'CALL_LOG': str(log), 'TEST_DIFF': diff, 'FAILURE': failure,
+                   'TEST_PNPM_LS': json.dumps(changed_packages(diff)),
                    'NEEDS_SUDO': str(int(needs_sudo))}
             result = subprocess.run(['bash', str(root / 'scripts/deploy.sh')],
                                     env=env, capture_output=True, text=True)
@@ -109,6 +138,30 @@ if name == 'docker':
         result, calls = self.run_deploy(diff='apps/nagi_bot_server/src/index.ts')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(['systemctl', 'restart', 'fedi-bot.service'], calls)
+
+    def test_test_docs_and_scripts_only_change_restarts_nothing(self):
+        # #274: 再起動のたびに AppView の API が止まるので、動くコードが変わらない変更では止めない。
+        diff = '\n'.join((
+            'apps/nagi_appview/test/shutdown.test.ts',
+            'apps/nagi_appview/scripts/backfill.ts',
+            'AGENTS.md',
+        ))
+        result, calls = self.run_deploy(diff=diff)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(c[:2] == ['systemctl', 'restart'] for c in calls))
+
+    def test_appview_change_restarts_only_appview(self):
+        result, calls = self.run_deploy(diff='apps/nagi_appview/src/index.ts')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        restarts = [c[2] for c in calls if c[:2] == ['systemctl', 'restart']]
+        self.assertEqual(restarts, ['nagi-appview.service'])
+
+    def test_change_detection_failure_restarts_everything(self):
+        result, calls = self.run_deploy(diff='apps/nagi_bot_server/src/index.ts', failure='pnpm-ls')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for service in ('bsky-bot.service', 'nagi-bot.service', 'fedi-bot.service',
+                        'nagi-appview.service'):
+            self.assertIn(['systemctl', 'restart', service], calls)
 
 
 if __name__ == '__main__':
