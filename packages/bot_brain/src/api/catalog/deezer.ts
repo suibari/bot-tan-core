@@ -1,5 +1,6 @@
 import { catalogRequesterFor } from "./request.js";
 import { catalogImageUrl, type CatalogTrack } from "./types.js";
+import { createCatalogCache } from "./cache.js";
 
 // Deezer の公開APIは「5秒に50回」。余裕を見て各プロセスで200msに1回までにする。
 const DEEZER_INTERVAL_MS = 200;
@@ -17,7 +18,7 @@ const deezerRequesters = catalogRequesterFor({
 });
 export const deezerRequester = deezerRequesters.production;
 
-const searchCache = new Map<string, { expiresAt: number; value: CatalogTrack[] }>();
+const searchCache = createCatalogCache<CatalogTrack[]>();
 
 interface DeezerSearchResponse {
   data?: Array<{
@@ -38,7 +39,7 @@ export async function searchDeezerTracks(
   const url = `https://api.deezer.com/search?${new URLSearchParams({ q: normalized, limit: String(limit) })}`;
   if (!options.fetchImpl) {
     const hit = searchCache.get(url);
-    if (hit && hit.expiresAt > Date.now()) return hit.value;
+    if (hit) return hit;
   }
   const body = await deezerRequesters.forFetch(options.fetchImpl)<DeezerSearchResponse>("search.track", url, options.fetchImpl);
   const tracks = (body.data ?? []).flatMap((item, index): CatalogTrack[] => {
@@ -52,6 +53,6 @@ export async function searchDeezerTracks(
       ...(imageUrl ? { imageUrl } : {}),
     }];
   });
-  if (!options.fetchImpl) searchCache.set(url, { expiresAt: Date.now() + SEARCH_CACHE_MS, value: tracks });
+  if (!options.fetchImpl) searchCache.set(url, tracks, Date.now() + SEARCH_CACHE_MS);
   return tracks;
 }

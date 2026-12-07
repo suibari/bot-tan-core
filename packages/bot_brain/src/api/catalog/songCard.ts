@@ -3,6 +3,7 @@ import { pickArtwork, type ArtworkCandidate } from "./artworkMatch.js";
 import { searchDeezerTracks } from "./deezer.js";
 import { searchItunesSongs } from "./itunes.js";
 import { storeCountry, type CatalogLanguage, type CatalogTrack } from "./types.js";
+import { createCatalogCache } from "./cache.js";
 
 /** DJ とラジオで見せる曲カード。ジャケットと再生先がそろった曲だけを作る。 */
 export interface SongCard {
@@ -16,7 +17,7 @@ export interface SongCard {
 
 const CARD_CACHE_MS = 24 * 60 * 60 * 1_000;
 const MISS_CACHE_MS = 6 * 60 * 60 * 1_000;
-const cardCache = new Map<string, { expiresAt: number; value: SongCard | null }>();
+const cardCache = createCatalogCache<SongCard | null>();
 
 const toCard = (track: Pick<CatalogTrack, "title" | "artist" | "album" | "genre">, imageUrl: string): SongCard => ({
   title: track.title,
@@ -63,7 +64,7 @@ export async function resolveSongCard(
   const cacheKey = `${country}\u0000${query.artist.toLocaleLowerCase()}\u0000${query.title.toLocaleLowerCase()}`;
   if (useCache) {
     const hit = cardCache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) return hit.value;
+    if (hit !== undefined) return hit;
   }
   const searchItunes = options.searchItunes ?? searchItunesSongs;
   const searchDeezer = options.searchDeezer ?? searchDeezerTracks;
@@ -90,6 +91,6 @@ export async function resolveSongCard(
   const card = hit
     ? toCard({ title: hit.title, artist: hit.artist, album: hit.album || undefined, genre: hit.genre }, hit.imageUrl)
     : null;
-  if (useCache) cardCache.set(cacheKey, { expiresAt: Date.now() + (card ? CARD_CACHE_MS : MISS_CACHE_MS), value: card });
+  if (useCache) cardCache.set(cacheKey, card, Date.now() + (card ? CARD_CACHE_MS : MISS_CACHE_MS));
   return card;
 }

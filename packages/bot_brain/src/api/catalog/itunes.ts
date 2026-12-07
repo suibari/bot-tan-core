@@ -1,5 +1,6 @@
 import { catalogRequesterFor } from "./request.js";
 import { catalogImageUrl, type CatalogTrack } from "./types.js";
+import { createCatalogCache } from "./cache.js";
 
 // Apple は「おおむね1分20回」としか公表していない（iTunes Search API）。
 // 同じIPの別プロセスにも余裕を残すため、各プロセスで3秒に1回までにする。
@@ -15,19 +16,8 @@ const itunesRequesters = catalogRequesterFor({
 });
 export const itunesRequester = itunesRequesters.production;
 
-type CacheEntry<T> = { expiresAt: number; value: T };
-const searchCache = new Map<string, CacheEntry<CatalogTrack[]>>();
-const chartCache = new Map<string, CacheEntry<CatalogTrack[]>>();
-
-function cached<T>(cache: Map<string, CacheEntry<T>>, key: string): T | undefined {
-  const entry = cache.get(key);
-  if (!entry) return undefined;
-  if (entry.expiresAt <= Date.now()) {
-    cache.delete(key);
-    return undefined;
-  }
-  return entry.value;
-}
+const searchCache = createCatalogCache<CatalogTrack[]>();
+const chartCache = createCatalogCache<CatalogTrack[]>();
 
 /** artworkUrl100 などのサイズ指定を 600px に差し替える。mzstatic は任意サイズを返す。 */
 export function itunesArtwork(value: unknown): string | undefined {
@@ -65,7 +55,7 @@ export async function searchItunesSongs(term: string, options: ItunesOptions = {
   });
   const url = `https://itunes.apple.com/search?${params}`;
   if (!options.fetchImpl) {
-    const hit = cached(searchCache, url);
+    const hit = searchCache.get(url);
     if (hit) return hit;
   }
   const body = await itunesRequesters.forFetch(options.fetchImpl)<ItunesSearchResponse>(
@@ -82,7 +72,7 @@ export async function searchItunesSongs(term: string, options: ItunesOptions = {
       ...(item.primaryGenreName?.trim() ? { genre: item.primaryGenreName.trim() } : {}),
     }];
   });
-  if (!options.fetchImpl) searchCache.set(url, { expiresAt: Date.now() + SEARCH_CACHE_MS, value: tracks });
+  if (!options.fetchImpl) searchCache.set(url, tracks, Date.now() + SEARCH_CACHE_MS);
   return tracks;
 }
 
@@ -112,7 +102,7 @@ export async function getItunesTopSongs(
   const limit = Math.min(100, Math.max(1, options.limit ?? 100));
   const url = `https://itunes.apple.com/${country}/rss/topsongs/limit=${limit}/genre=${genreId}/json`;
   if (!options.fetchImpl) {
-    const hit = cached(chartCache, url);
+    const hit = chartCache.get(url);
     if (hit) return hit;
   }
   const body = await itunesRequesters.forFetch(options.fetchImpl)<ItunesChartResponse>("chart.top_songs", url, options.fetchImpl);
@@ -132,6 +122,6 @@ export async function getItunesTopSongs(
       ...(genre ? { genre } : {}),
     }];
   });
-  if (!options.fetchImpl) chartCache.set(url, { expiresAt: Date.now() + CHART_CACHE_MS, value: tracks });
+  if (!options.fetchImpl) chartCache.set(url, tracks, Date.now() + CHART_CACHE_MS);
   return tracks;
 }

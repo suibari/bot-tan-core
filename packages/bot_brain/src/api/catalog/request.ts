@@ -4,6 +4,7 @@ import { withMoodSongApiCall } from "../moodSongRequest.js";
 export type CatalogService = "itunes" | "deezer";
 
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const MAX_CATALOG_PENDING = 16;
 /** 連続で失敗したら送信を止める回数。 */
 export const DEFAULT_CATALOG_CIRCUIT_THRESHOLD = 5;
 /** 送信を止める既定の期間。 */
@@ -14,6 +15,13 @@ export class CatalogRateLimitError extends Error {
   constructor(readonly service: CatalogService, readonly retryAt: number) {
     super(`${service} rate limited; requests suspended until ${new Date(retryAt).toISOString()}`);
     this.name = "CatalogRateLimitError";
+  }
+}
+
+export class CatalogBusyError extends Error {
+  constructor(readonly service: CatalogService) {
+    super(`${service} catalog request queue is full`);
+    this.name = "CatalogBusyError";
   }
 }
 
@@ -48,6 +56,7 @@ export interface CatalogRequesterOptions {
   rateLimitStatuses?: readonly number[];
   circuitThreshold?: number;
   circuitCooldownMs?: number;
+  maxPending?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<unknown>;
   info?: (message: string) => void;
@@ -68,6 +77,7 @@ export function createCatalogRequester(options: CatalogRequesterOptions) {
   const info = options.info ?? console.log;
   const warn = options.warn ?? console.warn;
   const threshold = options.circuitThreshold ?? DEFAULT_CATALOG_CIRCUIT_THRESHOLD;
+  const maxPending = options.maxPending ?? MAX_CATALOG_PENDING;
   const rateLimitStatuses = new Set(options.rateLimitStatuses ?? [429]);
   let tail: Promise<unknown> = Promise.resolve();
   let nextRequestAt = 0;
@@ -103,6 +113,7 @@ export function createCatalogRequester(options: CatalogRequesterOptions) {
   const request = function request<T>(operation: string, url: string, fetchImpl: typeof fetch = fetch): Promise<T> {
     const pending = inFlight.get(url);
     if (pending) return pending as Promise<T>;
+    if (inFlight.size >= maxPending) return Promise.reject(new CatalogBusyError(service));
     const result = tail.then(async () => {
       checkCircuit();
       if (now() < blockedUntil) throw new CatalogRateLimitError(service, blockedUntil);
@@ -142,10 +153,9 @@ export function createCatalogRequester(options: CatalogRequesterOptions) {
         }
         throw error;
       }
-    });
+    }).finally(() => { inFlight.delete(url); });
     inFlight.set(url, result);
     tail = result.then(() => undefined, () => undefined);
-    void tail.then(() => inFlight.delete(url));
     return result;
   };
   /** 遮断中・レート制限の待機中でなければ true。 */
@@ -176,7 +186,7 @@ export function catalogRequesterFor(options: CatalogRequesterOptions) {
 
 /** 遮断・待機による失敗か。開始時に1行記録済みなので、受け手は WARN を出さない。 */
 export function isCatalogPausedError(error: unknown): boolean {
-  return error instanceof CatalogUnavailableError || error instanceof CatalogRateLimitError;
+  return error instanceof CatalogUnavailableError || error instanceof CatalogRateLimitError || error instanceof CatalogBusyError;
 }
 
 /** 遮断・待機による失敗以外だけを WARN に出す。 */
