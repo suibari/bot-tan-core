@@ -26,8 +26,9 @@ export function parseClientRebuildMinIntervalMs(
  * window into one trailing rebuild. This bounds user-triggered Vercel builds
  * without making an ordinary article publication wait for the cooldown.
  *
- * AppView is the sole article indexer in production, so process-wide state is
- * enough to put one global ceiling over all authors. Vercel also deduplicates
+ * Only one process holds this state: the indexer (or the all-in-one process).
+ * API processes hand their requests over through `nagi.indexer_requests`
+ * (#274), so the ceiling stays global even with several API processes. Vercel also deduplicates
  * repeated requests for the same hook/version as a second line of defence.
  */
 export class ClientRebuildScheduler {
@@ -87,10 +88,3 @@ export class ClientRebuildScheduler {
     );
   }
 }
-
-const articleRebuildScheduler = new ClientRebuildScheduler({
-  minIntervalMs: parseClientRebuildMinIntervalMs(),
-});
-
-export const requestArticleClientRebuild = (reason: string) =>
-  articleRebuildScheduler.notify(reason);

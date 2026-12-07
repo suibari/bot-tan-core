@@ -278,6 +278,19 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 - デプロイ（`scripts/deploy.sh`）は、変更のあったワークスペースとそれに依存するアプリだけを
   再起動する。テスト・文書・`scripts/` だけの変更では再起動しない。
 
+## Nagi AppView の役割分担（API / indexer）
+
+**AppView は API（`nagi-appview-api-1` / `-2`）と indexer（`nagi-appview-indexer`）に分かれる
+（#274、`docs/nagi-appview-split.md`）。** 役割は `NAGI_APPVIEW_ROLE`（`all` / `api` / `indexer`）。
+
+- API から indexer へ何かを頼むとき、**プロセス内の関数呼び出しやメモリ上の状態に頼らない**。
+  依頼は `nagi.indexer_requests` に積む（`indexerRequests.ts`）。合図だけでよいものは NOTIFY でもよいが、
+  合図が落ちても DB の状態から拾える形にする。HTTP で indexer を呼ばない（再起動中に落ちる）。
+- 同じ DID を API と indexer の両方が触るなら `withDidLock` を通す（advisory lock でプロセスをまたぐ）。
+- プロセスごとのメモリで数える枠は `perApiInstance` で割る。
+- indexer にしか置けないもの（Jetstream、照合、Push、`botWriteWatch`）を API 側で起動しない。
+  Push や照合が2本動くと、通知の二重送信と照合の競合になる。
+
 ## Nagi の利用登録
 
 **Nagi の利用者かどうかの正本は AppView の `nagi.registrations` で、PDS の profile ではない。**

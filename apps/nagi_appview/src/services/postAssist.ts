@@ -20,7 +20,7 @@ import {
   ollamaTextContextLength,
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
-import { config } from "../config.js";
+import { config, perApiInstance } from "../config.js";
 import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { embedQuery, semDistMax } from "../queries/hybridSearch.js";
 import { loadMutes } from "../queries/mutes.js";
@@ -765,7 +765,8 @@ export async function requestPostAssist(
   return message;
 }
 
-const quota = new TranslationMissQuota(config.postAssistLimitPerMinute);
+// 枠はプロセスごとのメモリで数えるので、並べた API の本数で割る（#274）。
+const quota = new TranslationMissQuota(perApiInstance(config.postAssistLimitPerMinute));
 /** 同じ人の生成は1本ずつ。手止まりのたびに共通 runner を並列で占有させない。 */
 const inFlight = new Set<string>();
 const history = new PostAssistHistory();

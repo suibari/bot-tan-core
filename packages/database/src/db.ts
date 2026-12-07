@@ -17,6 +17,14 @@ const connectionString = process.env.DATABASE_URL || 'postgres://postgres@localh
 console.log(`Connecting to Postgres: ${connectionString.replace(/:([^:@]+)@/, ':****@')}`);
 
 export const client = postgres(connectionString);
+
+/**
+ * 本体の `client` とは別の接続プールを作る。advisory lock を握ったまま待つ処理などで、
+ * 本体のクエリと接続を取り合わないようにするためのもの。
+ */
+export function createSideClient(options: postgres.Options<{}> = {}) {
+  return postgres(connectionString, options);
+}
 export const db = drizzle(client, { schema: { ...schema, ...nagiSchema } });
 
 export * from './schema.js';

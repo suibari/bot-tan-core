@@ -60,7 +60,7 @@ import {
   shouldStartEnglishPrewarm,
   startEnglishPrewarm,
 } from "../services/translation.js";
-import { requestArticleClientRebuild } from "../services/clientRebuildScheduler.js";
+import { requestArticleClientRebuild } from "../services/articleRebuild.js";
 import { reconciledIndexedAt } from "./reconcileOrder.js";
 import { shouldEnqueueBotReply } from "./botReplyJob.js";
 import { trilinesCommit } from "./trilinesCommit.js";

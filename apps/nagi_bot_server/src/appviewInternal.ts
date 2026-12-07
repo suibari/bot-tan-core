@@ -14,17 +14,42 @@ import { loopbackUrlFromPort } from "@bsky-affirmative-bot/shared-configs";
 export const getNagiAppviewInternalUrl = () =>
   loopbackUrlFromPort("NAGI_APPVIEW_INTERNAL_PORT", 3004);
 
+/** 接続を断られたときの待ち。AppView の indexer の再起動（数秒）をまたげる長さにする。 */
+const REFUSED_RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
+
+const connectionRefused = (error: unknown): boolean =>
+  (error as { cause?: { code?: unknown } } | undefined)?.cause?.code === "ECONNREFUSED";
+
+/**
+ * 内部 API を呼ぶ。接続を断られたときだけ、間を置いて数回やり直す。
+ *
+ * 内部 API は AppView の indexer が受けており（#274）、デプロイで indexer を再起動している
+ * 数秒は待ち受けていない。断られた時点では何も送っていないので、やり直しても二重には
+ * ならない。HTTP のエラー応答や途中で切れたものはやり直さない（届いたかもしれない）。
+ */
+async function fetchInternal(path: string, body: unknown): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(`${getNagiAppviewInternalUrl()}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      const delayMs = REFUSED_RETRY_DELAYS_MS[attempt];
+      if (!connectionRefused(error) || delayMs === undefined) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 async function postInternal(
   path: string,
   body: unknown,
   logLabel: string,
 ): Promise<boolean> {
   try {
-    const response = await fetch(`${getNagiAppviewInternalUrl()}${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const response = await fetchInternal(path, body);
     if (!response.ok) {
       console.warn(
         `[WARN][NAGI][${logLabel}] ${path} failed: ${response.status} ${await response.text()}`,
@@ -44,11 +69,7 @@ async function postInternal(
  * どこにも残らないため、呼び出し元にリトライさせる必要がある。
  */
 async function postInternalJson<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${getNagiAppviewInternalUrl()}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const response = await fetchInternal(path, body);
   if (!response.ok)
     throw new Error(
       `${path} failed: ${response.status} ${await response.text()}`,

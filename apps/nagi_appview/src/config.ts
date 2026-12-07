@@ -20,6 +20,22 @@ const integer = (name: string, fallback: number, minimum: number, maximum: numbe
   return value;
 };
 
+export type AppviewRole = "all" | "api" | "indexer";
+
+/**
+ * このプロセスが受け持つ役割（#274）。
+ *
+ * - `all`: API と取り込み・worker を1プロセスで動かす。開発と、分離前の本番。
+ * - `api`: 公開 API（:NAGI_PORT）だけ。複数並べて nginx の upstream から振り分ける。
+ * - `indexer`: 取り込み（Jetstream・照合）・各 worker・内部 API。必ず1本だけ動かす。
+ */
+function appviewRole(): AppviewRole {
+  const value = process.env.NAGI_APPVIEW_ROLE || "all";
+  if (value !== "all" && value !== "api" && value !== "indexer")
+    throw new Error("NAGI_APPVIEW_ROLE must be one of all, api, indexer");
+  return value;
+}
+
 const url = (name: string, fallback?: string) => {
   const value = required(name, fallback);
   const parsed = new URL(value);
@@ -131,7 +147,21 @@ function passportConfig() {
   };
 }
 
+const role = appviewRole();
+const apiInstances = integer("NAGI_APPVIEW_API_INSTANCES", 1, 1, 16);
+const instanceName = process.env.NAGI_APPVIEW_INSTANCE || "api-1";
+if (role === "api" && instanceName !== "api-1" && instanceName !== "api-2")
+  throw new Error("NAGI_APPVIEW_INSTANCE must be api-1 or api-2 when NAGI_APPVIEW_ROLE=api");
+
 export const config = {
+  role,
+  /**
+   * 並べている API プロセスの数。レート制限はプロセスごとのメモリで数えるので、
+   * 1本あたりの上限をこの数で割り、全体で元の上限に収める（perApiInstance）。
+   */
+  apiInstances,
+  /** role=api のとき、ハートビートとログでプロセスを見分ける名前（api-1 / api-2）。 */
+  instanceName: instanceName as "api-1" | "api-2",
   port: integer("NAGI_PORT", 3002, 1, 65_535),
   // 待ち受けホスト。未設定なら Node 既定（unspecified）。WSL2 等で localhost が ::1(IPv6) に
   // 解決され 127.0.0.1(IPv4) が拒否されるときは NAGI_HOST=127.0.0.1 等で明示する（dev 用）。
@@ -302,3 +332,18 @@ export const config = {
 };
 
 export const appviewAudience = `${config.appviewDid}#${config.appviewServiceId}`;
+
+/**
+ * プロセスごとに数える上限を、並べている API の本数で割る（最低1）。
+ * 振り分けは nginx のラウンドロビンなので、全体ではおおむね元の上限になる。
+ */
+export const perApiInstance = (limit: number, instances = config.apiInstances): number =>
+  Math.max(1, Math.floor(limit / instances));
+
+/** 監視（bot_state の health:*）に書く名前。分離後は監視側もこの名前で読む。 */
+export const appviewHealthService = () =>
+  config.role === "indexer"
+    ? ("nagi-appview-indexer" as const)
+    : config.role === "api"
+      ? (`nagi-appview-${config.instanceName}` as const)
+      : ("nagi-appview" as const);
