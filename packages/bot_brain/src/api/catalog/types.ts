@@ -18,9 +18,13 @@ export const storeCountry = (language: CatalogLanguage | string) => language ===
 
 const IMAGE_HOSTS = [/\.mzstatic\.com$/u, /(^|\.)dzcdn\.net$/u];
 
+export function catalogText(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= 512 ? value.trim() || undefined : undefined;
+}
+
 /** ジャケットは API が返した既知の配信元だけを使う。推測やダミーで補わない。 */
 export function catalogImageUrl(value: unknown): string | undefined {
-  if (typeof value !== "string" || !value) return undefined;
+  if (typeof value !== "string" || !value || value.length > 2_048) return undefined;
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password || url.port) return undefined;
