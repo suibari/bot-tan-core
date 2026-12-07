@@ -13,6 +13,14 @@
 #   使い切ったら翌0時（JST）まで /search は 429 を返す（Wikipedia API は止めない）。
 #   その日の使用量: curl -s -H "Authorization: Bearer $KEY" localhost:8080/stats | jq .budget
 #
+# 【用途別の配分とキャッシュ（#273）】
+#   呼び出し元（X-Search-Source）ごとに優先度を持ち、残りが少なくなったら低優先から譲らせる。
+#   既定は observe（断らずに「断ったはず」を search_allocation としてログと /stats に出すだけ）。
+#   止めるには SEARCH_ALLOCATION_MODE=enforce。初期値の変更は SEARCH_ALLOCATION に JSON で
+#   （例: {"caps": {"topic-song": 30}}）。壊れた JSON なら配分は無効になり、検索は止めない。
+#   knowledge-card / topic-song / character の答えは ./data/cache.sqlite に残る（再起動をまたぐ）。
+#   grounding / live-research は利用者の投稿から作った語なので、ディスクに書かない。
+#
 # 起動:
 #   cd searxng
 #   cp .env.example .env && $EDITOR .env   # API キーを埋める
@@ -43,6 +51,11 @@ services:
       TAVILY_DAILY_LIMIT: ${TAVILY_DAILY_LIMIT:-32}
       EXA_DAILY_LIMIT: ${EXA_DAILY_LIMIT:-80}
       SEARCH_BUDGET_FILE: /data/budget.json
+      SEARCH_CACHE_DB: /data/cache.sqlite
+      SEARCH_ALLOCATION_MODE: ${SEARCH_ALLOCATION_MODE:-observe}
+      SEARCH_ALLOCATION: ${SEARCH_ALLOCATION:-}
+      SEARCH_CACHE_TTLS: ${SEARCH_CACHE_TTLS:-}
+      SEARCH_STALE_LIMITS: ${SEARCH_STALE_LIMITS:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).close()"]
       interval: 30s
