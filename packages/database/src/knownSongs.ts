@@ -1,4 +1,4 @@
-import { asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { bot_known_songs, db } from "./db.js";
 
 export type KnownSongLanguage = "ja" | "en" | "other";
@@ -32,7 +32,18 @@ export function buildKnownSongSourceQuery() {
       max(selected_at) over (partition by song_key) as last_selected_at
     from affirmative_bot.bot_song_selections
     where status = 'published'
-    order by song_key, selected_at desc`;
+      and (purpose = 'scheduled_post'
+        or (purpose = 'dj' and output_ref like 'at://did:%/app.bsky.feed.post/%'))
+    order by song_key, selected_at desc, id desc`;
+}
+
+// ラジオも内部状態は published になるが、output_ref は本人限定の放送枠。
+// 過去に同期した行も、現在の共有元と一致する場合だけ候補やタグ付けに使う。
+function matchingKnownSongSources() {
+  return sql`
+    from affirmative_bot.bot_known_songs as known
+    inner join (${buildKnownSongSourceQuery()}) as source
+      on source.song_key = known.song_key and source.title = known.title and source.artist = known.artist`;
 }
 
 export async function listKnownSongSources(): Promise<Array<Pick<KnownSong, "songKey" | "title" | "artist" | "selectionCount">>> {
@@ -44,14 +55,18 @@ export async function listKnownSongSources(): Promise<Array<Pick<KnownSong, "son
 }
 
 /**
- * 公開した選曲を実績プールへ足す。既存の行は回数と最終選曲時刻だけを更新し、タグは残す。
+ * 公開した選曲を実績プールへ足す。曲名・歌手名が変わった行はタグを付け直す。
  * 日時はすべて SQL 側で扱い、JavaScript の Date を raw SQL へ渡さない（AGENTS.md）。
  */
 export async function syncKnownSongsFromSelections(): Promise<number> {
   const rows = await db.execute(sql`
-    insert into affirmative_bot.bot_known_songs (song_key, title, artist, selection_count, last_selected_at)
+    insert into affirmative_bot.bot_known_songs as known (song_key, title, artist, selection_count, last_selected_at)
     select song_key, title, artist, selection_count, last_selected_at from (${buildKnownSongSourceQuery()}) as source
     on conflict (song_key) do update set
+      title = excluded.title,
+      artist = excluded.artist,
+      tagged_at = case when (known.title, known.artist) is not distinct from (excluded.title, excluded.artist)
+        then known.tagged_at end,
       selection_count = excluded.selection_count,
       last_selected_at = excluded.last_selected_at
     returning song_key`);
@@ -59,14 +74,13 @@ export async function syncKnownSongsFromSelections(): Promise<number> {
 }
 
 export async function listUntaggedKnownSongs(limit = 200): Promise<Array<Pick<KnownSong, "songKey" | "title" | "artist">>> {
-  return db.select({
-    songKey: bot_known_songs.song_key,
-    title: bot_known_songs.title,
-    artist: bot_known_songs.artist,
-  }).from(bot_known_songs)
-    .where(isNull(bot_known_songs.tagged_at))
-    .orderBy(asc(bot_known_songs.song_key))
-    .limit(limit);
+  const rows = await db.execute<{ songKey: string; title: string; artist: string }>(sql`
+    select known.song_key as "songKey", known.title, known.artist
+    ${matchingKnownSongSources()}
+    where known.tagged_at is null
+    order by known.song_key
+    limit ${limit}`);
+  return [...rows];
 }
 
 export async function saveKnownSongTags(tags: readonly KnownSongTags[], now = new Date()): Promise<void> {
@@ -84,7 +98,12 @@ export async function saveKnownSongTags(tags: readonly KnownSongTags[], now = ne
 
 /** タグ付け済みの曲をすべて返す（千数百行なので、呼び出し側でまとめてキャッシュする）。 */
 export async function listTaggedKnownSongs(): Promise<KnownSong[]> {
-  const rows = await db.select().from(bot_known_songs).where(isNotNull(bot_known_songs.tagged_at));
+  const rows = await db.execute<Pick<typeof bot_known_songs.$inferSelect,
+    "song_key" | "title" | "artist" | "mood_tags" | "genre_tags" | "sung_language" | "selection_count">>(sql`
+    select known.song_key, known.title, known.artist, known.mood_tags, known.genre_tags,
+      known.sung_language, source.selection_count
+    ${matchingKnownSongSources()}
+    where known.tagged_at is not null`);
   return rows.map((row) => ({
     songKey: row.song_key,
     title: row.title,

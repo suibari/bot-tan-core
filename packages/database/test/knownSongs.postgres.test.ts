@@ -20,12 +20,22 @@ test("公開した選曲を曲ごとにまとめて実績プールへ足し、�
   await setup!`truncate affirmative_bot.bot_song_selections, affirmative_bot.bot_known_songs restart identity`;
   await setup!`
     insert into affirmative_bot.bot_song_selections
-      (song_key, title, artist, purpose, subject_did, status, reservation_expires_at, selected_at)
+      (song_key, title, artist, purpose, subject_did, status, reservation_expires_at, selected_at, output_ref)
     values
-      ('a:x', 'A old', 'X', 'dj', 'did:plc:alice', 'published', null, '2026-11-01T00:00:00Z'),
-      ('a:x', 'A', 'X', 'dj', 'did:plc:bob', 'published', null, '2026-11-02T00:00:00Z'),
-      ('b:y', 'B', 'Y', 'dj', 'did:plc:alice', 'published', null, '2026-11-03T00:00:00Z'),
-      ('c:z', 'C', 'Z', 'dj', 'did:plc:alice', 'reserved', '2026-12-31T00:00:00Z', '2026-11-04T00:00:00Z')`;
+      ('a:x', 'A old', 'X', 'dj', 'did:plc:alice', 'published', null, '2026-11-01T00:00:00Z', 'at://did:plc:alice/app.bsky.feed.post/request'),
+      ('a:x', 'A', 'X', 'dj', 'did:plc:bob', 'published', null, '2026-11-02T00:00:00Z', 'at://did:plc:bob/app.bsky.feed.post/request'),
+      ('a:x', 'A (radio)', 'X', 'dj', 'did:plc:bob', 'published', null, '2026-11-03T00:00:00Z', '2026-11-03-20'),
+      ('b:y', 'B', 'Y', 'scheduled_post', null, 'published', null, '2026-11-03T00:00:00Z', 'at://did:plc:bot/app.bsky.feed.post/scheduled'),
+      ('c:z', 'C', 'Z', 'dj', 'did:plc:alice', 'reserved', '2026-12-31T00:00:00Z', '2026-11-04T00:00:00Z', null),
+      ('d:w', 'D', 'W', 'dj', 'did:plc:alice', 'published', null, '2026-11-04T00:00:00Z', '2026-11-04-20'),
+      ('e:v', 'E', 'V', 'dj', 'did:plc:alice', 'published', null, '2026-11-04T00:00:00Z', null)`;
+  // 旧版の同期で本人限定の選曲が残っていても、読み込みやタグ付けには使わない。
+  await setup!`
+    insert into affirmative_bot.bot_known_songs (song_key, title, artist, selection_count, last_selected_at, tagged_at)
+    values ('a:x', 'A (radio)', 'X', 3, now(), now()), ('d:w', 'D', 'W', 1, now(), now()),
+      ('e:v', 'E', 'V', 1, now(), null)`;
+  assert.deepEqual(await database!.listTaggedKnownSongs(), []);
+  assert.deepEqual(await database!.listUntaggedKnownSongs(), []);
 
   assert.deepEqual((await database!.listKnownSongSources()).map((song) => [song.songKey, song.title, song.selectionCount]),
     [["a:x", "A", 2], ["b:y", "B", 1]]);
@@ -41,10 +51,11 @@ test("公開した選曲を曲ごとにまとめて実績プールへ足し、�
 
   await setup!`
     insert into affirmative_bot.bot_song_selections
-      (song_key, title, artist, purpose, subject_did, status, reservation_expires_at, selected_at)
-    values ('a:x', 'A', 'X', 'dj', 'did:plc:carol', 'published', null, '2026-12-01T00:00:00Z')`;
+      (song_key, title, artist, purpose, subject_did, status, reservation_expires_at, selected_at, output_ref)
+    values ('a:x', 'A', 'X', 'dj', 'did:plc:carol', 'published', null, '2026-12-01T00:00:00Z', 'at://did:plc:carol/app.bsky.feed.post/request')`;
   await database!.syncKnownSongsFromSelections();
   const tagged = await database!.listTaggedKnownSongs();
+  assert.deepEqual(tagged.map((song) => song.songKey).sort(), ["a:x", "b:y"]);
   assert.deepEqual(tagged.find((song) => song.songKey === "a:x"), {
     songKey: "a:x", title: "A", artist: "X", moodTags: ["calm", "night"], genreTags: ["j-pop"],
     sungLanguage: "ja", selectionCount: 3,

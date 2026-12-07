@@ -83,10 +83,15 @@ if (apply) {
   const previous = out && existsSync(out)
     ? (JSON.parse(readFileSync(out, "utf8")) as { songs: KnownSong[] }).songs
     : [];
-  const tagged = new Map(previous.map((song) => [song.songKey, song]));
+  const bySongKey = new Map(sources.map((song) => [song.songKey, song]));
+  const tagged = new Map(previous.flatMap((song) => {
+    const source = bySongKey.get(song.songKey);
+    return source && source.title === song.title && source.artist === song.artist
+      ? [[song.songKey, { ...song, selectionCount: source.selectionCount }] as const]
+      : [];
+  }));
   const pending = sources.filter((song) => !tagged.has(song.songKey)).slice(0, limit);
   log(`${sources.length} songs, ${tagged.size} already tagged, ${pending.length} to tag`);
-  const bySongKey = new Map(sources.map((song) => [song.songKey, song]));
   const write = () => {
     mkdirSync(dirname(out!), { recursive: true });
     writeFileSync(out!, JSON.stringify({ generatedAt: new Date().toISOString(), songs: [...tagged.values()] }, null, 2));
