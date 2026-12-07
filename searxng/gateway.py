@@ -9,6 +9,12 @@ Why not SearXNG any more (2026-11-19): scraping Yahoo from the home line got the
 IPv4 address poisoned (fake results / HTTP 500) in early November, and after the
 move to IPv6 on 11-08 the whole /64 followed on 11-14. Free API allowances are
 small, so each provider has a daily budget persisted to disk (see DailyBudget).
+
+Issue #273 (2026-12): the shared allowance ran out on busy days and every caller
+failed at once. Callers now get a priority tier (see Allocation): low-priority
+sources give way first so live research and grounding keep a reserve. The default
+mode only observes. Cached answers are kept per source TTL, the long-lived ones on
+disk (DiskCache), and an expired answer is served instead of a budget 429.
 """
 
 import hashlib
@@ -17,6 +23,7 @@ import logging
 import os
 import hmac
 import re
+import sqlite3
 import threading
 import time
 from collections import Counter, OrderedDict
@@ -127,6 +134,178 @@ def retry_seconds(value):
 
 
 JST = timezone(timedelta(hours=9))
+DAY = 86400
+
+# Values accepted in X-Search-Source; anything else is counted as "other".
+SOURCES = frozenset({"grounding", "knowledge-card", "radio", "topic-song", "character", "probe", "calendar",
+                     "calendar-wiki", "research-page", "live-research", "fortune"})
+
+# How long a web search answer counts as fresh, judged by the source that asks
+# (the cache key is shared, so a song lookup may reuse a grounding answer).
+# Sources not listed use SEARCH_CACHE_TTL.
+DEFAULT_SOURCE_TTLS = {"live-research": 6 * 3600, "grounding": DAY, "knowledge-card": 7 * DAY,
+                       "topic-song": 7 * DAY, "character": 30 * DAY}
+# When the allowance (or the source's allocation) is used up, an expired answer up
+# to this old is served instead of a 429. Live research is about current topics.
+DEFAULT_STALE_MAX = 30 * DAY
+DEFAULT_STALE_LIMITS = {"live-research": DAY}
+# Only these sources' answers are written to disk. Grounding and live research
+# queries are built from user posts, so they stay in memory (owner decision, #273).
+PERSISTED_SOURCES = frozenset({"knowledge-card", "topic-song", "character"})
+
+
+class Allocation:
+    """Daily web search allocation by caller priority (issue #273).
+
+    high sources may always use the allowance; mid sources stop when what is left
+    reaches reserve.high; low sources stop at reserve.high + reserve.mid. caps are
+    per-source daily ceilings counted in billed searches. Unknown sources are mid.
+
+    mode "observe" (default) only logs and counts what would have been refused;
+    "enforce" refuses with a budget-scoped 429; "off" disables the check.
+    """
+
+    MODES = ("observe", "enforce", "off")
+    TIERS = ("high", "mid", "low")
+    DEFAULTS = {
+        "tiers": {"live-research": "high", "grounding": "high", "character": "high",
+                  "knowledge-card": "mid", "topic-song": "low", "probe": "low"},
+        "reserve": {"high": 30, "mid": 15},
+        "caps": {"topic-song": 20, "probe": 5},
+    }
+
+    def __init__(self, tiers=None, reserve=None, caps=None, mode="observe"):
+        if mode not in self.MODES:
+            raise ValueError(f"Unknown allocation mode: {mode}")
+        self.mode = mode
+        self.tiers = dict(self.DEFAULTS["tiers"] if tiers is None else tiers)
+        self.reserve = dict(self.DEFAULTS["reserve"] if reserve is None else reserve)
+        self.caps = dict(self.DEFAULTS["caps"] if caps is None else caps)
+
+    @classmethod
+    def from_env(cls, env):
+        """Never raises: a broken setting must not stop search (fail open)."""
+        mode = env.get("SEARCH_ALLOCATION_MODE", "").strip().lower() or "observe"
+        if mode not in cls.MODES:
+            logging.warning("Unknown SEARCH_ALLOCATION_MODE; allocation only observes")
+            mode = "observe"
+        try:
+            return cls(**cls.parse(env.get("SEARCH_ALLOCATION", "")), mode=mode)
+        except (ValueError, TypeError) as error:
+            logging.warning("Invalid SEARCH_ALLOCATION (%s); allocation disabled", error)
+            return cls(mode="off")
+
+    @classmethod
+    def parse(cls, raw):
+        """Merge a JSON override onto DEFAULTS. A null cap removes that cap."""
+        merged = {key: dict(value) for key, value in cls.DEFAULTS.items()}
+        if not raw.strip():
+            return merged
+        override = json.loads(raw)
+        if not isinstance(override, dict) or override.keys() - merged.keys():
+            raise ValueError("expected an object with tiers, reserve and/or caps")
+        for key, values in override.items():
+            if not isinstance(values, dict):
+                raise ValueError(f"{key} must be an object")
+            for name, value in values.items():
+                if key == "tiers" and value not in cls.TIERS:
+                    raise ValueError(f"tier of {name} must be high, mid or low")
+                if key == "reserve" and name not in ("high", "mid"):
+                    raise ValueError("reserve takes high and mid")
+                if key == "caps" and value is None:
+                    merged["caps"].pop(name, None)
+                    continue
+                if key != "tiers" and (type(value) is not int or value < 0):
+                    raise ValueError(f"{key}.{name} must be a nonnegative integer")
+                merged[key][name] = value
+        return merged
+
+    def tier(self, source):
+        return self.tiers.get(source, "mid")
+
+    def decide(self, source, remaining, used_by_source):
+        """Reason this search would be refused ("source_cap" / "reserve"), or None."""
+        if self.mode == "off":
+            return None
+        cap = self.caps.get(source)
+        if cap is not None and used_by_source >= cap:
+            return "source_cap"
+        tier, high = self.tier(source), self.reserve.get("high", 0)
+        if tier == "mid" and remaining <= high:
+            return "reserve"
+        if tier == "low" and remaining <= high + self.reserve.get("mid", 0):
+            return "reserve"
+        return None
+
+    def snapshot(self):
+        return {"mode": self.mode, "tiers": dict(self.tiers), "reserve": dict(self.reserve), "caps": dict(self.caps)}
+
+
+class DiskCache:
+    """Search answers that survive a restart (SQLite in /data). Keys are hashed paths.
+
+    Callers hold SearchQueue.lock, so the connection is never used concurrently.
+    """
+
+    def __init__(self, path, max_entries=2000, max_bytes=32 * 1024 * 1024):
+        self.max_entries = max_entries
+        self.max_bytes = max_bytes
+        self.conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None, timeout=2)
+        self.conn.execute("CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, "
+                          "stored_at REAL NOT NULL, body BLOB NOT NULL)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS entries_stored_at ON entries (stored_at)")
+
+    @staticmethod
+    def key(path):
+        return hashlib.sha256(path.encode()).hexdigest()
+
+    def get(self, path):
+        row = self.conn.execute("SELECT stored_at, body FROM entries WHERE key = ?", (self.key(path),)).fetchone()
+        return (row[0], bytes(row[1])) if row else None
+
+    def put(self, path, stored_at, body, max_age):
+        self.conn.execute("INSERT OR REPLACE INTO entries (key, stored_at, body) VALUES (?, ?, ?)",
+                          (self.key(path), stored_at, body))
+        self.conn.execute("DELETE FROM entries WHERE stored_at < ?", (stored_at - max_age,))
+        self.conn.execute("DELETE FROM entries WHERE key IN (SELECT key FROM entries "
+                          "ORDER BY stored_at DESC LIMIT -1 OFFSET ?)", (self.max_entries,))
+        while (self.conn.execute("SELECT COALESCE(SUM(LENGTH(body)), 0) FROM entries").fetchone()[0]
+               > self.max_bytes):
+            self.conn.execute("DELETE FROM entries WHERE key IN (SELECT key FROM entries "
+                              "ORDER BY stored_at LIMIT 10)")
+
+    def count(self):
+        return self.conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0]
+
+    def close(self):
+        self.conn.close()
+
+
+def open_disk_cache(path):
+    if not path:
+        return None
+    try:
+        return DiskCache(path)
+    except (sqlite3.Error, OSError) as error:
+        logging.warning("Search disk cache unavailable, memory only: %s", type(error).__name__)
+        return None
+
+
+def seconds_map(env, name, defaults):
+    """{source: seconds} from a JSON env override merged onto defaults; broken -> defaults."""
+    raw = env.get(name, "").strip()
+    if not raw:
+        return dict(defaults)
+    try:
+        override = json.loads(raw)
+        if not isinstance(override, dict) or not all(
+                isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+                for value in override.values()):
+            raise ValueError("expected {source: seconds}")
+    except ValueError as error:
+        logging.warning("Invalid %s (%s); using defaults", name, error)
+        return dict(defaults)
+    return {**defaults, **{str(key): float(value) for key, value in override.items()}}
 
 
 class DailyBudget:
@@ -144,12 +323,15 @@ class DailyBudget:
         self.lock = threading.Lock()
         self.day = self._today()
         self.used = Counter()
+        # Billed searches per caller (X-Search-Source), for observation and allocation caps.
+        self.by_source = Counter()
         if path:
             try:
                 with open(path, encoding="utf-8") as file:
                     saved = json.load(file)
                 if saved.get("day") == self.day:
                     self.used.update({str(k): int(v) for k, v in saved.get("used", {}).items()})
+                    self.by_source.update({str(k): int(v) for k, v in saved.get("by_source", {}).items()})
             except (OSError, ValueError, TypeError, AttributeError):
                 pass  # Missing or broken file: start the day empty.
 
@@ -159,7 +341,7 @@ class DailyBudget:
     def _roll(self):
         today = self._today()
         if today != self.day:
-            self.day, self.used = today, Counter()
+            self.day, self.used, self.by_source = today, Counter(), Counter()
 
     def _save(self):
         if not self.path:
@@ -167,7 +349,7 @@ class DailyBudget:
         tmp = self.path + ".tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as file:
-                json.dump({"day": self.day, "used": dict(self.used)}, file)
+                json.dump({"day": self.day, "used": dict(self.used), "by_source": dict(self.by_source)}, file)
             os.replace(tmp, self.path)
         except OSError as error:
             logging.warning("Could not persist search budget: %s", type(error).__name__)
@@ -176,6 +358,24 @@ class DailyBudget:
         with self.lock:
             self._roll()
             return any(self.used[name] < limit for name, limit in self.limits.items())
+
+    def remaining(self):
+        """Searches left today across all providers."""
+        with self.lock:
+            self._roll()
+            return sum(max(0, limit - self.used[name]) for name, limit in self.limits.items())
+
+    def note_use(self, source):
+        """Attribute one billed search to the caller that asked for it."""
+        with self.lock:
+            self._roll()
+            self.by_source[source] += 1
+            self._save()
+
+    def source_used(self, source):
+        with self.lock:
+            self._roll()
+            return self.by_source[source]
 
     def take(self, name):
         with self.lock:
@@ -206,7 +406,8 @@ class DailyBudget:
     def snapshot(self):
         with self.lock:
             self._roll()
-            return {"day": self.day, "used": dict(self.used), "limits": dict(self.limits)}
+            return {"day": self.day, "used": dict(self.used), "limits": dict(self.limits),
+                    "by_source": dict(self.by_source)}
 
 
 class ProviderError(Exception):
@@ -296,10 +497,24 @@ def api_search(path, providers, budget):
     return error_reply(502, "Search providers unavailable")
 
 
+def log_event(name, fields):
+    # No query text: grounding and live research queries contain user material.
+    logging.info("%s %s", name, json.dumps(fields, ensure_ascii=False))
+
+
+def header_label(value, limit=40):
+    """Printable, bounded copy of a client-supplied header for the logs."""
+    if not value:
+        return "(none)"
+    return re.sub(r"[^A-Za-z0-9._/ -]", "?", value)[:limit]
+
+
 class SearchQueue:
     def __init__(self, fetch, *, interval=1.0, capacity=8, queue_timeout=10.0,
                  cache_ttl=300.0, cache_size=256, cooldown=180.0,
-                 wiki_cache_ttl=21600.0, cache_bytes=16 * 1024 * 1024, budget=None):
+                 wiki_cache_ttl=21600.0, cache_bytes=16 * 1024 * 1024, budget=None,
+                 source_ttls=None, stale_max=DEFAULT_STALE_MAX, stale_limits=None,
+                 allocation=None, disk=None, persisted_sources=PERSISTED_SOURCES, clock=time.time):
         self.fetch = fetch
         self.interval = interval
         self.capacity = capacity
@@ -309,11 +524,21 @@ class SearchQueue:
         self.cache_size = cache_size
         self.wiki_cache_ttl = wiki_cache_ttl
         self.cache_bytes = cache_bytes
+        self.source_ttls = dict(DEFAULT_SOURCE_TTLS if source_ttls is None else source_ttls)
+        self.stale_max = stale_max
+        self.stale_limits = dict(DEFAULT_STALE_LIMITS if stale_limits is None else stale_limits)
+        # Search entries are kept (memory and disk) as long as any source may still use them.
+        self.keep_for = max([stale_max, cache_ttl, *self.source_ttls.values(), *self.stale_limits.values()])
+        self.allocation = allocation
+        self.disk = disk
+        self.persisted_sources = frozenset(persisted_sources)
+        self.clock = clock
         self.cooldown = cooldown
         self.blocked_until = 0.0
         self.lock = threading.Lock()
         self.jobs = Queue()
         self.pending = {}
+        # path -> (stored_at wall-clock seconds, Reply)
         self.cache = OrderedDict()
         self.counts = Counter()
         self.sources = {}
@@ -321,17 +546,67 @@ class SearchQueue:
         self.worker = threading.Thread(target=self._run, daemon=True)
         self.worker.start()
 
-    def submit(self, path, source="other"):
-        # Source is observability only, never part of the cache key.
-        if source not in {"grounding", "knowledge-card", "radio", "topic-song", "character", "probe", "calendar", "calendar-wiki", "research-page", "live-research", "fortune"}:
+    def _ttl(self, path, source):
+        if not path.startswith("/search?"):
+            return self.wiki_cache_ttl
+        return self.source_ttls.get(source, self.cache_ttl)
+
+    def _stale_limit(self, source):
+        return self.stale_limits.get(source, self.stale_max)
+
+    def _disk_failed(self, error):
+        logging.warning("Search disk cache failed, memory only from now: %s", type(error).__name__)
+        try:
+            self.disk.close()
+        except sqlite3.Error:
+            pass
+        self.disk = None
+
+    def _remember(self, path, entry):
+        self.cache[path] = entry
+        self.cache.move_to_end(path)
+        while (len(self.cache) > self.cache_size or
+               sum(len(item[1].body) for item in self.cache.values()) > self.cache_bytes):
+            self.cache.popitem(last=False)
+
+    def _lookup(self, path, now):
+        """Cached (stored_at, Reply) that is still worth keeping, from memory then disk. Lock held."""
+        entry = self.cache.get(path)
+        search = path.startswith("/search?")
+        if entry is None and search and self.disk:
+            try:
+                row = self.disk.get(path)
+            except sqlite3.Error as error:
+                self._disk_failed(error)
+                row = None
+            if row:
+                entry = (row[0], Reply(200, row[1]))
+                self._remember(path, entry)
+                self.counts["disk_loads"] += 1
+        if entry is None:
+            return None
+        if now - entry[0] >= (self.keep_for if search else self.wiki_cache_ttl):
+            self.cache.pop(path, None)
+            return None
+        return entry
+
+    def submit(self, path, source="other", client=None, user_agent=None):
+        # Source picks TTL and allocation tier, but never splits the cache key.
+        if source not in SOURCES:
+            # Observation only, to find who sends unknown or missing sources (#273).
+            log_event("search_unknown_source", {
+                "header": header_label(source if source != "other" else None),
+                "kind": "search" if path.startswith("/search?") else "wikipedia",
+                "client": header_label(client), "user_agent": header_label(user_agent, 60)})
             source = "other"
         with self.lock:
             self.counts["requests"] += 1
             counts = self.sources.setdefault(source, Counter())
             counts["requests"] += 1
-            cached = self.cache.pop(path, None)
-            if cached and cached[0] > time.monotonic():
-                self.cache[path] = cached
+            now = self.clock()
+            cached = self._lookup(path, now)
+            if cached and now - cached[0] < self._ttl(path, source):
+                self.cache.move_to_end(path)
                 self.counts["cache_hits"] += 1
                 counts["cache_hits"] += 1
                 future = Future()
@@ -342,13 +617,26 @@ class SearchQueue:
                 counts["coalesced"] += 1
                 return self.pending[path], "shared"
             future = Future()
-            # Out of allowance: answer now instead of queueing. Cache hits above still work.
-            if self.budget and path.startswith("/search?") and not self.budget.available():
-                self.counts["budget_rejected"] += 1
-                counts["budget_rejected"] += 1
-                future.set_result(error_reply(429, "Daily web search budget exhausted",
+            refusal = self._refusal(path, source, counts)
+            if refusal:
+                reason, detail = refusal
+                stale = cached if cached and now - cached[0] < self._stale_limit(source) else None
+                log_event("search_rejected", {"source": source, "reason": reason, **detail,
+                                              "served": "stale" if stale else "429",
+                                              "day": datetime.now(JST).strftime("%Y-%m-%d")})
+                if stale:
+                    # An old answer beats none; it costs no allowance.
+                    self.counts["stale_hits"] += 1
+                    counts["stale_hits"] += 1
+                    future.set_result(stale[1])
+                    return future, "stale"
+                key = "budget_rejected" if reason == "budget" else "allocation_rejected"
+                self.counts[key] += 1
+                counts[key] += 1
+                future.set_result(error_reply(429, "Daily web search budget exhausted" if reason == "budget"
+                                              else f"Daily web search allocation for {source} exhausted",
                                               min(self.budget.seconds_until_reset(), 3600), scope="budget"))
-                return future, "budget"
+                return future, reason
             if self.blocked_until > time.monotonic():
                 self.counts["cooldown_rejected"] += 1
                 future.set_result(error_reply(429, "Upstream cooldown", max(1, int(self.blocked_until - time.monotonic()) + 1)))
@@ -361,12 +649,43 @@ class SearchQueue:
             self.jobs.put((path, source, time.monotonic() + self.queue_timeout, future))
             return future, "miss"
 
+    def _refusal(self, path, source, counts):
+        """(reason, log fields) when a web search must not spend allowance now. Lock held."""
+        if not (self.budget and path.startswith("/search?")):
+            return None
+        # Out of allowance: answer now instead of queueing. Cache hits above still work.
+        if not self.budget.available():
+            return "budget", {}
+        if not self.allocation:
+            return None
+        remaining, used = self.budget.remaining(), self.budget.source_used(source)
+        why = self.allocation.decide(source, remaining, used)
+        if not why:
+            return None
+        detail = {"tier": self.allocation.tier(source), "why": why, "remaining": remaining, "source_used": used}
+        if self.allocation.mode == "enforce":
+            return "allocation", detail
+        # observe: count and log what enforce would have refused, then let it through.
+        self.counts["allocation_observed"] += 1
+        counts["allocation_observed"] += 1
+        log_event("search_allocation", {"source": source, "would_reject": True, "mode": self.allocation.mode,
+                                        **detail, "day": datetime.now(JST).strftime("%Y-%m-%d")})
+        return None
+
     def snapshot(self):
         with self.lock:
+            disk_entries = None
+            if self.disk:
+                try:
+                    disk_entries = self.disk.count()
+                except sqlite3.Error as error:
+                    self._disk_failed(error)
             return {**self.counts, "pending": len(self.pending), "cache_entries": len(self.cache),
+                    "disk_cache_entries": disk_entries,
                     "sources": {k: dict(v) for k, v in self.sources.items()},
                     "last_search": self.last_search,
                     "cooldown_seconds": max(0, round(self.blocked_until - time.monotonic())),
+                    **({"allocation": self.allocation.snapshot()} if self.allocation else {}),
                     **({"budget": self.budget.snapshot()} if self.budget else {})}
 
     def _run(self):
@@ -387,7 +706,7 @@ class SearchQueue:
                     future.set_result(reply)
                 continue  # Never send stale queued work to the engines.
             started = time.monotonic()
-            ttl = 0
+            cacheable = False
             summary = {}
             limited = False
             try:
@@ -400,7 +719,7 @@ class SearchQueue:
                         if not isinstance(body.get("results"), list):
                             raise ValueError("Invalid search results")
                         summary = {"results": len(body["results"]), "provider": body.get("provider")}
-                        ttl = self.cache_ttl
+                        cacheable = True
                     elif "error" in body:
                         code = str(body["error"].get("code", "unknown"))
                         limited = code in ("ratelimited", "maxlag")
@@ -408,7 +727,7 @@ class SearchQueue:
                     elif "query" not in body:
                         raise ValueError("Invalid Wikipedia JSON")
                     else:
-                        ttl = self.wiki_cache_ttl
+                        cacheable = True
             except Exception as error:
                 # No URLs/query text in logs: grounding may contain user material.
                 logging.warning("Search upstream request failed: %s", type(error).__name__)
@@ -417,7 +736,11 @@ class SearchQueue:
             next_start = time.monotonic() + self.interval
             summary.update(status=reply.status, source=source,
                            elapsed_ms=round((time.monotonic() - started) * 1000),
-                           query_id=hashlib.sha256(path.encode()).hexdigest()[:12])
+                           query_id=hashlib.sha256(path.encode()).hexdigest()[:12],
+                           day=datetime.now(JST).strftime("%Y-%m-%d"))
+            # A provider answered, so one search of the allowance went to this source.
+            if self.budget and summary.get("provider"):
+                self.budget.note_use(source)
             with self.lock:
                 if (reply.status == 429 and reply.scope == "upstream") or limited:
                     self.blocked_until = time.monotonic() + (reply.retry_after or self.cooldown)
@@ -426,14 +749,17 @@ class SearchQueue:
                 if reply.status != 200:
                     self.counts["errors"] += 1
                 self.last_search = summary
-                if ttl > 0:
-                    self.cache[path] = (time.monotonic() + ttl, reply)
-                    while (len(self.cache) > self.cache_size or
-                           sum(len(entry[1].body) for entry in self.cache.values()) > self.cache_bytes):
-                        self.cache.popitem(last=False)
+                if cacheable:
+                    stored_at = self.clock()
+                    self._remember(path, (stored_at, reply))
+                    if self.disk and path.startswith("/search?") and source in self.persisted_sources:
+                        try:
+                            self.disk.put(path, stored_at, reply.body, self.keep_for)
+                        except sqlite3.Error as error:
+                            self._disk_failed(error)
                 self.pending.pop(path)
                 future.set_result(reply)
-            logging.info("search %s", json.dumps(summary, ensure_ascii=False))
+            log_event("search", summary)
 
     def close(self):
         self.jobs.put(None)
@@ -511,7 +837,9 @@ class Handler(BaseHTTPRequestHandler):
                 reply = Reply(200, json.dumps(self.server.searches.snapshot()).encode())
             else:
                 path = request_path(self.path)
-                future, cache = self.server.searches.submit(path, self.headers.get("X-Search-Source", "other"))
+                future, cache = self.server.searches.submit(
+                    path, self.headers.get("X-Search-Source", "other"),
+                    client=self.client_address[0], user_agent=self.headers.get("User-Agent"))
                 # Queue expiry (10s) + upstream deadline (15s); client uses 30s.
                 reply = future.result(timeout=26)
         except ValueError as error:
@@ -565,11 +893,23 @@ if __name__ == "__main__":
     providers, limits = configured_providers(os.environ)
     budget = DailyBudget(limits, os.environ.get("SEARCH_BUDGET_FILE") or None)
     fetch = make_fetch(providers, budget)
+    allocation = Allocation.from_env(os.environ)
+    try:
+        stale_max = float(os.environ.get("SEARCH_STALE_MAX", DEFAULT_STALE_MAX))
+    except ValueError:
+        logging.warning("Invalid SEARCH_STALE_MAX; using the default")
+        stale_max = DEFAULT_STALE_MAX
     # Spacing was 1 s to keep scraping polite; the APIs and Wikipedia do not need that,
     # and live research has a 5 s deadline for Wikipedia + web together.
-    searches = SearchQueue(fetch, budget=budget,
+    searches = SearchQueue(fetch, budget=budget, allocation=allocation,
+                           disk=open_disk_cache(os.environ.get("SEARCH_CACHE_DB") or None),
+                           cache_size=512,
+                           source_ttls=seconds_map(os.environ, "SEARCH_CACHE_TTLS", DEFAULT_SOURCE_TTLS),
+                           stale_max=stale_max,
+                           stale_limits=seconds_map(os.environ, "SEARCH_STALE_LIMITS", DEFAULT_STALE_LIMITS),
                            interval=float(os.environ.get("SEARCH_GATEWAY_INTERVAL", "0.3")),
                            # Paid lookups: keep answers longer than the scraping-era 5 minutes.
                            cache_ttl=float(os.environ.get("SEARCH_CACHE_TTL", "21600")))
-    logging.info("search providers=%s limits=%s", [name for name, _, _ in providers], limits)
+    logging.info("search providers=%s limits=%s allocation=%s disk_cache=%s",
+                 [name for name, _, _ in providers], limits, allocation.mode, bool(searches.disk))
     GatewayServer(("0.0.0.0", 8080), searches, fetch, api_key).serve_forever()

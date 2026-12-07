@@ -23,18 +23,19 @@ flowchart LR
   言語部分は `en` 等も可。記事本文、検索、カテゴリ一覧、占いの題名・冒頭の一括確認を許可する。任意URLは受け付けない。
   **Web 検索の無料枠を使わない。**
 - `GET /stats`: 呼び出し元別の件数、キャッシュ、共有、上流実行、混雑、429待機、
-  `budget`（API ごとの今日の使用量と上限）を確認する。
+  `budget`（API ごとの今日の使用量と上限、`by_source` に呼び出し元別の課金回数）、
+  `allocation`（配分の設定とモード）、`disk_cache_entries` を確認する。
 - `GET /healthz`: gateway 自身の生存のみ。API は呼ばない。
 
 healthz以外は `Authorization: Bearer <SEARXNG_API_KEY>` が必要。
-クライアントの `X-Search-Source` は観測用で、キャッシュを分割しない。
+クライアントの `X-Search-Source` は観測・キャッシュの鮮度・配分の優先度に使うが、キャッシュのキーは分割しない。
 
 検索とWikipedia取得を同じワーカーで直列化し、完了から次の開始まで `SEARCH_GATEWAY_INTERVAL`
 （既定0.3秒）空ける。SearXNG の頃はスクレイピングを控えめにするため1秒だったが、API と
 Wikipedia には要らず、その場調べの5秒の締め切りに Wikipedia と Web の両方を収めるために縮めた。
 同一URL（パラメータ順とqの前後空白を正規化）の進行中要求は共有する。
-応答は最大256件・合計16MiBまでキャッシュする。検索は6時間（`SEARCH_CACHE_TTL`）、
-Wikipedia記事は6時間。HTTPエラー、不正JSON、Wikipedia APIエラーは成功キャッシュへ入れない。
+応答はメモリに最大512件・合計16MiBまでキャッシュする。Wikipedia記事は6時間。
+検索の鮮度は下の「用途別の配分とキャッシュ」。HTTPエラー、不正JSON、Wikipedia APIエラーは成功キャッシュへ入れない。
 
 未完了の異なる要求は最大8件、キュー待ちは最大10秒、上流タイムアウトは15秒。
 期限切れの仕事は上流へ送らず503とする。呼び出し側のタイムアウトは30秒にする。
@@ -53,11 +54,63 @@ API ごとの上限は月の無料枠÷31。Tavily 1,000回 → 32回、Exa は 
 - 呼び出し側は通常の検索失敗として扱う。その場調べは Wikipedia の材料だけで返信し、
   知識カードは「検索がまともに行えなかった」として後で再試行する。
 
+### 用途別の配分とキャッシュ（#273、2026-12）
+
+無料枠（1日112回）に対して1日 90〜110回使っており、混む日は月の後半に限らず尽きていた。尽きると
+用途によらず一斉に止まり、その場調べ（live-research）も巻き添えになっていた。
+
+**配分**（`Allocation`）。呼び出し元ごとに優先度を持ち、その日の残り回数で判定する。
+
+| 優先度 | 呼び出し元 | 止まる条件 |
+|---|---|---|
+| 高 | live-research、grounding、character | 止まらない（総枠が尽きるまで） |
+| 中 | knowledge-card、calendar、other（不明・未申告） | 残りが30回（高の取り置き）以下 |
+| 低 | topic-song、probe | 残りが45回（高30＋中15）以下、または呼び出し元ごとの上限 |
+
+呼び出し元ごとの上限は topic-song 20回・probe 5回（その日、上流が答えた回数で数える）。
+radio・fortune・research-page・calendar-wiki は Wikipedia API しか使わないので配分の対象外。
+
+- `SEARCH_ALLOCATION_MODE`: 既定 `observe`。断らずに、断ったはずの要求を `search_allocation` の行と
+  `/stats` の `allocation_observed` に出す。`enforce` で実際に 429（scope は budget なので出口全体は
+  休ませない）を返す。`off` で判定しない。**enforce は observe のログで初期値を確かめてから切り替える。**
+- `SEARCH_ALLOCATION`: 初期値を JSON で上書きする（`{"caps": {"topic-song": 30}, "tiers": {"radio": "low"},
+  "reserve": {"high": 30, "mid": 15}}`。`null` の上限は外す）。壊れていたら警告を出して配分を無効にする
+  （検索は止めない）。
+
+**キャッシュ**。キーは共通のまま、鮮度は「問い合わせてきた呼び出し元」の TTL で判定する
+（`SEARCH_CACHE_TTLS` に JSON で上書き、無い呼び出し元は `SEARCH_CACHE_TTL`）。
+
+| 呼び出し元 | 新しいとみなす期間 | 置き場所 |
+|---|---|---|
+| live-research | 6時間 | メモリだけ |
+| grounding | 24時間 | メモリだけ |
+| knowledge-card、topic-song | 7日 | メモリ＋ `data/cache.sqlite` |
+| character | 30日 | メモリ＋ `data/cache.sqlite` |
+
+- grounding・live-research の語は利用者の投稿から作るので、ディスクに書かない（オーナー決定）。
+  ディスクのキーは path の SHA-256。最大2,000件・32MiB、30日より古いものは消す。
+- 総枠切れや enforce の配分で断るときは、古くても30日以内（live-research は1日以内、
+  `SEARCH_STALE_MAX` / `SEARCH_STALE_LIMITS`）の答えがあればそれを返す（`X-Search-Cache: stale`）。
+  キャッシュから返した分は枠を使わない。
+- SQLite が開けない・壊れたときは警告を出してメモリだけで続ける。
+
+**観測**。ログは JSON の1行で、検索語は出さない（`day` は JST）。
+
+- `search {...}`: 上流へ出した要求（source、provider、status）。
+- `search_rejected {...}`: 枠切れ・配分で断った要求（reason、served が stale か 429 か）。
+- `search_allocation {...}`: observe で断ったはずの要求。
+- `search_unknown_source {...}`: `X-Search-Source` が無い・知らない値の要求。送り元を探すため、
+  ヘッダの値・接続元・User-Agent を出す。
+
+```sh
+docker logs nagi-search-gateway 2>&1 | grep -E 'search_(rejected|allocation|unknown_source)'
+```
+
 上流の 429（Retry-After、最大1時間、指定なしは180秒）と Wikipedia の ratelimited / maxlag（180秒）は、
 従来どおり出口全体を休ませる。新規の未キャッシュ要求は429になるため、呼び出し側は通常の取得失敗として扱い、
 直接接続や即時再試行で迂回しない。待機中の要求も10秒を超えたら破棄する。
 
-キュー・キャッシュ・休止状態は単一プロセスのメモリ内（1日の使用量だけはファイル）。
+キュー・休止状態は単一プロセスのメモリ内（1日の使用量と一部のキャッシュはファイル）。
 **gatewayを複数台/複数プロセスで起動しない**。
 
 ## 接続設定
@@ -267,4 +320,6 @@ python3 -B -m unittest discover -s searxng -p 'test_*.py' -v
 
 独立したクライアントプロセスからの検索/Wikipedia混在リクエストで実時間の間隔を確認する。
 キャッシュ、進行中共有、期限切れ破棄、上限、429、認証、許可先の限定、1日の上限（翌日の戻り・
-再起動をまたいだ保持・上限超過で閉じる・通信エラーで返す）、API の切り替えもテストする。
+再起動をまたいだ保持・上限超過で閉じる・通信エラーで返す）、API の切り替え、
+用途別の配分（observe / enforce、設定が壊れたときの無効化）、呼び出し元別の鮮度、古い答えの代用、
+ディスクへ書く呼び出し元の限定、SQLite が壊れたときのメモリへの切り替えもテストする。
