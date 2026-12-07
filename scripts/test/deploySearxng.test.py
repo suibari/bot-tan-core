@@ -36,7 +36,7 @@ def changed_packages(diff):
 
 
 class DeployTests(unittest.TestCase):
-    def run_deploy(self, diff="", failure="", missing_env=False, needs_sudo=False):
+    def run_deploy(self, diff="", failure="", missing_env=False, needs_sudo=False, split=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "scripts").mkdir()
@@ -59,6 +59,14 @@ with open(os.environ['CALL_LOG'], 'a') as log:
 if name == 'git':
     if args[:1] == ['rev-parse']: print('test-head')
     if args[:1] == ['diff']: print(os.environ['TEST_DIFF'])
+if name == 'systemctl' and args[:1] == ['is-enabled']:
+    # 分離後のユニット（nagi-appview-api-1 など）が入っているかどうか。
+    sys.exit(0 if os.environ.get('SPLIT') == '1' else 1)
+if name == 'curl':
+    port = args[-1].split(':')[2].split('/')[0]
+    instance = {'3212': 'api-1', '3213': 'api-2'}[port]
+    if os.environ.get('FAILURE') == f'{instance}-down': sys.exit(7)
+    print(json.dumps({'status': 'ok', 'instance': instance}, separators=(',', ':')))
 if name == 'pnpm' and 'ls' in args:
     if os.environ.get('FAILURE') == 'pnpm-ls': sys.exit(1)
     print(os.environ['TEST_PNPM_LS'])
@@ -73,7 +81,7 @@ if name == 'docker':
     if failure == 'pull' and args == ['compose', 'pull']: sys.exit(1)
     if failure == 'health' and args[:2] == ['compose', 'up']: sys.exit(1)
 '''
-            for name in ('git', 'pnpm', 'docker', 'sudo', 'systemctl'):
+            for name in ('git', 'pnpm', 'docker', 'sudo', 'systemctl', 'curl'):
                 path = root / 'bin' / name
                 path.write_text(f'#!{sys.executable}\n' + stub)
                 path.chmod(0o755)
@@ -81,7 +89,8 @@ if name == 'docker':
             env = {**os.environ, 'PATH': str(root / 'bin') + ':' + os.environ['PATH'],
                    'CALL_LOG': str(log), 'TEST_DIFF': diff, 'FAILURE': failure,
                    'TEST_PNPM_LS': json.dumps(changed_packages(diff)),
-                   'NEEDS_SUDO': str(int(needs_sudo))}
+                   'NEEDS_SUDO': str(int(needs_sudo)), 'SPLIT': str(int(split)),
+                   'NAGI_APPVIEW_HEALTH_TRIES': '2'}
             result = subprocess.run(['bash', str(root / 'scripts/deploy.sh')],
                                     env=env, capture_output=True, text=True)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
@@ -162,6 +171,26 @@ if name == 'docker':
         for service in ('bsky-bot.service', 'nagi-bot.service', 'fedi-bot.service',
                         'nagi-appview.service'):
             self.assertIn(['systemctl', 'restart', service], calls)
+
+    def test_split_appview_restarts_indexer_then_apis_one_by_one(self):
+        result, calls = self.run_deploy(diff='apps/nagi_appview/src/index.ts', split=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        restarts = [c[2] for c in calls if c[:2] == ['systemctl', 'restart']]
+        self.assertEqual(restarts, ['nagi-appview-indexer.service',
+                                    'nagi-appview-api-1.service',
+                                    'nagi-appview-api-2.service'])
+        # api-2 は api-1 の応答を確かめてから再起動する。
+        api1_health = next(i for i, c in enumerate(calls) if c[0] == 'curl' and ':3212/' in c[-1])
+        api2_restart = calls.index(['systemctl', 'restart', 'nagi-appview-api-2.service'])
+        self.assertLess(api1_health, api2_restart)
+
+    def test_split_appview_keeps_api_2_running_when_api_1_does_not_come_back(self):
+        result, calls = self.run_deploy(diff='apps/nagi_appview/src/index.ts', split=True,
+                                        failure='api-1-down')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(['systemctl', 'restart', 'nagi-appview-api-1.service'], calls)
+        self.assertNotIn(['systemctl', 'restart', 'nagi-appview-api-2.service'], calls)
+        self.assertNotIn('Deployment completed', result.stdout)
 
 
 if __name__ == '__main__':

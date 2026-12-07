@@ -130,7 +130,7 @@ fi
 # API が待ち受けを再開したかを確かめる。次の API を止める前に、こちらが応答できる状態にする。
 wait_appview_api() {
     local instance="$1" port="$2"
-    for _ in $(seq 1 60); do
+    for _ in $(seq 1 "${NAGI_APPVIEW_HEALTH_TRIES:-60}"); do
         if curl -sf --max-time 2 "http://127.0.0.1:${port}/health" | grep -q "\"instance\":\"${instance}\""; then
             return 0
         fi
