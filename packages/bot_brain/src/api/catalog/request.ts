@@ -4,11 +4,12 @@ import { withMoodSongApiCall } from "../moodSongRequest.js";
 export type CatalogService = "itunes" | "deezer";
 
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
-const MAX_CATALOG_PENDING = 16;
 /** 連続で失敗したら送信を止める回数。 */
 export const DEFAULT_CATALOG_CIRCUIT_THRESHOLD = 5;
 /** 送信を止める既定の期間。 */
 export const DEFAULT_CATALOG_CIRCUIT_COOLDOWN_MS = 30 * 60 * 1_000;
+
+const MAX_CATALOG_PENDING = 16;
 
 /** 429 などで一時的に待っている間に投げる。 */
 export class CatalogRateLimitError extends Error {

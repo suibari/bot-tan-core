@@ -1,6 +1,6 @@
+import { createCatalogCache } from "./cache.js";
 import { catalogRequesterFor } from "./request.js";
 import { catalogImageUrl, type CatalogTrack } from "./types.js";
-import { createCatalogCache } from "./cache.js";
 
 // Deezer の公開APIは「5秒に50回」。余裕を見て各プロセスで200msに1回までにする。
 const DEEZER_INTERVAL_MS = 200;

@@ -1,6 +1,6 @@
+import { createCatalogCache } from "./cache.js";
 import { catalogRequesterFor } from "./request.js";
 import { catalogImageUrl, type CatalogTrack } from "./types.js";
-import { createCatalogCache } from "./cache.js";
 
 // Apple は「おおむね1分20回」としか公表していない（iTunes Search API）。
 // 同じIPの別プロセスにも余裕を残すため、各プロセスで3秒に1回までにする。
