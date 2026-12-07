@@ -17,9 +17,9 @@ import { getEmojiAsset } from "./routes/emojiAsset.js";
 import { emojiAssetNoStoreHeaders } from "./util/emojiAssetHeaders.js";
 import {
   createRateLimit,
-  isEmojiReadRequest,
-  viewerKey,
+  createXrpcRateLimits,
 } from "./middleware/rateLimit.js";
+import { verifyServiceAuth } from "./auth/serviceAuth.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
 import { startJetstream } from "./ingest/jetstream.js";
 import { startBlueskyPush } from "./services/blueskyPush.js";
@@ -63,19 +63,14 @@ app.get("/.well-known/did.json", wellKnownDid);
 app.get("/.well-known/nagi-passport-jwks.json", passportJwks);
 app.use(
   "/xrpc",
-  // 絵文字の読み取りは API 全体の枠と分ける。共有すると絵文字の多い人ほど
-  // 起動直後に枠を使い切り、絵文字もタイムラインも 429 で出なくなる。
-  limit({
-    windowMs: 60_000,
-    limit: config.emojiReadRateLimit,
-    keyGenerator: viewerKey,
-    skip: (req) => !isEmojiReadRequest(req),
-  }),
-  limit({
-    windowMs: 60_000,
+  // 認証済みは検証した DID ごと、それ以外は IP ごとに数える（middleware/rateLimit.ts）。
+  createXrpcRateLimits({
+    enabled: config.rateLimitEnabled,
+    // `/xrpc` の下では path が `/<nsid>`。PDS は lxm にその NSID を入れて発行する。
+    verify: (req) => verifyServiceAuth(req, req.path.slice(1)),
     limit: 60,
-    keyGenerator: viewerKey,
-    skip: (req) => isEmojiReadRequest(req),
+    emojiReadLimit: config.emojiReadRateLimit,
+    authFailureLimit: config.authFailureRateLimit,
   }),
   xrpc,
 );

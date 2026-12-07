@@ -26,6 +26,25 @@ const verify = async (jwt: string, lxm: string) => {
   }
   return payload.iss;
 };
+// レート制限（middleware/rateLimit.ts）は数える前に Bearer を検証し、ルートの
+// optional/requiredServiceAuth も同じ Bearer を検証する。同じリクエストで DID 解決を
+// 2 回しないよう、検証結果（Promise）をリクエストごとに持つ。失敗も覚えるので、
+// レート制限側で失敗した偽 JWT がルート側で再び DID 解決を起こすことはない。
+// express-rate-limit が持つ express の型と、アプリ側の型の版がずれるので構造で受ける。
+type HeaderReader = { header(name: string): string | undefined };
+const verified = new WeakMap<object, Map<string, Promise<string>>>();
+export const verifyServiceAuth = (
+  req: HeaderReader,
+  lxm: string,
+): Promise<string> | undefined => {
+  const token = bearer(req.header("authorization"));
+  if (!token) return undefined;
+  let byLxm = verified.get(req);
+  if (!byLxm) verified.set(req, (byLxm = new Map()));
+  let result = byLxm.get(lxm);
+  if (!result) byLxm.set(lxm, (result = verify(token, lxm)));
+  return result;
+};
 // 開発専用: local appview へ直接当てる際は PDS 発行の service-auth JWT が無い。
 // APPVIEW_DEV_TRUST_VIEWER=true のときだけ x-viewer-did ヘッダーを viewerDid として信用する。
 const devViewer = (didHeader?: string): string | undefined => {
@@ -35,13 +54,13 @@ const devViewer = (didHeader?: string): string | undefined => {
 export const optionalServiceAuth =
   (lxm: string): RequestHandler =>
   async (req, _res, next) => {
-    const token = bearer(req.header("authorization"));
-    if (!token) {
+    const verifying = verifyServiceAuth(req, lxm);
+    if (!verifying) {
       req.viewerDid = devViewer(req.header("x-viewer-did"));
       return next();
     }
     try {
-      req.viewerDid = await verify(token, lxm);
+      req.viewerDid = await verifying;
       next();
     } catch {
       next(new ApiError(401, "auth_required", "Invalid service authentication"));
@@ -50,8 +69,8 @@ export const optionalServiceAuth =
 export const requiredServiceAuth =
   (lxm: string): RequestHandler =>
   async (req, _res, next) => {
-    const token = bearer(req.header("authorization"));
-    if (!token) {
+    const verifying = verifyServiceAuth(req, lxm);
+    if (!verifying) {
       const viewer = devViewer(req.header("x-viewer-did"));
       if (viewer) {
         req.viewerDid = viewer;
@@ -60,7 +79,7 @@ export const requiredServiceAuth =
       return next(new ApiError(401, "auth_required", "Authentication required"));
     }
     try {
-      req.viewerDid = await verify(token, lxm);
+      req.viewerDid = await verifying;
       next();
     } catch {
       next(new ApiError(401, "auth_required", "Invalid service authentication"));
