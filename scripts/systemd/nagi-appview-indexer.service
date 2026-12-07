@@ -1,0 +1,23 @@
+# Nagi AppView の indexer（#274）。取り込み（Jetstream・照合）、各 worker、Push、内部 API
+# （127.0.0.1:NAGI_APPVIEW_INTERNAL_PORT）を受け持つ。必ず1本だけ動かす。
+#
+# 配置は scripts/systemd/install-nagi-appview-split.sh。手順は docs/nagi-appview-split.md。
+#
+# EnvironmentFile は使わない。systemd では EnvironmentFile が Environment= を上書きするので、
+# .env に NAGI_PORT などがあると役割ごとの指定が効かなくなる。.env は node の --env-file で
+# 読む（こちらは環境変数のほうが優先される）。
+[Unit]
+Description=Nagi AppView indexer
+After=docker.service jetstreamproxy.service
+# 分離前のユニットと同時に動くと、取り込みと Push が二重に走る。
+Conflicts=nagi-appview.service
+
+[Service]
+Environment=NAGI_APPVIEW_ROLE=indexer
+WorkingDirectory=/home/suibari/work/bsky-affirmative-bot/apps/nagi_appview
+ExecStart=/usr/local/bin/node --env-file=../../.env dist/index.js
+Restart=always
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

@@ -18,6 +18,11 @@ import { BLUEMOJI_ITEM, NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
 import { EMOJI_REJECTED_LABEL } from "../services/emoji.js";
 import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { config } from "../config.js";
+import {
+  MODERATION_WAKE_CHANNEL,
+  listenIndexer,
+  notifyIndexer,
+} from "../indexerRequests.js";
 import { startZenkatsuComment } from "../services/zenkatsuComment.js";
 import { startEnglishPrewarm } from "../services/translation.js";
 import {
@@ -782,9 +787,20 @@ async function tick(): Promise<TickResult> {
   };
 }
 
-/** 取り込み直後に判定を始めさせる。ポーリング間隔を待たないための合図。 */
+/**
+ * 取り込み直後に判定を始めさせる。ポーリング間隔を待たないための合図。
+ *
+ * API プロセス（#274）では worker が動いていないので、NOTIFY で indexer に
+ * 伝える。判定待ちは DB の行そのものなので、合図が落ちても次のポーリング（最長5秒）で拾う。
+ */
 export function wakeModerationWorker(): void {
-  wakeUp?.();
+  if (config.role !== "api") {
+    wakeUp?.();
+    return;
+  }
+  notifyIndexer(MODERATION_WAKE_CHANNEL).catch((error) =>
+    console.warn("[WARN][moderationWorker] wake notify failed:", error),
+  );
 }
 
 export function startModerationWorker(): void {
@@ -857,6 +873,11 @@ export function startModerationWorker(): void {
   };
 
   void loop();
+  // API プロセスで取り込んだ分の合図（wakeModerationWorker）。待ち受けに失敗しても
+  // ポーリングで拾うので、起動は止めない。
+  listenIndexer(MODERATION_WAKE_CHANNEL, () => wakeUp?.()).catch((error) =>
+    console.warn("[WARN][moderationWorker] wake listen failed:", error),
+  );
   console.log(
     `[moderationWorker] started (public url: ${config.publicUrl}, rule: ${MODERATION_RULE_VERSION})`,
   );

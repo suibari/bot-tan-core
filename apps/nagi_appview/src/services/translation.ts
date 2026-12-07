@@ -22,7 +22,7 @@ import {
   ollamaNativeUrl,
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
-import { config } from "../config.js";
+import { config, perApiInstance } from "../config.js";
 import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { operatorVisibility } from "../queries/mutes.js";
 import { searchPostVisibility } from "../queries/timeline.js";
@@ -355,10 +355,11 @@ class TranslationGenerationError extends Error {
   }
 }
 
+// 枠と同時実行数はプロセスごとに持つので、並べた API の本数で割る（#274）。
 const missQuota = new TranslationMissQuota(
-  config.translationMissLimitPerMinute,
+  perApiInstance(config.translationMissLimitPerMinute),
 );
-const translationSlots = new Semaphore(config.translationConcurrency);
+const translationSlots = new Semaphore(perApiInstance(config.translationConcurrency));
 const generationRequests = new SingleFlight<string>();
 const requestKey = (uri: string, target: Language) => `${uri}\n${target.code}`;
 

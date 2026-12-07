@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  appviewApiPart,
   appviewDeliveryLagPart,
+  appviewParts,
   botReplyIndexPart,
   classifyDiskUsage,
   classifyRepoRelay,
@@ -204,4 +206,42 @@ test("検索の無料枠は残りがあれば ok、全部使い切ったら stal
   assert.equal(spent.state, "stale");
   assert.match(spent.lastError ?? "", /使い切った/);
   assert.equal(searchBudgetHealthPart(undefined).state, "unknown");
+});
+
+test("AppView API は1本でも生きていれば stale、全部落ちたら down", () => {
+  const okAt = now();
+  const ok = { at: okAt, lastOkAt: okAt };
+  const old = new Date(Date.now() - 10 * 60_000).toISOString();
+  const dead = { at: old, lastOkAt: old };
+  assert.equal(appviewApiPart([["api-1", ok], ["api-2", ok]]).state, "ok");
+  const half = appviewApiPart([["api-1", ok], ["api-2", dead]]);
+  assert.equal(half.state, "stale");
+  assert.match(half.lastError ?? "", /api-2/);
+  assert.equal(appviewApiPart([["api-1", dead], ["api-2", dead]]).state, "down");
+  assert.equal(appviewApiPart([["api-1", undefined], ["api-2", undefined]]).state, "unknown");
+});
+
+test("AppView の行は分離後のハートビートがあればそちらを見る", () => {
+  const okAt = now();
+  const ok = { at: okAt, lastOkAt: okAt };
+  const legacy = appviewParts((service) =>
+    service === "nagi-appview" || service === "jetstream-appview" ? ok : undefined,
+  );
+  assert.deepEqual(legacy.map((part) => part.name), ["Nagi AppView", "botたん返信の反映"]);
+
+  const split = appviewParts((service) =>
+    service === "nagi-appview-indexer"
+      ? { ...ok, detail: { unindexedBotReplies: 0 } }
+      : service === "nagi-appview-api-1" || service === "jetstream-appview"
+        ? ok
+        : undefined,
+  );
+  assert.deepEqual(split.map((part) => part.name), [
+    "Nagi AppView indexer",
+    "Nagi AppView API",
+    "botたん返信の反映",
+  ]);
+  assert.equal(split[0].state, "ok");
+  assert.equal(split[1].state, "stale");
+  assert.equal(split[2].state, "ok");
 });

@@ -1,6 +1,11 @@
 import { db } from "@bsky-affirmative-bot/database";
 import { sql } from "drizzle-orm";
 import { config } from "../config.js";
+import {
+  completeIndexerRequest,
+  enqueueIndexerRequest,
+  listIndexerRequests,
+} from "../indexerRequests.js";
 import { settleWithin } from "../util/settleWithin.js";
 import { reconcileRepo } from "./reconcileRepo.js";
 
@@ -67,8 +72,45 @@ const shuffle = <T>(values: T[]): T[] => {
   return values;
 };
 
+/**
+ * この DID を次の tick で優先して照合させる。
+ *
+ * 照合はこのプロセスで動く（role=all / indexer）ならメモリの列に入れる。API プロセス
+ * （#274）では DB に積み、indexer が tick ごとに拾う。indexer が再起動中でも依頼は残る。
+ */
 export function prioritizeReconcile(did: string): void {
-  if (did) priority.add(did);
+  if (!did) return;
+  if (config.role !== "api") {
+    priority.add(did);
+    return;
+  }
+  void enqueueReconcileRequest(did);
+}
+
+async function enqueueReconcileRequest(did: string, attempt = 1): Promise<void> {
+  try {
+    await enqueueIndexerRequest("reconcile", did);
+  } catch (error) {
+    if (attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+      return enqueueReconcileRequest(did, attempt + 1);
+    }
+    // 落としても6時間ごとの全件巡回が拾う。
+    console.error("[ERROR][reconcile] Failed to enqueue reconcile request", {
+      did,
+      error,
+    });
+  }
+}
+
+/** API プロセスが DB に積んだ依頼を、優先の列へ移す。消すのは照合が済んでから。 */
+async function pullReconcileRequests(): Promise<void> {
+  try {
+    for (const { subject } of await listIndexerRequests("reconcile"))
+      priority.add(subject);
+  } catch (error) {
+    console.error("[ERROR][reconcile] Failed to read reconcile requests", error);
+  }
 }
 
 export async function listReconcileDids(): Promise<string[]> {
@@ -116,10 +158,18 @@ async function listActiveFirstDids(): Promise<string[]> {
 
 async function runDid(did: string): Promise<void> {
   const signal = abort.signal;
+  const startedAt = new Date();
   try {
     await reconcileRepo(did, undefined, { signal });
     lastSuccess.set(did, Date.now());
     retries.delete(did);
+    // 照合を始めた後に積まれた依頼は残す。その書き込みを今回の照合が見ていないかもしれない。
+    await completeIndexerRequest("reconcile", did, startedAt).catch((error) =>
+      console.error("[ERROR][reconcile] Failed to clear reconcile request", {
+        did,
+        error,
+      }),
+    );
   } catch (error) {
     // 停止で切り上げただけ。失敗として数えず、次の巡回に任せる。
     if (signal.aborted) return;
@@ -162,6 +212,8 @@ async function tick(): Promise<void> {
       nextSweepAt = now + RETRY_BASE_MS;
     }
   }
+  if (stopped) return;
+  await pullReconcileRequests();
   if (stopped) return;
 
   const retryReady = [...retries.entries()]

@@ -1,26 +1,11 @@
-import express from "express";
-import cors from "cors";
+import type { Server } from "node:http";
 import {
   initializeDatabases,
   reportHeartbeat,
 } from "@bsky-affirmative-bot/database";
-import { config } from "./config.js";
+import { appviewHealthService, config } from "./config.js";
 import { logAiRouteTable } from "@bsky-affirmative-bot/shared-configs";
-import { xrpc } from "./routes/xrpc.js";
-import { internal } from "./routes/internal.js";
-import { wellKnownDid } from "./routes/wellKnownDid.js";
-import { passportJwks } from "./routes/passportJwks.js";
-import { getBlob } from "./routes/blob.js";
-import { getStandardSitePublication } from "./routes/standardSitePublication.js";
-import { getVideo } from "./routes/video.js";
-import { getEmojiAsset } from "./routes/emojiAsset.js";
-import { emojiAssetNoStoreHeaders } from "./util/emojiAssetHeaders.js";
-import {
-  createRateLimit,
-  createXrpcRateLimits,
-} from "./middleware/rateLimit.js";
-import { verifyServiceAuth } from "./auth/serviceAuth.js";
-import { errorHandler, notFound } from "./middleware/errors.js";
+import { createInternalApp, createPublicApp } from "./app.js";
 import { startJetstream } from "./ingest/jetstream.js";
 import { startBlueskyPush } from "./services/blueskyPush.js";
 import {
@@ -35,104 +20,54 @@ import { startActorResolveWorker } from "./ingest/actorResolveWorker.js";
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import { privateSpaceTick } from "./privateSpace/sync.js";
 import { emojiGenerationTick } from "./services/emojiGeneration.js";
+import { drainClientRebuildRequests } from "./services/articleRebuild.js";
 import {
   startReconcileWorker,
   stopReconcileWorker,
 } from "./ingest/reconcileWorker.js";
+import { closeDidLocks } from "./ingest/didLock.js";
 import { closeHttpServer } from "./util/closeHttpServer.js";
 import { settleWithin } from "./util/settleWithin.js";
-const app = express();
-app.set("trust proxy", 1);
-// 開発環境では数えない（middleware/rateLimit.ts）。
-const limit = (options: Parameters<typeof createRateLimit>[1]) =>
-  createRateLimit(config.rateLimitEnabled, options);
-app.use(
-  cors({
-    origin: config.clientOrigins,
-    methods: ["GET", "POST", "OPTIONS"],
-    // x-viewer-did は開発直fetch用のカスタムヘッダー。許可名を足すだけで無害
-    // （実際に信用するのは APPVIEW_DEV_TRUST_VIEWER=true のときだけ）。
-    allowedHeaders: ["authorization", "content-type", "x-viewer-did"],
-  }),
-);
-app.use(`/xrpc/com.suibari.nagi.putDraft`, express.json({ limit: "128kb" }));
-app.use(express.json({ limit: "32kb" }));
-app.get("/health", (_req, res) =>
-  res.json({ ok: true, pushConfigured: Boolean(config.vapid) }),
-);
-app.get("/.well-known/did.json", wellKnownDid);
-// SSO チケットの検証用公開鍵。消費アプリがサーバ側から取りに来る公開エンドポイント。
-app.get("/.well-known/nagi-passport-jwks.json", passportJwks);
-app.use(
-  "/xrpc",
-  // 認証済みは検証した DID ごと、それ以外は IP ごとに数える（middleware/rateLimit.ts）。
-  createXrpcRateLimits({
-    enabled: config.rateLimitEnabled,
-    // `/xrpc` の下では path が `/<nsid>`。PDS は lxm にその NSID を入れて発行する。
-    verify: (req) => verifyServiceAuth(req, req.path.slice(1)),
-    limit: 60,
-    emojiReadLimit: config.emojiReadRateLimit,
-    authFailureLimit: config.authFailureRateLimit,
-  }),
-  xrpc,
-);
-app.get(
-  "/api/standard-site/publication/:did",
-  limit({ windowMs: 60_000, limit: 60 }),
-  getStandardSitePublication,
-);
-app.get(
-  "/api/blob/:did/:cid",
-  limit({ windowMs: 60_000, limit: 120 }),
-  getBlob,
-);
-// プレイリスト1回とセグメント数本で1再生。タイムラインのサムネイルもここを通る。
-app.get(
-  "/api/video/:did/:cid/:file",
-  limit({ windowMs: 60_000, limit: 300 }),
-  getVideo,
-);
-app.get(
-  "/api/emoji-asset/:did/:rkey/:cid",
-  (_req, res, next) => {
-    // rate limiterやroute handlerが返す失敗をCDNへ残さない。成功時だけimmutableへ上書きする。
-    res.set(emojiAssetNoStoreHeaders());
-    next();
-  },
-  limit({ windowMs: 60_000, limit: config.emojiAssetRateLimit }),
-  getEmojiAsset,
-);
-app.use(notFound);
-app.use(errorHandler);
+
+/**
+ * 役割（config.role、#274）ごとに起動するもの:
+ *
+ * | | all | api | indexer |
+ * |---|---|---|---|
+ * | 公開 API（:NAGI_PORT） | ○ | ○ | |
+ * | 非公開 space の回収（credential はプロセスごとのメモリ） | ○ | ○ | |
+ * | 内部 API（127.0.0.1:NAGI_APPVIEW_INTERNAL_PORT） | ○ | | ○ |
+ * | Jetstream・照合・Push・各 worker | ○ | | ○ |
+ *
+ * indexer は必ず1本だけ動かす（Push の二重送信、照合の競合を防ぐ）。api は何本並べてもよい。
+ */
+const servesApi = config.role !== "indexer";
+const runsIndexer = config.role !== "api";
+
 logAiRouteTable({ prefixes: ["OLLAMA_"] });
 await initializeDatabases();
 
 // 待ち受けは DB がつながった時点で始める。Jetstream・Push・各 worker の起動を待つと、
-// その分だけ再起動のたびに API が到達不能になる（#274）。取り込みの開始が数秒遅れても
+// その分だけ再起動のたびに API が到達不能になる。取り込みの開始が数秒遅れても
 // API の応答には関係しない。
-const onListen = () =>
-  console.log(
-    `Nagi AppView listening on ${config.host ?? "(default)"}:${config.port}`,
-  );
-const server = config.host
-  ? app.listen(config.port, config.host, onListen)
-  : app.listen(config.port, onListen);
-
-// サービス間通信(/internal)は公開アプリとは別のリスナーに載せ、127.0.0.1 だけに束縛する。
-// 認可はこの束縛そのもの。公開 app 側に mount すると誰でも叩けるようになるので分ける。
-const internalApp = express();
-internalApp.use(express.json({ limit: "32kb" }));
-internalApp.use("/internal", internal);
-internalApp.use(notFound);
-internalApp.use(errorHandler);
-const internalServer = internalApp.listen(
-  config.internalPort,
-  "127.0.0.1",
-  () =>
+let server: Server | undefined;
+if (servesApi) {
+  const app = createPublicApp();
+  const name = config.role === "api" ? `Nagi AppView API (${config.instanceName})` : "Nagi AppView";
+  const onListen = () =>
+    console.log(`${name} listening on ${config.host ?? "(default)"}:${config.port}`);
+  server = config.host
+    ? app.listen(config.port, config.host, onListen)
+    : app.listen(config.port, onListen);
+}
+let internalServer: Server | undefined;
+if (runsIndexer) {
+  internalServer = createInternalApp().listen(config.internalPort, "127.0.0.1", () =>
     console.log(
       `Nagi AppView internal API listening on 127.0.0.1:${config.internalPort}`,
     ),
-);
+  );
+}
 
 let shuttingDown = false;
 const timers: Array<NodeJS.Timeout | undefined> = [];
@@ -162,13 +97,17 @@ const shutdown = async (signal: string) => {
   }, SHUTDOWN_DEADLINE_MS).unref();
   for (const timer of timers) clearInterval(timer);
   const [, , reconcileStopped, ingestStopped] = await Promise.all([
-    closeHttpServer(server, SHUTDOWN_GRACE_MS),
-    closeHttpServer(internalServer, SHUTDOWN_GRACE_MS),
-    stopReconcileWorker(SHUTDOWN_GRACE_MS),
+    server ? closeHttpServer(server, SHUTDOWN_GRACE_MS) : undefined,
+    internalServer
+      ? closeHttpServer(internalServer, SHUTDOWN_GRACE_MS)
+      : undefined,
+    runsIndexer ? stopReconcileWorker(SHUTDOWN_GRACE_MS) : true,
     settleWithin([stream?.close(), blueskyPush?.close()], SHUTDOWN_GRACE_MS),
   ]);
+  await settleWithin([closeDidLocks()], 1_000);
   console.log("[INFO][APPVIEW] shutdown complete", {
     signal,
+    role: config.role,
     durationMs: Date.now() - startedAt,
     reconcileStopped,
     ingestStopped,
@@ -178,23 +117,32 @@ const shutdown = async (signal: string) => {
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 process.on("SIGINT", () => void shutdown("SIGINT"));
 
-stream = await startJetstream();
-// Bluesky の通知の Push。VAPID が無い環境では始めない。失敗しても AppView は止めない。
-blueskyPush = await startBlueskyPush().catch((error) => {
-  console.error("[ERROR][BLUESKY_PUSH] failed to start:", error);
-  return undefined;
-});
+const healthService = appviewHealthService();
+const heartbeat = setInterval(() => {
+  // indexer は、投稿済みなのに AppView に無い botたんの返信数を添える。監視ダッシュボードが読む。
+  reportHeartbeat(healthService, runsIndexer ? { ...unindexedBotReplies() } : undefined).catch(
+    (error) => console.error("[ERROR][APPVIEW] Failed to report heartbeat:", error),
+  );
+}, 30_000);
+heartbeat.unref();
+timers.push(heartbeat);
+reportHeartbeat(healthService).catch(() => {});
+
+if (servesApi) {
+  // 非公開 space の回収。即時の取り込みは受け渡し（syncPrivateSpace）と通知が担うので、
+  // ここは通知の取り込みに失敗した人を拾い直すだけ。間隔は体感の待ち時間に乗らない。
+  // credential は受け渡しを受けた API プロセスのメモリにしか無いので、API 側で回す。
+  timers.push(
+    startWorkerLoop({
+      name: "PRIVATE_SPACE",
+      intervalMs: 60_000,
+      tick: () => privateSpaceTick(),
+    }),
+  );
+}
+
 /** 取り込み以外の worker 群。起動の途中で停止が始まっていたら起こさない。 */
-const startWorkers = () => {
-  const appviewHeartbeat = setInterval(() => {
-    // 投稿済みなのに AppView に無い botたんの返信数。監視ダッシュボードが読む。
-    reportHeartbeat("nagi-appview", { ...unindexedBotReplies() }).catch((error) =>
-      console.error("[ERROR][APPVIEW] Failed to report heartbeat:", error),
-    );
-  }, 30_000);
-  appviewHeartbeat.unref();
-  timers.push(appviewHeartbeat);
-  reportHeartbeat("nagi-appview").catch(() => {});
+const startIndexerWorkers = () => {
   // NL検索(意味検索)用の投稿本文埋め込みを非同期生成（既存投稿のバックフィルも兼ねる）。
   // OLLAMA_BASE_URL 未設定なら実質 no-op。
   startEmbeddingWorker();
@@ -219,17 +167,26 @@ const startWorkers = () => {
       tick: () => emojiGenerationTick(),
     }),
   );
-  // 非公開 space の回収。即時の取り込みは受け渡し（syncPrivateSpace）と通知が担うので、
-  // ここは通知の取り込みに失敗した人を拾い直すだけ。間隔は体感の待ち時間に乗らない。
+  // API プロセスが積んだクライアント再ビルドの依頼。間引きは indexer だけが持つ。
   timers.push(
     startWorkerLoop({
-      name: "PRIVATE_SPACE",
-      intervalMs: 60_000,
-      tick: () => privateSpaceTick(),
+      name: "CLIENT_REBUILD",
+      intervalMs: 5_000,
+      tick: () => drainClientRebuildRequests(),
     }),
   );
 };
-if (!shuttingDown) startWorkers();
+
+if (runsIndexer) {
+  stream = await startJetstream();
+  // Bluesky の通知の Push。VAPID が無い環境では始めない。失敗しても AppView は止めない。
+  blueskyPush = await startBlueskyPush().catch((error) => {
+    console.error("[ERROR][BLUESKY_PUSH] failed to start:", error);
+    return undefined;
+  });
+  if (!shuttingDown) startIndexerWorkers();
+}
+
 // 本番機がうっかり NODE_ENV=development で起動していたら、ここで気づけるようにする。
 // 開発補助は config.dev に集約してあるので、この1行が「何が開いているか」の一覧になる。
 if (config.dev) {

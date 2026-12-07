@@ -1,0 +1,23 @@
+# Nagi AppView の公開 API 2本目（#274）。nginx の upstream（127.0.0.1:3202）が
+# 127.0.0.1:3212 と :3213 へ振り分ける。デプロイは1本ずつ再起動する（scripts/deploy.sh）。
+#
+# 配置は scripts/systemd/install-nagi-appview-split.sh。手順は docs/nagi-appview-split.md。
+# EnvironmentFile を使わない理由は nagi-appview-indexer.service を参照。
+[Unit]
+Description=Nagi AppView API 2
+After=docker.service
+Conflicts=nagi-appview.service
+
+[Service]
+Environment=NAGI_APPVIEW_ROLE=api
+Environment=NAGI_APPVIEW_INSTANCE=api-2
+Environment=NAGI_APPVIEW_API_INSTANCES=2
+Environment=NAGI_HOST=127.0.0.1
+Environment=NAGI_PORT=3213
+WorkingDirectory=/home/suibari/work/bsky-affirmative-bot/apps/nagi_appview
+ExecStart=/usr/local/bin/node --env-file=../../.env dist/index.js
+Restart=always
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

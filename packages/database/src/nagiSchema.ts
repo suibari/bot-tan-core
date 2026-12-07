@@ -842,6 +842,28 @@ export const nagiIngestState = nagiSchema.table("ingest_state", {
     .defaultNow()
     .notNull(),
 });
+/**
+ * API プロセスから indexer（取り込み・worker の1本）への依頼（#274）。
+ *
+ * API を分けた後は、照合の優先依頼やクライアントの再ビルドをプロセス内の関数呼び出しで
+ * 渡せない。HTTP で渡すと indexer の再起動中に落ちるので、DB に積んで indexer が拾う。
+ * 同じ依頼は (kind, subject) で1行にまとまる。indexer が止まっていても行は残る。
+ *
+ * - kind=reconcile: subject は DID。照合が済んだら消す（reconcileWorker）。
+ * - kind=client_rebuild: subject は "article"、payload は理由。拾った時点で消す。
+ */
+export const nagiIndexerRequests = nagiSchema.table(
+  "indexer_requests",
+  {
+    kind: text("kind").notNull(),
+    subject: text("subject").notNull(),
+    payload: text("payload"),
+    requestedAt: timestamp("requested_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.subject] })],
+);
 export const nagiProcessedEvents = nagiSchema.table("processed_events", {
   id: text("id").primaryKey(),
   timeUs: bigint("time_us", { mode: "number" }).notNull(),

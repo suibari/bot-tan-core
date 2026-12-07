@@ -19,6 +19,10 @@ export type HealthService =
   | 'bsky-bot'
   | 'nagi-bot'
   | 'nagi-appview'
+  /** #274 で分離した後の AppView。取り込み・worker の1本と、API の2本。 */
+  | 'nagi-appview-indexer'
+  | 'nagi-appview-api-1'
+  | 'nagi-appview-api-2'
   | 'local-llm'
   | 'ollama-placement'
   | 'gemini';

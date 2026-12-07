@@ -1,6 +1,7 @@
 import {
   db,
   client,
+  createSideClient,
   initializeDatabases,
   bot_state,
   followers,
@@ -44,7 +45,7 @@ import { generateEmbedding } from './ollamaEmbed.js';
 import { tryUpsertBotMemoryDocument } from './botMemory.js';
 import { LanguageName, LIMIT_REQUEST_PER_DAY_GEMINI, DailyReport, Stats } from '@bsky-affirmative-bot/shared-configs';
 
-export { initializeDatabases, db, client, subscribers, followers, diaryJobs };
+export { initializeDatabases, db, client, createSideClient, subscribers, followers, diaryJobs };
 // affirmative_bot スキーマの生テーブル。名前が汎用的すぎて nagi 側と紛らわしいので bot* に
 // 揃えて出す。Nagi の退会処理が「Nagi 由来の行だけ」を消すために必要。
 export {

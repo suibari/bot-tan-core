@@ -544,6 +544,70 @@ export function botReplyIndexPart(
   };
 }
 
+/**
+ * 並べた AppView API（nagi-appview-api-1 / -2、#274）をまとめて1行にする。
+ * 1本でも生きていれば応答は続くので、全部落ちたときだけ down、一部なら stale。
+ */
+export function appviewApiPart(
+  records: Array<[instance: string, record: HeartbeatRecord | undefined]>,
+): HealthPart {
+  const name = "Nagi AppView API";
+  const parts = records.map(([instance, record]) => ({
+    instance,
+    part: partFromHeartbeat(name, record),
+  }));
+  const states = parts.map(({ part }) => part.state);
+  const state: HealthState = states.every((value) => value === "ok")
+    ? "ok"
+    : states.every((value) => value === "unknown")
+      ? "unknown"
+      : states.some((value) => value === "ok" || value === "stale")
+        ? "stale"
+        : "down";
+  const lastOkAt = parts
+    .map(({ part }) => part.lastOkAt)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1);
+  const failing = parts.filter(({ part }) => part.state !== "ok");
+  return {
+    name,
+    state,
+    ...(lastOkAt ? { lastOkAt } : {}),
+    ...(state !== "ok" && failing.length
+      ? {
+          lastError: failing
+            .map(({ instance, part }) => `${instance}: ${part.lastError ?? part.state}`)
+            .join(" / "),
+        }
+      : {}),
+  };
+}
+
+/**
+ * Nagi AppView の行。#274 で indexer と API に分けた後はそれぞれのハートビートを見る。
+ * 分離前（1プロセス）のハートビート nagi-appview しか無ければ、従来どおり1行で出す。
+ */
+export function appviewParts(get: (service: HealthService) => HeartbeatRecord | undefined): HealthPart[] {
+  const indexer = get("nagi-appview-indexer");
+  const api1 = get("nagi-appview-api-1");
+  const api2 = get("nagi-appview-api-2");
+  if (!indexer && !api1 && !api2) {
+    return [
+      servicePart("Nagi AppView", get("nagi-appview"), get("jetstream-appview")),
+      botReplyIndexPart(get("nagi-appview")),
+    ];
+  }
+  return [
+    servicePart("Nagi AppView indexer", indexer, get("jetstream-appview")),
+    appviewApiPart([
+      ["api-1", api1],
+      ["api-2", api2],
+    ]),
+    botReplyIndexPart(indexer),
+  ];
+}
+
 const inGroup = (group: HealthPartGroup, part: HealthPart): HealthPart => ({ ...part, group });
 
 const tile = (parts: HealthPart[]): HealthTileStatus => ({
@@ -669,8 +733,7 @@ export async function buildHealthSnapshot(): Promise<HealthSnapshot> {
     botServer: tile([
       inGroup("bsky", servicePart("Bluesky botたん", get("bsky-bot"), get("jetstream-bsky"))),
       inGroup("nagi", servicePart("Nagi botたん", get("nagi-bot"), get("jetstream-nagi"))),
-      inGroup("nagi", servicePart("Nagi AppView", get("nagi-appview"), get("jetstream-appview"))),
-      inGroup("nagi", botReplyIndexPart(get("nagi-appview"))),
+      ...appviewParts(get).map((part) => inGroup("nagi", part)),
     ]),
     localLlm: tile([partFromProbe("Ollama API", localLlmProbe), ollamaPlacementPart(get("ollama-placement"))]),
     webSearch: tile([partFromProbe("検索 gateway", searxngProbe), searchBudgetPart]),

@@ -8,7 +8,7 @@ import {
 } from "@bsky-affirmative-bot/database";
 import { BLUEMOJI_ITEM, NAGI, type ReactionSenderView } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
-import { config } from "../config.js";
+import { config, perApiInstance } from "../config.js";
 import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { operatorVisibility } from "./mutes.js";
 import { searchPostVisibility } from "./timeline.js";
@@ -21,8 +21,11 @@ import {
   type ReportReason,
 } from "../services/reports/notify.js";
 
-/** 1人あたり1時間に送れる件数。誤操作の連打と、運営チャンネルを埋める嫌がらせの両方を止める。 */
-const RATE_LIMIT = 10;
+/**
+ * 1人あたり1時間に送れる件数。誤操作の連打と、運営チャンネルを埋める嫌がらせの両方を止める。
+ * プロセスごとのメモリで数えるので、並べた API の本数で割る（#274）。
+ */
+const RATE_LIMIT = perApiInstance(10);
 const RATE_WINDOW_MS = 60 * 60_000;
 const COMMENT_MAX = 1000;
 

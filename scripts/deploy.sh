@@ -27,6 +27,7 @@ RESTART_NAGI_APPVIEW=false
 RESTART_FEDI=false
 RESTART_SEARXNG=false
 SEARXNG_FAILED=false
+APPVIEW_FAILED=false
 PUSH_DB=false
 PUBLISH_LEXICON=false
 
@@ -126,9 +127,40 @@ if [ "$RESTART_DISCORD" = true ]; then
     sudo systemctl restart discord-bot.service
 fi
 
+# API が待ち受けを再開したかを確かめる。次の API を止める前に、こちらが応答できる状態にする。
+wait_appview_api() {
+    local instance="$1" port="$2"
+    for _ in $(seq 1 60); do
+        if curl -sf --max-time 2 "http://127.0.0.1:${port}/health" | grep -q "\"instance\":\"${instance}\""; then
+            return 0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+
 if [ "$RESTART_NAGI_APPVIEW" = true ]; then
-    echo "♻️  Restarting Nagi AppView..."
-    sudo systemctl restart nagi-appview.service
+    if systemctl is-enabled --quiet nagi-appview-api-1.service 2>/dev/null; then
+        # 分離後（#274）。indexer の再起動中は取り込みが遅れるだけで、API は止まらない。
+        # API は1本ずつ再起動し、戻ったのを確かめてから次へ進む。戻らなければ残りは
+        # 再起動せず、動いているほうで応答を続ける。
+        echo "♻️  Restarting Nagi AppView indexer..."
+        sudo systemctl restart nagi-appview-indexer.service
+        for i in 1 2; do
+            instance="api-${i}"
+            port=$((3211 + i))
+            echo "♻️  Restarting Nagi AppView ${instance}..."
+            sudo systemctl restart "nagi-appview-${instance}.service"
+            if ! wait_appview_api "$instance" "$port"; then
+                echo "❌ Nagi AppView ${instance} did not come back on :${port}; skipping the rest." >&2
+                APPVIEW_FAILED=true
+                break
+            fi
+        done
+    else
+        echo "♻️  Restarting Nagi AppView..."
+        sudo systemctl restart nagi-appview.service
+    fi
 fi
 
 if [ "$RESTART_FEDI" = true ]; then
@@ -139,6 +171,11 @@ fi
 if [ "$PUBLISH_LEXICON" = true ]; then
     echo "♻️  Publishing Lexicon..."
     pnpm --filter ./packages/nagi-lexicon lex:publish
+fi
+
+if [ "$APPVIEW_FAILED" = true ]; then
+    echo "❌ Nagi AppView の API が再起動後に応答しませんでした。journalctl -u nagi-appview-api-* を確認してください。" >&2
+    exit 1
 fi
 
 if [ "$SEARXNG_FAILED" = true ]; then
