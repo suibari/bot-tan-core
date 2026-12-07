@@ -2,6 +2,7 @@ import {
   pgTable,
   text,
   integer,
+  boolean,
   timestamp,
   jsonb,
   serial,
@@ -477,16 +478,47 @@ export const repo_write_points = affirmativeBotSchema.table(
   (table) => [index("repo_write_points_did_created_idx").on(table.did, table.created_at)],
 );
 
-export const gifts = affirmativeBotSchema.table("gifts", {
-  id: serial("id").primaryKey(),
-  did: text("did").notNull(),
-  content: text("content").notNull(),
-  created_at: timestamp("created_at").defaultNow().notNull(),
-  updated_at: timestamp("updated_at").defaultNow().notNull(),
-  status: text("status").default("new").notNull(),
-  // "new": 未言及, "introduced": 新着紹介済み, "used": 使用報告済み（再選択あり）
-  // updated_at から3日経過で再使用可能
-});
+export const gifts = affirmativeBotSchema.table(
+  "gifts",
+  {
+    id: serial("id").primaryKey(),
+    did: text("did").notNull(),
+    content: text("content").notNull(),
+    created_at: timestamp("created_at").defaultNow().notNull(),
+    updated_at: timestamp("updated_at").defaultNow().notNull(),
+    status: text("status").default("new").notNull(),
+    // "new": 未言及, "introduced": 新着紹介済み, "used": 使用報告済み（再選択あり）
+    // updated_at から3日経過で再使用可能
+    //
+    // decor_* はお部屋（bot-tan-room）に贈り物の絵を飾るための列。status とは独立している。
+    // bot-tan-room の /api/gift が審査（Gemini）と同じ呼び出しで得た描写を書き、
+    // 自宅の画像生成ワーカーが pending を描いて ready にする（bot-tan-room ops/gift-decor.md）。
+    /** 贈り物の見た目の英語描写。画像生成の材料。物として描けない贈り物は null。 */
+    decor_visual: text("decor_visual"),
+    /** 女の子が手で持てるか（手に持たせる演出用）。 */
+    decor_holdable: boolean("decor_holdable"),
+    /** S: 手のひら / M: 両手 / L: 胴体より大きい。 */
+    decor_size: text("decor_size"),
+    /**
+     * none: 飾らない / pending: 描画待ち / generating: 描画中 / ready: 飾り中（display_until まで） /
+     * failed: 描画をあきらめた / hidden: 運用で外した（問題のある絵をすぐ消すため）
+     */
+    decor_status: text("decor_status").default("none").notNull(),
+    /** R2 上の透過PNGのキー（decor/<id>.png）。 */
+    decor_image_key: text("decor_image_key"),
+    /** 飾る期限。ready にした時刻 + 7日。 */
+    decor_display_until: timestamp("decor_display_until", { withTimezone: true }),
+    /** 描画を試した回数。上限を超えたら failed にする。 */
+    decor_attempts: integer("decor_attempts").default(0).notNull(),
+  },
+  (table) => [
+    check(
+      "gifts_decor_status_check",
+      sql`${table.decor_status} in ('none', 'pending', 'generating', 'ready', 'failed', 'hidden')`,
+    ),
+    check("gifts_decor_size_check", sql`${table.decor_size} is null or ${table.decor_size} in ('S', 'M', 'L')`),
+  ],
+);
 
 /**
  * お部屋で起きたできごと。
