@@ -261,6 +261,23 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 両方が積む。積むかどうかの判定は `decideNagiReplyJob`（bot-runtime）の1か所に置き、
 片方だけ条件を変えないこと。
 
+## Nagi AppView の停止と起動
+
+**AppView の停止にかかる時間は、そのまま API の到達不能時間になる。** 停止処理で何かを
+「終わるまで」待たないこと。
+
+2026-12-07 のデプロイでは、停止に34秒かかった。照合（reconcile）が処理中のリポジトリを
+終えるまで待っていたため（PDS を読みながら1件に数秒〜数十秒）。
+
+- 停止は `SHUTDOWN_GRACE_MS`（3秒）まで待ち、`SHUTDOWN_DEADLINE_MS`（8秒）で必ず抜ける
+  （`src/index.ts`）。systemd の `TimeoutStopSec` は15秒（`scripts/systemd/nagi-appview.service`）。
+- 照合は `AbortSignal` でレコード1件の切れ目に切り上げる。冪等なので、残りは次の巡回が拾う。
+  新しい長い処理を足すときも、待たずに捨てて次の起動でやり直せる形にする。
+- 待ち受けは DB がつながった時点で始める。Jetstream・Push・worker の起動はその後。
+  `listen` の前に時間のかかる初期化を足さないこと。
+- デプロイ（`scripts/deploy.sh`）は、変更のあったワークスペースとそれに依存するアプリだけを
+  再起動する。テスト・文書・`scripts/` だけの変更では再起動しない。
+
 ## Nagi の利用登録
 
 **Nagi の利用者かどうかの正本は AppView の `nagi.registrations` で、PDS の profile ではない。**

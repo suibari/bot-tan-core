@@ -7,6 +7,12 @@ export type RetryNotice<T> = {
 
 export class SerialRetryQueue<T> {
   private accepting = true;
+  private discarding = false;
+  private stopDiscarding!: () => void;
+  /** discardPending で close したときに解決する。再試行の待ちをここで打ち切る。 */
+  private readonly discarded = new Promise<void>((resolve) => {
+    this.stopDiscarding = resolve;
+  });
   private tail = Promise.resolve();
   private pending = 0;
 
@@ -24,6 +30,7 @@ export class SerialRetryQueue<T> {
       .then(async () => {
         let attempt = 0;
         for (;;) {
+          if (this.discarding) return;
           try {
             await this.handler(item);
             return;
@@ -33,8 +40,9 @@ export class SerialRetryQueue<T> {
               30_000,
               1_000 * 2 ** Math.min(attempt - 1, 5),
             );
+            if (this.discarding) return;
             this.onRetry({ item, error, attempt, delayMs });
-            await this.wait(delayMs);
+            await Promise.race([this.wait(delayMs), this.discarded]);
           }
         }
       })
@@ -48,8 +56,19 @@ export class SerialRetryQueue<T> {
     return this.pending;
   }
 
-  async close(): Promise<void> {
+  /**
+   * 受け付けを止め、列が空になるまで待つ。
+   *
+   * `discardPending` では、処理中の1件だけを待ち、まだ始めていない分と再試行待ちは捨てる。
+   * 取り込みのカーソルは処理し終えたイベントでしか進まないので、捨てた分は次の起動で
+   * 読み直される。停止を列の長さに比例させないために使う。
+   */
+  async close(options: { discardPending?: boolean } = {}): Promise<void> {
     this.accepting = false;
+    if (options.discardPending) {
+      this.discarding = true;
+      this.stopDiscarding();
+    }
     await this.tail;
   }
 }

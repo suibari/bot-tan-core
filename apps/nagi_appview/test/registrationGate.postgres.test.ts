@@ -165,3 +165,19 @@ test("照合は登録の無い DID の行を PDS を見ずに外す", { skip: !t
   assert.equal(stats.deleted, 1);
   assert.equal(await indexed(postUri(author, "orphan")), false);
 });
+
+test("照合は停止の合図でレコードを反映する前に切り上げる", { skip: !testUrl }, async () => {
+  const author = did("abort");
+  await registerViewer(author, noReconcile);
+  await applyMutation(postEvent(author, "kept"));
+  await client`delete from nagi.registrations where did = ${author}`;
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    reconcileRepo(author, undefined, { signal: controller.signal }),
+    { name: "AbortError" },
+  );
+  // 何も消さずに抜ける。続きは次の巡回が拾う。
+  assert.equal(await indexed(postUri(author, "kept")), true);
+});

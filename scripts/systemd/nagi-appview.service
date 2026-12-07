@@ -1,0 +1,23 @@
+# Nagi AppView の systemd ユニット。本番機へは次で配置する（デプロイでは置き換えない）。
+#
+#   sudo install -m 644 scripts/systemd/nagi-appview.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl restart nagi-appview
+#
+# 停止にかかる時間がそのまま API の到達不能時間になる（#274）。
+# - pnpm を挟まず node を直接起動する。pnpm の起動ぶん（約0.5秒）が縮み、SIGTERM も
+#   node が直接受ける（pnpm を挟むと pnpm が先に「失敗」として抜け、ログが汚れる）。
+# - アプリ側は8秒で必ず抜ける（src/index.ts の SHUTDOWN_DEADLINE_MS）。TimeoutStopSec は
+#   その上に余裕を持たせた値で、既定の90秒まで待たない。
+[Unit]
+Description=Nagi AppView Server
+After=docker.service jetstreamproxy.service
+
+[Service]
+EnvironmentFile=/home/suibari/work/bsky-affirmative-bot/.env
+WorkingDirectory=/home/suibari/work/bsky-affirmative-bot/apps/nagi_appview
+ExecStart=/usr/local/bin/node --env-file=../../.env dist/index.js
+Restart=always
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

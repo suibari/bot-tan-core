@@ -458,6 +458,7 @@ async function removeUnregisteredRepo(
   did: string,
   onlyCollection: string | undefined,
   startedAt: number,
+  signal: AbortSignal | undefined,
 ): Promise<ReconcileStats> {
   const stats: ReconcileStats = {
     created: 0,
@@ -471,12 +472,14 @@ async function removeUnregisteredRepo(
     ? USER_COLLECTIONS.filter((collection) => collection === onlyCollection)
     : USER_COLLECTIONS;
   for (const collection of collections) {
+    signal?.throwIfAborted();
     const local = await localRecords(did, collection);
     for (const [uri, localRecord] of local) {
       if (localRecord.tombstoned) {
         stats.unchanged++;
         continue;
       }
+      signal?.throwIfAborted();
       await withDidLock(did, () =>
         applyMutation(eventFor(did, collection, "delete", { uri })),
       );
@@ -492,13 +495,19 @@ async function removeUnregisteredRepo(
   return stats;
 }
 
+/**
+ * `signal` は停止時の中断用。レコード1件の反映（applyMutation）の切れ目でだけ確かめるので、
+ * 中断しても行が半端に書かれることはない。残りは次の巡回が拾う。
+ */
 export async function reconcileRepo(
   did: string,
   onlyCollection?: string,
+  options: { signal?: AbortSignal } = {},
 ): Promise<ReconcileStats> {
+  const { signal } = options;
   const startedAt = Date.now();
   if (did !== config.botDid && !(await isNagiRegistered(did)))
-    return removeUnregisteredRepo(did, onlyCollection, startedAt);
+    return removeUnregisteredRepo(did, onlyCollection, startedAt, signal);
   const pds = await resolvePdsUrl(did);
   const allowed = did === config.botDid ? BOT_COLLECTIONS : USER_COLLECTIONS;
   const collections = onlyCollection
@@ -519,6 +528,7 @@ export async function reconcileRepo(
   };
 
   for (const collection of collections) {
+    signal?.throwIfAborted();
     let remote: RepoRecord[];
     let local: Awaited<ReturnType<typeof localRecords>>;
     try {
@@ -548,6 +558,7 @@ export async function reconcileRepo(
         stats.unchanged++;
         continue;
       }
+      signal?.throwIfAborted();
       const result = await applyCurrentRecord(pds, did, collection, uri);
       if (result === "deleted") stats.deleted++;
       else stats.updated++;
@@ -559,6 +570,7 @@ export async function reconcileRepo(
         stats.invalid++;
         // PDSに規格外レコードが残る限り、未投影のものを毎回 delete 扱いしない。
         if (localRecord) {
+          signal?.throwIfAborted();
           const result = await applyCurrentRecord(
             pds,
             did,
@@ -574,6 +586,7 @@ export async function reconcileRepo(
         stats.unchanged++;
         continue;
       }
+      signal?.throwIfAborted();
       const result = await applyCurrentRecord(pds, did, collection, record.uri);
       if (result === "deleted") stats.deleted++;
       else if (local.has(record.uri)) stats.updated++;
