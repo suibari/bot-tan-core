@@ -245,6 +245,10 @@ export const config = {
   // クライアントは起動時にお気に入りと使用履歴の絵文字を1件ずつ確かめ直すので、
   // API 全体の60回/分とは分けて持つ。
   emojiReadRateLimit: integer("NAGI_EMOJI_READ_RATE_LIMIT", 600, 1, 100_000),
+  // `/xrpc` で検証に失敗した Bearer の枠。IP ごと・1分あたり。超えた IP の Bearer は
+  // 検証せずに 429 にする（偽 JWT の iss を変えて DID 解決を外へ撒かせないため）。
+  // 正当なリクエストは PDS の IP から来るので、期限切れなどの失敗が混ざる余地を残す。
+  authFailureRateLimit: integer("NAGI_AUTH_FAILURE_RATE_LIMIT", 30, 1, 100_000),
   // 開発環境ではレート制限を数えない（middleware/rateLimit.ts）。
   rateLimitEnabled: !isDev,
   affirmationThreshold: integer(
