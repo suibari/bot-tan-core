@@ -66,37 +66,49 @@ const countsPerDid = (did: string) => did.startsWith("did:plc:");
 /**
  * 検証に失敗した Bearer の回数を IP ごとに持つ store。
  *
- * express-rate-limit から呼ばれる increment は覗くだけで数えない（失敗かどうかは検証の
- * 後でしか分からない）。実際に数えるのは identifyViewer が失敗を見たときの record。
- * こうすると、正当な Bearer がどれだけ同じ IP（PDS）から来ても枠を食わない。
+ * Bearer 付きのリクエストはゲートを通った時点で失敗として仮に数え（increment）、
+ * identifyViewer が検証の成功を見たら1つ戻す（refund）。失敗ならそのまま失敗の記録になる。
+ *
+ * 検証が終わってから数える形だと、同じ IP から偽の Bearer を同時に何本も送ったとき、
+ * どれも「失敗0件」の時点でゲートを抜けて検証（＝偽 DID の外部解決）へ進んでしまう。
+ * 先に数えておけば、同時に来た分も枠に入る。正当な Bearer は返金されるので、同じ IP
+ * （PDS）からいくら来ても枠は食わない。
  */
 class AuthFailureStore implements Store {
   private readonly inner = new MemoryStore();
-  private windowMs = 60_000;
   localKeys = true;
   init(options: Options) {
-    this.windowMs = options.windowMs;
     this.inner.init(options);
   }
   async get(key: string) {
     return this.inner.get(key);
   }
   async increment(key: string): Promise<ClientRateLimitInfo> {
-    const info = await this.inner.get(key);
+    const info = await this.inner.increment(key);
+    // MemoryStore は窓が替わると同じ Date を書き換えるので、数えた時点の窓を写しで渡す。
+    // refund はこれを見て、別の窓の数を減らさないようにする。
     return {
-      totalHits: (info?.totalHits ?? 0) + 1,
-      // まだ失敗が無い IP は、数え始めたときの窓をそのまま見せる。
-      resetTime: info?.resetTime ?? new Date(Date.now() + this.windowMs),
+      totalHits: info.totalHits,
+      resetTime: info.resetTime && new Date(info.resetTime.getTime()),
     };
   }
-  async decrement() {}
+  async decrement(key: string) {
+    await this.inner.decrement(key);
+  }
   async resetKey(key: string) {
     await this.inner.resetKey(key);
   }
-  record(key: string) {
-    return this.inner.increment(key);
+  /** ゲートで仮に数えた分を、検証が通ったので戻す。数えた窓が終わっていれば何もしない。 */
+  async refund(key: string, chargedWindow: Date | undefined) {
+    const current = await this.inner.get(key);
+    if (!current?.resetTime || !chargedWindow) return;
+    if (current.resetTime.getTime() !== chargedWindow.getTime()) return;
+    await this.inner.decrement(key);
   }
 }
+
+/** ゲートが数えた結果を置く req のプロパティ。後ろの枠の `rateLimit` と混ざらないよう分ける。 */
+const AUTH_FAILURE_INFO = "authFailureRateLimit";
 
 export type XrpcRateLimitOptions = {
   enabled: boolean;
@@ -113,9 +125,11 @@ export type XrpcRateLimitOptions = {
 /**
  * `/xrpc` の前に置くレート制限一式。
  *
- * 1. 検証に失敗した Bearer が IP ごとの枠を超えていたら、検証せずに 429。偽の iss を
- *    変えながら送ると、検証のたびにその DID を外へ解決しに行くため、ここで止める。
- * 2. Bearer を検証し、通れば DID、通らなければ IP をキーにする（失敗は 1 の枠に数える）。
+ * 1. Bearer 付きのリクエストを IP ごとに失敗として仮に数え、枠を超えていたら検証せずに
+ *    429。偽の iss を変えながら送ると、検証のたびにその DID を外へ解決しに行くため、
+ *    ここで止める。同時に送られた分も、この時点で数に入る。
+ * 2. Bearer を検証し、通れば DID、通らなければ IP をキーにする。通ったら 1 で数えた分を
+ *    戻し、通らなければそのまま失敗として残す。
  *    401 にするかはルートの optional/requiredServiceAuth が決める。検証結果は
  *    verifyServiceAuth がリクエストごとに覚えるので、ルート側で DID 解決をやり直さない。
  * 3. 絵文字の読み取りと API 全体の枠を、2 のキーで数える。
@@ -130,6 +144,7 @@ export function createXrpcRateLimits(
     limit: options.authFailureLimit,
     keyGenerator: ipKey,
     store: failures,
+    requestPropertyName: AUTH_FAILURE_INFO,
     skip: (req) => !hasBearer(req),
   });
   const identifyViewer: RequestHandler = async (req, _res, next) => {
@@ -139,8 +154,13 @@ export function createXrpcRateLimits(
     try {
       const did = await verifying;
       if (countsPerDid(did)) verifiedKeys.set(req, did);
+      // 失敗はゲートで仮に数えてあるので、通ったときだけ戻す（失敗側では何もしない）。
+      const charged = (req as unknown as Record<string, ClientRateLimitInfo | undefined>)[
+        AUTH_FAILURE_INFO
+      ];
+      await failures.refund(ipKey(req), charged?.resetTime);
     } catch {
-      await failures.record(ipKey(req));
+      // 失敗はゲートで数えた分がそのまま記録になる。
     }
     next();
   };

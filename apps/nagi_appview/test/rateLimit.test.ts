@@ -135,6 +135,68 @@ test("unverified bearers past the failure limit get 429 without being verified a
   });
 });
 
+test("concurrent unverified bearers past the failure limit get 429 before being verified", async () => {
+  // 検証（実際は DID の外部解決）に時間がかかる間に、同じ IP から偽の Bearer を同時に送る。
+  const { app, verified } = xrpcApp({
+    authFailureLimit: 2,
+    verify: (req) => {
+      const header = req.header("authorization");
+      if (!header) return undefined;
+      verified.push(issOf(header));
+      return new Promise<string>((_, reject) =>
+        setTimeout(() => reject(new Error("bad signature")), 100),
+      );
+    },
+  });
+  await withServer(app, async (base) => {
+    const url = `${base}/xrpc/${NAGI.getProfile}`;
+    const result = await Promise.all(
+      Array.from({ length: 6 }, (_, i) => call(url, `did:plc:fake${i}`)),
+    );
+    assert.deepEqual(
+      [...result].sort(),
+      [200, 200, 429, 429, 429, 429],
+    );
+    // 枠を超えた分は、先に送った分の検証が終わる前でも検証に進まない。
+    assert.equal(verified.length, 2);
+    // 同時に送った分も失敗として残るので、後から来た偽 Bearer も止まる。
+    assert.equal(await call(url, "did:plc:late"), 429);
+    assert.equal(verified.length, 2);
+  });
+});
+
+test("verified bearers are refunded and do not use up the failure limit", async () => {
+  const alice = "did:plc:alice";
+  const { app, verified } = xrpcApp({ authFailureLimit: 2, trusted: [alice] });
+  await withServer(app, async (base) => {
+    const url = `${base}/xrpc/${NAGI.getTimeline}`;
+    const result: number[] = [];
+    for (let i = 0; i < 5; i++) result.push(await call(url, alice));
+    // 上限の 2 を超えて送っても、検証が通った分はゲートで数えた分が戻る。
+    assert.deepEqual(result, [200, 200, 200, 200, 200]);
+    // 同時に送っても、上限内なら通り、通った後は戻る。
+    assert.deepEqual(await Promise.all([call(url, alice), call(url, alice)]), [200, 200]);
+    // 失敗の枠は丸ごと残っている。
+    assert.deepEqual(
+      [await call(url, "did:plc:fake0"), await call(url, "did:plc:fake1"), await call(url, "did:plc:fake2")],
+      [200, 200, 429],
+    );
+    assert.equal(verified.filter((did) => did === alice).length, 7);
+  });
+});
+
+test("a failed bearer is counted once, not twice", async () => {
+  const { app, verified } = xrpcApp({ authFailureLimit: 4 });
+  await withServer(app, async (base) => {
+    const url = `${base}/xrpc/${NAGI.getProfile}`;
+    const result: number[] = [];
+    for (let i = 0; i < 5; i++) result.push(await call(url, `did:plc:fake${i}`));
+    // 1件ごとに 2 つ数えていたら、3件目で枠（4）を超えて 429 になる。
+    assert.deepEqual(result, [200, 200, 200, 200, 429]);
+    assert.equal(verified.length, 4);
+  });
+});
+
 test("verified viewers are counted per DID even from one IP (shared PDS)", async () => {
   const alice = "did:plc:alice";
   const bob = "did:plc:bob";
