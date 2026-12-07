@@ -128,6 +128,17 @@ test("cache hits consume no miss quota and the fixed window resets", () => {
   assert.equal(quota.take("client", 1), true);
 });
 
+test("miss quota reports the time left until its window resets", () => {
+  let now = 1_000;
+  const quota = new TranslationMissQuota(2, 60_000, () => now);
+  assert.equal(quota.retryAfterMs("client"), 0);
+  quota.take("client", 2);
+  now += 15_000;
+  assert.equal(quota.retryAfterMs("client"), 45_000);
+  now += 60_000;
+  assert.equal(quota.retryAfterMs("client"), 0);
+});
+
 test("single-flight shares one task and removes failed requests for retry", async () => {
   const requests = new SingleFlight<string>();
   let calls = 0;

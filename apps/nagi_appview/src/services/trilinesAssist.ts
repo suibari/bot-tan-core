@@ -14,7 +14,7 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, asc, eq, gte, isNull, lt, notLike } from "drizzle-orm";
 import { config } from "../config.js";
-import { ApiError } from "../middleware/errors.js";
+import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { excerpt } from "./postAssist.js";
 import { TranslationMissQuota } from "./translation.js";
 
@@ -294,8 +294,11 @@ export async function generateTrilinesAssist(
 ): Promise<TrilinesAssistOutput> {
   const input = parseTrilinesAssistInput(body);
   if (!emptyLineIndexes(input.lines).length) return { lines: input.lines };
-  if (inFlight.has(did) || !quota.take(did, 1))
-    throw new ApiError(429, "rate_limited", "Trilines assist rate limit exceeded");
+  // 同時実行は前の1本が終われば空くので、窓の残りではなく短い間隔で返す。
+  if (inFlight.has(did))
+    throw rateLimitedError("rate_limited", "Trilines assist rate limit exceeded", 1_000);
+  if (!quota.take(did, 1))
+    throw rateLimitedError("rate_limited", "Trilines assist rate limit exceeded", quota.retryAfterMs(did));
   inFlight.add(did);
   try {
     const posts = await (dependencies.loadPosts ?? loadDayPosts)(

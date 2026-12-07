@@ -23,7 +23,7 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { config } from "../config.js";
-import { ApiError } from "../middleware/errors.js";
+import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { operatorVisibility } from "../queries/mutes.js";
 import { searchPostVisibility } from "../queries/timeline.js";
 import { hasContentWarning } from "../util/contentWarning.js";
@@ -278,6 +278,13 @@ export class TranslationMissQuota {
     if (bucket.used + count > this.limit) return false;
     bucket.used += count;
     return true;
+  }
+
+  /** 今の窓が明けるまでの残りミリ秒。枠を使っていなければ 0。 */
+  retryAfterMs(key: string) {
+    const bucket = this.#buckets.get(key);
+    if (!bucket) return 0;
+    return Math.max(0, bucket.windowStartedAt + this.windowMs - this.now());
   }
 }
 
@@ -955,7 +962,11 @@ export async function translatePost(
   if (translated) return { text: translated.text };
   const failure = result.failures[0];
   if (failure?.code === "rate_limited") {
-    throw new ApiError(429, failure.code, "Translation rate limit exceeded");
+    throw rateLimitedError(
+      failure.code,
+      "Translation rate limit exceeded",
+      missQuota.retryAfterMs(quotaKey),
+    );
   }
   if (failure?.code === "not_found") {
     throw new ApiError(404, failure.code, "Post not found");
