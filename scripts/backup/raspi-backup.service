@@ -1,5 +1,5 @@
 [Unit]
-Description=Raspberry Pi Backup (restic -> Google Drive)
+Description=Raspberry Pi Backup (restic -> NAS, copy -> Google Drive)
 Wants=network-online.target
 After=network-online.target docker.service
 OnFailure=raspi-backup-failed.service
@@ -7,6 +7,7 @@ OnFailure=raspi-backup-failed.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/raspi-backup.sh
-TimeoutStartSec=3h
+# 副（Drive）は 10 分おきに3回まで試すので、その分も見込む。
+TimeoutStartSec=5h
 Nice=10
 IOSchedulingClass=idle

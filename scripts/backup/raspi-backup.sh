@@ -3,7 +3,8 @@
 # 正本はリポジトリの scripts/backup/raspi-backup.sh。install.sh で配置する。
 #
 # Postgres と SQLite を整合した状態で書き出し、設定ファイル類と一緒に restic で
-# 暗号化して Google Drive へ送る。世代管理は restic 側（forget/prune）で行う。
+# 暗号化して NAS（正本）へ送り、そのスナップショットを Google Drive（副）へ写す。
+# 世代管理は restic 側（forget/prune）で行う。
 
 set -euo pipefail
 umask 077
@@ -14,9 +15,17 @@ source "$CONF"
 : "${RESTIC_REPOSITORY:?RESTIC_REPOSITORY is not set in $CONF}"
 : "${RESTIC_PASSWORD_FILE:?RESTIC_PASSWORD_FILE is not set in $CONF}"
 export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE
+# 副（Google Drive）。未設定なら正本だけに送る。
+SECONDARY="${RESTIC_SECONDARY_REPOSITORY:-}"
+STATE_DIR=/var/lib/raspi-backup
+# 副の成功がこの日数より古くなったら、警告ではなく失敗として知らせる。
+SECONDARY_STALE_DAYS="${RESTIC_SECONDARY_STALE_DAYS:-3}"
 # Drive は小さいファイルを大量に書くと rateLimitExceeded を返すので、pack を大きくし、
-# rclone の呼び出し頻度も絞る。
+# rclone の呼び出し頻度も絞る（rclone のリポジトリにしか効かない）。
 export RESTIC_PACK_SIZE=64
+# systemd からは HOME が無く、既定のキャッシュ（~/.cache/restic）が作れない。キャッシュが無いと
+# 毎回リポジトリから目次を読み直すので、Drive への呼び出しも増える。リポジトリごとに分けて置かれる。
+export RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/var/cache/raspi-backup}"
 RESTIC_OPTS=(-o "rclone.args=serve restic --stdio --tpslimit 4 --tpslimit-burst 4")
 
 WORK_ROOT=/home/suibari/work
@@ -31,6 +40,27 @@ NAGI_PDS_DB_CONTAINER=nagi-pds-db-1
 NAGI_PDS_BLOBS_VOLUME=nagi-pds_blobs
 
 log() { echo "[raspi-backup] $*"; }
+
+# 副の失敗はジョブを落とさず、Discord へ警告だけ送る。
+warn() {
+  log "WARN: $*"
+  /usr/local/bin/raspi-backup-notify.sh raspi-backup.service warn "$*" || true
+}
+
+# 副への処理は Drive のレート制限で落ちることがあるので、間をあけて数回試す。
+retry_secondary() {
+  local attempt
+  for attempt in 1 2 3; do
+    restic "${RESTIC_OPTS[@]}" -r "$SECONDARY" "$@" && return 0
+    log "secondary attempt $attempt failed: $*"
+    [ "$attempt" -lt 3 ] && sleep "${RESTIC_SECONDARY_RETRY_WAIT:-600}"
+  done
+  return 1
+}
+
+mark_success() { date +%s >"$STATE_DIR/last-success-$1"; }
+
+mkdir -p "$STATE_DIR"
 
 rm -rf "$STAGE"
 mkdir -p "$STAGE/sqlite"
@@ -127,15 +157,49 @@ while IFS= read -r -d '' f; do PATHS+=("$f"); done \
   < <(find /usr/local/bin -maxdepth 1 -name '*.sh' -print0)
 [ -d /pds/blocks ] && PATHS+=(/pds/blocks)
 
-# ---- 4. restic -----------------------------------------------------------
+# ---- 4. restic（正本: NAS）---------------------------------------------
 log "restic backup -> $RESTIC_REPOSITORY"
 restic "${RESTIC_OPTS[@]}" backup --host raspi5 --tag nightly "${PATHS[@]}"
 
-# 日曜だけ世代整理と整合性チェックを行う（Drive 越しの prune は遅いため）。
-if [ "$(date +%u)" = 7 ]; then
-  log "restic forget/prune"
-  restic "${RESTIC_OPTS[@]}" forget --host raspi5 --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
+# 日曜だけ世代整理と整合性チェックを行う。
+SUNDAY=false
+[ "$(date +%u)" = 7 ] && SUNDAY=true
+FORGET_ARGS=(forget --host raspi5 --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune)
+if $SUNDAY; then
+  log "restic forget/prune (primary)"
+  restic "${RESTIC_OPTS[@]}" "${FORGET_ARGS[@]}"
   restic "${RESTIC_OPTS[@]}" check
+fi
+mark_success primary
+
+# ---- 5. restic（副: Google Drive）-----------------------------------------
+# 正本のスナップショットを写す（元データを読み直さないので、両方が同じ中身になる）。
+# 写し済みのスナップショットは飛ばされるので、前夜に落ちた分もここで追いつく。
+# 副の失敗ではジョブを落とさない。正本が取れていれば、その夜のデータは守られている。
+if [ -n "$SECONDARY" ]; then
+  # 副を足した最初の夜は、ここから日数を数え始める。
+  [ -f "$STATE_DIR/last-success-secondary" ] || mark_success secondary
+  log "restic copy -> $SECONDARY"
+  if retry_secondary copy --from-repo "$RESTIC_REPOSITORY" \
+    --from-password-file "$RESTIC_PASSWORD_FILE" --host raspi5; then
+    mark_success secondary
+    if $SUNDAY; then
+      log "restic forget/prune (secondary)"
+      if ! { retry_secondary "${FORGET_ARGS[@]}" && retry_secondary check; }; then
+        warn "副（$SECONDARY）の forget/prune か check が失敗しました"
+      fi
+    fi
+  else
+    warn "副（$SECONDARY）への copy が3回とも失敗しました。正本は取れています"
+  fi
+
+  # 副が何日も黙って失敗し続けるのを見逃さないよう、古くなったらジョブごと失敗させる。
+  last="$(cat "$STATE_DIR/last-success-secondary" 2>/dev/null || echo 0)"
+  age_days=$(( ($(date +%s) - last) / 86400 ))
+  if [ "$age_days" -ge "$SECONDARY_STALE_DAYS" ]; then
+    log "secondary has not succeeded for $age_days days"
+    exit 1
+  fi
 fi
 
 log "done"
