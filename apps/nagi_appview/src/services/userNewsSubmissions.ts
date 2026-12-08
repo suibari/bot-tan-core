@@ -36,6 +36,19 @@ const httpsImageUrl = (value: string | undefined) => {
   }
 };
 
+/**
+ * 追加済みの記事。クライアントが既存ニュースを引用できるよう参照を返す。
+ * 運用者が隠したニュースは引用させないので、参照を付けない。
+ */
+export const duplicateNewsError = (existing: { uri: string; cid: string; hiddenAt: Date | null }) =>
+  new ApiError(
+    409,
+    "duplicate_news",
+    "This article has already been added",
+    undefined,
+    existing.hiddenAt ? undefined : { existing: { uri: existing.uri, cid: existing.cid } },
+  );
+
 /** 即時掲載した承認行の印。ポジティブ判定を通していないことを後から区別できるようにする。 */
 export const USER_NEWS_DIRECT_PROMPT_VERSION = "user-direct-v1";
 
@@ -43,7 +56,7 @@ export async function getNewsSubmissionPreview(rawUrl: string): Promise<NewsSubm
   const metadata = await toApiError(() => getNewsMetadata(rawUrl));
   const normalizedUrl = normalizeNewsUrl(metadata.uri);
   const duplicate = await db
-    .select({ uri: nagiNews.uri })
+    .select({ uri: nagiNews.uri, cid: nagiNews.cid, hiddenAt: nagiNewsApprovals.hiddenAt })
     .from(nagiNews)
     .innerJoin(
       nagiNewsApprovals,
@@ -60,8 +73,7 @@ export async function getNewsSubmissionPreview(rawUrl: string): Promise<NewsSubm
       ),
     )
     .limit(1);
-  if (duplicate.length)
-    throw new ApiError(409, "duplicate_news", "This article has already been added");
+  if (duplicate[0]) throw duplicateNewsError(duplicate[0]);
   const parsed = new URL(normalizedUrl);
   return {
     articleId: articleIdFor(normalizedUrl),
@@ -142,7 +154,7 @@ export async function requestNewsReview(
     // 同じ記事の同時追加を1件に絞る。worker の承認トランザクションと同じ鍵。
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`news:${canonicalUrl}`}))`);
     const [duplicate] = await tx
-      .select({ uri: nagiNews.uri })
+      .select({ uri: nagiNews.uri, cid: nagiNews.cid, hiddenAt: nagiNewsApprovals.hiddenAt })
       .from(nagiNews)
       .innerJoin(
         nagiNewsApprovals,
@@ -160,8 +172,7 @@ export async function requestNewsReview(
         ),
       )
       .limit(1);
-    if (duplicate)
-      throw new ApiError(409, "duplicate_news", "This article has already been added");
+    if (duplicate) throw duplicateNewsError(duplicate);
 
     await tx
       .update(nagiNews)
