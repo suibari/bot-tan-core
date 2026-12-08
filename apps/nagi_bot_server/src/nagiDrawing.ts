@@ -23,15 +23,23 @@ import {
   type ImageWriting,
 } from "@bsky-affirmative-bot/bot-brain";
 import { hasDrawingHint } from "@bsky-affirmative-bot/shared-configs";
+import {
+  blobImagesToImageRefs,
+  didFromAtUri,
+  mentionsDid,
+  resolvePdsUrl,
+  type PostRecordLike,
+} from "@bsky-affirmative-bot/bot-runtime";
 import type { ImageRef } from "@bsky-affirmative-bot/shared-configs";
-import { NAGI, type StrongRef } from "@bsky-affirmative-bot/nagi-lexicon";
+import { NAGI, nagiPostMedia, type StrongRef } from "@bsky-affirmative-bot/nagi-lexicon";
 import { publishNagiPost } from "./nagiPost.js";
 import { uploadScheduledImage } from "./ScheduledPostFeature.js";
 
 /**
  * Nagi のお絵描き。全ユーザーが対象で、2つの入口がある。
  *
- *  - 依頼: Bluesky と同じく「botたん、猫の絵描いて」と頼まれて描く（prepareNagiDrawingRequest）
+ *  - 依頼: Bluesky と同じく「botたん、猫の絵描いて」と頼まれて描く（prepareNagiDrawingRequest）。
+ *    botたんへのメンションか、botたんへの返信のときだけ（isNagiDrawingRequestAddressed）
  *  - 贈り物: botたんの判断で描く。投稿者がとても喜んでいる / ひどく落ち込んでいるときだけ
  *    （enqueueNagiDrawingGift）
  *
@@ -464,7 +472,11 @@ const defaultRequestDeps: NagiDrawingRequestDeps = {
   enqueue: (job) => queue().enqueue(job),
 };
 
-/** 返信ワーカーから呼ぶ贈り物の入口。判定はキューの中で行う。 */
+/**
+ * 贈り物の入口。判定はキューの中で行う。
+ * 返信ワーカー（AI 返信を投稿した後）と、返信確率でジョブを作らなかった投稿
+ * （onNagiPost）から呼ぶ。贈り物は返信とは別の機能なので、返信確率には絡めない。
+ */
 export function enqueueNagiDrawingGift(input: {
   sourceUri: string;
   authorDid: string;
@@ -485,6 +497,56 @@ export function enqueueNagiDrawingGift(input: {
     root: input.root,
     parent: input.parent,
   });
+}
+
+/**
+ * お絵描きの依頼として扱える投稿か。botたんへのメンションか、botたんへの返信のときだけ。
+ *
+ * メンションの無いトップレベル投稿は「〜描いた」のような報告・披露が多く、LLM の判定に
+ * 回すと依頼と取り違える余地がある。宛先で先に絞って、構造的に起きないようにする。
+ * これで依頼は返信確率（トップレベル投稿だけに効く）とも絡まなくなる。
+ */
+export function isNagiDrawingRequestAddressed(record: PostRecordLike, botDid: string): boolean {
+  return didFromAtUri(record?.reply?.parent?.uri) === botDid || mentionsDid(record, botDid);
+}
+
+type GiftInput = Parameters<typeof enqueueNagiDrawingGift>[0];
+
+/**
+ * 返信確率でジョブを作らなかった新規投稿にも、贈り物の判定機会を残す（onNagiPost から呼ぶ）。
+ *
+ * 贈り物の入口はふだん返信ワーカーの AI 返信の後にあるので、そのままだと確率で落ちた投稿は
+ * 贈り物まで失い、確率が間接的に絡む。贈り物の制限（キュー・気分判定・1日枠）はキュー側の
+ * まま。こっそりは Jetstream を通らないので、ここへは来ない（今までどおり対象外）。
+ */
+export async function offerNagiDrawingGiftWithoutReply(
+  post: { uri: string; cid: string; authorDid: string; record: any },
+  deps: {
+    enqueue: (input: GiftInput) => boolean;
+    imageRefs: (authorDid: string, record: any) => Promise<ImageRef[]>;
+  } = { enqueue: enqueueNagiDrawingGift, imageRefs: defaultGiftImageRefs },
+): Promise<boolean> {
+  const { record } = post;
+  if (record?.reply || typeof record?.text !== "string") return false;
+  const images = await deps.imageRefs(post.authorDid, record).catch((error) => {
+    console.warn(`[WARN][NAGI][DRAWING] gift images unavailable for ${post.uri}:`, error);
+    return [];
+  });
+  const source = { uri: post.uri, cid: post.cid };
+  return deps.enqueue({
+    sourceUri: post.uri,
+    authorDid: post.authorDid,
+    text: record.text,
+    images,
+    langs: record.langs,
+    ...nagiDrawingReplyThread(source, source),
+  });
+}
+
+async function defaultGiftImageRefs(authorDid: string, record: any): Promise<ImageRef[]> {
+  const attachments = nagiPostMedia(record.embed).images;
+  if (!attachments.length) return [];
+  return blobImagesToImageRefs(authorDid, await resolvePdsUrl(authorDid), attachments);
 }
 
 /** 参考画像を読めなかった場合は枠を取らず、再送をお願いする。 */

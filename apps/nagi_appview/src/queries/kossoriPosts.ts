@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { cidForCbor } from "@atproto/common";
 import {
   db,
+  loadReplyFreq,
   nagiBotReplyJobs,
   nagiPosts,
 } from "@bsky-affirmative-bot/database";
@@ -17,7 +18,7 @@ import { applyMutation } from "../ingest/applyMutation.js";
 import { validateRecord } from "../ingest/validateRecord.js";
 import { parentAcceptsReply } from "../ingest/replyGate.js";
 import { ApiError } from "../middleware/errors.js";
-import { mentionsDid } from "@bsky-affirmative-bot/bot-runtime";
+import { mentionsDid, replyFreqAllows } from "@bsky-affirmative-bot/bot-runtime";
 
 /**
  * こっそり投稿は PDS に正本を持たず、この AppView の Postgres だけが持つ。
@@ -122,6 +123,13 @@ async function enqueueBotReply(
       .limit(1);
     const toBot = parent?.did === config.botDid || mentionsBot(record);
     if (!toBot) return;
+  } else {
+    // 新規投稿への能動的な返信は、本人の返信確率で見送る（decideNagiReplyJob と同じ判定）。
+    const freq = await loadReplyFreq(authorDid);
+    if (!replyFreqAllows(uri, freq)) {
+      console.log(`[INFO][NAGI][${authorDid}] Ignored post, REASON: freq (user_freq: ${freq})`);
+      return;
+    }
   }
   await db
     .insert(nagiBotReplyJobs)

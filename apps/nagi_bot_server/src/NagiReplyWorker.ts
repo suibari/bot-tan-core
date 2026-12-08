@@ -18,6 +18,7 @@ import { createNagiReply } from "./createNagiReply.js";
 import { buildNagiReplyContext } from "./nagiReplyContext.js";
 import {
   enqueueNagiDrawingGift,
+  isNagiDrawingRequestAddressed,
   nagiDrawingReferenceUnavailable,
   nagiDrawingLang,
   nagiDrawingReplyThread,
@@ -162,9 +163,14 @@ export function startNagiReplyWorker() {
       }
 
       // お絵描きの依頼なら、AI の返信の代わりに依頼への返事を返す（nagiDrawing.ts）。
+      // 依頼として扱うのは botたんへのメンションか返信のときだけ（isNagiDrawingRequestAddressed）。
       // こっそりは返信が PDS に無く、絵をぶら下げる先の cid が取れないので対象外。
       let drawingRequest: PreparedNagiDrawingRequest | undefined;
-      if (!isAppviewOwnedUri(job.sourceUri) && typeof incomingRecord?.text === "string") {
+      if (
+        !isAppviewOwnedUri(job.sourceUri) &&
+        typeof incomingRecord?.text === "string" &&
+        isNagiDrawingRequestAddressed(incomingRecord, process.env.NAGI_BOT_DID!)
+      ) {
         const attachments = nagiPostMedia(incomingRecord.embed).images;
         let imageRefs;
         if (attachments.length && hasDrawingHint(incomingRecord.text)) {

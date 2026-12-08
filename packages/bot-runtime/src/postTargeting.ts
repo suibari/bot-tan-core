@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export type PostRecordLike = {
   facets?: Array<{
     features?: Array<{ $type?: string; did?: string } | null> | null;
@@ -71,6 +73,27 @@ export type NagiReplyJobRecord = PostRecordLike & {
   replyGate?: unknown;
 };
 
+/**
+ * 返信確率（0〜100）で、この投稿に返信するか。未設定・数でない・範囲外は 100 扱い。
+ *
+ * Nagi の返信ジョブは3か所（nagi_bot_server の Jetstream、AppView の取り込み、
+ * こっそり投稿の作成）が積む。それぞれで Math.random() を振ると、どれかが当たれば
+ * ジョブができて確率が水増しされる（50% の設定で約75%）。投稿 URI の sha256 から
+ * 決めるので、同じ投稿ならどこで何度判定しても同じ結果になる。
+ */
+export function replyFreqAllows(sourceUri: string, freq: unknown): boolean {
+  const n = freq === null || freq === undefined || freq === "" ? 100 : Number(freq);
+  const probability = Number.isFinite(n) && n >= 0 && n <= 100 ? n : 100;
+  const bucket = createHash("sha256").update(sourceUri).digest().readUInt32BE(0) % 100;
+  return bucket < probability;
+}
+
+/** 返信確率の判定に使う材料。freq は本人の followers.reply_freq（loadReplyFreq）。 */
+export type NagiReplyFreqInput = {
+  sourceUri: string;
+  freq: unknown;
+};
+
 export type NagiReplyJobDecision =
   | { enqueue: true; toBot: boolean }
   | {
@@ -80,7 +103,8 @@ export type NagiReplyJobDecision =
         | "unregistered"
         | "bot-silent"
         | "not-addressed"
-        | "third-party-thread";
+        | "third-party-thread"
+        | "freq";
     };
 
 /**
@@ -92,12 +116,17 @@ export type NagiReplyJobDecision =
  *
  * authorRegistered は nagi.registrations に書き手の行があるか（isNagiRegistered）。
  * 登録の無い人の投稿は AppView が取り込まないので、返信もしない。
+ *
+ * replyFreq は本人の返信確率（Nagi と Bluesky で共用の followers.reply_freq）。
+ * 新規投稿（トップレベル）への能動的な返信だけに効かせ、botたん宛の会話には効かせない。
+ * 外れた投稿はジョブを作らないので、返信もリアクションも付かない（Bluesky と同じ扱い）。
  */
 export function decideNagiReplyJob(
   record: NagiReplyJobRecord,
   authorDid: string,
   botDid: string,
   authorRegistered: boolean,
+  replyFreq: NagiReplyFreqInput,
 ): NagiReplyJobDecision {
   if (authorDid === botDid) return { enqueue: false, reason: "own-post" };
   if (!authorRegistered) return { enqueue: false, reason: "unregistered" };
@@ -105,7 +134,11 @@ export function decideNagiReplyJob(
   // 返信不可（replyGate: nobody）は botたんの返信も AppView が受け付けないので、同じく返さない。
   if (record.botSilent || record.replyGate === "nobody")
     return { enqueue: false, reason: "bot-silent" };
-  if (!record.reply) return { enqueue: true, toBot: false };
+  if (!record.reply) {
+    if (!replyFreqAllows(replyFreq.sourceUri, replyFreq.freq))
+      return { enqueue: false, reason: "freq" };
+    return { enqueue: true, toBot: false };
+  }
 
   const parentDid = didFromAtUri(record.reply.parent?.uri);
   const toBot = parentDid === botDid || mentionsDid(record, botDid);
