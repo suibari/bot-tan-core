@@ -2,11 +2,12 @@
  * Nagi の「いまのbotたん」のドット絵（docs/mood-sprite.md）。
  *
  * mood（biorhythm の三人称の描写文）→ gemma が「見えている動作・小物・服・一緒にいる子」を英文で起こす
- * → MOSS（suibari LoRA）にマゼンタ背景で描かせ、サイドカーの cutout で抜く → 128px・48色に落とす。
+ * → MOSS（suibari LoRA）にマゼンタ背景で描かせ、サイドカーの cutout で抜く → 128px に縮める。
  *
  * 生成したままの絵はドット絵「風」で、ピクセルの格子が揃っていない。縮小と減色をかけて初めて
  * 本物のドット絵になる（2026-12-08 の試作。48〜64px では顔が潰れた）。
- * 表示側は `image-rendering: pixelated` で2倍に拡大する。
+ * 減色はしない。メディアンカット48色は肌の段差・まだら・頬のピンク落ちが目立ち、オーナーが減色なしを選んだ
+ * （2026-12-08）。PNG は約2KB増えるだけ。表示側は `image-rendering: pixelated` で等倍に出す。
  */
 import { createCanvas } from "@napi-rs/canvas";
 import {
@@ -19,11 +20,10 @@ import { ollamaChat } from "../ollamaChat.js";
 import { decodeImageSafely } from "./imagePreprocess.js";
 
 /**
- * 128px・48色。96px・32色は右ペイン（300px）で2.6倍になり、粗く、ドットの大きさも揃わなかった。
- * 128px なら2倍の整数倍で 256px に収まる。160px まで上げると普通の縮小イラストに近づく（2026-12-08）。
+ * 128px。96px は右ペイン（300px）で2.6倍になり、粗く、ドットの大きさも揃わなかった。
+ * 160px まで上げると普通の縮小イラストに近づく（2026-12-08）。
  */
 export const MOOD_SPRITE_SIZE = 128;
-export const MOOD_SPRITE_COLORS = 48;
 
 /** MOSS の DiT と画風。オーナーの好みで素ではなく suibari LoRA を使う（2026-12-08）。 */
 export const MOOD_SPRITE_IMAGE = {
@@ -242,52 +242,11 @@ function boxDownscale(src: Rgba, box: { x0: number; y0: number; x1: number; y1: 
   return { data: out, width: tw, height: th };
 }
 
-type Box = { pixels: number[][]; };
-
-/** メディアンカットで palette を作る。いちばん広がっている色の軸で、画素数の真ん中から割る。 */
-export function medianCutPalette(pixels: number[][], colors: number): number[][] {
-  if (pixels.length === 0) return [];
-  const boxes: Box[] = [{ pixels }];
-  const range = (box: Box) => {
-    let best = { channel: 0, span: -1 };
-    for (let c = 0; c < 3; c++) {
-      let lo = 255, hi = 0;
-      for (const p of box.pixels) {
-        if (p[c] < lo) lo = p[c];
-        if (p[c] > hi) hi = p[c];
-      }
-      if (hi - lo > best.span) best = { channel: c, span: hi - lo };
-    }
-    return best;
-  };
-  while (boxes.length < colors) {
-    let target = -1, targetSpan = 0, channel = 0;
-    boxes.forEach((box, index) => {
-      if (box.pixels.length < 2) return;
-      const r = range(box);
-      if (r.span > targetSpan) {
-        target = index;
-        targetSpan = r.span;
-        channel = r.channel;
-      }
-    });
-    if (target < 0) break;
-    const sorted = [...boxes[target].pixels].sort((a, b) => a[channel] - b[channel]);
-    const mid = Math.floor(sorted.length / 2);
-    boxes.splice(target, 1, { pixels: sorted.slice(0, mid) }, { pixels: sorted.slice(mid) });
-  }
-  return boxes.map((box) => {
-    const sum = [0, 0, 0];
-    for (const p of box.pixels) for (let c = 0; c < 3; c++) sum[c] += p[c];
-    return sum.map((v) => Math.round(v / box.pixels.length));
-  });
-}
-
 /**
  * 透過 RGBA を size×size のドット絵にする: 余白を詰める → 長辺 size へ面積平均で縮める →
- * alpha を二値にする → colors 色へ減色する → 下揃え・左右中央に置く。
+ * alpha を二値にする → 下揃え・左右中央に置く。色はそのまま（減色しない）。
  */
-export function pixelizeRgba(src: Rgba, size = MOOD_SPRITE_SIZE, colors = MOOD_SPRITE_COLORS): Rgba | null {
+export function pixelizeRgba(src: Rgba, size = MOOD_SPRITE_SIZE): Rgba | null {
   const box = opaqueBounds(src);
   if (!box) return null;
   const bw = box.x1 - box.x0, bh = box.y1 - box.y0;
@@ -295,31 +254,16 @@ export function pixelizeRgba(src: Rgba, size = MOOD_SPRITE_SIZE, colors = MOOD_S
   const tw = Math.max(1, Math.round(bw * scale)), th = Math.max(1, Math.round(bh * scale));
   const small = boxDownscale(src, box, tw, th);
 
-  const opaque: number[][] = [];
-  for (let i = 0; i < tw * th; i++) {
-    if (small.data[i * 4 + 3] > ALPHA_CUT) opaque.push([small.data[i * 4], small.data[i * 4 + 1], small.data[i * 4 + 2]]);
-  }
-  if (opaque.length === 0) return null;
-  const palette = medianCutPalette(opaque, colors);
-
   const out = new Uint8ClampedArray(size * size * 4);
   const ox = Math.floor((size - tw) / 2), oy = size - th;
   for (let y = 0; y < th; y++) {
     for (let x = 0; x < tw; x++) {
       const i = (y * tw + x) * 4;
       if (small.data[i + 3] <= ALPHA_CUT) continue;
-      let best = palette[0], bestDistance = Infinity;
-      for (const color of palette) {
-        const d = (color[0] - small.data[i]) ** 2 + (color[1] - small.data[i + 1]) ** 2 + (color[2] - small.data[i + 2]) ** 2;
-        if (d < bestDistance) {
-          best = color;
-          bestDistance = d;
-        }
-      }
       const o = ((oy + y) * size + ox + x) * 4;
-      out[o] = best[0];
-      out[o + 1] = best[1];
-      out[o + 2] = best[2];
+      out[o] = small.data[i];
+      out[o + 1] = small.data[i + 1];
+      out[o + 2] = small.data[i + 2];
       out[o + 3] = 255;
     }
   }
