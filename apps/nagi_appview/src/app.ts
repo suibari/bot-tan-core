@@ -9,6 +9,7 @@ import { getBlob } from "./routes/blob.js";
 import { getStandardSitePublication } from "./routes/standardSitePublication.js";
 import { getVideo } from "./routes/video.js";
 import { getEmojiAsset } from "./routes/emojiAsset.js";
+import { getBotSprite } from "./routes/botSprite.js";
 import { emojiAssetNoStoreHeaders } from "./util/emojiAssetHeaders.js";
 import {
   createRateLimit,
@@ -82,6 +83,8 @@ export function createPublicApp() {
     limit({ windowMs: 60_000, limit: 300 }),
     getVideo,
   );
+  // いまのbotたんのドット絵。全員が同じ1枚を見る。
+  app.get("/api/bot-sprite", limit({ windowMs: 60_000, limit: 60 }), getBotSprite);
   app.get(
     "/api/emoji-asset/:did/:rkey/:cid",
     (_req, res, next) => {

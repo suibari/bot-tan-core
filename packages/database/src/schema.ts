@@ -729,3 +729,38 @@ export const diaryJobs = affirmativeBotSchema.table(
     ),
   ],
 );
+
+/**
+ * Nagi の「いまのbotたん」のドット絵（docs/mood-sprite.md）。
+ *
+ * biorhythm が mood を更新するたびに1行積み、ワーカーが MOSS で描いて 128px の透過 PNG を入れる。
+ * AppView は done の最新1行を配信するだけ。要るのは「いまの1枚」なので、新しい mood が来たら
+ * 描いていない古い行は superseded にして捨てる。失敗しても前の絵を出し続ける。
+ *
+ * Sleep は寝姿を固定で描くので、描けた Sleep の絵が溜まったらそこから使い回す（reused_from）。
+ */
+export const bot_mood_sprites = affirmativeBotSchema.table(
+  "bot_mood_sprites",
+  {
+    id: serial("id").primaryKey(),
+    status: text("status").notNull(),
+    mood: text("mood").notNull(),
+    state: text("state").default("queued").notNull(),
+    /** gemma が mood から起こした描写（MoodSpritePlan）。Sleep は固定の描写。 */
+    plan: jsonb("plan"),
+    /** 128px の透過 PNG を base64 で（1枚20KB前後）。 */
+    image: text("image"),
+    /** Sleep の絵を使い回したときの元の行。 */
+    reused_from: integer("reused_from"),
+    error: text("error"),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    finished_at: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("bot_mood_sprites_state_idx").on(table.state, table.id),
+    check(
+      "bot_mood_sprites_state_check",
+      sql`${table.state} in ('queued', 'done', 'failed', 'superseded')`,
+    ),
+  ],
+);

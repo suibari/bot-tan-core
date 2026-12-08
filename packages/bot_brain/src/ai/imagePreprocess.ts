@@ -76,6 +76,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   ]);
 }
 
+/**
+ * 署名判定とタイムアウトを挟んでデコードする。prepareModelImages 以外で画像を開くときもこれを通す
+ * （`loadImage` は壊れた入力で固まる）。
+ */
+export async function decodeImageSafely(buffer: Buffer) {
+  if (!isDecodableImage(buffer)) throw new Error("unrecognised image signature");
+  return withTimeout(loadImage(buffer), DECODE_TIMEOUT_MS, "loadImage");
+}
+
 export type PreparedImage = {
   mimeType: string;
   /** base64（data URI 前置きなし）。 */
