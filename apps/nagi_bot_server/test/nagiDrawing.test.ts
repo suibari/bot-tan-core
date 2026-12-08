@@ -5,6 +5,8 @@ import {
   createNagiDrawingQueue,
   giftSourceText,
   giftWriting,
+  isNagiDrawingRequestAddressed,
+  offerNagiDrawingGiftWithoutReply,
   nagiDrawingGiftText,
   nagiDrawingLang,
   nagiDrawingReplyThread,
@@ -375,4 +377,76 @@ test("絵の話をしている投稿だけを LLM の判定へ回す", () => {
   for (const text of ["botたんおはよう", "DJお願い", "分析して"]) {
     assert.equal(hasDrawingHint(text), false, text);
   }
+});
+
+const BOT_DID = "did:plc:bot";
+const botMention = { features: [{ $type: "app.bsky.richtext.facet#mention", did: BOT_DID }] };
+
+test("お絵描きの依頼は botたんへのメンションか返信のときだけ扱う", () => {
+  // メンション
+  assert.equal(isNagiDrawingRequestAddressed({ facets: [botMention] }, BOT_DID), true);
+  // botたんへの返信
+  const botPost = { uri: `at://${BOT_DID}/com.suibari.nagi.post/1` };
+  assert.equal(isNagiDrawingRequestAddressed({ reply: { root: botPost, parent: botPost } }, BOT_DID), true);
+  // メンションの無いトップレベル投稿（「猫の絵を描いた」のような披露）は対象外
+  assert.equal(isNagiDrawingRequestAddressed({}, BOT_DID), false);
+  // 他人へのメンション・他人への返信も対象外
+  const other = { uri: "at://did:plc:other/com.suibari.nagi.post/1" };
+  assert.equal(
+    isNagiDrawingRequestAddressed(
+      { facets: [{ features: [{ $type: "app.bsky.richtext.facet#mention", did: "did:plc:other" }] }] },
+      BOT_DID,
+    ),
+    false,
+  );
+  assert.equal(isNagiDrawingRequestAddressed({ reply: { root: other, parent: other } }, BOT_DID), false);
+});
+
+test("返信確率で見送った新規投稿にも贈り物の判定機会を残す", async () => {
+  const enqueued: unknown[] = [];
+  const images = [{ url: "https://pds.example/blob", mimeType: "image/png" }] as any;
+  const ok = await offerNagiDrawingGiftWithoutReply(
+    {
+      uri: thread.sourceUri,
+      cid: "bafy-source",
+      authorDid: thread.authorDid,
+      record: { text: "第一志望に合格した！！", langs: ["ja"] },
+    },
+    { enqueue: (input) => (enqueued.push(input), true), imageRefs: async () => images },
+  );
+  assert.equal(ok, true);
+  assert.deepEqual(enqueued, [
+    {
+      sourceUri: thread.sourceUri,
+      authorDid: thread.authorDid,
+      text: "第一志望に合格した！！",
+      images,
+      langs: ["ja"],
+      // 絵は起点の投稿への直接リプライ（返信ワーカーからの贈り物と同じ形）。
+      root: thread.root,
+      parent: thread.parent,
+    },
+  ]);
+});
+
+test("贈り物の判定機会: 画像を読めなくても本文だけで判定に回し、返信と本文なしは回さない", async () => {
+  const enqueued: any[] = [];
+  const deps = {
+    enqueue: (input: any) => (enqueued.push(input), true),
+    imageRefs: async () => {
+      throw new Error("pds down");
+    },
+  };
+  const post = { uri: thread.sourceUri, cid: "bafy-source", authorDid: thread.authorDid };
+  assert.equal(await offerNagiDrawingGiftWithoutReply({ ...post, record: { text: "やった！" } }, deps), true);
+  assert.deepEqual(enqueued[0].images, []);
+  assert.equal(
+    await offerNagiDrawingGiftWithoutReply(
+      { ...post, record: { text: "やった！", reply: { root: thread.root, parent: thread.parent } } },
+      deps,
+    ),
+    false,
+  );
+  assert.equal(await offerNagiDrawingGiftWithoutReply({ ...post, record: {} }, deps), false);
+  assert.equal(enqueued.length, 1);
 });

@@ -73,7 +73,7 @@ The same value can also be changed from Nagi's settings screen (Bluesky and Nagi
 The reply frequency applies to **both** the Bluesky bot and the Nagi bot.
 
 - **Bluesky**: applies to affirmative replies to your normal posts. Feature replies such as fortune and conversation are not affected.
-- **Nagi**: applies only to affirmative replies to new posts (posts that are not replies). Replies to Bot-tan (continuing a conversation) and posts addressed to a feature, such as drawing requests, are not affected (just as fortune is exempt on Bluesky). The AI decides whether a post is a drawing request, and the reply frequency is applied only to posts that turn out not to be one. When a post is skipped, it gets neither a reply nor an emoji reaction. The welcome reply to your first post is treated like any other reply.
+- **Nagi**: applies only to affirmative replies to new posts (posts that are not replies). Replies to Bot-tan (continuing a conversation) and posts addressed to a feature, such as drawing requests, are not affected (just as fortune is exempt on Bluesky). Only a mention of Bot-tan or a reply to Bot-tan is treated as a drawing request, so drawing requests never overlap with the new posts the reply frequency applies to. When a post is skipped, it gets neither a reply nor an emoji reaction. Drawings Bot-tan sends on her own (gifts) are a separate feature and are not affected by the reply frequency either: a post whose reply was skipped can still receive a gift as before. The welcome reply to your first post is treated like any other reply.
 - If you have never set it, it is treated as 100% (always reply).
 
 On Nagi, the decision is derived from each post, so the same post always gets the same result however many times it is evaluated (`decideNagiReplyJob`, #284).
@@ -156,7 +156,7 @@ Extracts a beautiful summary of your entire year's activities on Bluesky!
 ### Drawing (Nagi only)
 Drawing requests on Bluesky have ended. Drawing is available to all users on Nagi.
 
-You can ask Bot-tan for a picture, and when something makes you very happy or you are feeling very down, she may also decide on her own to draw you one. In the pictures she sends on her own, your name is written somewhere that fits the scene, such as a letter, a card or a sign. Requests have no per-user daily limit; drawings Bot-tan sends on her own are limited to one per user per day.
+You can ask Bot-tan for a picture (write the request as a mention of Bot-tan or as a reply to Bot-tan; posts without a mention are not treated as requests), and when something makes you very happy or you are feeling very down, she may also decide on her own to draw you one. In the pictures she sends on her own, your name is written somewhere that fits the scene, such as a letter, a card or a sign. Requests have no per-user daily limit; drawings Bot-tan sends on her own are limited to one per user per day.
 
 If you want words in the picture, write the words in your request (e.g., "Draw Bot-tan holding a sign that says \"Good morning\""). Otherwise the picture has no writing in it.
 

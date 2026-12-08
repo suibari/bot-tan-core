@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   classifyPostThread,
   decideNagiReplyJob,
-  isPossibleNagiDrawingRequest,
   replyFreqAllows,
   mentionedDids,
   mentionsDid,
@@ -163,22 +162,4 @@ test("Nagi返信ジョブ: botたん宛の返信（会話）は確率に関係�
     decideNagiReplyJob({ reply: { root: ref(BOT), parent: ref(BOT) } }, USER, BOT, true, freqOf(0)),
     { enqueue: true, toBot: true },
   );
-});
-
-test("Nagi返信ジョブ: お絵描きの依頼かもしれない投稿は確率で落とさず積む（判定はワーカー）", () => {
-  for (const text of ["猫の絵を描いて", "draw a cat", "イラストかいて"])
-    assert.deepEqual(decideNagiReplyJob({ text }, USER, BOT, true, freqOf(0)), {
-      enqueue: true,
-      toBot: false,
-    });
-  assert.deepEqual(decideNagiReplyJob({ text: "今日はいい天気" }, USER, BOT, true, freqOf(0)), {
-    enqueue: false,
-    reason: "freq",
-  });
-});
-
-test("お絵描きの依頼かもしれない投稿の判定", () => {
-  assert.equal(isPossibleNagiDrawingRequest({ text: "猫の絵を描いて" }), true);
-  assert.equal(isPossibleNagiDrawingRequest({ text: "おはよう" }), false);
-  assert.equal(isPossibleNagiDrawingRequest({}), false);
 });
