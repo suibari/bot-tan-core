@@ -4,7 +4,6 @@ import { createCanvas } from "@napi-rs/canvas";
 import {
   SLEEP_SPRITE_PLAN,
   buildMoodSpritePrompt,
-  medianCutPalette,
   normalizeMoodSpritePlan,
   pixelizeRgba,
   pixelizeSprite,
@@ -68,14 +67,6 @@ test("Latte-chan's pink hair switches the chroma key to green", () => {
   assert.match(buildMoodSpritePrompt(withLatte), /pink hair, white cat ears/);
 });
 
-test("medianCutPalette never returns more colors than asked", () => {
-  const pixels = Array.from({ length: 500 }, (_, i) => [i % 256, (i * 7) % 256, (i * 13) % 256]);
-  assert.equal(medianCutPalette(pixels, 32).length, 32);
-  // 色の幅が無い箱は割らない
-  assert.deepEqual(medianCutPalette([[10, 20, 30], [10, 20, 30]], 32), [[10, 20, 30]]);
-  assert.deepEqual(medianCutPalette([], 8), []);
-});
-
 /** 透明の中に、上半分が赤・下半分が青の長方形を置いた画像。 */
 function sampleRgba(width: number, height: number) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -90,7 +81,7 @@ function sampleRgba(width: number, height: number) {
 }
 
 test("pixelizeRgba trims, scales to the long side and stands the subject on the bottom", () => {
-  const sprite = pixelizeRgba(sampleRgba(600, 600), 96, 4)!; // 大きさと色数は引数で渡す
+  const sprite = pixelizeRgba(sampleRgba(600, 600), 96)!; // 大きさは引数で渡す
   assert.equal(sprite.width, 96);
   assert.equal(sprite.height, 96);
   const at = (x: number, y: number) => Array.from(sprite.data.subarray((y * 96 + x) * 4, (y * 96 + x) * 4 + 4));
