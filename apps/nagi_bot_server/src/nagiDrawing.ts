@@ -34,6 +34,7 @@ import type { ImageRef } from "@bsky-affirmative-bot/shared-configs";
 import { NAGI, nagiPostMedia, type StrongRef } from "@bsky-affirmative-bot/nagi-lexicon";
 import { publishNagiPost } from "./nagiPost.js";
 import { uploadScheduledImage } from "./ScheduledPostFeature.js";
+import { nagiPostModerationState, type NagiModerationState } from "./nagiModerationState.js";
 
 /**
  * Nagi のお絵描き。全ユーザーが対象で、2つの入口がある。
@@ -67,6 +68,15 @@ import { uploadScheduledImage } from "./ScheduledPostFeature.js";
 
 /** Nagi の blob 上限 1,000,000 バイトに対する余裕。おやすみポストの絵と同じ値。 */
 const IMAGE_MAX_BYTES = 950_000;
+
+/**
+ * 贈り物の絵を投稿する直前、元の投稿のモデレーションが判定待ちだったときの再確認。
+ * 確認は最初の1回を含めてこの回数まで。間隔はその間に挟む待ち時間。
+ * 判定は取り込みから数秒で付くのがふつうで、描画（数十秒〜数分）の間にほぼ済んでいる。
+ * キューは直列なので、待つ間は後ろの依頼も止まる。長くしすぎないこと（最悪30秒）。
+ */
+export const NAGI_GIFT_MODERATION_CHECKS = 4;
+export const NAGI_GIFT_MODERATION_RETRY_MS = 10_000;
 
 /** 贈り物の待ち行列の上限。依頼はこの上限に数えない。 */
 export const NAGI_DRAWING_GIFT_QUEUE_LIMIT = 20;
@@ -209,6 +219,10 @@ export type NagiDrawingOutcome =
   | "not_moved"
   | "limited"
   | "failed"
+  /** 元の投稿がモデレーション・削除で落とされていたので贈らなかった。 */
+  | "removed"
+  /** 元の投稿のモデレーションが再確認の上限まで判定待ちだったので贈らなかった。 */
+  | "unmoderated"
   | "drawn";
 
 export type NagiDrawingContent = { text: string; image?: GeneratedImage; alt?: string };
@@ -223,7 +237,43 @@ export type NagiDrawingDeps = {
   /** sourceText はシーン変換（planImageScene）の材料。見出し付きで渡す。 */
   draw(sourceText: string, writing?: ImageWriting): Promise<GeneratedImage | null>;
   publish(thread: NagiDrawingThread, content: NagiDrawingContent): Promise<void>;
+  /** 元の投稿の AppView から見たモデレーション状態（nagiModerationState.ts）。 */
+  moderationState(uri: string): Promise<NagiModerationState>;
+  /** 判定待ちの再確認の間に挟む待ち。 */
+  sleep(ms: number): Promise<void>;
 };
+
+/**
+ * 贈り物の絵を投稿してよいか、投稿の直前に確かめる（#286）。
+ *
+ * 贈り物の入口（返信ワーカー・返信確率で見送った投稿）はどちらも AppView のモデレーション
+ * 判定より先に動きうるので、判定はこの描画キューの中、公開の直前に置く。判定待ちなら短い間隔で
+ * 数回まで確かめ直し、それでも決まらなければ贈らない（贈り物はベストエフォート）。
+ */
+async function confirmGiftVisible(
+  job: NagiDrawingJob,
+  deps: NagiDrawingDeps,
+): Promise<"visible" | "removed" | "unmoderated"> {
+  for (let check = 1; check <= NAGI_GIFT_MODERATION_CHECKS; check++) {
+    if (check > 1) await deps.sleep(NAGI_GIFT_MODERATION_RETRY_MS);
+    const state = await deps.moderationState(job.sourceUri);
+    if (state === "visible") return "visible";
+    if (state === "removed") {
+      console.log(`[INFO][NAGI][DRAWING] gift skipped: source post was removed by moderation ${job.sourceUri}`);
+      return "removed";
+    }
+  }
+  console.log(
+    `[INFO][NAGI][DRAWING] gift skipped: source post still awaiting moderation after ${NAGI_GIFT_MODERATION_CHECKS} checks ${job.sourceUri}`,
+  );
+  return "unmoderated";
+}
+
+async function releaseClaim(job: NagiDrawingJob, day: string, deps: NagiDrawingDeps) {
+  await deps.release(job.sourceUri, day).catch((error) => {
+    console.error("[ERROR][NAGI][DRAWING] Failed to release claim:", error);
+  });
+}
 
 /**
  * 描いて投稿する。描けなかった・投稿できなかったときは枠を返す。
@@ -238,6 +288,14 @@ async function drawAndPublish(
   try {
     const image = await deps.draw(content.sourceText, content.writing);
     if (image) {
+      if (job.kind === "gift") {
+        const visibility = await confirmGiftVisible(job, deps);
+        if (visibility !== "visible") {
+          // 贈らなかったので、今日の枠は返す（別の投稿で贈れるように）。
+          await releaseClaim(job, day, deps);
+          return visibility;
+        }
+      }
       await deps.publish(job, { text: content.text, image, alt: content.alt });
       return "drawn";
     }
@@ -245,9 +303,7 @@ async function drawAndPublish(
     console.error(`[ERROR][NAGI][DRAWING] ${job.sourceUri} failed:`, error);
   }
 
-  await deps.release(job.sourceUri, day).catch((error) => {
-    console.error("[ERROR][NAGI][DRAWING] Failed to release claim:", error);
-  });
+  await releaseClaim(job, day, deps);
   if (content.failedText) {
     await deps.publish(job, { text: content.failedText }).catch((error) => {
       console.error(`[ERROR][NAGI][DRAWING] ${job.sourceUri} failed to report the failure:`, error);
@@ -278,6 +334,12 @@ export async function processNagiDrawingJob(
 
   if (!job.text.trim()) return "empty";
   if (await deps.hasDrawnToday(job.authorDid)) return "already_drawn";
+  // 既に落とされた投稿には、判定の LLM も GPU も使わない。判定待ちはここでは待たず、
+  // 描き終えた後の confirmGiftVisible で確かめる（描画の間に判定が付くことが多い）。
+  if ((await deps.moderationState(job.sourceUri)) === "removed") {
+    console.log(`[INFO][NAGI][DRAWING] gift skipped: source post was removed by moderation ${job.sourceUri}`);
+    return "removed";
+  }
 
   const judgement = await deps.judgeGift(job.text, job.images);
   if (!judgement.gift) return "not_moved";
@@ -457,6 +519,8 @@ const defaultDeps: NagiDrawingDeps = {
       ...(uploaded ? { embed: { $type: `${NAGI.post}#images` as const, images: [uploaded] } } : {}),
     });
   },
+  moderationState: nagiPostModerationState,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
 let defaultQueue: ReturnType<typeof createNagiDrawingQueue> | undefined;

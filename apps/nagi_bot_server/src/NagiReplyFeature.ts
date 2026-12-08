@@ -23,6 +23,7 @@ import {
 import { and, eq, isNull } from "drizzle-orm";
 import { isNagiStandardDocument } from "./NagiStandardSite.js";
 import { offerNagiDrawingGiftWithoutReply } from "./nagiDrawing.js";
+import { nagiPostModerationState } from "./nagiModerationState.js";
 
 /** 本文中に bot への mention facet があるか。 */
 export function mentionsBot(record: any, botDid: string) {
@@ -78,14 +79,13 @@ export function replySourceRecord(collection: string, sourceRecord: any): any {
   return sourceRecord;
 }
 
-/** AppView が取り込み済みで、モデレーションなどで落とした投稿か。 */
+/**
+ * AppView が取り込み済みで、モデレーションなどで落とした投稿か。
+ * 未取り込み・判定待ち（pending）は false になる。贈り物はこれを頼らず、
+ * 絵を投稿する直前に描画キューが状態を確かめ直す（nagiDrawing.ts の confirmGiftVisible）。
+ */
 async function isRemovedByModeration(uri: string): Promise<boolean> {
-  const [indexed] = await db
-    .select({ deletedAt: nagiPosts.deletedAt })
-    .from(nagiPosts)
-    .where(eq(nagiPosts.uri, uri))
-    .limit(1);
-  return Boolean(indexed?.deletedAt);
+  return (await nagiPostModerationState(uri)) === "removed";
 }
 
 export async function onNagiPost(evt: any) {
@@ -131,6 +131,8 @@ export async function onNagiPost(evt: any) {
       // 贈り物は返信とは別の機能なので、返信を見送っても判定の機会は残す。
       // AppView の取り込みは贈り物のキュー（このプロセス内）に入れられないが、判定は
       // URI で決まるので、AppView で外れた投稿はこちらでも必ず外れ、ここで拾われる。
+      // ここはモデレーション判定より先に動くことがあるので、ここで弾けるのは既に落ちた
+      // 投稿だけ。判定待ちの投稿は、描画キューが絵を投稿する直前に確かめ直す（#286）。
       if (!(await isRemovedByModeration(uri)))
         await offerNagiDrawingGiftWithoutReply({
           uri,

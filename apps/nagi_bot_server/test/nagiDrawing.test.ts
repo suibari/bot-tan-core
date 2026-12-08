@@ -15,7 +15,10 @@ import {
   type NagiDrawingDeps,
   type NagiDrawingJob,
   type NagiDrawingRequestDeps,
+  NAGI_GIFT_MODERATION_CHECKS,
+  NAGI_GIFT_MODERATION_RETRY_MS,
 } from "../src/nagiDrawing.js";
+import { moderationStateOf, type NagiModerationState } from "../src/nagiModerationState.js";
 
 const thread = {
   sourceUri: "at://did:plc:alice/com.suibari.nagi.post/3abc",
@@ -38,6 +41,8 @@ function fakeDeps(overrides: Partial<NagiDrawingDeps> = {}) {
   const published: Array<{ text: string; hasImage: boolean }> = [];
   const writings: unknown[] = [];
   const sources: string[] = [];
+  const checks: string[] = [];
+  const sleeps: number[] = [];
   const deps: NagiDrawingDeps = {
     async hasDrawnToday() {
       calls.push("hasDrawnToday");
@@ -67,9 +72,16 @@ function fakeDeps(overrides: Partial<NagiDrawingDeps> = {}) {
       calls.push("publish");
       published.push({ text: content.text, hasImage: Boolean(content.image) });
     },
+    async moderationState() {
+      checks.push("visible");
+      return "visible";
+    },
+    async sleep(ms) {
+      sleeps.push(ms);
+    },
     ...overrides,
   };
-  return { deps, calls, published, writings, sources };
+  return { deps, calls, published, writings, sources, checks, sleeps };
 }
 
 const quiet = async <T>(run: () => Promise<T>): Promise<T> => {
@@ -267,6 +279,84 @@ test("贈れなかったときは枠を返すが、頼まれていないので�
   });
   assert.equal(await quiet(() => processNagiDrawingJob(gift(), publishFails.deps)), "failed");
   assert.ok(publishFails.calls.includes(`release:${thread.sourceUri}:2026-09-14`));
+});
+
+/** 呼ばれるたびに states を順に返し、尽きたら最後の状態を返し続ける。 */
+const moderationSequence = (...states: NagiModerationState[]) => {
+  const seen: NagiModerationState[] = [];
+  return {
+    seen,
+    async moderationState() {
+      const state = states[Math.min(seen.length, states.length - 1)];
+      seen.push(state);
+      return state;
+    },
+  };
+};
+
+test("贈り物は投稿直前にモデレーションを確かめ、問題なければ従来どおり贈る", async () => {
+  const { deps, calls, published, checks, sleeps } = fakeDeps();
+  assert.equal(await processNagiDrawingJob(gift(), deps), "drawn");
+  // 描く前に1回（落ちた投稿へ GPU を使わない）、投稿の直前に1回。
+  assert.deepEqual(checks, ["visible", "visible"]);
+  assert.deepEqual(sleeps, []);
+  assert.equal(calls.at(-1), "publish");
+  assert.equal(published.length, 1);
+});
+
+test("描いている間にモデレーションで落とされた投稿には贈らず、枠を返す", async () => {
+  const sequence = moderationSequence("pending", "removed");
+  const { deps, calls, published } = fakeDeps({ moderationState: sequence.moderationState });
+  assert.equal(await quiet(() => processNagiDrawingJob(gift(), deps)), "removed");
+  assert.deepEqual(sequence.seen, ["pending", "removed"]);
+  assert.ok(calls.some((call) => call.startsWith("draw:")));
+  assert.ok(calls.includes(`release:${thread.sourceUri}:2026-09-14`));
+  assert.ok(!calls.includes("publish"));
+  assert.equal(published.length, 0);
+});
+
+test("既に落とされた投稿は、判定の LLM も描画も回さない", async () => {
+  const sequence = moderationSequence("removed");
+  const { deps, calls } = fakeDeps({ moderationState: sequence.moderationState });
+  assert.equal(await quiet(() => processNagiDrawingJob(gift(), deps)), "removed");
+  assert.deepEqual(calls, ["hasDrawnToday"]);
+});
+
+test("投稿直前に判定待ちなら短い間隔で確かめ直し、判定が付けば贈る", async () => {
+  const sequence = moderationSequence("pending", "pending", "pending", "visible");
+  const { deps, published, sleeps } = fakeDeps({ moderationState: sequence.moderationState });
+  assert.equal(await processNagiDrawingJob(gift(), deps), "drawn");
+  assert.deepEqual(sleeps, [NAGI_GIFT_MODERATION_RETRY_MS, NAGI_GIFT_MODERATION_RETRY_MS]);
+  assert.equal(published.length, 1);
+});
+
+test("判定待ち（AppView に行が無い）が続けば、再確認の上限で贈り物を見送る", async () => {
+  const sequence = moderationSequence("pending");
+  const { deps, calls, published, sleeps } = fakeDeps({ moderationState: sequence.moderationState });
+  assert.equal(await quiet(() => processNagiDrawingJob(gift(), deps)), "unmoderated");
+  // 描く前の1回 + 投稿直前の上限回数。
+  assert.equal(sequence.seen.length, 1 + NAGI_GIFT_MODERATION_CHECKS);
+  assert.equal(sleeps.length, NAGI_GIFT_MODERATION_CHECKS - 1);
+  assert.ok(sleeps.every((ms) => ms === NAGI_GIFT_MODERATION_RETRY_MS));
+  assert.ok(calls.includes(`release:${thread.sourceUri}:2026-09-14`));
+  assert.equal(published.length, 0);
+});
+
+test("依頼の絵は、受付の返事と食い違わないようモデレーションの確認で止めない", async () => {
+  const sequence = moderationSequence("pending");
+  const { deps, published } = fakeDeps({ moderationState: sequence.moderationState });
+  assert.equal(await processNagiDrawingJob(request(), deps), "drawn");
+  assert.deepEqual(sequence.seen, []);
+  assert.equal(published.length, 1);
+});
+
+test("AppView の行が無い・判定待ちは pending、落とされていれば removed", () => {
+  assert.equal(moderationStateOf(undefined), "pending");
+  assert.equal(moderationStateOf({ deletedAt: null, moderationVersion: null }), "pending");
+  assert.equal(moderationStateOf({ deletedAt: new Date(), moderationVersion: "v3" }), "removed");
+  assert.equal(moderationStateOf({ deletedAt: new Date(), moderationVersion: null }), "removed");
+  assert.equal(moderationStateOf({ deletedAt: null, moderationVersion: "skipped" }), "visible");
+  assert.equal(moderationStateOf({ deletedAt: null, moderationVersion: "legacy" }), "visible");
 });
 
 test("本文の無い投稿（画像だけ）には贈り物の判定をしない", async () => {
