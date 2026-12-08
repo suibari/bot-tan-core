@@ -68,6 +68,16 @@ The trigger phrases listed for each feature below are examples. The bot uses AI 
 2. Mention or reply with **"freqN"** (N = 0–100).
 3. The bot will confirm your setting and adjust how frequently it replies to your normal posts.
 
+The same value can also be changed from Nagi's settings screen (Bluesky and Nagi share one setting).
+
+The reply frequency applies to **both** the Bluesky bot and the Nagi bot.
+
+- **Bluesky**: applies to affirmative replies to your normal posts. Feature replies such as fortune and conversation are not affected.
+- **Nagi**: applies only to affirmative replies to new posts (posts that are not replies). Replies to Bot-tan (continuing a conversation) and feature replies are not affected. When a post is skipped, it gets neither a reply nor an emoji reaction. The welcome reply to your first post is treated like any other reply.
+- If you have never set it, it is treated as 100% (always reply).
+
+On Nagi, the decision is derived from each post, so the same post always gets the same result however many times it is evaluated (`decideNagiReplyJob`, #284).
+
 ### Conversation Mode
 *(※Subscriber Member Only)*
 1. Make sure you are followed back by the bot.
