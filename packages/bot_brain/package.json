@@ -20,6 +20,11 @@
       "import": "./dist/ai/aiCallStats.js",
       "default": "./dist/ai/aiCallStats.js"
     },
+    "./image-gen-client": {
+      "types": "./dist/ai/imageGenClient.d.ts",
+      "import": "./dist/ai/imageGenClient.js",
+      "default": "./dist/ai/imageGenClient.js"
+    },
     "./emoji-caption": {
       "types": "./dist/ai/captionEmoji.d.ts",
       "import": "./dist/ai/captionEmoji.js",

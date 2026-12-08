@@ -256,6 +256,9 @@ export const AI_FEATURES = {
   // 「何を・誰と・何分」を決めているので、ここに残るのは決まった予定を情景に起こす作業だけ。
   // systemInstruction も BOT_SCENE_BRIEF_JA（約1,000字）に絞ってあるので lite で足りる。
   BIORHYTHM_STATUS: "lite-flex",
+  // Nagi の「いまのbotたん」のドット絵: mood から見えている動作・小物・服を英文で起こす（moodSprite.ts）。
+  // mood の更新ごと（1日約30回、Sleep は呼ばない）に走る抽出作業で、描くのも GPU 機なのでローカル。
+  BIORHYTHM_SPRITE_SCENE: "ollama-chat",
   BIORHYTHM_GOOD_NIGHT: "flash-flex", // おやすみポスト
   BIORHYTHM_QUESTION: "flash-flex", // 質問生成
   BIORHYTHM_WHIMSICAL_POST_PLAN: "flash-flex", // 気まぐれ投稿: 企画フェーズ（function calling）

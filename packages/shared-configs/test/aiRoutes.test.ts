@@ -100,6 +100,7 @@ const EXPECTED: Record<AiFeatureKey, [model: string, tier: "flex" | "standard" |
   BIORHYTHM_DAILY_PLAN: [FLASH, "standard"],
   // 予定表が骨組みを決め、systemInstruction も描写用ブリーフに絞ったので lite で足りる。
   BIORHYTHM_STATUS: [LITE, "flex"],
+  BIORHYTHM_SPRITE_SCENE: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],
   BIORHYTHM_GOOD_NIGHT: [FLASH, "flex"],
   BIORHYTHM_QUESTION: [FLASH, "flex"],
   BIORHYTHM_WHIMSICAL_POST_PLAN: [FLASH, "flex"],

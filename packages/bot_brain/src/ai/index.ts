@@ -61,3 +61,4 @@ export * from './newsInterestTopics.js';
 
 export * from "./linkedMoodSong.js";
 export { shrinkImageToBytes } from './imagePreprocess.js';
+export * from './moodSprite.js';

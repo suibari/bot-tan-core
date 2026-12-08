@@ -8,6 +8,7 @@ import eventsNight from "@bsky-affirmative-bot/shared-configs/json/event_night.j
 import eventsMidnight from "@bsky-affirmative-bot/shared-configs/json/event_midnight.json" with { type: "json" };
 import { BOT_SCENE_BRIEF_JA } from '@bsky-affirmative-bot/shared-configs';
 import { generateContentWithRetry } from '@bsky-affirmative-bot/bot-brain';
+import { enqueueMoodSpriteSafely } from './moodSpriteWorker.js';
 import { DailyReport, Stats } from '@bsky-affirmative-bot/shared-configs';
 import EventEmitter from "events";
 import { MemoryService } from "@bsky-affirmative-bot/clients";
@@ -571,6 +572,8 @@ export class BiorhythmManager extends EventEmitter {
 
       // 活動ログをDBに保存
       await MemoryService.addBiorhythmHistory(this.status, status_text, status_text_en, Math.round(this.getEnergy));
+      // Nagi の「いまのbotたん」のドット絵を描き直す（moodSpriteWorker.ts）。積むだけで、描くのはワーカー
+      await enqueueMoodSpriteSafely(this.status, status_text);
 
       // 定期ポストへ渡す記憶。bot-runtime の getBotContext() は TTL 5分キャッシュを持つので
       // ここでは使わない。setOutput() の直後に今の値から組み立てないと、「いまやってること」

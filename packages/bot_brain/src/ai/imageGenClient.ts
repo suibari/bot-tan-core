@@ -7,6 +7,8 @@
  * Ollama がすでに「別マシンの HTTP サービス」として扱われているのと同じ形。
  */
 
+import { ollamaNativeUrl } from "@bsky-affirmative-bot/shared-configs";
+
 export type ImageGenRequest = {
   prompt: string;
   negativePrompt: string;
@@ -22,6 +24,13 @@ export type ImageGenRequest = {
   checkpoint?: string;
   /** 配信先の blob 上限。呼び出し側が知っている値をそのまま渡す。 */
   maxBytes?: number;
+  /**
+   * キー色の背景を抜いて透過 PNG にする（moss のみ、maxBytes と併用不可）。長辺 maxSide まで縮める。
+   * 縮めずに抜くだけなら 1024 を渡す。
+   */
+  cutout?: { maxSide: number };
+  /** 省けばサイドカーが毎回変える。 */
+  seed?: number;
 };
 
 export type GeneratedImage = {
@@ -29,6 +38,8 @@ export type GeneratedImage = {
   mimeType: string;
   width: number;
   height: number;
+  /** cutout を頼んだときだけ。conflict は被写体がキー色に近くて半透明になった度合い。 */
+  cutout?: { conflict: number; empty: boolean };
 };
 
 /** IMAGEGEN_BASE_URL が無ければ機能そのものを止める（isOllamaConfigured と同じ作法）。 */
@@ -62,6 +73,8 @@ export async function requestImage(request: ImageGenRequest): Promise<GeneratedI
     ...(request.engine ? { engine: request.engine } : {}),
     ...(request.checkpoint ? { checkpoint: request.checkpoint } : {}),
     ...(request.maxBytes ? { max_bytes: request.maxBytes } : {}),
+    ...(request.cutout ? { cutout: { type: "chroma", max_side: request.cutout.maxSide } } : {}),
+    ...(request.seed !== undefined ? { seed: request.seed } : {}),
     fmt: "png" as const,
   };
 
@@ -98,10 +111,61 @@ export async function requestImage(request: ImageGenRequest): Promise<GeneratedI
       `regions=${meta.regions ?? 0}`,
   );
 
+  const cutout = meta.cutout as { conflict?: unknown; empty?: unknown } | undefined;
   return {
     data: Buffer.from(data.image_b64, "base64"),
     mimeType: data.mime_type ?? "image/png",
     width: data.width ?? request.width,
     height: data.height ?? request.height,
+    ...(cutout && typeof cutout.conflict === "number"
+      ? { cutout: { conflict: cutout.conflict, empty: cutout.empty === true } }
+      : {}),
   };
+}
+
+// ---------------------------------------------------------------------------
+// GPU の同居（docs/emoji-generation.md「GPU の同居」）
+// サイドカーを叩く定期ワーカー（Nagi の絵文字、いまのbotたん）はどれもこれを守る。
+// ---------------------------------------------------------------------------
+
+/**
+ * /api/ps から「全モデルが GPU に載っているか」を判定する。
+ * 1つも載っていないときも false。OOM で降ろされた直後で、次のリクエストで読み直される。
+ * そこへ ComfyUI を立ち上げると、また一部しか載らない（2026-10-28 の 10:42）。
+ */
+export function ollamaFullyOnGpu(ps: unknown): boolean {
+  const models = (ps as { models?: Array<{ size?: unknown; size_vram?: unknown }> })?.models;
+  if (!Array.isArray(models) || models.length === 0) return false;
+  return models.every(
+    (m) => typeof m.size === "number" && typeof m.size_vram === "number" && m.size_vram >= m.size,
+  );
+}
+
+/** Ollama が全層 GPU に載っているかを聞く。聞けなければ false（描かない側に倒す）。 */
+export async function isOllamaFullyOnGpu(ollamaBaseUrl = process.env.OLLAMA_BASE_URL): Promise<boolean> {
+  if (!ollamaBaseUrl) return false;
+  try {
+    const response = await fetch(`${ollamaNativeUrl(ollamaBaseUrl)}/api/ps`, {
+      signal: AbortSignal.timeout(5_000),
+    });
+    return response.ok && ollamaFullyOnGpu(await response.json());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * サイドカーの ComfyUI を降ろして VRAM と RAM（RSS 約13GB）を返す。待ちが無くなったらすぐ呼ぶ。
+ * 15分のアイドル解放を待つと、その間ずっと掴み続ける。
+ */
+export async function unloadImageGen(baseUrl = process.env.IMAGEGEN_BASE_URL): Promise<void> {
+  if (!baseUrl) return;
+  const response = await fetch(`${baseUrl.replace(/\/$/, "")}/unload`, {
+    method: "POST",
+    // サイドカーは描きかけを壊さないよう、生成と同じロックを取ってから降ろす。別のクライアント
+    // （calendar など）が描いている最中だとその分待つ。MOSS は2人の絵で1枚150秒かかるので、
+    // 60秒では待ちきれずに打ち切っていた（2026-12-08、降ろす処理自体はその後サーバ側で走った）。
+    signal: AbortSignal.timeout(200_000),
+  });
+  if (!response.ok) throw new Error(`imagegen /unload HTTP ${response.status}`);
 }

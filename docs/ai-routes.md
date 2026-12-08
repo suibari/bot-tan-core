@@ -256,6 +256,7 @@ bsky の全機能は `callbacks.ts` の共通リトライ（初回+2回）に包
 | 機能キー | 既定ルート | 用途 |
 |---|---|---|
 | `BIORHYTHM_STATUS` | `lite-flex` | botたんの現在状況（三人称の描写文） |
+| `BIORHYTHM_SPRITE_SCENE` | `ollama-chat` | Nagi の「いまのbotたん」のドット絵: mood から動作・小物・服・一緒にいる子を英文で起こす（Sleep は呼ばない） |
 | `BIORHYTHM_GOOD_NIGHT` | `flash-flex` | おやすみポスト |
 | `BIORHYTHM_QUESTION` | `flash-flex` | 質問生成 |
 | `BIORHYTHM_WHIMSICAL_POST_PLAN` | `flash-flex` | 気まぐれ投稿: 企画フェーズ（function calling） |
