@@ -23,6 +23,9 @@ SECONDARY_STALE_DAYS="${RESTIC_SECONDARY_STALE_DAYS:-3}"
 # Drive は小さいファイルを大量に書くと rateLimitExceeded を返すので、pack を大きくし、
 # rclone の呼び出し頻度も絞る（rclone のリポジトリにしか効かない）。
 export RESTIC_PACK_SIZE=64
+# systemd からは HOME が無く、既定のキャッシュ（~/.cache/restic）が作れない。キャッシュが無いと
+# 毎回リポジトリから目次を読み直すので、Drive への呼び出しも増える。リポジトリごとに分けて置かれる。
+export RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-/var/cache/raspi-backup}"
 RESTIC_OPTS=(-o "rclone.args=serve restic --stdio --tpslimit 4 --tpslimit-burst 4")
 
 WORK_ROOT=/home/suibari/work
