@@ -174,6 +174,13 @@ export type NewsSubmissionPreview = {
   publishedAt?: string;
   image?: string;
 };
+/** getNewsSubmissionPreview・requestNewsReview の duplicate_news（409）の本文。 */
+export type DuplicateNewsError = {
+  error: "duplicate_news";
+  message: string;
+  /** 既存ニュース。運用者が隠したニュースでは付かない。 */
+  existing?: { uri: string; cid: string };
+};
 export type NewsSubmissionState =
   "pending" | "processing" | "approved" | "rejected" | "failed" | "cancelled";
 export type NewsSubmissionItem = {

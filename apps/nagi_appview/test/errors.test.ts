@@ -42,3 +42,26 @@ test("other errors have no Retry-After", async () => {
   assert.equal(res.status, 400);
   assert.equal(res.headers.get("retry-after"), null);
 });
+
+test("details are merged into the body without overriding error and message", async () => {
+  const res = await serve(
+    new ApiError(409, "duplicate_news", "dup", undefined, {
+      existing: { uri: "at://did:plc:a/com.suibari.nagi.news/1", cid: "bafy" },
+      error: "spoofed",
+    }),
+  );
+  assert.equal(res.status, 409);
+  assert.deepEqual(await res.json(), {
+    existing: { uri: "at://did:plc:a/com.suibari.nagi.news/1", cid: "bafy" },
+    error: "duplicate_news",
+    message: "dup",
+  });
+});
+
+test("500 responses never include details", async () => {
+  const res = await serve(new ApiError(500, "internal", "secret", undefined, { leak: true }));
+  assert.deepEqual(await res.json(), {
+    error: "internal",
+    message: "Service temporarily unavailable",
+  });
+});

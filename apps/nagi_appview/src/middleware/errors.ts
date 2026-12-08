@@ -6,6 +6,8 @@ export class ApiError extends Error {
     message: string,
     /** 429 のとき、送り直してよくなるまでの秒数。`Retry-After` ヘッダーで返す。 */
     public retryAfterSeconds?: number,
+    /** 応答の JSON に足す項目。`error` と `message` は上書きできない。 */
+    public details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -35,5 +37,9 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     res.set("Retry-After", String(err.retryAfterSeconds));
   res
     .status(status)
-    .json({ error, message: status === 500 ? "Service temporarily unavailable" : err.message });
+    .json({
+      ...(err instanceof ApiError && status !== 500 ? err.details : undefined),
+      error,
+      message: status === 500 ? "Service temporarily unavailable" : err.message,
+    });
 };
