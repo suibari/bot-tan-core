@@ -355,7 +355,7 @@ SSH トンネルで入る。開発機（.220）では user サービス `pi-post
 `127.0.0.1:15432` に常駐し、.220 で動く別プロジェクト（NowPlayingAt など）はそこへつなぐ。
 `docker-compose.yml` の公開先を `0.0.0.0` に戻さないこと。
 
-本番機のバックアップは `scripts/backup/`（restic → Google Drive）。手順と鍵の置き場所は
+本番機のバックアップは `scripts/backup/`（restic → NAS が正本、Google Drive が副）。手順と鍵の置き場所は
 `scripts/backup/README.md`。本番機へは `sudo scripts/backup/install.sh` で配置する。
 
 ## 曲リンクの使い分け

@@ -1,7 +1,15 @@
 # 本番機のバックアップ
 
-本番機（Raspberry Pi 5, `192.168.1.200`）のデータと復旧に必要な設定を、restic で暗号化して
-Google Drive の `restic-raspi5` へ送る。
+本番機（Raspberry Pi 5, `192.168.1.200`）のデータと復旧に必要な設定を restic で暗号化し、
+2か所に置く。
+
+| | 置き場所 | 失敗したとき |
+|---|---|---|
+| 正本 | NAS（Synology DS124, `192.168.1.254`）の共有フォルダ `restic` の `raspi5`。SFTP で送る | バックアップ全体を失敗にして通知 |
+| 副 | Google Drive の `restic-raspi5`。正本のスナップショットを `restic copy` で写す | 10分おきに3回まで試し、だめなら警告だけ送る。最後の成功から3日たったら失敗として通知 |
+
+Drive だけだった頃は、Drive のレート制限で夜のバックアップが落ちることがあった（2026-12-05 に2回）。
+NAS は家の中にあるので、家ごと失った場合は Drive だけが残る（このリスクは受け入れている）。
 
 ## 何を・いつ
 
@@ -19,8 +27,13 @@ Google Drive の `restic-raspi5` へ送る。
 | `.env`（本リポジトリ、`searxng/`、`JetstreamProxy`） | そのまま |
 | systemd のユニット、cloudflared、`docker-db` の compose、root と suibari の crontab、`/usr/local/bin/*.sh` | そのまま |
 
-世代は日次7・週次4・月次6。日曜だけ `forget --prune` と `check` を行う。
-失敗すると `raspi-backup-failed.service` が `BACKUP_DISCORD_WEBHOOK_URL` へ知らせる。
+世代は日次7・週次4・月次6。日曜だけ、正本と副のそれぞれで `forget --prune` と `check` を行う。
+失敗すると `raspi-backup-failed.service` が `BACKUP_DISCORD_WEBHOOK_URL` へ知らせる。副だけの失敗は
+`raspi-backup-notify.sh <unit> warn <本文>` で「警告」として送る。最後に成功した時刻は
+`/var/lib/raspi-backup/last-success-{primary,secondary}` に残る。
+
+NAS 側では、共有フォルダ `restic` を毎日 Btrfs のスナップショットで残している（DSM の
+Snapshot Replication）。Pi が乗っ取られて restic のリポジトリを消されても、そこから戻せる。
 
 ## 配置
 
@@ -31,13 +44,31 @@ sudo scripts/backup/install.sh
 ```
 
 restic と jq を入れ、スクリプトとユニットを配置する。初回だけ `/etc/raspi-backup/env` と
-パスワードを作り、リポジトリを初期化する。
+パスワードを作り、リポジトリを初期化する。正本を新しく作るときに副がすでにあれば、
+チャンク分割の設定を副に揃える（`init --copy-chunker-params`。`restic copy` で重複排除を効かせるため）。
+
+NAS へは root の鍵で入る。
+
+```
+sudo ssh-keygen -t ed25519 -N '' -f /root/.ssh/id_ed25519_nas -C raspi5-backup
+# 公開鍵を NAS のユーザー restic-pi の ~/.ssh/authorized_keys に置く
+sudo tee -a /root/.ssh/config >/dev/null <<'CONF'
+Host nas
+  HostName 192.168.1.254
+  User restic-pi
+  IdentityFile /root/.ssh/id_ed25519_nas
+CONF
+sudo ssh nas true   # 初回にホスト鍵を known_hosts へ入れる
+```
+
+NAS のユーザー `restic-pi` は管理者グループに入れず、共有フォルダ `restic` だけを読み書きできるようにする。
 
 ## 鍵の置き場所
 
 | もの | 本番機 | 自分 |
 |---|---|---|
-| restic のパスワード | `/etc/raspi-backup/restic-password`（root, 600） | パスワードマネージャ |
+| restic のパスワード（正本・副で共通） | `/etc/raspi-backup/restic-password`（root, 600） | パスワードマネージャ |
+| NAS へ入る SSH 鍵 | `/root/.ssh/id_ed25519_nas` | 不要（失ったら作り直して NAS に登録し直す） |
 | Drive の OAuth クライアント（ID・シークレット） | `/root/.config/rclone/rclone.conf` | パスワードマネージャ |
 
 restic のパスワードは、ファイルを書き換えただけでは変わらない。古いパスワードで開いて
@@ -49,6 +80,12 @@ restic のパスワードは、ファイルを書き換えただけでは変わ�
 Pi 以外のマシンで、パスワードマネージャに控えた鍵だけを使って行う。
 
 ```
+# 正本（NAS）から
+RESTIC_REPOSITORY=sftp:<NAS のユーザー>@192.168.1.254:/restic/raspi5 \
+RESTIC_PASSWORD_FILE=~/.config/restic/raspi5.pass \
+scripts/backup/restore-drill.sh
+
+# 副（Drive）から
 RESTIC_REPOSITORY=rclone:<remote>:restic-raspi5 \
 RESTIC_PASSWORD_FILE=~/.config/restic/raspi5.pass \
 scripts/backup/restore-drill.sh
@@ -63,9 +100,18 @@ scripts/backup/restore-drill.sh
 Drive API を有効にし、同意画面を「本番環境」（「テスト」だと7日で認証が切れる）、種類
 「デスクトップ アプリ」で作る。
 
+## NAS を失ったとき
+
+副（Drive）にはそのまま毎晩写っているので、データは失われていない。新しい NAS を同じ手順
+（共有フォルダ `restic`、ユーザー `restic-pi`、SFTP、スナップショット）で用意し、Pi から
+`restic -r sftp:nas:/restic/raspi5 init --from-repo <副> --from-password-file /etc/raspi-backup/restic-password --copy-chunker-params`
+と `restic -r sftp:nas:/restic/raspi5 copy --from-repo <副> --from-password-file /etc/raspi-backup/restic-password`
+で過去の世代を戻す。急ぐときは env の `RESTIC_REPOSITORY` を副に、`RESTIC_SECONDARY_REPOSITORY` を空にすれば、
+しばらく Drive だけで回せる。
+
 ## Pi を失ったとき
 
-1. 新しい機体に Docker、rclone、restic を入れ、rclone で Drive を認証する
+1. 新しい機体に Docker、rclone、restic を入れ、NAS への鍵を作るか、rclone で Drive を認証する
 2. `restic restore latest --target /` で設定ファイル類を戻す（`/backup/staging` も戻る）
 3. `docker-db` の compose で Postgres を起動し、`globals.sql` を流してから
    `pg_restore -d suibari_db /backup/staging/suibari_db.dump`
