@@ -41,6 +41,7 @@ type Routes = {
   page?: { body: string | ((url: string) => string); contentType?: string };
   summary?: unknown;
   onSummaryPrompt?: (prompt: string) => void;
+  onSummaryBody?: (body: any) => void;
   onPageFetch?: (url: string) => void;
 };
 
@@ -55,6 +56,7 @@ function stubFetch(routes: Routes) {
     }
     if (url.includes("ollama.test")) {
       const body = JSON.parse(init.body);
+      routes.onSummaryBody?.(body);
       routes.onSummaryPrompt?.(
         body.messages.map((message: any) => message.content).join("\n"),
       );
@@ -238,6 +240,28 @@ test("貼られたURLのページタイトルも要約の入力に入る", async
   await researchSelfHosted({ queries: [], urls: ["https://93.184.216.34/spa"] });
   assert.match(prompt, /\[source\] Must-have custom emoji pack — free bulk download\n/);
   assert.match(prompt, /93\.184\.216\.34\/spa/, "タイトルがあっても出典URLは残す");
+});
+
+test("要約の上限を指定すると、出力トークンとスキーマの項目数がその値になる", async () => {
+  const bodies: any[] = [];
+  stubFetch({
+    page: { body: "<html><body><p>本文</p></body></html>" },
+    summary: { items: [{ name: "本文", detail: "本文の説明" }] },
+    onSummaryBody: (body) => bodies.push(body),
+  });
+  await researchSelfHosted({ queries: [], urls: ["https://93.184.216.34/a"] });
+  await researchSelfHosted(
+    { queries: [], urls: ["https://93.184.216.34/a"] },
+    { maxItems: 8, outputTokens: 1024 },
+  );
+
+  // 省いたときはバッチ用の既定（20項目/2048）。
+  assert.equal(bodies[0].options.num_predict, 2048);
+  assert.equal(bodies[0].format.properties.items.maxItems, 20);
+  assert.equal(bodies[1].options.num_predict, 1024);
+  assert.equal(bodies[1].format.properties.items.maxItems, 8);
+  // AGENTS.md: num_ctx は送らない。
+  assert.equal("num_ctx" in bodies[1].options, false);
 });
 
 test("URLが読めなければthrowして再試行に回す", async () => {

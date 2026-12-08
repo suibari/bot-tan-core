@@ -32,6 +32,7 @@ import { isKossoriReplyToBot, isReplyToBot } from "./NagiReplyFeature.js";
 import {
   buildNagiReplyContext,
   loadNagiReplyAuthor,
+  type NagiReplyContext,
 } from "./nagiReplyContext.js";
 import { publishNagiPost } from "./nagiPost.js";
 import { resolveNagiBluemojiFacets } from "./nagiBluemojiFacets.js";
@@ -109,7 +110,7 @@ function replyLanguage(langs: unknown) {
  */
 async function generateConversationReply(
   job: any,
-  context: Awaited<ReturnType<typeof buildNagiReplyContext>>,
+  context: NagiReplyContext,
   langStr: string,
   beforeRequest: (() => Promise<void>) | undefined,
   aiRoute: NagiAiRouteDetails,
@@ -221,6 +222,12 @@ export async function createNagiReply(
     presetComment?: string;
     /** Nagi への初投稿（nagiWelcome.ts）。返信のあとへお礼のひと言を足す。 */
     welcome?: boolean;
+    /**
+     * 先に組み立て始めた AI 返信のコンテキスト。ワーカーがリアクションの完了を待つ間に
+     * buildNagiReplyContext を走らせておき、ここで受け取る（NagiReplyWorker）。
+     * 省けばここで組み立てる。mode が "ai" のときしか使わない。
+     */
+    context?: Promise<NagiReplyContext>;
   },
 ) {
   const record: any = job.recordJson;
@@ -255,7 +262,7 @@ export async function createNagiReply(
       ),
     };
   } else {
-    const context = await buildNagiReplyContext(job);
+    const context = await (options.context ?? buildNagiReplyContext(job));
     replyAuthorHandle = context.follower.handle;
     replyName = context.preferredName || context.follower.displayName;
     const aiRoute = options.aiRoute ?? nagiAiRouteForAttempt(1);

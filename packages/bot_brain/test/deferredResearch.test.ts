@@ -107,6 +107,7 @@ test("知ったかぶりの禁止は予算トリムで消えない", async () =>
 test("貼られたリンクはその場で読んでから返す", async () => {
   // 語と違い URL は非同期にしない。読んだ結果を根拠として同じターンで使う。
   let researched: { queries: string[]; urls: string[] } | undefined;
+  let limits: { maxItems?: number; outputTokens?: number } | undefined;
   const result = await prepareOllamaGrounding(
     "BSKY_AFFIRMATIVE_REPLY",
     replyParams("これ見て https://example.com/a"),
@@ -114,8 +115,9 @@ test("貼られたリンクはその場で読んでから返す", async () => {
       plan: async () => {
         assert.fail("URL の取得に planner は要らない");
       },
-      research: async (input) => {
+      research: async (input, summaryLimits) => {
         researched = input;
+        limits = summaryLimits;
         return "- 記事タイトル — 要約";
       },
     },
@@ -123,6 +125,8 @@ test("貼られたリンクはその場で読んでから返す", async () => {
   );
 
   assert.deepEqual(researched, { queries: [], urls: ["https://example.com/a"] });
+  // ユーザーが待っている間に走るので、バッチ用（20項目/2048）より絞った上限で要約させる。
+  assert.deepEqual(limits, { maxItems: 8, outputTokens: 1024 });
   const contents = JSON.stringify(result.contents);
   assert.match(contents, /grounding_research/);
   assert.match(contents, /記事タイトル/);
