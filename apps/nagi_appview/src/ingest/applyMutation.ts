@@ -36,6 +36,7 @@ import {
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { config } from "../config.js";
+import { loadReplyFreq } from "./replyFreq.js";
 import {
   indexZenkatsuSubmission,
   removeZenkatsuSubmission,
@@ -692,7 +693,12 @@ export async function applyMutation(
             config.botDid,
             // 登録の無い DID の作成・更新は applyMutation の入口で捨てている。
             true,
+            { sourceUri: uri, replyFreq: await loadReplyFreq(tx, did) },
           );
+          if (!decision.enqueue && decision.reason === "freq")
+            console.log(
+              `[INFO][NAGI][${did}] Ignored post, REASON: freq (user_freq: ${decision.userFreq})`,
+            );
           if (decision.enqueue) {
             const inserted = await tx
               .insert(nagiBotReplyJobs)

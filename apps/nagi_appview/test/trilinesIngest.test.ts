@@ -48,7 +48,10 @@ test("日記の URI のときだけ行ビューを返す", () => {
 
 test("botたんは日記にも返信ジョブを積む", () => {
   const post = nagiPostFromTrilinesDiary(diary());
-  assert.deepEqual(decideNagiReplyJob(post, "did:plc:alice", "did:plc:bot", true), {
+  assert.deepEqual(decideNagiReplyJob(post, "did:plc:alice", "did:plc:bot", true, {
+    sourceUri: "at://did:plc:alice/diary/3abc",
+    replyFreq: null,
+  }), {
     enqueue: true,
     toBot: false,
   });

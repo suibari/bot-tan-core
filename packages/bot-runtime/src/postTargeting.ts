@@ -1,3 +1,6 @@
+import { hasDrawingHint } from "@bsky-affirmative-bot/shared-configs";
+import { isJudgeByFreq, normalizeReplyFreq, replyFreqRoll } from "./replyFreq.js";
+
 export type PostRecordLike = {
   facets?: Array<{
     features?: Array<{ $type?: string; did?: string } | null> | null;
@@ -69,6 +72,13 @@ export function classifyPostThread(
 export type NagiReplyJobRecord = PostRecordLike & {
   botSilent?: unknown;
   replyGate?: unknown;
+  text?: unknown;
+};
+
+/** 返信確率の判定に使う材料。replyFreq は followers.reply_freq の保存値そのまま。 */
+export type NagiReplyFreqInput = {
+  sourceUri: string;
+  replyFreq: unknown;
 };
 
 export type NagiReplyJobDecision =
@@ -81,7 +91,33 @@ export type NagiReplyJobDecision =
         | "bot-silent"
         | "not-addressed"
         | "third-party-thread";
-    };
+    }
+  | { enqueue: false; reason: "freq"; userFreq: number };
+
+/**
+ * 新規投稿（トップレベル）への能動的な返信を、本人の返信確率で見送るか。
+ * 見送るなら正規化した確率（ログ用）、返すなら undefined。
+ *
+ * botたんをメンションしたお絵描きの依頼らしい投稿は機能の返事なので確率をかけない。
+ * メンション無しで「絵」「描」を含むだけの投稿まで外すと、絵を載せる人には設定が
+ * 効かなくなるので、メンションを条件にする。乱数は投稿 URI から作るので、
+ * 積み手が何か所あっても同じ投稿には同じ結論になる（replyFreqRoll）。
+ * bot 宛の返信（会話）には呼ばないこと。
+ */
+export function nagiReplyFreqSkip(
+  record: Pick<NagiReplyJobRecord, "text" | "facets">,
+  botDid: string,
+  freq: NagiReplyFreqInput,
+): number | undefined {
+  if (
+    typeof record.text === "string" &&
+    hasDrawingHint(record.text) &&
+    mentionsDid(record, botDid)
+  )
+    return undefined;
+  const userFreq = normalizeReplyFreq(freq.replyFreq);
+  return isJudgeByFreq(userFreq, replyFreqRoll(freq.sourceUri)) ? undefined : userFreq;
+}
 
 /**
  * Nagi の公開投稿に botたんの返信ジョブを積むかを決める。
@@ -92,12 +128,17 @@ export type NagiReplyJobDecision =
  *
  * authorRegistered は nagi.registrations に書き手の行があるか（isNagiRegistered）。
  * 登録の無い人の投稿は AppView が取り込まないので、返信もしない。
+ *
+ * freq は本人の返信確率（Nagi と Bluesky で共用の followers.reply_freq）。
+ * 新規投稿への能動的な返信だけに効かせ、botたんへの返信（会話）には効かせない
+ * （nagiReplyFreqSkip）。
  */
 export function decideNagiReplyJob(
   record: NagiReplyJobRecord,
   authorDid: string,
   botDid: string,
   authorRegistered: boolean,
+  freq: NagiReplyFreqInput,
 ): NagiReplyJobDecision {
   if (authorDid === botDid) return { enqueue: false, reason: "own-post" };
   if (!authorRegistered) return { enqueue: false, reason: "unregistered" };
@@ -105,7 +146,12 @@ export function decideNagiReplyJob(
   // 返信不可（replyGate: nobody）は botたんの返信も AppView が受け付けないので、同じく返さない。
   if (record.botSilent || record.replyGate === "nobody")
     return { enqueue: false, reason: "bot-silent" };
-  if (!record.reply) return { enqueue: true, toBot: false };
+  if (!record.reply) {
+    const skippedFreq = nagiReplyFreqSkip(record, botDid, freq);
+    if (skippedFreq !== undefined)
+      return { enqueue: false, reason: "freq", userFreq: skippedFreq };
+    return { enqueue: true, toBot: false };
+  }
 
   const parentDid = didFromAtUri(record.reply.parent?.uri);
   const toBot = parentDid === botDid || mentionsDid(record, botDid);

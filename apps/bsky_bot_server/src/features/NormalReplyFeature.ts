@@ -10,6 +10,7 @@ import { MemoryService } from "@bsky-affirmative-bot/clients";
 import retry from 'async-retry';
 import { shouldRememberAffirmedPost, tryUpsertBotMemoryDocument } from "@bsky-affirmative-bot/database";
 import { uniteDidNsidRkey } from "../bsky/util.js";
+import { isJudgeByFreq } from "@bsky-affirmative-bot/bot-runtime";
 
 const MINUTES_THRD_RESPONSE = 10 * 60 * 1000;
 
@@ -39,7 +40,7 @@ export class NormalReplyFeature implements BotFeature {
 
         // 1. 確率判定 (Frequency check) - 全ユーザー共通
         const user_freq = row?.reply_freq;
-        const isValidFreq = this.isJudgeByFreq(user_freq !== null && user_freq !== undefined ? Number(user_freq) : 100);
+        const isValidFreq = isJudgeByFreq(user_freq !== null && user_freq !== undefined ? Number(user_freq) : 100);
         if (!isValidFreq) {
             console.log(`[INFO][${did}] Ignored post, REASON: freq (user_freq: ${user_freq})`);
             return;
@@ -167,12 +168,5 @@ export class NormalReplyFeature implements BotFeature {
                 metadata: { replyType: "ai" },
             });
         }
-    }
-
-    private isJudgeByFreq(probability: number) {
-        if (probability < 0 || probability > 100) {
-            throw new Error("Probability must be between 0 and 100.");
-        }
-        return Math.random() * 100 < probability;
     }
 }
