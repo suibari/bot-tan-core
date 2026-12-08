@@ -4,6 +4,7 @@ import {
   botMemoryContentHash,
   db,
   isNagiRegistered,
+  loadReplyFreq,
   nagiActorAnalyses,
   nagiAnalysisJobs,
   nagiBotReplyJobs,
@@ -36,7 +37,6 @@ import {
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { config } from "../config.js";
-import { loadReplyFreq } from "./replyFreq.js";
 import {
   indexZenkatsuSubmission,
   removeZenkatsuSubmission,
@@ -687,18 +687,17 @@ export async function applyMutation(
             kossori: value.kossori === true,
           })
         ) {
+          const freq = await loadReplyFreq(did, tx);
           const decision = decideNagiReplyJob(
             value,
             did,
             config.botDid,
             // 登録の無い DID の作成・更新は applyMutation の入口で捨てている。
             true,
-            { sourceUri: uri, replyFreq: await loadReplyFreq(tx, did) },
+            { sourceUri: uri, freq },
           );
           if (!decision.enqueue && decision.reason === "freq")
-            console.log(
-              `[INFO][NAGI][${did}] Ignored post, REASON: freq (user_freq: ${decision.userFreq})`,
-            );
+            console.log(`[INFO][NAGI][${did}] Ignored post, REASON: freq (user_freq: ${freq})`);
           if (decision.enqueue) {
             const inserted = await tx
               .insert(nagiBotReplyJobs)

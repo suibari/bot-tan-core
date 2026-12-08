@@ -50,7 +50,7 @@ test("botたんは日記にも返信ジョブを積む", () => {
   const post = nagiPostFromTrilinesDiary(diary());
   assert.deepEqual(decideNagiReplyJob(post, "did:plc:alice", "did:plc:bot", true, {
     sourceUri: "at://did:plc:alice/diary/3abc",
-    replyFreq: null,
+    freq: 100,
   }), {
     enqueue: true,
     toBot: false,

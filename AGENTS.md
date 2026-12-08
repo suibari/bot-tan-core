@@ -261,11 +261,6 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 両方が積む。積むかどうかの判定は `decideNagiReplyJob`（bot-runtime）の1か所に置き、
 片方だけ条件を変えないこと。
 
-返信確率（`followers.reply_freq`、Bluesky と共用）もここで判定する（#284）。乱数は
-`Math.random()` ではなく投稿 URI から作る（`replyFreqRoll`）。積み手ごとに別々に振ると
-「片方が外れても、もう片方が当たれば積まれる」ので、50% の設定でも約75% に返信してしまう。
-積み手で確率判定を足すときも、同じ `nagiReplyFreqSkip` を通すこと（こっそりの `enqueueBotReply` も同じ）。
-
 ## Nagi AppView の停止と起動
 
 **AppView の停止にかかる時間は、そのまま API の到達不能時間になる。** 停止処理で何かを

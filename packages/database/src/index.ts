@@ -80,6 +80,7 @@ export * from './diaryDay.js';
 export * from './diaryJobs.js';
 export * from './fediFollowers.js';
 export * from './nagiRegistration.js';
+export * from './replyFreq.js';
 export * from './nagiEmojiModeration.js';
 export * from './moodSprites.js';
 export { embedSearchQuery, filterRelatedHistory, generateEmbedding, generateEmbeddings, isEmbeddingAvailable, searchQueryPrefix, splitEmbeddingBatches, type EmbeddingRequestOptions } from './ollamaEmbed.js';

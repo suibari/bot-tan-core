@@ -4,6 +4,7 @@ import {
   nagiPosts,
   recordNagiReplyToBot,
   isNagiRegistered,
+  loadReplyFreq,
 } from "@bsky-affirmative-bot/database";
 import {
   NAGI,
@@ -21,7 +22,6 @@ import {
 } from "@bsky-affirmative-bot/bot-runtime";
 import { and, eq, isNull } from "drizzle-orm";
 import { isNagiStandardDocument } from "./NagiStandardSite.js";
-import { loadNagiReplyFreq } from "./nagiReplyFreq.js";
 
 /** 本文中に bot への mention facet があるか。 */
 export function mentionsBot(record: any, botDid: string) {
@@ -105,26 +105,24 @@ export async function onNagiPost(evt: any) {
     return;
   }
   const uri = `at://${did}/${collection}/${evt.commit.rkey}`;
+  // bot 自身の投稿は own-post で止まるので、確率を読む必要はない。
+  const freq = did === botDid ? 100 : await loadReplyFreq(did);
   const decision = decideNagiReplyJob(
     record,
     did,
     botDid,
     did === botDid || (await isNagiRegistered(did)),
-    // bot 自身の投稿は own-post で止まるので、確率を読む必要はない。
-    { sourceUri: uri, replyFreq: did === botDid ? undefined : await loadNagiReplyFreq(did) },
+    { sourceUri: uri, freq },
   );
   if (!decision.enqueue) {
     if (decision.reason === "freq")
-      console.log(
-        `[INFO][NAGI][${did}] Ignored post, REASON: freq (user_freq: ${decision.userFreq})`,
-      );
+      console.log(`[INFO][NAGI][${did}] Ignored post, REASON: freq (user_freq: ${freq})`);
     if (decision.reason === "bot-silent")
       console.log(`[INFO][NAGI][${did}] Skipping reply: botSilent flag enabled`);
     if (decision.reason === "third-party-thread")
       console.log(`[INFO][NAGI][${did}] Skipping reply: third-party thread root`);
     return;
   }
-
 
   // こちらの Jetstream が遅れて届く間に、AppView のモデレーションが投稿を落として
   // ジョブを消していることがある。そこへ積み直すと、非表示の投稿に返信してしまう。
