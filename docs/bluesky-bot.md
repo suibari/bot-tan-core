@@ -73,7 +73,7 @@ The same value can also be changed from Nagi's settings screen (Bluesky and Nagi
 The reply frequency applies to **both** the Bluesky bot and the Nagi bot.
 
 - **Bluesky**: applies to affirmative replies to your normal posts. Feature replies such as fortune and conversation are not affected.
-- **Nagi**: applies only to affirmative replies to new posts (posts that are not replies). Replies to Bot-tan (continuing a conversation) and feature replies are not affected. When a post is skipped, it gets neither a reply nor an emoji reaction. The welcome reply to your first post is treated like any other reply.
+- **Nagi**: applies only to affirmative replies to new posts (posts that are not replies). Replies to Bot-tan (continuing a conversation) and posts addressed to a feature, such as drawing requests, are not affected (just as fortune is exempt on Bluesky). The AI decides whether a post is a drawing request, and the reply frequency is applied only to posts that turn out not to be one. When a post is skipped, it gets neither a reply nor an emoji reaction. The welcome reply to your first post is treated like any other reply.
 - If you have never set it, it is treated as 100% (always reply).
 
 On Nagi, the decision is derived from each post, so the same post always gets the same result however many times it is evaluated (`decideNagiReplyJob`, #284).

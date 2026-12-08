@@ -39,3 +39,25 @@ test("toReplyFreq: 範囲外・不正な値は100", () => {
   assert.equal(toReplyFreq("x"), 100);
   assert.equal(toReplyFreq("30"), 30);
 });
+
+test("ワーカー: 会話（bot宛の返信）とこっそりは返信確率で止めない", async () => {
+  const { isHeldByReplyFreq } = await import("../src/NagiReplyWorker.js");
+  // どちらも DB を読む前に抜ける（読みに行けばテスト用の DATABASE_URL で失敗して 100 になる）。
+  assert.equal(
+    await isHeldByReplyFreq({
+      sourceUri: "at://did:plc:a/app.suibari.nagi.post/1",
+      authorDid: "did:plc:a",
+      recordJson: { text: "猫の絵を描いて", reply: { root: {}, parent: {} } },
+    }),
+    undefined,
+  );
+  const { appviewRecordUri, NAGI } = await import("@bsky-affirmative-bot/nagi-lexicon");
+  assert.equal(
+    await isHeldByReplyFreq({
+      sourceUri: appviewRecordUri(NAGI.post, "kossori1"),
+      authorDid: "did:plc:a",
+      recordJson: { text: "猫の絵を描いて" },
+    }),
+    undefined,
+  );
+});

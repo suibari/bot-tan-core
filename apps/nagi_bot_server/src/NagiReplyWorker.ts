@@ -2,6 +2,7 @@ import { and, asc, eq, lte, or } from "drizzle-orm";
 import { isAppviewOwnedUri, nagiPostMedia } from "@bsky-affirmative-bot/nagi-lexicon";
 import {
   db,
+  loadReplyFreq,
   nagiBotReplyJobs,
   nagiPostScores,
   nagiPosts,
@@ -12,7 +13,7 @@ import {
   SUPER_POSITIVE_SCORE_THRESHOLD,
   awardSuperPositiveLevel,
 } from "@bsky-affirmative-bot/clients";
-import { blobImagesToImageRefs, resolvePdsUrl } from "@bsky-affirmative-bot/bot-runtime";
+import { blobImagesToImageRefs, replyFreqAllows, resolvePdsUrl } from "@bsky-affirmative-bot/bot-runtime";
 import { hasDrawingHint } from "@bsky-affirmative-bot/shared-configs";
 import { createNagiReply } from "./createNagiReply.js";
 import { buildNagiReplyContext } from "./nagiReplyContext.js";
@@ -58,6 +59,20 @@ function isFinalAttempt(job: { createdAt: Date }, attempt: number): boolean {
       now: new Date(),
     }) === undefined
   );
+}
+
+/**
+ * 新規投稿が返信確率で外れているか。外れていれば確率（ログ用）を返す。
+ * 会話（bot 宛の返信）とこっそり（お絵描き対象外で、積む時点で判定済み）は見ない。
+ */
+export async function isHeldByReplyFreq(job: {
+  sourceUri: string;
+  authorDid: string;
+  recordJson: unknown;
+}): Promise<{ freq: number } | undefined> {
+  if ((job.recordJson as any)?.reply || isAppviewOwnedUri(job.sourceUri)) return undefined;
+  const freq = await loadReplyFreq(job.authorDid);
+  return replyFreqAllows(job.sourceUri, freq) ? undefined : { freq };
 }
 
 let running = false;
@@ -125,12 +140,19 @@ export function startNagiReplyWorker() {
     // 失敗はリアクション側で吸収され、返信の成否・再試行とは独立する。
     // ようこそは初投稿が botたんへの返信でも付ける。
     const replyStartedAt = performance.now();
-    const reaction = reactionGate(
-      welcome || !(job.recordJson as any)?.reply
-        ? () => reactAfterBotPost("post", job.sourceUri, { welcome })
-        : undefined,
-      (error) => console.warn(`[WARN][NAGI] auto reaction failed for ${job.sourceUri}:`, error),
-    );
+    const startReaction = () =>
+      reactionGate(
+        welcome || !(job.recordJson as any)?.reply
+          ? () => reactAfterBotPost("post", job.sourceUri, { welcome })
+          : undefined,
+        (error) => console.warn(`[WARN][NAGI] auto reaction failed for ${job.sourceUri}:`, error),
+      );
+    // 返信確率で外れた新規投稿がここまで来るのは、お絵描きの依頼かもしれないとして
+    // 積まれたとき（isPossibleNagiDrawingRequest）。お絵描きは返信確率の対象外なので、
+    // 依頼かどうか分かるまでリアクションを止め、依頼でなければ何もせずに見送る。
+    // 判定は積む側と同じ URI 由来なので、結論は変わらない。
+    const freqHeld = await isHeldByReplyFreq(job);
+    let reaction = freqHeld ? reactionGate(undefined) : startReaction();
 
     let generationMode: "ai" | "template" | undefined;
     try {
@@ -183,6 +205,17 @@ export function startNagiReplyWorker() {
           images: imageRefs,
           langs: incomingRecord.langs,
         });
+      }
+
+      if (freqHeld) {
+        if (!drawingRequest) {
+          await db.delete(nagiBotReplyJobs).where(eq(nagiBotReplyJobs.sourceUri, job.sourceUri));
+          console.log(
+            `[INFO][NAGI][${job.authorDid}] Ignored post, REASON: freq (user_freq: ${freqHeld.freq})`,
+          );
+          return;
+        }
+        reaction = startReaction();
       }
 
       let result;

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { hasDrawingHint } from "@bsky-affirmative-bot/shared-configs";
 
 export type PostRecordLike = {
   facets?: Array<{
@@ -71,6 +72,7 @@ export function classifyPostThread(
 export type NagiReplyJobRecord = PostRecordLike & {
   botSilent?: unknown;
   replyGate?: unknown;
+  text?: unknown;
 };
 
 /**
@@ -86,6 +88,19 @@ export function replyFreqAllows(sourceUri: string, freq: unknown): boolean {
   const probability = Number.isFinite(n) && n >= 0 && n <= 100 ? n : 100;
   const bucket = createHash("sha256").update(sourceUri).digest().readUInt32BE(0) % 100;
   return bucket < probability;
+}
+
+/**
+ * お絵描きの依頼かもしれない投稿か（足切り語 hasDrawingHint を含む）。
+ *
+ * お絵描きは返信とは別の機能なので、返信確率の対象外（Bluesky の占いと同じ扱い）。
+ * ただし依頼かどうかは返信ワーカーの LLM（judgeDrawingRequest）が決めるので、
+ * 積む時点では確率で落とさずに積み、依頼でないと分かった時点でワーカーが
+ * 同じ replyFreqAllows で判定し直す。足切り語は「絵」「picture」なども拾う粗い網なので、
+ * ここで対象外にしきると、絵を載せる人には設定が効かなくなる。
+ */
+export function isPossibleNagiDrawingRequest(record: { text?: unknown }): boolean {
+  return typeof record.text === "string" && hasDrawingHint(record.text);
 }
 
 /** 返信確率の判定に使う材料。freq は本人の followers.reply_freq（loadReplyFreq）。 */
@@ -120,6 +135,7 @@ export type NagiReplyJobDecision =
  * replyFreq は本人の返信確率（Nagi と Bluesky で共用の followers.reply_freq）。
  * 新規投稿（トップレベル）への能動的な返信だけに効かせ、botたん宛の会話には効かせない。
  * 外れた投稿はジョブを作らないので、返信もリアクションも付かない（Bluesky と同じ扱い）。
+ * お絵描きの依頼かもしれない投稿は積んで、ワーカーで判定する（isPossibleNagiDrawingRequest）。
  */
 export function decideNagiReplyJob(
   record: NagiReplyJobRecord,
@@ -135,7 +151,10 @@ export function decideNagiReplyJob(
   if (record.botSilent || record.replyGate === "nobody")
     return { enqueue: false, reason: "bot-silent" };
   if (!record.reply) {
-    if (!replyFreqAllows(replyFreq.sourceUri, replyFreq.freq))
+    if (
+      !replyFreqAllows(replyFreq.sourceUri, replyFreq.freq) &&
+      !isPossibleNagiDrawingRequest(record)
+    )
       return { enqueue: false, reason: "freq" };
     return { enqueue: true, toBot: false };
   }
