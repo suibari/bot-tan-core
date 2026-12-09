@@ -119,7 +119,9 @@ export type NagiReplyJobDecision =
  *
  * replyFreq は本人の返信確率（Nagi と Bluesky で共用の followers.reply_freq）。
  * 新規投稿（トップレベル）への能動的な返信だけに効かせ、botたん宛の会話には効かせない。
- * 外れた投稿はジョブを作らないので、返信もリアクションも付かない（Bluesky と同じ扱い）。
+ * 外れた投稿はジョブを作らない。確率が止めるのは文章の返信だけで、絵文字リアクションは
+ * 確率によらず付ける（#293）。そちらは nagi_bot_server の onNagiPost が別に回す
+ * （nagiReactionWithoutReply.ts）。
  */
 export function decideNagiReplyJob(
   record: NagiReplyJobRecord,
