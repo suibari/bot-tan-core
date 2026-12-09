@@ -150,8 +150,11 @@ test("開始→取得→採点→完了。本文は採点後に残さず、点�
   assert.equal(deleted.postCount, 0);
   assert.ok(deleted.retryAfter);
   assert.equal((await db.select().from(nagiBlueskyPostMoods)).length, 0);
-  await assert.rejects(service.startBlueskyMoodImport(ME, new Date(NOW.getTime() + 60_000)), (error) =>
-    error instanceof ApiError && error.status === 429,
+  // 再開始の間隔は1時間（オーナー決定）。59分後はまだ断り、Retry-After は残りの秒数。
+  assert.equal(service.BLUESKY_MOOD_RESTART_COOLDOWN_MS, 60 * 60_000);
+  assert.equal(deleted.retryAfter, new Date(NOW.getTime() + 60 * 60_000).toISOString());
+  await assert.rejects(service.startBlueskyMoodImport(ME, new Date(NOW.getTime() + 59 * 60_000)), (error) =>
+    error instanceof ApiError && error.status === 429 && error.retryAfterSeconds === 60,
   );
   const later = new Date(NOW.getTime() + service.BLUESKY_MOOD_RESTART_COOLDOWN_MS + 1);
   assert.equal((await service.startBlueskyMoodImport(ME, later)).state, "queued");

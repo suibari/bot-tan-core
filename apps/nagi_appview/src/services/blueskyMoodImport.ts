@@ -66,8 +66,9 @@ const LOG_PREFIX = "[nagi-bluesky-mood]";
 /**
  * 取り込みをもう一度始められるまでの間隔（前回の開始から）。削除→開始を繰り返して
  * 300件の採点を何度も積ませないための上限。初回のオンボーディングには掛からない。
+ * 1時間はオーナー決定（2026-12-09、当初の6時間は長いため）。
  */
-export const BLUESKY_MOOD_RESTART_COOLDOWN_MS = 6 * 60 * 60_000;
+export const BLUESKY_MOOD_RESTART_COOLDOWN_MS = 60 * 60_000;
 /** 取得の失敗をこの回数まで再試行する。 */
 const MAX_FETCH_ATTEMPTS = 3;
 const FETCH_RETRY_BASE_MS = 5 * 60_000;
