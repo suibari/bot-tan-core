@@ -696,6 +696,8 @@ export async function applyMutation(
             true,
             { sourceUri: uri, freq },
           );
+          // 見送った投稿の絵文字リアクションと贈り物は、nagi_bot_server の Jetstream 側が回す
+          // （判定は URI で決まるので、こちらで外れた投稿はあちらでも外れる。#293）。
           if (!decision.enqueue && decision.reason === "freq")
             console.log(`[INFO][NAGI][${did}] Ignored post, REASON: freq (user_freq: ${freq})`);
           if (decision.enqueue) {

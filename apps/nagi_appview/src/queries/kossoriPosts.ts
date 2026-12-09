@@ -125,6 +125,8 @@ async function enqueueBotReply(
     if (!toBot) return;
   } else {
     // 新規投稿への能動的な返信は、本人の返信確率で見送る（decideNagiReplyJob と同じ判定）。
+    // こっそり投稿には自動リアクションを付けない（nagiAutoReaction の skipReasonForPost）ので、
+    // 見送っても絵文字を別に回す必要はない（#293）。
     const freq = await loadReplyFreq(authorDid);
     if (!replyFreqAllows(uri, freq)) {
       console.log(`[INFO][NAGI][${authorDid}] Ignored post, REASON: freq (user_freq: ${freq})`);
