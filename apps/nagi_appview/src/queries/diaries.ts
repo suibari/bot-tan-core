@@ -10,6 +10,7 @@ import {
 } from "@bsky-affirmative-bot/database";
 import type {
   ActorView,
+  BlueskyMoodView,
   DiaryMoodView,
   DiaryView,
 } from "@bsky-affirmative-bot/nagi-lexicon";
@@ -40,6 +41,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { ApiError } from "../middleware/errors.js";
 import { config } from "../config.js";
 import { getZenkatsuChiefDids } from "./zenkatsu.js";
+import { loadBlueskyMoods } from "../services/blueskyMoodImport.js";
 
 type DiaryRow = typeof nagiDiaries.$inferSelect;
 type DiaryInteractionEvent = { targetDid: string; eventAt: Date };
@@ -258,16 +260,7 @@ export async function loadDiaryMoods(
   // 点のある日ごとの窓も返す。クライアントが1日の中の位置（区切り〜区切りの横バー）を
   // 同じ区切りで描けるようにするため。期間の途中で設定が変わることがあるので日ごとに持つ。
   const dates = [...new Set(moods.map((mood) => mood.date))];
-  const moodDayWindows = dates.map((date) => {
-    const window = diaryDayWindow(date, history);
-    return {
-      date,
-      start: window.start.toISOString(),
-      end: window.end.toISOString(),
-      timezone: window.timezone,
-      startHour: window.startHour,
-    };
-  });
+  const moodDayWindows = dates.map((date) => dayWindowView(date, history));
   // 旧クライアントは moodTimezone（と22時固定）で描く。期間の最後の日の設定を渡す。
   const latest = diaryDayWindow(to, history);
   return {
@@ -276,6 +269,17 @@ export async function loadDiaryMoods(
     moodTimezone: latest.timezone,
     moodDayStartHour: latest.startHour,
     moodDayWindows,
+  };
+}
+
+function dayWindowView(date: string, history: DiaryDayHistory): DiaryDayWindowView {
+  const window = diaryDayWindow(date, history);
+  return {
+    date,
+    start: window.start.toISOString(),
+    end: window.end.toISOString(),
+    timezone: window.timezone,
+    startHour: window.startHour,
   };
 }
 
@@ -490,6 +494,11 @@ export async function getDiaries(opts: {
   cursor?: string;
   /** 感情グラフ用の点も返す。from/to と組み合わせたときだけ有効。 */
   moods?: boolean;
+  /**
+   * Bluesky の過去投稿から作った点（source=bluesky、nagi_client#365）も返す。moods と組み合わせたときだけ。
+   * 旧クライアントに Nagi の点と見分けの付かない点を混ぜないよう、別の配列で返す。
+   */
+  blueskyMoods?: boolean;
   /** 認証必須のエンドポイントなので常にある。actor と一致しなければ拒否する。 */
   viewerDid: string;
 }): Promise<{
@@ -498,6 +507,8 @@ export async function getDiaries(opts: {
   hasMore: boolean;
   moods?: DiaryMoodView[];
   moodPending?: number;
+  /** Bluesky 由来の点。blueskyMoods=true のときだけ。 */
+  blueskyMoods?: BlueskyMoodView[];
   /** moods の date を切ったタイムゾーン（IANA 名）。期間の最後の日の値。moods を要求したときだけ。 */
   moodTimezone?: string;
   /** 区切りの時刻。期間の最後の日の値。moods を要求したときだけ。 */
@@ -531,11 +542,26 @@ export async function getDiaries(opts: {
   if (opts.from && opts.to) {
     validateDiaryRange(opts.from, opts.to);
     const history = await loadDiaryDayHistory(opts.actor);
-    const [page, moods] = await Promise.all([
+    const withBluesky = Boolean(opts.moods && opts.blueskyMoods);
+    const [page, moods, blueskyMoods] = await Promise.all([
       getDiaryRange(opts.actor, opts.from, opts.to, opts.viewerDid, history),
       opts.moods ? loadDiaryMoods(opts.actor, opts.from, opts.to, history) : undefined,
+      withBluesky ? loadBlueskyMoods(opts.actor, opts.from, opts.to, history) : undefined,
     ]);
-    return { ...page, ...moods };
+    if (!moods || !blueskyMoods) return { ...page, ...moods };
+    // Bluesky の点しか無い日にも、1日の中の位置を描く窓を添える。
+    const known = new Set(moods.moodDayWindows.map((window) => window.date));
+    const extraWindows = [...new Set(blueskyMoods.map((mood) => mood.date))]
+      .filter((date) => !known.has(date))
+      .map((date) => dayWindowView(date, history));
+    return {
+      ...page,
+      ...moods,
+      blueskyMoods,
+      moodDayWindows: [...moods.moodDayWindows, ...extraWindows].sort((a, b) =>
+        a.date.localeCompare(b.date),
+      ),
+    };
   }
 
   if (opts.month) {

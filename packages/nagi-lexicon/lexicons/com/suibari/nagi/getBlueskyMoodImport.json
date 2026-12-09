@@ -1,0 +1,98 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getBlueskyMoodImport",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Bluesky の過去投稿から作る感情グラフ（由来 source=bluesky）の取り込みの状態を、認証した本人の分だけ返す。点そのものは getDiaries に moods=true と blueskyMoods=true を付けて取る。",
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "ref",
+          "ref": "#status"
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        }
+      ]
+    },
+    "status": {
+      "type": "object",
+      "required": [
+        "state",
+        "postCount",
+        "scoredCount",
+        "moodCount"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "knownValues": [
+            "none",
+            "queued",
+            "scoring",
+            "done",
+            "insufficient",
+            "failed",
+            "canceled"
+          ],
+          "description": "none=未開始（削除後を含む）、queued=取得待ち、scoring=採点中、done=完了、insufficient=対象の投稿が5件未満で作らなかった、failed=取得または採点に失敗、canceled=本人が止めた。"
+        },
+        "requestedAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "windowStart": {
+          "type": "string",
+          "format": "datetime",
+          "description": "対象期間の始まり（取得時点の90日前）。取得が済んでから。"
+        },
+        "windowEnd": {
+          "type": "string",
+          "format": "datetime",
+          "description": "対象期間の終わり（取得した時刻）。"
+        },
+        "postCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "対象にした投稿数（本文のあるもの、最大300）。"
+        },
+        "scoredCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "そのうち採点が済んだ数。"
+        },
+        "moodCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "感情グラフに載る点の数（気分が読み取れた投稿）。"
+        },
+        "queuePosition": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "queued / scoring のとき、自分より前に待っている人数。"
+        },
+        "error": {
+          "type": "string",
+          "knownValues": [
+            "too_few_posts",
+            "actor_unavailable",
+            "fetch_failed",
+            "expired"
+          ]
+        },
+        "retryAfter": {
+          "type": "string",
+          "format": "datetime",
+          "description": "これより前は startBlueskyMoodImport を受け付けない。"
+        }
+      }
+    }
+  }
+}

@@ -533,6 +533,71 @@ export const nagiPostMoods = nagiSchema.table(
     ),
   ],
 );
+/**
+ * Bluesky の過去投稿から作る感情グラフの初期表示（nagi_client#365）の取り込みジョブ。1人1行。
+ *
+ * オプトイン（本人が startBlueskyMoodImport を呼んだときだけ）で、対象は本人の Bluesky 投稿の
+ * 直近90日・最大300件（返信・引用を含み、リポストとラベル付き投稿は除く）。
+ * state: queued（取得待ち）→ scoring（採点中）→ done。投稿が少なければ insufficient、
+ * 取得に失敗し続ければ failed、本人が止めれば canceled。行を消すと「未開始」に戻る。
+ */
+export const nagiBlueskyMoodImports = nagiSchema.table(
+  "bluesky_mood_imports",
+  {
+    did: text("did").primaryKey(),
+    state: text("state").notNull(),
+    /** 取得の失敗回数。上限を超えたら failed。 */
+    attempts: integer("attempts").default(0).notNull(),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    /** 失敗・不足の理由（機械向けの短いコード）。 */
+    error: text("error"),
+    /** 取得した対象期間。取得が済むまで null。 */
+    windowStart: timestamp("window_start", { withTimezone: true }),
+    windowEnd: timestamp("window_end", { withTimezone: true }),
+    requestedAt: timestamp("requested_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("nagi_bluesky_mood_imports_state_idx").on(t.state, t.requestedAt)],
+);
+/**
+ * Bluesky 投稿1件ごとの気分（由来 source=bluesky）。post_moods とは表を分ける。
+ *
+ * **ここは感情グラフの表示だけが読む。** ふりかえり・botたんの日記／相談・初めての気持ち通知は
+ * post_moods / posts を読むので、表が別ならうっかり混ざらない（オーナー決定、2026-12-09）。
+ *
+ * 保存は採点結果だけのスナップショットで、Bluesky 側の削除・編集には追随しない。
+ * 本文は採点待ちの間だけ pending_text に置き、採点したら null に戻す（抜粋も持たない）。
+ */
+export const nagiBlueskyPostMoods = nagiSchema.table(
+  "bluesky_post_moods",
+  {
+    /** Bluesky 投稿の AT-URI（at://did/app.bsky.feed.post/rkey）。 */
+    postUri: text("post_uri").primaryKey(),
+    did: text("did").notNull(),
+    postCreatedAt: timestamp("post_created_at", { withTimezone: true }).notNull(),
+    /** 採点待ちの本文。採点したら null。 */
+    pendingText: text("pending_text"),
+    /** -5〜+5。採点不能なら null。 */
+    valence: smallint("valence"),
+    expressive: boolean("expressive").default(false).notNull(),
+    /** 採点した基準の版（POST_MOOD_VERSION）。スナップショットなので版上げで採点し直さない。 */
+    version: text("version"),
+    /** 採点した時刻。null なら採点待ち。 */
+    scoredAt: timestamp("scored_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("nagi_bluesky_post_moods_did_idx").on(t.did, t.postCreatedAt),
+    check(
+      "nagi_bluesky_post_moods_valence_range",
+      sql`${t.valence} IS NULL OR ${t.valence} BETWEEN -5 AND 5`,
+    ),
+  ],
+);
 export const nagiReactions = nagiSchema.table(
   "reactions",
   {
