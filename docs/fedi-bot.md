@@ -114,8 +114,7 @@ botたん宛て（メンション・botたんへの返信・ダイレクトの�
 ### 1. 定型文リプライ
 
 - 既存の `createPredefinedReply`（bot-brain）をそのまま使う。
-- 10分制限は `fedi_followers.last_replied_at` で判定する。返信確率より先に枠を取り、枠が取れなければ返信も絵文字も付けない。
-  確率で返信を見送った投稿も、絵文字を付けるので枠を使う（1人10分に1回反応する枠。#293）。
+- 10分制限は `fedi_followers.last_replied_at` で判定する。
 - 返信の公開範囲は「返信の公開範囲」のとおり（パブリック・ホームには `home`）。`localOnly` は付けない。
 - 返答は日本語に統一する（`FEDI_LANGUAGE`）。Misskey のユーザーは大半が日本語話者で、ノートには言語の情報も無い。
 - 分類結果を教師データ（`recordPolaritySample`）に積まない。投稿の本文を残さないため。
@@ -125,7 +124,6 @@ botたん宛て（メンション・botたんへの返信・ダイレクトの�
 #### カスタム絵文字のリアクション
 
 Misskey は絵文字の文化なので、定型文リプライにあわせて io のカスタム絵文字を1つ付ける（`src/autoReaction.ts`）。
-返信確率で返信を見送った投稿にも付ける（返信確率は文章の返信だけを制御する。Bluesky / Nagi と同じ扱い。#293）。
 選び方は Nagi の自動リアクション（`chooseAutoReactionEmoji`、`surface: "misskey"` で導入文だけ差し替え）と同じ。
 
 - 候補は io で実際によく使われている絵文字。`notes/featured` とローカルタイムラインの `reactions` を数え、
@@ -145,7 +143,6 @@ Misskey は絵文字の文化なので、定型文リプライにあわせて io
   `fedi_followers.reply_freq` に保存する（意図判定は `bot-brain/feature-intent` の `reply_frequency`。
   `allowedIntents: ["reply_frequency"]` で絞るので、呼ばれていない投稿では LLM を呼ばない）。
 - 定型文リプライの前に `reply_freq`% の確率で返すかを決める。既定は100。0 なら返さない。
-  確率が制御するのは文章の返信だけで、見送っても絵文字リアクションは付ける（10分制限の枠が取れたときだけ。#293）。
 - 確認の返信は定型文（LLM を使わない）。botのノートへの返信でも受け付ける。
 
 ### 3. 定期ポスト
