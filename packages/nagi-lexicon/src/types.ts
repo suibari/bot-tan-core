@@ -472,7 +472,11 @@ export type PostView = {
    */
   crosspost?: { root: StrongRef; tail: StrongRef; threadRoot: StrongRef };
   /** 3行日記表示。正本は com.suibari.trilinesat.diary。画像は images の添字で指す。 */
-  trilines?: { lines: { text: string; imageIndex?: number }[] };
+  trilines?: {
+    lines: { text: string; imageIndex?: number }[];
+    /** TriLinesAt の♡（新旧 like コレクション）が1件以上あるとき true。無い・照会できないときは付けない。 */
+    liked?: boolean;
+  };
   uri: string;
   cid: string;
   author: ActorView;
