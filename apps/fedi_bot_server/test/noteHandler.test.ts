@@ -73,17 +73,76 @@ test("10分以内なら返さない", async () => {
   assert.equal(jobs.length, 0);
 });
 
-test("返信頻度0なら返さず、返信枠も取らない", async () => {
-  let claimed = false;
+test("返信頻度0なら返信は返さないが、絵文字は付ける（#293）", async () => {
+  const reacted: string[] = [];
+  const { deps, jobs } = setup({
+    getReplyFrequency: async () => 0,
+    autoReact: async (context) => {
+      reacted.push(context.note.id);
+    },
+  });
+  assert.equal(await handleNote(note(), deps), "frequency-dropped");
+  assert.equal(jobs.length, 0);
+  assert.deepEqual(reacted, ["n1"]);
+});
+
+test("確率で返信を見送る投稿も、10分間隔の枠を使う", async () => {
+  let claimed = 0;
   const { deps } = setup({
     getReplyFrequency: async () => 0,
     claimReplySlot: async () => {
-      claimed = true;
+      claimed += 1;
       return true;
     },
   });
   assert.equal(await handleNote(note(), deps), "frequency-dropped");
-  assert.equal(claimed, false);
+  assert.equal(claimed, 1);
+});
+
+test("10分間隔の制限に当たっていたら、返信頻度によらず絵文字も付けない", async () => {
+  for (const frequency of [0, 100]) {
+    const reacted: string[] = [];
+    let frequencyRead = false;
+    const { deps, jobs } = setup({
+      claimReplySlot: async () => false,
+      getReplyFrequency: async () => {
+        frequencyRead = true;
+        return frequency;
+      },
+      autoReact: async (context) => {
+        reacted.push(context.note.id);
+      },
+    });
+    assert.equal(await handleNote(note(), deps), "interval");
+    assert.equal(jobs.length, 0);
+    assert.deepEqual(reacted, []);
+    assert.equal(frequencyRead, false);
+  }
+});
+
+test("通常の流れ：確率が当たれば定型文を並べてから絵文字を付ける", async () => {
+  const order: string[] = [];
+  const { deps, jobs } = setup({
+    enqueue: (job) => {
+      order.push("reply");
+      jobs.push(job);
+    },
+    autoReact: async () => {
+      order.push("react");
+    },
+  });
+  assert.equal(await handleNote(note(), deps), "replied");
+  assert.deepEqual(order, ["reply", "react"]);
+});
+
+test("絵文字の失敗は、見送りの結果に影響させない", async () => {
+  const { deps } = setup({
+    getReplyFrequency: async () => 0,
+    autoReact: async () => {
+      throw new Error("boom");
+    },
+  });
+  assert.equal(await handleNote(note(), deps), "frequency-dropped");
 });
 
 test("返信頻度は確率で効く", async () => {

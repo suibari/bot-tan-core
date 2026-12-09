@@ -39,7 +39,8 @@ export interface NoteHandlerDeps {
   handleFortune?: (context: FediNoteContext) => Promise<ImageFeatureOutcome>;
   handleAnalyze?: (context: FediNoteContext) => Promise<ImageFeatureOutcome>;
   /**
-   * 定型文リプライにあわせて絵文字リアクションを1つ付ける。未指定なら付けない。
+   * 絵文字リアクションを1つ付ける。未指定なら付けない。定型文リプライにあわせて付けるほか、
+   * 返信確率で返信を見送った投稿にも付ける（10分間隔の枠が取れたときだけ）。
    * 失敗しても返信には影響させない。
    */
   autoReact?: (context: FediNoteContext) => Promise<unknown>;
@@ -149,10 +150,19 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
     return outcome === "not-scheduled" ? "ignored-reply" : outcome;
   }
 
-  const frequency = (await deps.getReplyFrequency(userId)) ?? 100;
-  if ((deps.random ?? Math.random)() * 100 >= frequency) return "frequency-dropped";
-
+  // 10分間隔の枠は「1人10分に1回反応する」枠として、返信確率より先に取る。
+  // 枠に当たっていたら、返信も絵文字も付けない（#293 オーナー決定）。確率で返信を見送る
+  // 投稿も絵文字を付けるので枠を使う（絵文字選びは Ollama を1回使うので、枠で量を抑える）。
   if (!(await deps.claimReplySlot(userId, now))) return "interval";
+
+  // 返信確率が制御するのは文章の返信だけ。外れても絵文字リアクションは付ける
+  // （Bluesky / Nagi と同じ扱い。#293）。
+  const frequency = (await deps.getReplyFrequency(userId)) ?? 100;
+  if ((deps.random ?? Math.random)() * 100 >= frequency) {
+    console.log(`[INFO][FEDI][${userId}] reply dropped by frequency (${frequency}%), reacting only`);
+    await autoReact(deps, context);
+    return "frequency-dropped";
+  }
 
   const reply = sanitizeMisskeyText(
     await deps.createPredefinedReply({ text, languageName: FEDI_LANGUAGE, displayName }),
@@ -169,8 +179,13 @@ export async function handleNote(note: MisskeyNote, deps: NoteHandlerDeps): Prom
   });
   console.log(`[INFO][FEDI][${userId}] predefined reply queued`);
   // 返信を先に並べてから選ぶ（選ぶのに Ollama を1回使うので、返信を待たせない）
-  await deps.autoReact?.(context).catch((error) =>
-    console.error(`[ERROR][FEDI][${userId}] auto reaction failed:`, error),
-  );
+  await autoReact(deps, context);
   return "replied";
+}
+
+/** 絵文字リアクションを1つ付ける。失敗しても返信には影響させない。 */
+async function autoReact(deps: NoteHandlerDeps, context: FediNoteContext) {
+  await deps.autoReact?.(context).catch((error) =>
+    console.error(`[ERROR][FEDI][${context.userId}] auto reaction failed:`, error),
+  );
 }
