@@ -1,0 +1,22 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.deleteBlueskyMoodImport",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Bluesky の過去投稿から作った感情グラフの点をすべて消し、未開始（state=none）に戻す。",
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "ref",
+          "ref": "com.suibari.nagi.getBlueskyMoodImport#status"
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        }
+      ]
+    }
+  }
+}

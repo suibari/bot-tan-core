@@ -9,18 +9,20 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（95件）
+## エンドポイント（99件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
 | `abortPrivateSpaceMigration` | POST | 必須 | ○ | 移行をやめて AppView 保存に戻す。 |
 | `beginPrivateSpaceMigration` | POST | 必須 | ○ | 非公開データを本人の PDS の space へ移し始める。 |
+| `cancelBlueskyMoodImport` | POST | 必須 | ○ | 取得待ち・採点中の Bluesky 過去投稿の取り込みを止める。 |
 | `completePrivateSpaceMigration` | POST | 必須 | ○ | 移行の仕上げ。 |
 | `createEmojiGeneration` | POST | 必須 | ○ | 絵文字の生成を依頼する。 |
 | `createKossoriPost` | POST | 必須 | ○ | こっそり投稿を作成する。 |
 | `createReport` | POST | 必須 | ○ | Nagi の投稿（botたんの投稿を含む）や、投稿に付いたリアクション、Nagi Space の Space とその参加者を運営に通報する、またはフィードバックを送る。 |
 | `createSsoTicket` | POST | 必須 | ○ | 姉妹アプリ（botたんのお部屋など）へサインイン済みのまま移動するための、短命・単回使用の署名付きチケットを発行する。 |
 | `deleteAccountData` | POST | 必須 | ○ |  |
+| `deleteBlueskyMoodImport` | POST | 必須 | ○ | Bluesky の過去投稿から作った感情グラフの点をすべて消し、未開始（state=none）に戻す。 |
 | `deleteBookmark` | POST | 必須 | ○ |  |
 | `deleteBookmarkFolder` | POST | 必須 | ○ |  |
 | `deleteDraft` | POST | 必須 | ○ |  |
@@ -38,6 +40,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `getAdventCalendar` | GET | 任意 | ○ | アドベントカレンダー（12/1〜25）。 |
 | `getAffirmation` | GET | 任意 | ○ |  |
 | `getAppIcon` | GET | 不要 |  | アプリの Web サイト URL を受け、ページの <link rel=icon> 等を解析して favicon の絶対URLを返す。 |
+| `getBlueskyMoodImport` | GET | 必須 | ○ | Bluesky の過去投稿から作る感情グラフ（由来 source=bluesky）の取り込みの状態を、認証した本人の分だけ返す。 |
 | `getBookmarkFolders` | GET | 必須 | ○ |  |
 | `getBookmarks` | GET | 必須 | ○ |  |
 | `getBookmarkStates` | POST | 必須 | ○ |  |
@@ -102,6 +105,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `setMute` | POST | 必須 | ○ | ユーザーまたはハッシュタグのミュートを設定・解除する。 |
 | `setPostMood` | POST | 必須 | ○ | 感情グラフの点（自分の投稿の気分）を本人が直す。 |
 | `setPrivateListMember` | POST | 必須 | ○ |  |
+| `startBlueskyMoodImport` | POST | 必須 | ○ | 本人の Bluesky 投稿（直近90日・最大300件、返信・引用を含み、リポストとラベル付きを除く）を気分の採点に回す（オプトイン）。 |
 | `syncPrivateSpace` | POST | 必須 | ○ | 本人の非公開 space を AppView へ取り込む。 |
 | `takeBoardCard` | POST | 必須 | ○ | おすそわけボードから、まだ持っていないカードを1枚、Ƶ を払って受け取る。 |
 | `tieOmikuji` | POST | 必須 | ○ | 引いたおみくじを結ぶ場所を取る。 |

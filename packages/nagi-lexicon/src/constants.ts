@@ -73,6 +73,11 @@ export const NAGI = {
   getDiaries: "com.suibari.nagi.getDiaries",
   /** 感情グラフの点（自分の投稿の気分）を本人が直す。valence を省くと LLM の値に戻す。 */
   setPostMood: "com.suibari.nagi.setPostMood",
+  /** Bluesky の過去投稿から感情グラフの初期表示を作る（オプトイン、nagi_client#365）。 */
+  startBlueskyMoodImport: "com.suibari.nagi.startBlueskyMoodImport",
+  getBlueskyMoodImport: "com.suibari.nagi.getBlueskyMoodImport",
+  cancelBlueskyMoodImport: "com.suibari.nagi.cancelBlueskyMoodImport",
+  deleteBlueskyMoodImport: "com.suibari.nagi.deleteBlueskyMoodImport",
   /** 本人だけが読める現在のbotたんラジオ。 */
   getRadioTrack: "com.suibari.nagi.getRadioTrack",
   getRadioHistory: "com.suibari.nagi.getRadioHistory",
