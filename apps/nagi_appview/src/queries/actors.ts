@@ -4,8 +4,22 @@ import {
   nagiActors,
   nagiPosts,
   nagiProfiles,
+  nagiRegistrations,
 } from "@bsky-affirmative-bot/database";
-import { and, asc, eq, exists, ilike, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm";
+import { config } from "../config.js";
+import { DID } from "../util/pds.js";
 import {
   embedQuery,
   relativeCut,
@@ -165,4 +179,97 @@ export async function searchActors(
     )
     .limit(Math.min(10, Math.max(1, limit)));
   return { actors: rows.map(actorView) };
+}
+
+/** getProfiles の上限。app.bsky.actor.getProfiles は25件だが、フォロー先の照合用に100件まで受ける。 */
+export const GET_PROFILES_LIMIT = 100;
+
+export type ProfileViewBasic = {
+  did: string;
+  handle: string;
+  displayName?: string;
+  avatar?: string;
+};
+
+/**
+ * actors（クエリ文字列）を検証して重複を除いた DID の配列にする。
+ * 1件だけのときは Express が文字列で渡すので配列へ寄せる。
+ * 101件以上・DID でない値・空は 400（getBookmarkStates と同じく、一部だけ捨てずに全体を弾く）。
+ */
+export function parseProfileActors(raw: unknown): string[] {
+  const values =
+    raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+  if (!values.length)
+    throw new ApiError(400, "invalid_request", "actors is required");
+  if (values.length > GET_PROFILES_LIMIT)
+    throw new ApiError(
+      400,
+      "invalid_request",
+      `actors must contain at most ${GET_PROFILES_LIMIT} DIDs`,
+    );
+  if (values.some((value) => typeof value !== "string" || !DID.test(value)))
+    throw new ApiError(400, "invalid_request", "actors must be DIDs");
+  return [...new Set(values as string[])];
+}
+
+/**
+ * DID の一覧のうち Nagi の利用者だけを、候補表示に要る項目（did・handle・表示名・アバター）で返す。
+ *
+ * 利用者かどうかの正本は nagi.registrations（isNagiRegistered と同じ）。PDS の profile が
+ * あるだけの人は含めない。botたんは登録の判定を受けないので、登録が無くても含める。
+ * 停止・削除されたアクター（nagi.actors.status が active 以外）は省く。actors の行が
+ * まだ無い（handle 未解決の）利用者は、getProfile と同じく handle に DID を入れて返す。
+ * 本文・自己紹介・分析などは返さない。
+ */
+export async function getProfiles(
+  dids: readonly string[],
+): Promise<{ actors: ProfileViewBasic[] }> {
+  if (!dids.length) return { actors: [] };
+  const rows = await db
+    .select({
+      did: nagiRegistrations.did,
+      handle: nagiActors.handle,
+      status: nagiActors.status,
+      displayName: nagiProfiles.displayName,
+      avatarCid: nagiProfiles.avatarCid,
+    })
+    .from(nagiRegistrations)
+    .leftJoin(nagiActors, eq(nagiActors.did, nagiRegistrations.did))
+    .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiRegistrations.did))
+    .where(inArray(nagiRegistrations.did, [...dids]));
+  const byDid = new Map(
+    rows
+      .filter((row) => row.status === null || row.status === "active")
+      .map((row) => [row.did, row]),
+  );
+  if (dids.includes(config.botDid) && !byDid.has(config.botDid)) {
+    const [bot] = await db
+      .select({
+        did: nagiActors.did,
+        handle: nagiActors.handle,
+        status: nagiActors.status,
+        displayName: nagiProfiles.displayName,
+        avatarCid: nagiProfiles.avatarCid,
+      })
+      .from(nagiActors)
+      .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiActors.did))
+      .where(eq(nagiActors.did, config.botDid));
+    if (bot && bot.status === "active") byDid.set(bot.did, bot);
+  }
+  return {
+    actors: dids.flatMap((did) => {
+      const row = byDid.get(did);
+      if (!row) return [];
+      return [
+        {
+          did,
+          handle: row.handle ?? did,
+          ...(row.displayName ? { displayName: row.displayName } : {}),
+          ...(row.avatarCid
+            ? { avatar: `/api/blob/${encodeURIComponent(did)}/${row.avatarCid}` }
+            : {}),
+        },
+      ];
+    }),
+  };
 }

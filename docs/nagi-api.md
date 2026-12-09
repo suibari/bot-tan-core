@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（99件）
+## エンドポイント（100件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -71,6 +71,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `getPrivateList` | GET | 必須 | ○ |  |
 | `getPrivateSpaceStatus` | GET | 必須 | ○ | 本人の非公開データの保存先（AppView / 移行中 / 本人の PDS の space）を返す。 |
 | `getProfile` | GET | 任意 | ○ |  |
+| `getProfiles` | GET | 任意 | ○ | DID の一覧のうち、Nagi に利用登録のある人だけの基本プロフィール（did・handle・表示名・アバター）を返す。 |
 | `getProfileWebsite` | GET | 不要 |  |  |
 | `getRadioHistory` | GET | 必須 | ○ | 認証した本人だけが取得できるbotたんラジオ履歴。 |
 | `getRadioTrack` | GET | 必須 | ○ | 認証した本人の現在のbotたんラジオ曲と未読状態。 |

@@ -32,6 +32,11 @@ export const NAGI = {
   deleteDraft: "com.suibari.nagi.deleteDraft",
   getThread: "com.suibari.nagi.getThread",
   getProfile: "com.suibari.nagi.getProfile",
+  /**
+   * DID の一覧から Nagi の利用者だけを返す（フォロー取り込みの候補照合）。
+   * 判定の正本は nagi.registrations。上限は app.bsky.actor.getProfiles の25件ではなく100件。
+   */
+  getProfiles: "com.suibari.nagi.getProfiles",
   /** com.suibari.nagi.profile の website を安全なリンクカードとして返す公開ビュー。 */
   getProfileWebsite: "com.suibari.nagi.getProfileWebsite",
   searchActors: "com.suibari.nagi.searchActors",
