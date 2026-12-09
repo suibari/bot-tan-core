@@ -50,6 +50,7 @@ import { loadPrivateListMemberDids } from "./privateList.js";
 import { postHasAnyTag } from "./tags.js";
 import { crosspostView } from "./crosspost.js";
 import { isQuotablePostUri, trilinesView } from "./trilines.js";
+import { getTrilinesLikedMap } from "../services/trilinesLikes.js";
 import { getRadioQuoteViews } from "./radioShares.js";
 import { ADULT_LABELS_ARRAY, adultContentVisibility, operatorVisibility, searchPostVisibility } from "./postVisibility.js";
 export { ADULT_LABELS_ARRAY, adultContentVisibility, searchPostVisibility } from "./postVisibility.js";
@@ -197,9 +198,13 @@ export async function hydratePostViews(
   if (!(await viewerIsAdult(viewerDid)))
     rows = rows.filter((r) => !isAdultOnlyRow(r.post));
   const uris = rows.map((r) => r.post.uri);
-  const [reactions, operatorPosts] = await Promise.all([
+  const [reactions, operatorPosts, trilinesLiked] = await Promise.all([
     getReactionViews(uris, viewerDid),
     operatorActionsFor("post", uris),
+    // 3行日記の TriLinesAt の♡有無。Constellation への照会はキャッシュ付きで、失敗しても空で返る。
+    getTrilinesLikedMap(
+      rows.filter(({ post }) => !post.deletedAt).map(({ post }) => post.uri),
+    ).catch(() => new Map<string, boolean>()),
   ]);
   const dids = rows.map((r) => r.post.did);
   const [levels, titles, chiefs] = await Promise.all([
@@ -379,7 +384,7 @@ export async function hydratePostViews(
       isAffirmation: (score ?? -1) >= config.affirmationThreshold,
       ...(record?.cwRestricted === true ? { cwRestricted: true } : {}),
       ...(record?.article === true ? { article: true } : {}),
-      ...(!deleted ? trilinesView(post.uri, record) : {}),
+      ...(!deleted ? trilinesView(post.uri, record, trilinesLiked.get(post.uri)) : {}),
       ...(!deleted && !post.kossori ? crosspostView(post.did, record, viewerDid) : {}),
       ...(!deleted &&
       !replyGateAllows(record?.replyGate, post.did, viewerDid ?? "", config.botDid)
