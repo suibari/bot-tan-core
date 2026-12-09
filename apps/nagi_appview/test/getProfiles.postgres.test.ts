@@ -111,8 +111,8 @@ test("actors が無い・101件以上・DID でない値を含むときは全体
 });
 
 test("登録のある人だけを渡した順で返し、公開の基本項目以外は含めない", { skip }, async () => {
-  const { profiles } = await getProfiles([STRANGER, BOB, DAVE, ALICE, CAROL, EVE]);
-  assert.deepEqual(profiles, [
+  const { actors } = await getProfiles([STRANGER, BOB, DAVE, ALICE, CAROL, EVE]);
+  assert.deepEqual(actors, [
     { did: BOB, handle: "bob.test" },
     {
       did: ALICE,
@@ -125,8 +125,8 @@ test("登録のある人だけを渡した順で返し、公開の基本項目�
 });
 
 test("botたんは登録の行が無くても Nagi の利用者として返す", { skip }, async () => {
-  const { profiles } = await getProfiles([BOT]);
-  assert.deepEqual(profiles, [
+  const { actors } = await getProfiles([BOT]);
+  assert.deepEqual(actors, [
     {
       did: BOT,
       handle: "bot.test",
@@ -145,13 +145,13 @@ test("XRPC は actors を繰り返しのクエリで受け、不正な入力は 
     assert.equal(ok.status, 200);
     assert.equal(ok.headers.get("cache-control"), "public, max-age=60");
     assert.deepEqual(
-      (await ok.json()).profiles.map((p: { did: string }) => p.did),
+      (await ok.json()).actors.map((p: { did: string }) => p.did),
       [ALICE, BOB],
     );
 
     const single = await fetch(`${base}?actors=${encodeURIComponent(ALICE)}`);
     assert.equal(single.status, 200);
-    assert.equal((await single.json()).profiles.length, 1);
+    assert.equal((await single.json()).actors.length, 1);
 
     const bad = await fetch(`${base}?actors=alice.test`);
     assert.equal(bad.status, 400);

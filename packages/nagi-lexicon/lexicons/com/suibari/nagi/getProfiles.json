@@ -22,9 +22,9 @@
         "encoding": "application/json",
         "schema": {
           "type": "object",
-          "required": ["profiles"],
+          "required": ["actors"],
           "properties": {
-            "profiles": {
+            "actors": {
               "type": "array",
               "maxLength": 100,
               "description": "Nagi の利用者だけ。並びは actors で渡した順。",

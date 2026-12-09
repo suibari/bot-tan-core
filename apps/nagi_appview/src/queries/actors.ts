@@ -223,8 +223,8 @@ export function parseProfileActors(raw: unknown): string[] {
  */
 export async function getProfiles(
   dids: readonly string[],
-): Promise<{ profiles: ProfileViewBasic[] }> {
-  if (!dids.length) return { profiles: [] };
+): Promise<{ actors: ProfileViewBasic[] }> {
+  if (!dids.length) return { actors: [] };
   const rows = await db
     .select({
       did: nagiRegistrations.did,
@@ -257,7 +257,7 @@ export async function getProfiles(
     if (bot && bot.status === "active") byDid.set(bot.did, bot);
   }
   return {
-    profiles: dids.flatMap((did) => {
+    actors: dids.flatMap((did) => {
       const row = byDid.get(did);
       if (!row) return [];
       return [
