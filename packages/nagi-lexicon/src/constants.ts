@@ -88,6 +88,7 @@ export const NAGI = {
    * 検索の埋め込み依存にも縛られない読み出し口。
    */
   getNewsItem: "com.suibari.nagi.getNewsItem",
+  getNewsByDay: "com.suibari.nagi.getNewsByDay",
   /**
    * 索引してよいニュースの列挙。クライアントのビルドが prerender の entries() と
    * sitemap.xml を作るために使う。botたん所有・成人向けラベル除外・期間無制限。

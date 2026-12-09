@@ -332,6 +332,157 @@ export async function searchNews(opts: {
   };
 }
 
+/**
+ * ニュースのカテゴリ。値はクライアントのカテゴリタブが searchNews へ渡している語と同じ。
+ *
+ * ニュースにはカテゴリの列が無く、タブは「この語で searchNews（hybrid）を引いた結果」が
+ * そのままカテゴリの中身になっている。日付別のカテゴリも同じ語・同じ一致条件
+ * （hybridConditions の match）で絞るので、タブに出る記事と日付ページに出る記事が食い違わない。
+ * **語を変えるときはクライアントのタブと揃えること。**
+ */
+export const NEWS_CATEGORIES = {
+  entertainment: "エンタメ",
+  animals: "動物",
+  food: "料理",
+  travel: "旅行",
+  sports: "スポーツ",
+  technology: "テクノロジー",
+} as const;
+export type NewsCategory = keyof typeof NEWS_CATEGORIES;
+
+export const isNewsCategory = (value: string): value is NewsCategory =>
+  Object.hasOwn(NEWS_CATEGORIES, value);
+
+/** 1日あたりの上限。実際は1日20件前後（朝夕のバッチ＋利用者の追加）なので、ページングは持たない。 */
+export const NEWS_DAY_LIMIT = 100;
+
+/** `YYYY-MM-DD` で、実在する暦日だけを通す（2026-02-30 などは null）。 */
+export function parseNewsDay(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 10) === value ? value : null;
+}
+
+/**
+ * ニュースの「日付」。クライアントの日付見出しと同じく botたんの投稿日（createdAt＝
+ * スナップショットの作成時刻、無ければレコードの作成時刻）を JST の暦日にしたもの。
+ * indexedAt にすると再取り込みで日付がずれる。
+ */
+const newsCreatedAt = sql`coalesce(${nagiNewsApprovals.snapshotCreatedAt}, ${nagiNews.recordCreatedAt})`;
+const newsJstDay = sql`((${newsCreatedAt}) at time zone 'Asia/Tokyo')::date`;
+
+// カテゴリ語の埋め込みは固定なのでプロセス内で使い回す。Ollama 不通（null）は覚えない。
+const categoryEmbeddings = new Map<NewsCategory, number[]>();
+async function categoryEmbedding(category: NewsCategory): Promise<number[] | null> {
+  const cached = categoryEmbeddings.get(category);
+  if (cached) return cached;
+  const embedding = await embedQuery(NEWS_CATEGORIES[category]);
+  if (embedding) categoryEmbeddings.set(category, embedding);
+  return embedding;
+}
+
+/** カテゴリの一致条件。searchNews の既定（hybrid）と同じ match を使う。 */
+export function newsCategoryMatch(
+  category: NewsCategory,
+  embedding: number[] | null,
+): SQL {
+  return hybridConditions({
+    embedding,
+    q: NEWS_CATEGORIES[category],
+    embeddingCol: nagiNews.embedding,
+    textExpr: sql`coalesce(${nagiNewsApprovals.snapshotTitleJa}, ${nagiNews.titleJa})`,
+  }).match;
+}
+
+/** その日（JST）に絞る条件。日付は文字列のまま渡して PostgreSQL 側で date にする。 */
+export const newsOnDay = (date: string): SQL => sql`${newsJstDay} = ${date}::date`;
+
+/**
+ * 前後でニュースのある日を1本で引く SQL 片。`to_char` で文字列にしているのは、
+ * postgres.js が date 型を Date に変換し、タイムゾーンで日付がずれるのを避けるため。
+ */
+export const adjacentNewsDays = (date: string) => ({
+  prevDate: sql<string | null>`to_char(max(${newsJstDay}) filter (where ${newsJstDay} < ${date}::date), 'YYYY-MM-DD')`,
+  nextDate: sql<string | null>`to_char(min(${newsJstDay}) filter (where ${newsJstDay} > ${date}::date), 'YYYY-MM-DD')`,
+});
+
+export type NewsDayPage = {
+  date: string;
+  category?: NewsCategory;
+  items: NewsView[];
+  botActor?: FeedItem["author"];
+  /** この日より前で、同じ条件（カテゴリ・ミュート・年齢）のニュースがある直近の日。 */
+  prevDate?: string;
+  /** この日より後で、同じ条件のニュースがある直近の日。 */
+  nextDate?: string;
+};
+
+/**
+ * 日付（JST の暦日）を指定したニュース一覧。`/news/day/YYYY-MM-DD` と、カテゴリで絞った
+ * 状態での遡りに使う。
+ *
+ * getPositiveNews との違い:
+ * - **14日窓なし**。過去の日付ページを開けるように、承認済みなら全期間
+ * - **カーソルなし**。1日分は高々数十件なので一度に返す（上限 NEWS_DAY_LIMIT）
+ * - **prevDate / nextDate** を返す。ニュースの無い日（カテゴリで絞ると多い）を飛ばして
+ *   前後の日へ進めるように、同じ条件で数えた隣の日を添える
+ *
+ * 並びはクライアントの byNewestFirst と同じ createdAt の新しい順。
+ */
+export async function getNewsByDay(opts: {
+  date: string;
+  lang: NewsLang;
+  category?: NewsCategory;
+  viewerDid?: string;
+}): Promise<NewsDayPage> {
+  const [mutes, isAdult, embedding] = await Promise.all([
+    loadMutes(opts.viewerDid),
+    viewerIsAdult(opts.viewerDid),
+    opts.category ? categoryEmbedding(opts.category) : null,
+  ]);
+  const common: SQL[] = [
+    ...approvedNewsConditions(),
+    ...newsAdultVisibility(isAdult),
+    ...(mutes.actors.length ? [notInArray(nagiNews.did, mutes.actors)] : []),
+    ...(opts.category ? [newsCategoryMatch(opts.category, embedding)] : []),
+  ];
+  const [rows, [adjacent]] = await Promise.all([
+    db
+      .select({ news: nagiNews, approval: nagiNewsApprovals, actor: nagiActors, profile: nagiProfiles })
+      .from(nagiNews)
+      .innerJoin(nagiNewsApprovals, eq(nagiNewsApprovals.newsUri, nagiNews.uri))
+      .leftJoin(nagiActors, eq(nagiActors.did, nagiNews.did))
+      .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiNews.did))
+      .where(and(...common, newsOnDay(opts.date)))
+      .orderBy(sql`${newsCreatedAt} desc`, desc(nagiNews.indexedAt), desc(nagiNews.uri))
+      .limit(NEWS_DAY_LIMIT),
+    db
+      .select(adjacentNewsDays(opts.date))
+      .from(nagiNews)
+      .innerJoin(nagiNewsApprovals, eq(nagiNewsApprovals.newsUri, nagiNews.uri))
+      .leftJoin(nagiActors, eq(nagiActors.did, nagiNews.did))
+      .where(and(...common)),
+  ]);
+  const [reactions, botActor] = await Promise.all([
+    getReactionViews(
+      rows.map((row) => row.news.uri),
+      opts.viewerDid,
+    ),
+    getBotActor(),
+  ]);
+  return {
+    date: opts.date,
+    ...(opts.category ? { category: opts.category } : {}),
+    items: rows.map((row) =>
+      newsView(row, opts.lang, reactions.get(row.news.uri) ?? []),
+    ),
+    botActor,
+    ...(adjacent?.prevDate ? { prevDate: adjacent.prevDate } : {}),
+    ...(adjacent?.nextDate ? { nextDate: adjacent.nextDate } : {}),
+  };
+}
+
 /** プロフィール用。14日制限なしで、現在も承認済みのニュースだけを返す。 */
 export async function getApprovedNewsViews(
   uris: string[],

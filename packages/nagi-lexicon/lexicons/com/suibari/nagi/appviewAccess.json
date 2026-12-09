@@ -53,6 +53,7 @@
             "com.suibari.nagi.searchEmojis",
             "com.suibari.nagi.getEmoji",
             "com.suibari.nagi.getPositiveNews",
+            "com.suibari.nagi.getNewsByDay",
             "com.suibari.nagi.getNewsQuotes",
             "com.suibari.nagi.getNewsSubmissionPreview",
             "com.suibari.nagi.requestNewsReview",
