@@ -298,6 +298,50 @@ export type DiaryMoodView = {
   selfLabels?: string[];
   moderationLabels?: string[];
 };
+/**
+ * Bluesky の過去投稿から作った感情グラフの点（由来 source=bluesky、nagi_client#365）。
+ * getDiaries の期間指定に moods=true と blueskyMoods=true を付けたときだけ返る。本人だけが読む。
+ * 採点結果だけのスナップショットなので本文は無く、本人が直すこと（setPostMood）もできない。
+ */
+export type BlueskyMoodView = {
+  /** Bluesky 投稿の AT-URI。 */
+  uri: string;
+  /** 日記と同じ区切りで切った日付。 */
+  date: string;
+  createdAt: string;
+  /** -5〜+5。0 は含まない。 */
+  valence: number;
+  source: "bluesky";
+};
+/** Bluesky 過去投稿の取り込みの状態（com.suibari.nagi.getBlueskyMoodImport#status）。 */
+export type BlueskyMoodImportState =
+  | "none"
+  | "queued"
+  | "scoring"
+  | "done"
+  | "insufficient"
+  | "failed"
+  | "canceled";
+export type BlueskyMoodImportView = {
+  state: BlueskyMoodImportState;
+  requestedAt?: string;
+  finishedAt?: string;
+  /** 対象期間。取得が済んでから。 */
+  windowStart?: string;
+  windowEnd?: string;
+  /** 対象にした投稿数（本文のあるもの）。 */
+  postCount: number;
+  /** そのうち採点が済んだ数。 */
+  scoredCount: number;
+  /** グラフに載る点の数（気分が読み取れた投稿）。 */
+  moodCount: number;
+  /** queued / scoring のとき、自分より前に待っている人数。 */
+  queuePosition?: number;
+  /** insufficient / failed の理由（too_few_posts / actor_unavailable / fetch_failed / expired）。 */
+  error?: string;
+  /** これより前は start を受け付けない（取り込みの再実行の間隔）。 */
+  retryAfter?: string;
+};
 export type DiaryView = {
   uri: string;
   cid: string;

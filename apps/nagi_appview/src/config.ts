@@ -312,6 +312,12 @@ export const config = {
     1,
     1_000,
   ),
+  /**
+   * Bluesky の過去投稿を読む公開 AppView（nagi_client#365）。本人の投稿だけを読むので認証は要らない。
+   */
+  blueskyPublicApiUrl: url("NAGI_BLUESKY_PUBLIC_API_URL", "https://public.api.bsky.app"),
+  /** Bluesky 過去投稿の感情グラフ取り込みで、同時に待たせてよい人数（取得待ち＋採点中）。 */
+  blueskyMoodImportQueueLimit: integer("NAGI_BLUESKY_MOOD_IMPORT_QUEUE_LIMIT", 30, 1, 1_000),
   userNewsDailyLimit: integer("NAGI_USER_NEWS_DAILY_LIMIT", 3, 1, 100),
   // SSO チケット（@suibari/nagi-passport）の発行設定。
   //

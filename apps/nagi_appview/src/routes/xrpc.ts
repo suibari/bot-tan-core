@@ -24,6 +24,12 @@ import {
   updateSeen,
 } from "../queries/notifications.js";
 import { getDiaries, setPostMood } from "../queries/diaries.js";
+import {
+  cancelBlueskyMoodImport,
+  deleteBlueskyMoodImport,
+  getBlueskyMoodImport,
+  startBlueskyMoodImport,
+} from "../services/blueskyMoodImport.js";
 import { getRadioHistory, getRadioTrack, markRadioSeen } from "../queries/radio.js";
 import { getChronicle } from "../queries/chronicle.js";
 import { getAdventCalendar, parseAdventYear } from "../queries/advent.js";
@@ -712,6 +718,7 @@ xrpc.get(
             limit: limit(req.query.limit),
             cursor: String(req.query.cursor ?? "") || undefined,
             moods: req.query.moods === "true",
+            blueskyMoods: req.query.blueskyMoods === "true",
             viewerDid: req.viewerDid!,
           }),
         );
@@ -729,6 +736,52 @@ xrpc.post(
       res
         .set("Cache-Control", "private, no-store")
         .json(await setPostMood(req.viewerDid!, req.body ?? {}));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// Bluesky の過去投稿から感情グラフの初期表示を作る（オプトイン、nagi_client#365）。
+// どれも認証した本人の分だけを扱い、actor は受け取らない。
+xrpc.get(
+  `/${NAGI.getBlueskyMoodImport}`,
+  requiredServiceAuth(NAGI.getBlueskyMoodImport),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await getBlueskyMoodImport(req.viewerDid!));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.startBlueskyMoodImport}`,
+  requiredServiceAuth(NAGI.startBlueskyMoodImport),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await startBlueskyMoodImport(req.viewerDid!));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.cancelBlueskyMoodImport}`,
+  requiredServiceAuth(NAGI.cancelBlueskyMoodImport),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await cancelBlueskyMoodImport(req.viewerDid!));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.deleteBlueskyMoodImport}`,
+  requiredServiceAuth(NAGI.deleteBlueskyMoodImport),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await deleteBlueskyMoodImport(req.viewerDid!));
     } catch (e) {
       next(e);
     }

@@ -73,6 +73,41 @@ LLM の点は本人の解釈と違うことがあるので、日付を押した�
 - 新しいメソッドなので permission set に足し、クライアントのスコープにも明示した。
   古いセッションは権限不足になるので、クライアントは再認可を案内する。
 
+## 4.2 Bluesky の過去投稿からの初期表示（nagi_client#365）
+
+始めたばかりの人はグラフが空なので、本人が選んだときだけ Bluesky の過去投稿を採点して
+初期表示にする。オーナー決定（2026-12-09）:
+
+- **オプトイン。** `com.suibari.nagi.startBlueskyMoodImport` を本人が呼んだときだけ作る。
+  状態は `getBlueskyMoodImport`、止めるのは `cancelBlueskyMoodImport`（採点済みの分も残さない）、
+  消すのは `deleteBlueskyMoodImport`（未開始に戻る）。全データ削除（`deleteAccountData`）でも消える。
+- **対象は本人の Bluesky 投稿の直近90日・最大300件。** 返信・引用を含め、リポストとラベル付き
+  （モデレーション・セルフラベル）は除く。本文の無い投稿（画像だけ）は採点できないので数えない。
+  Nagi からのクロスポストは Nagi の投稿として採点済みなので除く。公開 AppView の
+  `getAuthorFeed`（`NAGI_BLUESKY_PUBLIC_API_URL`、既定 public.api.bsky.app）を読む。
+  PDS の listRecords ではラベルが見えないため。
+- **5件未満なら作らない**（`state=insufficient`）。
+- **保存は採点結果だけのスナップショット**（`nagi.bluesky_post_moods`）。Bluesky 側の削除・編集には
+  追随しない。本文は採点待ちの間だけ `pending_text` に置き、採点したら null に戻す。
+  採点基準の版を上げても採点し直さない。
+- **感情グラフの表示以外では使わない。** ふりかえり・botたんの日記／相談・初めての気持ち通知は
+  `post_moods` を読むので、表を分けて混ざらないようにしている。
+- 点は `getDiaries` の期間指定に `moods=true&blueskyMoods=true` を付けたときだけ、`moods` とは別の
+  `blueskyMoods`（`source: "bluesky"`、本文なし）で返す。旧クライアントに見分けの付かない点を混ぜないため。
+  本人による修正（setPostMood）の対象外。
+
+負荷の抑え方:
+
+- 採点は indexer の `startWorkerLoop`（`BLUESKY_MOOD_IMPORT`）で直列に、60秒ごとに最大20件
+  （約25秒）。300件で約15分。採点は NagiPostMoodWorker と同じ `scorePostMood`（ローカル Ollama 固定）。
+  1 tick で取得するのは1人だけ。先に頼んだ人から順に終わらせる。
+- 同時に待たせる人数は `NAGI_BLUESKY_MOOD_IMPORT_QUEUE_LIMIT`（既定30）。超えたら `queue_full`（429）。
+- 開始し直しは前回の開始から6時間あける（削除→開始の繰り返しで300件の採点を積ませない）。
+- 取得の失敗は3回まで再試行（400 は再試行しない）。採点が7日終わらなければ捨てる（本文を残し続けない）。
+
+デプロイ: `drizzle:push`（手動なら `0114_nagi_bluesky_moods.sql`）→ AppView を再起動 →
+`lex:publish` で permission set を再公開（deploy.sh が lexicons の変更を見て自動で行う）→ クライアント。
+
 ## 5. PoC（2026-09-25、suibari.com の投稿 426件）
 
 | 版 | 方針 | 分布（-5〜+5） |

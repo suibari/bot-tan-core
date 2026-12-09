@@ -10,6 +10,8 @@ import {
   nagiBookmarkFolders,
   nagiBookmarkPreferences,
   nagiBookmarks,
+  nagiBlueskyMoodImports,
+  nagiBlueskyPostMoods,
   nagiBotAutoReactions,
   nagiActorAnalyses,
   nagiAnalysisJobs,
@@ -203,6 +205,10 @@ async function purgeAccountData(did: string) {
       .delete(nagiPostScores)
       .where(like(nagiPostScores.postUri, postUri));
     await tx.delete(nagiPostMoods).where(eq(nagiPostMoods.did, did));
+    // Bluesky 過去投稿から作った感情グラフ（nagi_client#365）。ジョブ行を先に消し、
+    // 取得中のワーカーが「queued → scoring」に進めないようにしてから結果を消す。
+    await tx.delete(nagiBlueskyMoodImports).where(eq(nagiBlueskyMoodImports.did, did));
+    await tx.delete(nagiBlueskyPostMoods).where(eq(nagiBlueskyPostMoods.did, did));
     await tx
       .delete(nagiBotReplyJobs)
       .where(like(nagiBotReplyJobs.sourceUri, postUri));
