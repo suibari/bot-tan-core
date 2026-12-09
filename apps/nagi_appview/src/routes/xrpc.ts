@@ -14,7 +14,12 @@ import { getTimeline } from "../queries/timeline.js";
 import { searchPostsByText, type SearchMode } from "../queries/search.js";
 import { normalizeTag } from "../queries/tags.js";
 import { getActorProfile, getReactedFeed } from "../queries/profile.js";
-import { resolveActorDid, searchActors } from "../queries/actors.js";
+import {
+  getProfiles,
+  parseProfileActors,
+  resolveActorDid,
+  searchActors,
+} from "../queries/actors.js";
 import { searchTags } from "../queries/tagSuggestions.js";
 import { getThread } from "../queries/thread.js";
 import { listIndexableBlogs } from "../queries/indexableBlogs.js";
@@ -546,6 +551,25 @@ xrpc.get(
           req.viewerDid ? "private, no-store" : "public, max-age=15",
         )
         .json({ profile, feed });
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// フォロー取り込みの候補照合。返すのは公開プロフィールの一部だけで閲覧者に依らないが、
+// getProfile と同じく service auth 付きなら private にする。
+xrpc.get(
+  `/${NAGI.getProfiles}`,
+  optionalServiceAuth(NAGI.getProfiles),
+  async (req, res, next) => {
+    try {
+      const actors = parseProfileActors(req.query.actors);
+      res
+        .set(
+          "Cache-Control",
+          req.viewerDid ? "private, no-store" : "public, max-age=60",
+        )
+        .json(await getProfiles(actors));
     } catch (e) {
       next(e);
     }
