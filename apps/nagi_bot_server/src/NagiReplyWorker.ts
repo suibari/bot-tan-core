@@ -40,6 +40,7 @@ import {
 } from "./nagiReplyRetry.js";
 import { reactAfterBotPost } from "./nagiAutoReaction.js";
 import { reactionGate } from "./reactionGate.js";
+import { runOneNagiReactionWithoutReply } from "./nagiReactionWithoutReply.js";
 import { detectNagiWelcome } from "./nagiWelcome.js";
 import { startWorkerLoop } from "./workerLoop.js";
 
@@ -97,6 +98,9 @@ export function startNagiReplyWorker() {
 
     const job = jobs[0];
     if (!job) {
+      // 返信の空き時間に、返信確率で見送った新規投稿の絵文字を1件だけ付ける（#293）。
+      // Ollama を返信と同じ直列に乗せるため、別のループでは回さない。
+      await runOneNagiReactionWithoutReply();
       return;
     }
 

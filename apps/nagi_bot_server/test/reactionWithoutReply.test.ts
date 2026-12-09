@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { decideNagiReplyJob } from "@bsky-affirmative-bot/bot-runtime";
 import { handleReplyFreqSkip } from "../src/NagiReplyFeature.js";
-import { createReactionWithoutReplyQueue } from "../src/nagiReactionWithoutReply.js";
+import {
+  createReactionWithoutReplyQueue,
+  reactWithoutReply,
+  runOneNagiReactionWithoutReply,
+} from "../src/nagiReactionWithoutReply.js";
 
 const BOT = "did:plc:bot";
 const USER = "did:plc:user";
@@ -79,44 +83,68 @@ test("モデレーションで落ちた投稿には、見送っても絵文字�
   assert.deepEqual(result.gifts, []);
 });
 
-test("リアクションキュー: 1本ずつ順に回し、失敗しても後ろは止めない", async () => {
-  const order: string[] = [];
-  let running = 0;
-  let maxRunning = 0;
-  const errors: string[] = [];
-  const queue = createReactionWithoutReplyQueue({
-    react: async (post) => {
-      running += 1;
-      maxRunning = Math.max(maxRunning, running);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      running -= 1;
-      if (post.uri === uriOf(1)) throw new Error("boom");
-      order.push(post.uri);
-    },
-    onError: (_error, post) => errors.push(post.uri),
-  });
+test("リアクションキュー: 積んだ順に1件ずつ取り出す（自前では回らない）", async () => {
+  const queue = createReactionWithoutReplyQueue();
   for (let i = 0; i < 3; i++)
     assert.equal(queue.enqueue({ uri: uriOf(i), authorDid: USER, record: topLevel }), true);
-  await queue.idle();
-  assert.equal(maxRunning, 1);
-  assert.deepEqual(order, [uriOf(0), uriOf(2)]);
-  assert.deepEqual(errors, [uriOf(1)]);
+  assert.equal(queue.size(), 3);
+  assert.equal(queue.take()?.uri, uriOf(0));
+  assert.equal(queue.take()?.uri, uriOf(1));
+  assert.equal(queue.take()?.uri, uriOf(2));
+  assert.equal(queue.take(), undefined);
 });
 
-test("リアクションキュー: 上限を超えた分と返信は積まない", async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => (release = resolve));
-  const queue = createReactionWithoutReplyQueue({ react: () => gate, limit: 2 });
+test("リアクションキュー: 上限を超えた分・返信・積み済みは積まない", () => {
+  const queue = createReactionWithoutReplyQueue({ limit: 2 });
   const post = (i: number) => ({ uri: uriOf(i), authorDid: USER, record: topLevel });
   assert.equal(queue.enqueue(post(0)), true);
+  assert.equal(queue.enqueue(post(0)), false);
   assert.equal(queue.enqueue(post(1)), true);
   assert.equal(queue.enqueue(post(2)), false);
   assert.equal(
     queue.enqueue({ uri: uriOf(3), authorDid: USER, record: { ...topLevel, reply: {} } }),
     false,
   );
-  release();
-  await queue.idle();
-  assert.equal(queue.enqueue(post(4)), true);
-  await queue.idle();
+});
+
+test("リアクションキュー: 返信が詰まって古くなった分は付けずに捨てる", () => {
+  let clock = 0;
+  const queue = createReactionWithoutReplyQueue({ maxAgeMs: 1000, now: () => clock });
+  queue.enqueue({ uri: uriOf(0), authorDid: USER, record: topLevel });
+  clock = 500;
+  queue.enqueue({ uri: uriOf(1), authorDid: USER, record: topLevel });
+  clock = 1200;
+  assert.equal(queue.take()?.uri, uriOf(1));
+  assert.equal(queue.take(), undefined);
+});
+
+test("tick から1件ずつ付ける。空なら何もしない", async () => {
+  const queue = createReactionWithoutReplyQueue();
+  const reacted: string[] = [];
+  const react = async (post: { uri: string }) => {
+    reacted.push(post.uri);
+  };
+  assert.equal(await runOneNagiReactionWithoutReply(queue, react), false);
+  queue.enqueue({ uri: uriOf(0), authorDid: USER, record: topLevel });
+  queue.enqueue({ uri: uriOf(1), authorDid: USER, record: topLevel });
+  assert.equal(await runOneNagiReactionWithoutReply(queue, react), true);
+  assert.deepEqual(reacted, [uriOf(0)]);
+});
+
+test("初投稿ならようこそ絵文字で付け、失敗しても投げない", async () => {
+  const calls: Array<[string, boolean]> = [];
+  await reactWithoutReply(
+    { uri: uriOf(0), authorDid: USER, record: topLevel },
+    { welcome: async () => true, react: async (uri, welcome) => calls.push([uri, welcome]) },
+  );
+  assert.deepEqual(calls, [[uriOf(0), true]]);
+  await reactWithoutReply(
+    { uri: uriOf(1), authorDid: USER, record: topLevel },
+    {
+      welcome: async () => false,
+      react: async () => {
+        throw new Error("boom");
+      },
+    },
+  );
 });

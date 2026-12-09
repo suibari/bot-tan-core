@@ -113,7 +113,8 @@ export async function handleReplyFreqSkip(
   },
 ): Promise<void> {
   if (await deps.isRemoved(post.uri)) return;
-  // 絵文字は返信確率によらず常に付ける。待たずに積むだけ（nagiReactionWithoutReply.ts）。
+  // 絵文字は返信確率によらず常に付ける。ここでは積むだけで、返信ワーカーの tick が
+  // 返信の空き時間に拾う（nagiReactionWithoutReply.ts）。
   deps.offerReaction({ uri: post.uri, authorDid: post.authorDid, record: post.record });
   await deps.offerGift(post);
 }
