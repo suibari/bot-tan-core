@@ -1,0 +1,38 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getNewsByDay",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "指定した日（日本時間の暦日）に掲載されたニュースを新しい順に返す。category を指定すると、そのカテゴリに一致するその日のニュースだけを返す。",
+      "parameters": {
+        "type": "params",
+        "required": ["date"],
+        "properties": {
+          "date": { "type": "string", "description": "YYYY-MM-DD（日本時間の暦日）。日付はbotたんの投稿日（createdAt）で数える。" },
+          "lang": { "type": "string", "knownValues": ["ja", "en"], "default": "ja" },
+          "category": {
+            "type": "string",
+            "knownValues": ["entertainment", "animals", "food", "travel", "sports", "technology"],
+            "description": "カテゴリ。一致の判定はカテゴリタブ（searchNews の hybrid）と同じ。未知の値は 400。"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["date", "items"],
+          "properties": {
+            "date": { "type": "string" },
+            "category": { "type": "string" },
+            "items": { "type": "array", "items": { "type": "unknown" } },
+            "botActor": { "type": "unknown" },
+            "prevDate": { "type": "string", "description": "この日より前で、同じ条件のニュースがある直近の日（YYYY-MM-DD）。無ければ省略。" },
+            "nextDate": { "type": "string", "description": "この日より後で、同じ条件のニュースがある直近の日（YYYY-MM-DD）。無ければ省略。" }
+          }
+        }
+      }
+    }
+  }
+}

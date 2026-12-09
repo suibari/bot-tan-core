@@ -37,8 +37,11 @@ import {
 } from "../queries/omikuji.js";
 import { startOmikujiComment } from "../services/omikujiComment.js";
 import {
+  getNewsByDay,
   getNewsItemByRkey,
   getPositiveNews,
+  isNewsCategory,
+  parseNewsDay,
   getRecommendedNews,
   getSimilarNews,
   listIndexableNews,
@@ -930,6 +933,39 @@ xrpc.get(
             limit: indexableNewsLimit(req.query.limit),
             cursor: String(req.query.cursor ?? "") || undefined,
             lang,
+          }),
+        );
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 日付（JST の暦日）ごとのニュース。`/news/day/YYYY-MM-DD` とカテゴリ別の遡りに使う。
+xrpc.get(
+  `/${NAGI.getNewsByDay}`,
+  optionalServiceAuth(NAGI.getNewsByDay),
+  async (req, res, next) => {
+    try {
+      const date = parseNewsDay(String(req.query.date ?? ""));
+      if (!date)
+        throw new ApiError(400, "invalid_request", "date must be YYYY-MM-DD");
+      const lang = String(req.query.lang ?? "ja");
+      if (lang !== "ja" && lang !== "en")
+        throw new ApiError(400, "invalid_request", "lang must be ja or en");
+      const rawCategory = String(req.query.category ?? "");
+      if (rawCategory && !isNewsCategory(rawCategory))
+        throw new ApiError(400, "invalid_request", "unknown category");
+      res
+        .set(
+          "Cache-Control",
+          req.viewerDid ? "private, no-store" : "public, max-age=60",
+        )
+        .json(
+          await getNewsByDay({
+            date,
+            lang,
+            category: rawCategory && isNewsCategory(rawCategory) ? rawCategory : undefined,
+            viewerDid: req.viewerDid,
           }),
         );
     } catch (e) {

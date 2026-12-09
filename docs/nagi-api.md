@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（94件）
+## エンドポイント（95件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -55,6 +55,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `getMutes` | GET | 必須 | ○ | 自分がミュートしているユーザーとハッシュタグの一覧。 |
 | `getMyNagi` | GET | 必須 | ○ |  |
 | `getMyNewsSubmissions` | GET | 必須 | ○ | 認証した本人の最近のニュース審査依頼だけを返す。 |
+| `getNewsByDay` | GET | 任意 | ○ | 指定した日（日本時間の暦日）に掲載されたニュースを新しい順に返す。 |
 | `getNewsItem` | GET | 任意 |  |  |
 | `getNewsQuotes` | GET | 任意 | ○ | ニュースを引用した投稿（みんなのコメント）を新しい順に返す。 |
 | `getNewsSubmissionPreview` | GET | 必須 | ○ | 公開記事URLから、ユーザー追加ニュース用の編集不可メタデータを取得する。 |
