@@ -9,13 +9,13 @@ import {
   nagiWrappedResults,
 } from "@bsky-affirmative-bot/database";
 import {
-  NAGI_WRAPPED_PROMPT_VERSION,
   generateWrappedReview,
   type WrappedReviewInput,
   type WrappedReviewMonth,
 } from "@bsky-affirmative-bot/bot-brain";
 import {
   WRAPPED_MIN_POSTS_FOR_REVIEW,
+  WRAPPED_PUBLIC_REVIEW_VERSION,
   computeWrappedStats,
   localParts,
   wrappedPeriodStart,
@@ -195,24 +195,6 @@ export function buildWrappedStats(material: WrappedMaterial, year: number, did: 
   });
 }
 
-function moodWord(values: number[], japanese: boolean): string | undefined {
-  if (!values.length) return undefined;
-  const sorted = [...values].sort((a, b) => a - b);
-  const median = sorted[Math.floor(sorted.length / 2)];
-  if (japanese) return median >= 2 ? "うれしいことが多め" : median >= 0.5 ? "おだやか" : median > -0.5 ? "いつもどおり" : "ちょっとお疲れ気味";
-  return median >= 2 ? "mostly happy" : median >= 0.5 ? "calm" : median > -0.5 ? "steady" : "a little tired";
-}
-
-function peakTime(hours: number[], japanese: boolean): string {
-  const hour = hours.indexOf(Math.max(...hours));
-  if (japanese) {
-    const label = hour < 4 ? "深夜" : hour < 11 ? "朝" : hour < 17 ? "昼" : "夜";
-    return `${label}${hour % 12 === 0 ? 12 : hour % 12}時ごろ`;
-  }
-  const h = hour % 12 === 0 ? 12 : hour % 12;
-  return `around ${h} ${hour < 12 ? "AM" : "PM"}`;
-}
-
 /** 本文だけの抜粋。URL だけの投稿や極端に短い投稿は材料にしない。 */
 function excerpt(text: string): string | undefined {
   const clean = text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
@@ -221,7 +203,7 @@ function excerpt(text: string): string | undefined {
   return chars.length > EXCERPT_MAX_CHARS ? `${chars.slice(0, EXCERPT_MAX_CHARS).join("")}…` : clean;
 }
 
-/** 総評の材料。月ごとに、気分の大きく動いた投稿を中心に数件選ぶ。 */
+/** 総評の材料。月ごとに公開投稿の抜粋を数件選ぶ。 */
 export function buildWrappedReviewInput(material: WrappedMaterial, stats: WrappedStats, year: number): WrappedReviewInput {
   const byMonth = new Map<string, WrappedMaterial["posts"]>();
   for (const post of material.posts) {
@@ -229,17 +211,13 @@ export function buildWrappedReviewInput(material: WrappedMaterial, stats: Wrappe
     byMonth.set(month, [...(byMonth.get(month) ?? []), post]);
   }
   const months: WrappedReviewMonth[] = [...byMonth.entries()].map(([month, posts]) => {
-    const ranked = [...posts].sort(
-      (a, b) => Math.abs(b.valence ?? 0) - Math.abs(a.valence ?? 0) || a.createdAt.getTime() - b.createdAt.getTime(),
-    );
     const excerpts: string[] = [];
-    for (const post of ranked) {
+    for (const post of posts) {
       const text = excerpt(post.text);
       if (text && !excerpts.includes(text)) excerpts.push(text);
       if (excerpts.length >= EXCERPTS_PER_MONTH) break;
     }
-    const word = moodWord(posts.flatMap((p) => (p.valence === null ? [] : [p.valence])), material.japanese);
-    return { month, excerpts, ...(word ? { moodWord: word } : {}) };
+    return { month, excerpts };
   });
   return {
     displayName: material.displayName,
@@ -248,7 +226,6 @@ export function buildWrappedReviewInput(material: WrappedMaterial, stats: Wrappe
     months: months.filter((m) => m.excerpts.length),
     words: stats.words.map((w) => w.term),
     emojis: stats.emojis.map((e) => e.emoji),
-    peakTime: peakTime(stats.hours, material.japanese),
     brief: stats.postCount < WRAPPED_MIN_POSTS_FOR_REVIEW,
   };
 }
@@ -306,7 +283,7 @@ export async function writeWrappedReview(did: string, year: number): Promise<voi
     .set({
       review,
       reviewLang: input.japanese ? "ja" : "en",
-      promptVersion: NAGI_WRAPPED_PROMPT_VERSION,
+      promptVersion: WRAPPED_PUBLIC_REVIEW_VERSION,
       state: "ready",
       leaseExpiresAt: null,
       lastError: null,
