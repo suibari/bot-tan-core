@@ -64,6 +64,7 @@ import {
 import { requestArticleClientRebuild } from "../services/articleRebuild.js";
 import { reconciledIndexedAt } from "./reconcileOrder.js";
 import { shouldEnqueueBotReply } from "./botReplyJob.js";
+import { listRecipientAllowed, listRecordRefsAllowed } from "./listRecord.js";
 import { trilinesCommit } from "./trilinesCommit.js";
 import { shouldAcceptSemanticRecord } from "./semanticRecord.js";
 import { validateRecord } from "./validateRecord.js";
@@ -171,6 +172,11 @@ export type ApplyMutationOptions = {
    * リアクション以外では使わない。firehose 経路からは立たない（privateSpace/reactions.ts だけが渡す）。
    */
   spaceRecordUri?: string;
+  /**
+   * 持ち主のリスト space から取り込んだ投稿・リアクション（API-27）。spaceRecordUri と組で渡し、
+   * 行を list_only にする。firehose 経路からは立たない（privateSpace/listSpace.ts だけが渡す）。
+   */
+  listOwnerDid?: string;
 };
 
 import {
@@ -187,6 +193,7 @@ export async function applyMutation(
     reconcile = false,
     appviewOnly = false,
     spaceRecordUri,
+    listOwnerDid,
   }: ApplyMutationOptions = {},
 ): Promise<{ cursorAdvanced: boolean }> {
   let commit = evt.commit;
@@ -248,7 +255,22 @@ export async function applyMutation(
   )
     return { cursorAdvanced: false };
   const did = evt.did;
-  if (spaceRecordUri !== undefined && (collection !== NAGI.reaction || appviewOnly || trackJetstream))
+  const listOnly = listOwnerDid !== undefined;
+  if (
+    spaceRecordUri !== undefined &&
+    (appviewOnly ||
+      trackJetstream ||
+      (listOnly ? ![NAGI.post, NAGI.reaction].includes(collection) : collection !== NAGI.reaction))
+  )
+    return { cursorAdvanced: false };
+  if (listOnly && spaceRecordUri === undefined) return { cursorAdvanced: false };
+  // リスト限定のスレッドと公開 repo を混ぜない（FEED-21）。公開の返信・引用・リアクションが
+  // at:space のリスト投稿を指していたら取り込まない。リスト space の中では、ルートは持ち主だけが書け、
+  // 返信とリアクションは同じ space の投稿だけを指せる。
+  if (
+    commit.operation !== "delete" &&
+    !listRecordRefsAllowed(collection, commit.record, did, listOwnerDid)
+  )
     return { cursorAdvanced: false };
   // 日記を書けるのは botたんだけ。他人が他人の日記を捏造できないようにする。
   // さらに日記は本人だけが読むもので PDS には置かないので、internal ルーター経由
@@ -557,6 +579,7 @@ export async function applyMutation(
             kossori: value.kossori === true,
             channelUri,
             appviewOnly,
+            listOnly,
             repoRev: commit.rev,
             recordCreatedAt: createdAt,
             ...(reconciledPostIndexedAt
@@ -593,6 +616,7 @@ export async function applyMutation(
               kossori: value.kossori === true,
               channelUri,
               appviewOnly,
+              listOnly,
               repoRev: commit.rev,
               recordCreatedAt: createdAt,
               // cid 変化を観測した編集で true。cid 不変の再処理ではフラグを戻さない（単調）。
@@ -634,6 +658,7 @@ export async function applyMutation(
               ),
             );
         if (
+          !listOnly &&
           shouldStartEnglishPrewarm(
             Boolean(existingPost[0]),
             reconcile,
@@ -685,6 +710,7 @@ export async function applyMutation(
             trackJetstream,
             operation: commit.operation,
             kossori: value.kossori === true,
+            listOnly,
           })
         ) {
           const freq = await loadReplyFreq(did, tx);
@@ -1135,7 +1161,11 @@ export async function applyMutation(
             ),
           )
           .limit(1);
-        if (parent[0] && parent[0].did !== did) {
+        if (
+          parent[0] &&
+          parent[0].did !== did &&
+          (await listRecipientAllowed(tx, listOwnerDid, parent[0].did))
+        ) {
           // サイレント時も返信先を覚え、同じ相手への mention 通知へ迂回させない。
           replyRecipientDid = parent[0].did;
           if (shouldNotifyReply(value)) {
@@ -1193,6 +1223,7 @@ export async function applyMutation(
             .from(nagiProfiles)
             .where(inArray(nagiProfiles.did, mentionedDids));
           for (const { did: recipientDid } of profiles) {
+            if (!(await listRecipientAllowed(tx, listOwnerDid, recipientDid))) continue;
             const inserted = await tx
               .insert(nagiNotifications)
               .values({
@@ -1226,7 +1257,11 @@ export async function applyMutation(
         // 以前は投稿テーブルしか見ていなかったので、ゼンカツやカードへのリアクションは
         // subject が見つからず**黙って捨てられていた**（例外も出ないので気付けない）。
         const target = await resolveReactionSubject(tx, value.subject.uri);
-        if (target && target.did !== did) {
+        if (
+          target &&
+          target.did !== did &&
+          (await listRecipientAllowed(tx, listOwnerDid, target.did))
+        ) {
           // 同じ相手・同じ対象は5分単位で1件にまとめ、Push はその最初だけ。
           // 一度通知した絵文字の付け直しは Push せず、外す前の既読状態で戻す（付け外しのいたずら対策）。
           const { pushNotificationId } = await insertReactionNotification(tx, {

@@ -82,6 +82,7 @@ import {
   handleSpaceNotice,
   syncPrivateSpace,
 } from "../privateSpace/sync.js";
+import { syncListSpace } from "../privateSpace/listSpace.js";
 import {
   getAppIcon,
   getLinkMetadata,
@@ -2068,6 +2069,19 @@ xrpc.post(
       res
         .set("Cache-Control", "private, no-store")
         .json(await syncPrivateSpace(req.viewerDid!, req.body?.delegationToken));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.syncListSpace}`,
+  requiredServiceAuth(NAGI.syncListSpace),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await syncListSpace(req.viewerDid!, req.body?.space, req.body?.delegationToken));
     } catch (e) {
       next(e);
     }

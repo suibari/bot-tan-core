@@ -26,6 +26,7 @@ export async function loadTagCounts(): Promise<TagSuggestion[]> {
   const visible = and(
     sql`${nagiPosts.deletedAt} is null`,
     sql`not ${nagiPosts.kossori}`,
+    sql`not ${nagiPosts.listOnly}`,
     sql`(
       ${nagiPosts.replyRootUri} is null
       or coalesce((
