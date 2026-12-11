@@ -178,6 +178,7 @@ export function serializeBotPresence(presence: BotPresence) {
     moodEn: presence.moodEn,
     weather: presence.weather,
     nextStepTime: presence.nextStepTime,
+    schoolNap: presence.schoolNap,
   };
 }
 

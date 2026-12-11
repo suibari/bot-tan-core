@@ -9,6 +9,7 @@ import eventsMidnight from "@bsky-affirmative-bot/shared-configs/json/event_midn
 import { BOT_SCENE_BRIEF_JA } from '@bsky-affirmative-bot/shared-configs';
 import { generateContentWithRetry } from '@bsky-affirmative-bot/bot-brain';
 import { enqueueMoodSpriteSafely } from './moodSpriteWorker.js';
+import { advanceSchoolNap, emptySchoolNapState, normalizeSchoolNapState, type SchoolNapState } from './schoolNap.js';
 import { DailyReport, Stats } from '@bsky-affirmative-bot/shared-configs';
 import EventEmitter from "events";
 import { MemoryService } from "@bsky-affirmative-bot/clients";
@@ -113,6 +114,8 @@ export interface BotPresence {
   moodEn: string;
   weather: string;
   nextStepTime: string;
+  /** 平日の二度寝で学校にいるか。寝ている間（Sleep）と、そこから起きた直後（WakeUp）が true。 */
+  schoolNap: boolean;
 }
 
 export class BiorhythmManager extends EventEmitter {
@@ -141,6 +144,8 @@ export class BiorhythmManager extends EventEmitter {
   } | null = null;
   private lastGoodNightPostDate?: string;
   private lastGoodMorningPostDate?: string;
+  /** 平日の二度寝の判定（schoolNap.ts）。status と食い違わないよう、必ず status と一緒に保存する。 */
+  private schoolNap: SchoolNapState = emptySchoolNapState();
   /** bottan_live.comments のうち energy へ反映済みの最大 id。null は初回未設定。 */
   private liveCommentEnergyCursor: number | null = null;
   private stepTimer: ReturnType<typeof setTimeout> | null = null;
@@ -179,6 +184,7 @@ export class BiorhythmManager extends EventEmitter {
     }
     this.lastGoodNightPostDate = state.lastGoodNightPostDate;
     this.lastGoodMorningPostDate = state.lastGoodMorningPostDate;
+    this.schoolNap = normalizeSchoolNapState(state.schoolNap);
     if (Number.isSafeInteger(state.liveCommentEnergyCursor) && state.liveCommentEnergyCursor >= 0) {
       this.liveCommentEnergyCursor = state.liveCommentEnergyCursor;
     }
@@ -289,6 +295,7 @@ export class BiorhythmManager extends EventEmitter {
       mood: this.moodPrev,
       mood_en: this.moodPrevEn,
       status: this.status,
+      schoolNap: this.schoolNap,
       liveCommentEnergyCursor: this.liveCommentEnergyCursor,
     });
   }
@@ -331,6 +338,7 @@ export class BiorhythmManager extends EventEmitter {
       moodEn: this.getMoodEn,
       weather: this.getWeather,
       nextStepTime: this.nextStepTime,
+      schoolNap: this.schoolNap.active,
     };
   }
 
@@ -512,6 +520,13 @@ export class BiorhythmManager extends EventEmitter {
     } else {
       this.status = nextStatus;
     }
+    this.schoolNap = advanceSchoolNap(this.schoolNap, {
+      statusPrev: this.statusPrev,
+      status: this.status,
+      hour,
+      isDayOff: isWeekend,
+      today,
+    });
 
     // 天候は定期更新したキャッシュだけを使う。外部API障害でこのループを止めない。
     const weather = this.getWeather;
@@ -573,7 +588,7 @@ export class BiorhythmManager extends EventEmitter {
       // 活動ログをDBに保存
       await MemoryService.addBiorhythmHistory(this.status, status_text, status_text_en, Math.round(this.getEnergy));
       // Nagi の「いまのbotたん」のドット絵を描き直す（moodSpriteWorker.ts）。積むだけで、描くのはワーカー
-      await enqueueMoodSpriteSafely(this.status, status_text);
+      await enqueueMoodSpriteSafely(this.status, status_text, this.schoolNap.active);
 
       // 定期ポストへ渡す記憶。bot-runtime の getBotContext() は TTL 5分キャッシュを持つので
       // ここでは使わない。setOutput() の直後に今の値から組み立てないと、「いまやってること」
@@ -725,7 +740,7 @@ export class BiorhythmManager extends EventEmitter {
         recentMonologues: state.recentTexts,
         emoji: plan.emoji,
       },
-      { withImage, status: this.status },
+      { withImage, status: this.status, schoolNap: this.schoolNap.active },
     );
     if (!posted) return;
     await rememberOwnPost({ kind: "monologue", text: posted.textJa, now });
@@ -923,6 +938,7 @@ ${buildRoomEventsSection(roomEvents)}
         mood: this.moodPrev,
         mood_en: this.moodPrevEn,
         status: this.status,
+        schoolNap: this.schoolNap,
         ...(this.liveCommentEnergyCursor === null
           ? {}
           : { liveCommentEnergyCursor: this.liveCommentEnergyCursor }),
@@ -940,6 +956,7 @@ ${buildRoomEventsSection(roomEvents)}
       mood: this.moodPrev,
       mood_en: this.moodPrevEn,
       status: this.status,
+      schoolNap: this.schoolNap,
       nextStepTime: this.nextStepTime,
       ...(this.liveCommentEnergyCursor === null
         ? {}
@@ -971,6 +988,7 @@ ${buildRoomEventsSection(roomEvents)}
         mood: this.moodPrev,
         mood_en: this.moodPrevEn,
         status: this.status,
+        schoolNap: this.schoolNap,
         ...(this.liveCommentEnergyCursor === null
           ? {}
           : { liveCommentEnergyCursor: this.liveCommentEnergyCursor }),

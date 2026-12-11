@@ -8,13 +8,13 @@ import { bot_mood_sprites, db } from "./db.js";
 
 export type MoodSpriteRow = typeof bot_mood_sprites.$inferSelect;
 
-/** Sleep の絵がこの枚数たまったら、新しく描かずに使い回す。 */
+/** Sleep の絵がこの枚数たまったら、新しく描かずに使い回す。家と学校（二度寝）で別々に数える。 */
 export const SLEEP_SPRITE_POOL = 4;
 /** 描き終えた行・捨てた行を残す日数。いまの1枚と Sleep の手持ちは消さない。 */
 const RETENTION_DAYS = 7;
 
 /** mood を更新したら1行積む。描いていない古い行は、もう要らないので捨てる。 */
-export async function enqueueMoodSprite(status: string, mood: string): Promise<number> {
+export async function enqueueMoodSprite(status: string, mood: string, schoolNap = false): Promise<number> {
   return db.transaction(async (tx) => {
     await tx
       .update(bot_mood_sprites)
@@ -22,7 +22,7 @@ export async function enqueueMoodSprite(status: string, mood: string): Promise<n
       .where(eq(bot_mood_sprites.state, "queued"));
     const [row] = await tx
       .insert(bot_mood_sprites)
-      .values({ status, mood })
+      .values({ status, mood, school_nap: schoolNap })
       .returning({ id: bot_mood_sprites.id });
     return row.id;
   });
@@ -68,13 +68,17 @@ export async function failMoodSprite(id: number, error: string, plan?: unknown):
 }
 
 /** 新しく描いた Sleep の絵（使い回しではないもの）を新しい順に。 */
-async function sleepPool(limit: number): Promise<Array<{ id: number; image: string | null; plan: unknown }>> {
+async function sleepPool(
+  schoolNap: boolean,
+  limit: number,
+): Promise<Array<{ id: number; image: string | null; plan: unknown }>> {
   return db
     .select({ id: bot_mood_sprites.id, image: bot_mood_sprites.image, plan: bot_mood_sprites.plan })
     .from(bot_mood_sprites)
     .where(
       and(
         eq(bot_mood_sprites.status, "Sleep"),
+        eq(bot_mood_sprites.school_nap, schoolNap),
         eq(bot_mood_sprites.state, "done"),
         isNull(bot_mood_sprites.reused_from),
       ),
@@ -85,13 +89,15 @@ async function sleepPool(limit: number): Promise<Array<{ id: number; image: stri
 
 /**
  * 使い回せる Sleep の絵を1枚選ぶ。手持ちが SLEEP_SPRITE_POOL 枚に満たなければ undefined（描き足す）。
- * 直前に出していた絵（previousId）とは違う絵を選ぶ。
+ * 直前に出していた絵（previousId）とは違う絵を選ぶ。schoolNap が違う絵は混ぜない
+ * （混ぜると、夜の就寝に教室の絵が、平日の二度寝にベッドの絵が出る）。
  */
 export async function pickSleepSprite(
+  schoolNap: boolean,
   random: () => number = Math.random,
   previousId?: number,
 ): Promise<{ id: number; image: string; plan: unknown } | undefined> {
-  const pool = (await sleepPool(SLEEP_SPRITE_POOL)).filter(
+  const pool = (await sleepPool(schoolNap, SLEEP_SPRITE_POOL)).filter(
     (row): row is { id: number; image: string; plan: unknown } => Boolean(row.image),
   );
   if (pool.length < SLEEP_SPRITE_POOL) return undefined;
@@ -124,7 +130,8 @@ export async function latestMoodSprite(): Promise<
 export async function pruneMoodSprites(now: Date = new Date()): Promise<void> {
   const cutoff = new Date(now.getTime() - RETENTION_DAYS * 24 * 60 * 60 * 1000);
   const latest = await latestMoodSprite();
-  const keep = [...(await sleepPool(SLEEP_SPRITE_POOL)).map((row) => row.id), ...(latest ? [latest.id] : [])];
+  const pools = [...(await sleepPool(false, SLEEP_SPRITE_POOL)), ...(await sleepPool(true, SLEEP_SPRITE_POOL))];
+  const keep = [...pools.map((row) => row.id), ...(latest ? [latest.id] : [])];
   await db
     .delete(bot_mood_sprites)
     .where(

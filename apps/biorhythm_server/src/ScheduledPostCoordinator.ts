@@ -193,7 +193,7 @@ async function buildGoodNightImage(
 export async function buildMonologueImage(
   textJa: string,
   currentActivity: string,
-  status: string,
+  state: { status: string; schoolNap: boolean },
   now = new Date(),
 ): Promise<ScheduledPostImage | undefined> {
   // 1件ごとに別の枠として数える。日単位のキーにすると、2枚目以降が既存の枠扱いになり
@@ -216,8 +216,8 @@ export async function buildMonologueImage(
   const generated = await generateImage(
     monologueImageSource(textJa, currentActivity),
     IMAGE_MAX_BYTES,
-    // いまの botたんを描くので、服は status と今の時刻で選ぶ（寝坊した朝はパジャマ、など）。
-    { purpose: "picture", outfit: { status, casualOutfit: await todaysOutfitSentence(now), now } },
+    // いまの botたんを描くので、服は status と今の時刻で選ぶ（寝坊した朝はパジャマ、平日の二度寝は制服、など）。
+    { purpose: "picture", outfit: { ...state, casualOutfit: await todaysOutfitSentence(now), now } },
   );
   if (!generated) {
     await releaseDailyDrawing({ surface: "scheduled", sourceUri, day: claim.day }).catch((error) => {
@@ -240,11 +240,14 @@ export async function buildMonologueImage(
  */
 export async function postMonologue(
   input: MonologueInput,
-  options: { withImage: boolean; status: string },
+  options: { withImage: boolean; status: string; schoolNap: boolean },
 ): Promise<{ textJa: string; withImage: boolean } | null> {
   const generated = await retry(() => generateMonologue(input), { retries: 2 });
   const image = options.withImage
-    ? await buildMonologueImage(generated.textJa, input.currentActivity, options.status)
+    ? await buildMonologueImage(generated.textJa, input.currentActivity, {
+        status: options.status,
+        schoolNap: options.schoolNap,
+      })
     : undefined;
   const results = await publish(buildMonologuePostRequest({ generated, image }));
   if (!results.nagi) return null;

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import {
+  SCHOOL_NAP_SPRITE_PLAN,
+  SCHOOL_NAP_WAKE_SPRITE_PLAN,
   SLEEP_SPRITE_PLAN,
   buildMoodSpritePrompt,
   normalizeMoodSpritePlan,
@@ -66,6 +68,19 @@ test("normalizeMoodSpritePlan draws only the friends who are there right now", (
 test("planMoodSprite does not ask gemma while sleeping", async () => {
   // Ollama が未設定でも Sleep は固定の描写を返す（呼べば例外になる）
   assert.equal(await planMoodSprite("Sleep", "夢の中で戦場を駆け抜けています"), SLEEP_SPRITE_PLAN);
+});
+
+test("a weekday second sleep is drawn at school in uniform, asleep and just awake", async () => {
+  assert.equal(await planMoodSprite("Sleep", "夢の中で泳いでいます", true), SCHOOL_NAP_SPRITE_PLAN);
+  assert.equal(await planMoodSprite("WakeUp", "ベッドの上でパジャマのまま伸びをしています", true), SCHOOL_NAP_WAKE_SPRITE_PLAN);
+  for (const school of [SCHOOL_NAP_SPRITE_PLAN, SCHOOL_NAP_WAKE_SPRITE_PLAN]) {
+    const prompt = buildMoodSpritePrompt(school);
+    assert.match(prompt, /blue pleated skirt/);
+    assert.match(prompt, /classroom desk/);
+    assert.doesNotMatch(prompt, /pajamas|blanket|\bbed\b|pillow/);
+  }
+  assert.match(buildMoodSpritePrompt(SCHOOL_NAP_SPRITE_PLAN), /eyes fully closed in sleep/);
+  assert.doesNotMatch(buildMoodSpritePrompt(SCHOOL_NAP_WAKE_SPRITE_PLAN), /fully closed/);
 });
 
 test("buildMoodSpritePrompt closes her eyes only while sleeping", () => {
