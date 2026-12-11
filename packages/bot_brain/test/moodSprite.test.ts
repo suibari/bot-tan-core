@@ -26,7 +26,12 @@ test("normalizeMoodSpritePlan drops companions from props and unknown values", (
     action: "  She sits   on a sofa. ",
     props: ["a sofa", "Morpho", "a dog bed", "a smartphone", "a cup", "a book"],
     outfit: "spacesuit",
-    companions: ["morpho", "morpho", "suibari"],
+    people: [
+      { name: "morpho", how: "present" },
+      { name: "morpho", how: "present" },
+      { name: "suibari", how: "present" },
+      null,
+    ],
     expression: "sleepy",
   });
   assert.deepEqual(normalized, {
@@ -38,6 +43,24 @@ test("normalizeMoodSpritePlan drops companions from props and unknown values", (
   });
   assert.equal(normalizeMoodSpritePlan({ action: "" }), null);
   assert.equal(normalizeMoodSpritePlan("nope"), null);
+});
+
+test("normalizeMoodSpritePlan draws only the friends who are there right now", () => {
+  const companions = (people: unknown) =>
+    normalizeMoodSpritePlan({ action: "She is assembling a plastic model.", people })?.companions;
+  // 「ラテちゃんと過ごした放課後の余韻を胸に、自室でプラモデルを組み立てている」
+  for (const how of ["imagined", "message", "memory", "plan", "dream", undefined]) {
+    assert.deepEqual(companions([{ name: "latte-chan", how }]), []);
+  }
+  // 「教室でことみちゃんと語り合いながら、放課後にラテちゃんと会えるのを想像している」
+  assert.deepEqual(
+    companions([
+      { name: "kotomi-chan", how: "present" },
+      { name: "latte-chan", how: "imagined" },
+    ]),
+    ["kotomi-chan"],
+  );
+  assert.deepEqual(companions(undefined), []);
 });
 
 test("planMoodSprite does not ask gemma while sleeping", async () => {
