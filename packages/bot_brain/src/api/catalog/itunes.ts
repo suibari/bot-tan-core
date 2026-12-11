@@ -1,5 +1,5 @@
 import { catalogRequesterFor } from "./request.js";
-import { catalogImageUrl, type CatalogTrack } from "./types.js";
+import { catalogImageUrl, catalogText, type CatalogTrack } from "./types.js";
 
 // Apple は「おおむね1分20回」としか公表していない（iTunes Search API）。
 // 同じIPの別プロセスにも余裕を残すため、各プロセスで3秒に1回までにする。
@@ -70,16 +70,19 @@ export async function searchItunesSongs(term: string, options: ItunesOptions = {
   }
   const body = await itunesRequesters.forFetch(options.fetchImpl)<ItunesSearchResponse>(
     options.attribute === "artistTerm" ? "search.artist_songs" : "search.song", url, options.fetchImpl);
-  const tracks = (body.results ?? []).flatMap((item, index): CatalogTrack[] => {
-    const title = item.trackName?.trim();
-    const artist = item.artistName?.trim();
+  const entries = Array.isArray(body.results) ? body.results.slice(0, limit) : [];
+  const tracks = entries.flatMap((item, index): CatalogTrack[] => {
+    const title = catalogText(item?.trackName);
+    const artist = catalogText(item?.artistName);
     if (!title || !artist) return [];
     const imageUrl = itunesArtwork(item.artworkUrl100);
+    const album = catalogText(item.collectionName);
+    const genre = catalogText(item.primaryGenreName);
     return [{
       title, artist, rank: index + 1,
-      ...(item.collectionName?.trim() ? { album: item.collectionName.trim() } : {}),
+      ...(album ? { album } : {}),
       ...(imageUrl ? { imageUrl } : {}),
-      ...(item.primaryGenreName?.trim() ? { genre: item.primaryGenreName.trim() } : {}),
+      ...(genre ? { genre } : {}),
     }];
   });
   if (!options.fetchImpl) searchCache.set(url, { expiresAt: Date.now() + SEARCH_CACHE_MS, value: tracks });
@@ -117,14 +120,15 @@ export async function getItunesTopSongs(
   }
   const body = await itunesRequesters.forFetch(options.fetchImpl)<ItunesChartResponse>("chart.top_songs", url, options.fetchImpl);
   const raw = body.feed?.entry;
-  const entries = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const entries = Array.isArray(raw) ? raw.slice(0, limit) : raw ? [raw] : [];
   const tracks = entries.flatMap((entry, index): CatalogTrack[] => {
-    const title = entry["im:name"]?.label?.trim();
-    const artist = entry["im:artist"]?.label?.trim();
+    const title = catalogText(entry?.["im:name"]?.label);
+    const artist = catalogText(entry?.["im:artist"]?.label);
     if (!title || !artist) return [];
-    const imageUrl = itunesArtwork(entry["im:image"]?.at(-1)?.label);
-    const album = entry["im:collection"]?.["im:name"]?.label?.trim();
-    const genre = entry.category?.attributes?.label?.trim();
+    const images = entry["im:image"];
+    const imageUrl = Array.isArray(images) ? itunesArtwork(images.at(-1)?.label) : undefined;
+    const album = catalogText(entry["im:collection"]?.["im:name"]?.label);
+    const genre = catalogText(entry.category?.attributes?.label);
     return [{
       title, artist, rank: index + 1,
       ...(album ? { album } : {}),

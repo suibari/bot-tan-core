@@ -1,9 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { bytes, LinkMetadataError } from "@bsky-affirmative-bot/nagi-linkcard";
 import { withMoodSongApiCall } from "../moodSongRequest.js";
 
 export type CatalogService = "itunes" | "deezer";
 
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const MAX_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1_000;
+const MAX_CATALOG_RESPONSE_BYTES = 1_000_000;
 /** 連続で失敗したら送信を止める回数。 */
 export const DEFAULT_CATALOG_CIRCUIT_THRESHOLD = 5;
 /** 送信を止める既定の期間。 */
@@ -31,7 +34,7 @@ export function catalogCircuitCooldownMs(
 ) {
   if (raw === undefined || raw.trim() === "") return DEFAULT_CATALOG_CIRCUIT_COOLDOWN_MS;
   const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed) || parsed < 60_000 || parsed > 7 * 24 * 60 * 60 * 1_000) {
+  if (!Number.isSafeInteger(parsed) || parsed < 60_000 || parsed > MAX_COOLDOWN_MS) {
     warn(`[WARN][MOOD_SONG_API] invalid_catalog_circuit_cooldown=${raw} default_ms=${DEFAULT_CATALOG_CIRCUIT_COOLDOWN_MS}`);
     return DEFAULT_CATALOG_CIRCUIT_COOLDOWN_MS;
   }
@@ -96,7 +99,9 @@ export function createCatalogRequester(options: CatalogRequesterOptions) {
     const retryAt = Number.isFinite(seconds)
       ? now() + Math.max(0, seconds) * 1_000
       : Date.parse(retryAfter ?? "");
-    blockedUntil = Math.max(now() + RATE_LIMIT_COOLDOWN_MS, Number.isFinite(retryAt) ? retryAt : 0);
+    const currentTime = now();
+    blockedUntil = Math.min(currentTime + MAX_COOLDOWN_MS,
+      Math.max(currentTime + RATE_LIMIT_COOLDOWN_MS, Number.isFinite(retryAt) ? retryAt : 0));
     return new CatalogRateLimitError(service, blockedUntil);
   };
 
@@ -115,7 +120,7 @@ export function createCatalogRequester(options: CatalogRequesterOptions) {
         // キュー待ちは外部通信のタイムアウトに含めない。
         const body = await withMoodSongApiCall(service, operation, async (signal) => {
           const response = await fetchImpl(url, {
-            headers: { "User-Agent": "bot-tan-core/mood-song", Accept: "application/json" }, signal,
+            headers: { "User-Agent": "bot-tan-core/mood-song", Accept: "application/json" }, signal, redirect: "error",
           });
           if (rateLimitStatuses.has(response.status)) {
             const error = suspend(response);
@@ -126,7 +131,21 @@ export function createCatalogRequester(options: CatalogRequesterOptions) {
             await response.body?.cancel();
             throw new Error(`${service} HTTP ${response.status}`);
           }
-          const parsed = await response.json() as unknown;
+          const data = await bytes(response, MAX_CATALOG_RESPONSE_BYTES).catch((error: unknown) => {
+            if (error instanceof LinkMetadataError && error.code === "response_too_large") {
+              throw new Error(`${service} catalog response exceeds the byte limit`);
+            }
+            throw error;
+          });
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(new TextDecoder().decode(data));
+          } catch {
+            throw new Error(`${service} catalog response is not valid JSON`);
+          }
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error(`${service} catalog response must be an object`);
+          }
           const bodyError = options.bodyError?.(parsed) ?? null;
           if (bodyError === "rate_limit") throw suspend();
           if (bodyError) throw new Error(`${service} API error: ${bodyError}`);
