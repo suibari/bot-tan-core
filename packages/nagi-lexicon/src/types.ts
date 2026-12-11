@@ -466,6 +466,8 @@ export type PostView = {
   replyDisabled?: boolean;
   /** 記事表示。新規記事の正本は site.standard.document。 */
   article?: boolean;
+  /** Bluesky にもクロスポストした投稿。閲覧者にかかわらず返す（API-24）。こっそりには付けない。 */
+  crossposted?: boolean;
   /**
    * Bluesky に同時投稿したコピーへの参照。**作者本人にだけ返す。**
    * root はコピーの先頭、tail は分割したときの末尾、threadRoot は Bluesky 上のスレッドの先頭。
