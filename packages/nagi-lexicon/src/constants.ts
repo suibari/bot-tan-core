@@ -203,6 +203,8 @@ export const NAGI = {
   exportPrivateData: "com.suibari.nagi.exportPrivateData",
   /** 本人の delegation token を受け取って space を取り込む（開いたとき・書いた直後）。 */
   syncPrivateSpace: "com.suibari.nagi.syncPrivateSpace",
+  /** リスト限定投稿の space を取り込む。token の発行者は space の持ち主かメンバー。 */
+  syncListSpace: "com.suibari.nagi.syncListSpace",
   /** space に書いた内容を照合し、一致すれば正本を space へ切り替える。 */
   completePrivateSpaceMigration: "com.suibari.nagi.completePrivateSpaceMigration",
   /**
@@ -519,4 +521,36 @@ export const nagiPrivateSpaceUri = (did: string) =>
  * manage=create は space の作成（createSpace）用。ガイド 8章と 9章で要否が食い違っているので、
  * β の実装で確かめてから確定させる（docs/atproto-spaces-migration.md 3.6）。
  */
+/**
+ * リスト限定投稿の memberspace。type 宣言は lexicons/com/suibari/nagi/listSpace.json。
+ * 持ち主1人に1つ（space key は home）。メンバーはホームリストと botたんで、返信とリアクションも
+ * 書き手それぞれの repo としてこの space に入る。
+ */
+export const NAGI_LIST_SPACE_TYPE = "com.suibari.nagi.listSpace";
+export const NAGI_LIST_SPACE_KEY = "home";
+export const NAGI_LIST_SPACE_COLLECTIONS = ["com.suibari.nagi.post", "com.suibari.nagi.reaction"] as const;
+
+/** 持ち主のリスト space の URI。 */
+export const nagiListSpaceUri = (ownerDid: string) =>
+  `at:space/${ownerDid}/${NAGI_LIST_SPACE_TYPE}/${NAGI_LIST_SPACE_KEY}`;
+
+/** リスト space のレコードの URI。書き手ごとの repo の下に collection/rkey が続く。 */
+export const nagiListRecordUri = (ownerDid: string, writerDid: string, collection: string, rkey: string) =>
+  `${nagiListSpaceUri(ownerDid)}/${writerDid}/${collection}/${rkey}`;
+
+/** リスト space のレコードの URI か。持ち主の DID を返す。 */
+export function parseNagiListRecordUri(uri: string):
+  | { ownerDid: string; writerDid: string; collection: string; rkey: string }
+  | undefined {
+  const parts = uri.split("/");
+  if (parts.length !== 7 || parts[0] !== "at:space") return undefined;
+  const [, ownerDid, type, key, writerDid, collection, rkey] = parts;
+  if (type !== NAGI_LIST_SPACE_TYPE || key !== NAGI_LIST_SPACE_KEY) return undefined;
+  if (!ownerDid!.startsWith("did:") || !writerDid!.startsWith("did:") || !rkey) return undefined;
+  return { ownerDid: ownerDid!, writerDid: writerDid!, collection: collection!, rkey: rkey! };
+}
+
+/** リスト限定投稿を書く人に追加で求めるスコープ（AUTH-14）。メンバー管理のため manage も含める。 */
+export const NAGI_LIST_SPACE_SCOPE = `space:${NAGI_LIST_SPACE_TYPE}?manage=create`;
+
 export const NAGI_PRIVATE_SPACE_SCOPE = `space:${NAGI_PRIVATE_SPACE_TYPE}?manage=create`;

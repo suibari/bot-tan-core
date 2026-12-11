@@ -52,3 +52,7 @@ test("PDS が一覧を返せない 400 だけを恒久的な失敗として飛�
   assert.equal(isPermanentListFailure(new XrpcError("down", 502)), false);
   assert.equal(isPermanentListFailure(new Error("timeout")), false);
 });
+
+test("リスト限定投稿には botたんの PDS が space に書けるまで返信ジョブを積まない（POST-15）", () => {
+  assert.equal(shouldEnqueueBotReply({ ...base, listOnly: true }), false);
+});

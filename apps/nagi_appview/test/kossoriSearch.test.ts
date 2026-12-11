@@ -20,7 +20,11 @@ for (const opts of [{}, { affirmation: true }]) {
       assert.match(sql, /then not "nagi"\."posts"\."kossori"/);
       assert.match(sql, /select not thread_root\.kossori/);
       assert.match(sql, /coalesce\(/);
-      assert.equal(params.includes("did:plc:self"), false);
+      // 本人のこっそりも通さない。閲覧者の DID はリスト限定の判定（FEED-21）にだけ使う。
+      assert.equal(/kossori" or "nagi"\."posts"\."did" =/.test(sql), false);
+      assert.equal(/thread_root\.did =/.test(sql), false);
+      assert.equal(params.includes("did:plc:self"), Boolean(viewerDid));
+      if (viewerDid) assert.match(sql, /list_member\.member_did =/);
     });
   }
 }

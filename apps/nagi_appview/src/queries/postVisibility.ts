@@ -1,9 +1,18 @@
 import { nagiPosts } from "@bsky-affirmative-bot/database";
 import { sql, type SQL } from "drizzle-orm";
 import { ADULT_LABELS } from "../services/moderation/index.js";
+import { listVisibility } from "./listVisibility.js";
 
-/** 投稿の本文を個別に返す経路用。本人のこっそりを含めるが、ルート未解決の返信は隠す。 */
+/**
+ * 投稿の本文を個別に返す経路用。本人のこっそりを含めるが、ルート未解決の返信は隠す。
+ * リスト限定は読める人（FEED-21）にだけ通す。閲覧者が居なければ出さない。
+ */
 export function searchPostVisibility(viewerDid?: string): SQL {
+  return sql`(${kossoriThreadVisibility(viewerDid)} and ${listVisibility(viewerDid)})`;
+}
+
+/** スレッドルートが所有するこっそりの判定だけ。リスト限定は呼び出し側で別に絞る。 */
+export function kossoriThreadVisibility(viewerDid?: string): SQL {
   const rootVisible = viewerDid
     ? sql`(not ${nagiPosts.kossori} or ${nagiPosts.did} = ${viewerDid})`
     : sql`not ${nagiPosts.kossori}`;

@@ -1,0 +1,72 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.syncListSpace",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "リスト限定投稿の space を AppView へ取り込む。クライアントは、リスト space に書いた直後と、リスト限定のスレッドを開いたときに呼ぶ。token の発行者は space の持ち主かメンバーで、呼び出した本人と一致しなければならない。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "space",
+            "delegationToken"
+          ],
+          "properties": {
+            "space": {
+              "type": "string",
+              "maxLength": 512,
+              "description": "取り込む space の URI（at:space/<持ち主>/com.suibari.nagi.listSpace/home）。"
+            },
+            "delegationToken": {
+              "type": "string",
+              "maxLength": 8192,
+              "description": "呼び出した本人の PDS の com.atproto.space.getDelegationToken で取った token（1回限り・60秒）。"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "ref",
+          "ref": "#output"
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        },
+        {
+          "name": "InvalidRequest"
+        },
+        {
+          "name": "SpaceAuthorizationFailed"
+        },
+        {
+          "name": "UpstreamUnavailable"
+        }
+      ]
+    },
+    "output": {
+      "type": "object",
+      "required": [
+        "outcome"
+      ],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "knownValues": [
+            "synced",
+            "failed"
+          ]
+        },
+        "syncedAt": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    }
+  }
+}

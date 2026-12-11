@@ -108,6 +108,7 @@
             "com.suibari.nagi.abortPrivateSpaceMigration",
             "com.suibari.nagi.exportPrivateData",
             "com.suibari.nagi.syncPrivateSpace",
+            "com.suibari.nagi.syncListSpace",
             "com.suibari.nagi.completePrivateSpaceMigration",
             "com.suibari.nagi.getWrapped",
             "com.suibari.nagi.putWrappedShare",

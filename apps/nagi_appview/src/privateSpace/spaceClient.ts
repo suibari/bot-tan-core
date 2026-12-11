@@ -166,20 +166,25 @@ export type SpaceCredential = { credential: string; expiresAt: Date };
 /**
  * delegation token を space credential に換える。notify を渡すと、credential の期限まで
  * 更新の通知を受ける登録も行う（期限で切れるので、受け渡しのたびに登録し直す）。
+ *
+ * token の発行者は既定で space の持ち主。memberspace ではメンバーも発行できるので、
+ * 呼び出した本人を issuerDid に渡す（credential の発行者は常に space の持ち主）。
  */
 export async function authorizeSync(
   target: SpaceTarget,
   delegationToken: string,
   notify?: SpaceNotify,
+  issuerDid: string = target.did,
 ): Promise<SpaceCredential> {
   const keypair = await getCredentialKey();
-  const getSigningKey = (iss: string, forceRefresh: boolean) => {
-    if (iss !== target.did) throw new Error("Space token issuer must match the account");
+  const signingKeyOf = (expected: string) => (iss: string, forceRefresh: boolean) => {
+    if (iss !== expected) throw new Error("Space token issuer must match the account");
     return resolver.did.resolveAtprotoKey(iss, forceRefresh);
   };
+  const getSigningKey = signingKeyOf(target.did);
   try {
     await verifySpaceToken("delegation", delegationToken, {
-      getSigningKey,
+      getSigningKey: signingKeyOf(issuerDid),
       aud: spaceHostAud(target.did as `did:${string}`),
       sub: target.space,
     });
@@ -227,14 +232,20 @@ export async function isSpaceDeleted(target: SpaceTarget): Promise<boolean> {
   }
 }
 
-async function readHeaders(target: SpaceTarget, credential: string) {
+async function sigHeaders(credential: string, audience: string) {
   const keypair = await getCredentialKey();
-  const encapsulation = await encapsulate(target.kemKey as `did:${string}`);
   const { headers } = await createSpaceSigHeaders({
     authorization: `Atproto-Space-Credential ${credential}`,
-    audience: target.did as `did:${string}`,
+    audience: audience as `did:${string}`,
     keypair,
   });
+  return headers;
+}
+
+/** repo を持つ PDS へ読みに行くヘッダ。署名の audience と MAC の鍵は repo の持ち主のもの。 */
+async function readHeaders(target: SpaceTarget, credential: string) {
+  const encapsulation = await encapsulate(target.kemKey as `did:${string}`);
+  const headers = await sigHeaders(credential, target.did);
   return {
     encapsulation,
     headers: {
@@ -248,6 +259,34 @@ const verifyParams = (target: SpaceTarget) => ({
   space: target.space as `at:space/${string}`,
   repo: target.did as `did:${string}`,
 });
+
+export type SpaceWriter = { repo: string; removed: boolean };
+
+/**
+ * memberspace の書き手の一覧（space の持ち主の PDS に問い合わせる）。外されたメンバーは
+ * removed として返る。メンバー以外も自分の repo に書けてしまうので、取り込む repo はここで決める。
+ */
+export async function listWriters(target: SpaceTarget, credential: string): Promise<SpaceWriter[]> {
+  const writers: SpaceWriter[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const response = await call(target, "com.atproto.space.listWriters", {
+      query: { space: target.space, ...(cursor ? { cursor } : {}) },
+      headers: await sigHeaders(credential, target.did),
+    });
+    const body = await readJson(response);
+    for (const entry of Array.isArray(body.repos) ? body.repos : []) {
+      const repo = (entry as { repo?: unknown }).repo;
+      const type = (entry as { $type?: unknown }).$type;
+      if (typeof repo !== "string" || !repo.startsWith("did:")) continue;
+      if (type === "com.atproto.space.defs#repoWrite") writers.push({ repo, removed: false });
+      else if (type === "com.atproto.space.defs#repoRemoved") writers.push({ repo, removed: true });
+    }
+    cursor = typeof body.cursor === "string" && body.cursor ? body.cursor : undefined;
+    if (!cursor) break;
+  }
+  return writers;
+}
 
 /** 本人の space repo の最新 commit（MAC を検証済み）。rev が変わっていなければ getRepo を省ける。 */
 /**

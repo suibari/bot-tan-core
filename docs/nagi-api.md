@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（100件）
+## エンドポイント（101件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -107,6 +107,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `setPostMood` | POST | 必須 | ○ | 感情グラフの点（自分の投稿の気分）を本人が直す。 |
 | `setPrivateListMember` | POST | 必須 | ○ |  |
 | `startBlueskyMoodImport` | POST | 必須 | ○ | 本人の Bluesky 投稿（直近90日・最大300件、返信・引用を含み、リポストとラベル付きを除く）を気分の採点に回す（オプトイン）。 |
+| `syncListSpace` | POST | 必須 | ○ | リスト限定投稿の space を AppView へ取り込む。 |
 | `syncPrivateSpace` | POST | 必須 | ○ | 本人の非公開 space を AppView へ取り込む。 |
 | `takeBoardCard` | POST | 必須 | ○ | おすそわけボードから、まだ持っていないカードを1枚、Ƶ を払って受け取る。 |
 | `tieOmikuji` | POST | 必須 | ○ | 引いたおみくじを結ぶ場所を取る。 |
