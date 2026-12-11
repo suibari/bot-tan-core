@@ -49,6 +49,8 @@ export type MoodSpritePlan = {
 
 const OUTFITS: readonly MoodSpriteOutfit[] = ["uniform", "casual", "pajamas", "swimsuit", "towel"];
 const COMPANIONS: readonly MoodSpriteCompanion[] = ["kotomi-chan", "latte-chan", "morpho"];
+/** 本文に出てくる子の出方。present（いま同じ場にいる）だけを描く。 */
+const APPEARANCES = ["present", "imagined", "message", "memory", "plan", "dream"] as const;
 
 /**
  * Sleep の mood は夢の中身を書いている（「夢の中で戦場を駆け抜けて…」）。そのまま描くと
@@ -62,9 +64,6 @@ export const SLEEP_SPRITE_PLAN: MoodSpritePlan = {
   expression: "peaceful sleeping face",
   sleeping: true,
 };
-
-/** 本文に出てくる子の出方。present（いま同じ場にいる）だけを描く。 */
-const APPEARANCES = ["present", "imagined", "message", "memory", "plan", "dream"] as const;
 
 const PLAN_SCHEMA = {
   type: "object",
