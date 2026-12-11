@@ -12,7 +12,7 @@ function blueskyPostRef(value: unknown, did: string): StrongRef | undefined {
 
 /**
  * 投稿レコードの crosspost（Bluesky に同時投稿したコピーへの参照）から、クロスポストしたかどうかを
- * 全員に、参照そのものを作者本人にだけ返す（API-24）。参照は公開 repo のレコードにあるが、
+ * 全員に、参照そのものを作者本人にだけ返す（API-26）。参照は公開 repo のレコードにあるが、
  * 使うのは返信を Bluesky へ続けるときとコピーを消すときだけで、どちらも本人の操作である。
  * root はコピーの先頭、tail は分割したときの末尾、threadRoot は Bluesky 上のスレッドの先頭。
  */
