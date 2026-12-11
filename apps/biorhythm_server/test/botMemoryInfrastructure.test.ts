@@ -284,6 +284,7 @@ test("presence endpoint requires auth and returns only the agreed fields", async
     moodEn: "Bot-tan is browsing a shop.",
     weather: "快晴",
     nextStepTime: "2026-10-10T05:00:00.000Z",
+    schoolNap: false,
     internalOnly: "must not leak",
   };
   const { server, url } = await listen(createBotMemoryInternalApp("secret", {
@@ -303,6 +304,7 @@ test("presence endpoint requires auth and returns only the agreed fields", async
     moodEn: "Bot-tan is browsing a shop.",
     weather: "快晴",
     nextStepTime: "2026-10-10T05:00:00.000Z",
+    schoolNap: false,
   });
 });
 
