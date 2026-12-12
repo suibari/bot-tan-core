@@ -23,6 +23,16 @@ export function parseWrappedYear(value: unknown, now = new Date()): number {
   return year;
 }
 
+/** SEASON-17: actors の行があり active なアカウントだけを公開する。 */
+async function isActiveActor(did: string): Promise<boolean> {
+  const [row] = await db
+    .select({ status: nagiActors.status })
+    .from(nagiActors)
+    .where(eq(nagiActors.did, did))
+    .limit(1);
+  return row?.status === "active";
+}
+
 async function loadActor(did: string): Promise<ActorView> {
   const [row] = await db
     .select({ handle: nagiActors.handle, displayName: nagiProfiles.displayName, avatarCid: nagiProfiles.avatarCid })
@@ -155,7 +165,9 @@ export async function getWrapped(input: {
     .from(nagiWrappedResults)
     .where(and(eq(nagiWrappedResults.did, input.did), eq(nagiWrappedResults.year, input.year)))
     .limit(1);
-  if (!owner && !row?.sharedAt) throw new ApiError(404, "not_found", "Wrapped not found");
+  // 使えないアカウントは、シェアしていないときと同じく有無も伝えない（SEASON-17）。
+  if (!owner && (!row?.sharedAt || !(await isActiveActor(input.did))))
+    throw new ApiError(404, "not_found", "Wrapped not found");
   if (owner && !isWrappedSnapshotTaken(input.year, input.now ?? new Date()))
     throw new ApiError(404, "not_found", "Wrapped not found");
   const stats = row?.stats as WrappedStats | undefined;
@@ -196,7 +208,8 @@ export async function getSharedWrappedYear(did: string): Promise<number | undefi
     )
     .orderBy(desc(nagiWrappedResults.year))
     .limit(1);
-  return row?.year;
+  if (!row || !(await isActiveActor(did))) return undefined;
+  return row.year;
 }
 
 /** 未読の点用。本人の直近のふりかえりができていればその年。 */

@@ -7,6 +7,10 @@ import {
   botReplies,
   followers,
   nagiActors,
+  nagiAdventCards,
+  nagiAdventJobs,
+  nagiAdventReadStates,
+  nagiAdventRejections,
   nagiBookmarkFolders,
   nagiBookmarkPreferences,
   nagiBookmarks,
@@ -73,7 +77,7 @@ import {
   nagiTranslations,
 } from "@bsky-affirmative-bot/database";
 import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, eq, inArray, like, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, like, lte, or, sql } from "drizzle-orm";
 import { withDidLock, withPrivateSpaceLock } from "../ingest/didLock.js";
 import { forgetSpaceSession } from "../privateSpace/sessions.js";
 
@@ -341,6 +345,7 @@ async function purgeAccountData(did: string) {
     await tx.delete(nagiOmikujiDraws).where(eq(nagiOmikujiDraws.did, did));
     await tx.delete(nagiWrappedResults).where(eq(nagiWrappedResults.did, did));
     await tx.delete(nagiSeasonalReadStates).where(eq(nagiSeasonalReadStates.did, did));
+    await purgeAdventCards(tx, did, postUri);
 
     await tx.delete(nagiCardDraws).where(eq(nagiCardDraws.did, did));
     await tx
@@ -433,4 +438,49 @@ async function purgeAccountData(did: string) {
   });
 
   return { success: true as const };
+}
+
+/**
+ * アドカレ（SEASON-16）。公開済みのカードは行を残して本人の列を消す。行を消すとその日が
+ * 「準備中」に見え、選出ワーカーの「選出済み」の判定も崩れるため。公開前のカードは消して
+ * その日のジョブを戻し、選び直させる。
+ */
+export async function purgeAdventCards(
+  tx: Tx | typeof db,
+  did: string,
+  postUriPattern: string,
+  now = new Date(),
+) {
+  await tx
+    .update(nagiAdventCards)
+    .set({
+      did: null,
+      postUri: null,
+      postCid: null,
+      titleJa: null,
+      titleEn: null,
+      commentJa: null,
+      commentEn: null,
+      displayName: null,
+      handle: null,
+      avatarCid: null,
+      withdrawnAt: now,
+    })
+    .where(and(eq(nagiAdventCards.did, did), lte(nagiAdventCards.publishAt, now)));
+  const unpublished = and(eq(nagiAdventCards.did, did), gt(nagiAdventCards.publishAt, now));
+  const pending = await tx
+    .select({ year: nagiAdventCards.year, day: nagiAdventCards.day })
+    .from(nagiAdventCards)
+    .where(unpublished);
+  await tx.delete(nagiAdventCards).where(unpublished);
+  for (const { year, day } of pending) {
+    await tx
+      .update(nagiAdventJobs)
+      .set({ state: "pending", leaseExpiresAt: null, nextAttemptAt: now, updatedAt: now })
+      .where(and(eq(nagiAdventJobs.year, year), eq(nagiAdventJobs.day, day)));
+  }
+  await tx
+    .delete(nagiAdventRejections)
+    .where(like(nagiAdventRejections.postUri, postUriPattern));
+  await tx.delete(nagiAdventReadStates).where(eq(nagiAdventReadStates.did, did));
 }

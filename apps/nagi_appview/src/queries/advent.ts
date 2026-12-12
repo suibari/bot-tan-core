@@ -42,6 +42,7 @@ export function parseAdventYear(value: unknown, now = new Date()): number {
  *
  * 名前とアバターは現在のプロフィールを優先し、引けなければ選んだ時点の控えを使う。
  * 元のポストが消えていても、カードは控えのまま残す（カレンダーに空欄を作らない）。
+ * 書いた人のアカウントが使えない日は中身を返さず、unavailableDays で示す（SEASON-15）。
  */
 export async function getAdventCalendar(
   year: number,
@@ -74,30 +75,39 @@ export async function getAdventCalendar(
     ))
     .orderBy(asc(nagiAdventCards.day));
   // SEASON-03: ミュートした相手のカードは中身を返さず、日付だけを伏せた日として返す。
+  // 使えないアカウントと重なる日もミュートとして扱う。
   const { actors: mutedActors } = await loadMutes(viewerDid);
-  const mutedDays = rows
-    .filter((row) => mutedActors.includes(row.card.did))
+  const muted = (row: (typeof rows)[number]) =>
+    row.card.did !== null && mutedActors.includes(row.card.did);
+  // SEASON-15/16: 全データ削除の抜け殻と、actors の行が無いか停止・削除されたアカウント。
+  const unavailable = (row: (typeof rows)[number]) =>
+    row.card.withdrawnAt !== null || row.actorStatus !== "active";
+  const mutedDays = rows.filter(muted).map((row) => row.card.day);
+  const unavailableDays = rows
+    .filter((row) => !muted(row) && unavailable(row))
     .map((row) => row.card.day);
 
   const cards: AdventCardView[] = rows
-    .filter((row) => !mutedActors.includes(row.card.did))
-    .map((row) => {
-      const live = row.actorStatus === "active" && row.displayName !== null;
+    .filter((row) => !muted(row) && !unavailable(row))
+    .map(({ card, ...row }) => {
+      // 抜け殻でない行は検査制約で本人の列がそろっている。
+      const did = card.did!;
+      const live = row.displayName !== null;
       return {
         year,
-        day: row.card.day,
+        day: card.day,
         actor: {
-          did: row.card.did,
-          handle: (live && row.handle) || row.card.handle,
-          displayName: (live && row.displayName) || row.card.displayName,
-          avatar: avatarUrl(row.card.did, live ? row.avatarCid : row.card.avatarCid),
+          did,
+          handle: (live && row.handle) || card.handle!,
+          displayName: (live && row.displayName) || card.displayName!,
+          avatar: avatarUrl(did, live ? row.avatarCid : card.avatarCid),
         },
         ...(row.postUri ? { postUri: row.postUri } : {}),
-        titleJa: row.card.titleJa,
-        titleEn: row.card.titleEn,
-        commentJa: row.card.commentJa,
-        commentEn: row.card.commentEn,
-        publishedAt: row.card.publishAt.toISOString(),
+        titleJa: card.titleJa!,
+        titleEn: card.titleEn!,
+        commentJa: card.commentJa!,
+        commentEn: card.commentEn!,
+        publishedAt: card.publishAt.toISOString(),
       };
     });
 
@@ -110,6 +120,7 @@ export async function getAdventCalendar(
       : {}),
     cards,
     ...(viewerDid ? { mutedDays } : {}),
+    unavailableDays,
   };
 }
 

@@ -126,6 +126,7 @@ test("本人にはよく関わった人を返し、ミュートした相手と�
 });
 
 test("シェアしていなければ他人には NotFound、シェア中は回数を除いて返す（SEASON-07）", { skip }, async () => {
+  await actor("did:plc:a");
   await wrapped("did:plc:a");
   await assert.rejects(getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:b", now: afterSnapshot }), /not found/i);
   await assert.rejects(getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot }), /not found/i);
@@ -237,6 +238,53 @@ test("ミュートした相手のおみくじは名前を伏せる（SEASON-11�
   assert.equal("actor" in open && open.actor.handle, "m.test");
 });
 
+test("使えないアカウントのおみくじは紐に残して名前を伏せ、戻れば出す（SEASON-17）", { skip }, async () => {
+  const { db } = database;
+  await actor("did:plc:p", "deactivated");
+  await actor("did:plc:m", "takendown");
+  for (const [did, slot] of [["did:plc:p", 0], ["did:plc:m", 1]] as const) {
+    await drawOmikuji(did, newYear);
+    await tieOmikuji(did, slot, newYear);
+    await indexOmikujiRecord(db, {
+      uri: `at://${did}/com.suibari.nagi.omikuji/2027`, cid: "c", did, rkey: "2027", record: { year: 2027, slot },
+    });
+  }
+  await client`insert into nagi.mutes (muter_did, subject_type, subject, created_at) values ('did:plc:v', 'actor', 'did:plc:m', now())`;
+
+  const anonymous = await getOmikujiBoard(2027, undefined, newYear);
+  assert.deepEqual(anonymous.knots, [{ slot: 0, unavailable: true }, { slot: 1, unavailable: true }]);
+  assert.equal(JSON.stringify(anonymous).includes("name-p"), false);
+  // ミュートと重なればミュートとして扱う。
+  const viewer = await getOmikujiBoard(2027, "did:plc:v", newYear);
+  assert.deepEqual(viewer.knots, [{ slot: 0, unavailable: true }, { slot: 1, muted: true }]);
+  assert.deepEqual(await getOmikuji("did:plc:p", 2027), { unavailable: true });
+  assert.deepEqual(await getOmikuji("did:plc:m", 2027, "did:plc:v"), { muted: true });
+  // 結び目は空かない。
+  await drawOmikuji("did:plc:c", newYear);
+  await assert.rejects(tieOmikuji("did:plc:c", 0, newYear), /taken/i);
+
+  await client`update nagi.actors set status = 'active' where did = 'did:plc:p'`;
+  const back = await getOmikujiBoard(2027, undefined, newYear);
+  assert.equal(back.knots[0].actor?.handle, "p.test");
+  const open = await getOmikuji("did:plc:p", 2027);
+  assert.equal("actor" in open && open.actor.displayName, "name-p");
+});
+
+test("使えないアカウントのシェアしたふりかえりは他人に NotFound、戻れば出す（SEASON-17）", { skip }, async () => {
+  await actor("did:plc:a", "deactivated");
+  await wrapped("did:plc:a", "ready", true);
+  await assert.rejects(getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot }), /not found/i);
+  await assert.rejects(
+    getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:b", now: afterSnapshot }),
+    /not found/i,
+  );
+  assert.equal(await getSharedWrappedYear("did:plc:a"), undefined);
+
+  await client`update nagi.actors set status = 'active' where did = 'did:plc:a'`;
+  assert.equal((await getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot })).status, "ready");
+  assert.equal(await getSharedWrappedYear("did:plc:a"), 2026);
+});
+
 test("すべての段が埋まると段が増える", { skip }, async () => {
   for (let i = 0; i < 24; i += 1) {
     await client`insert into nagi.omikuji_draws (did, year, title, items, slot, drawn_at, updated_at)
@@ -247,12 +295,13 @@ test("すべての段が埋まると段が増える", { skip }, async () => {
 });
 
 test("項目ごとの一言を、その項目の欄に返す（SEASON-10）", { skip }, async () => {
+  await actor("did:plc:c");
   await client`insert into nagi.omikuji_draws (did, year, title, items, comment_ja, comment_en, item_comments, comment_state, slot, record_uri, drawn_at, updated_at)
     values ('did:plc:c', 2027, '大吉', ${["study", "wish", "love"]}, '締め', 'closing',
       ${JSON.stringify([{ key: "wish", ja: "願いが叶う", en: "wishes" }, { key: "study", ja: "学びが実る", en: "study" }, { key: "love", ja: "縁がある", en: "love" }])}::jsonb,
       'ready', 3, 'at://did:plc:c/com.suibari.nagi.omikuji/2027', now(), now())`;
   const view = await getOmikuji("did:plc:c", 2027);
-  assert.ok(!("muted" in view));
+  assert.ok("items" in view);
   assert.deepEqual(
     view.items.map((item) => [item.key, item.commentJa]),
     [["study", "学びが実る"], ["wish", "願いが叶う"], ["love", "縁がある"]],

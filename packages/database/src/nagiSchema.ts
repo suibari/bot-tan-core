@@ -2233,20 +2233,23 @@ export const nagiAdventCards = nagiSchema.table(
   {
     year: integer("year").notNull(),
     day: integer("day").notNull(),
-    did: text("did").notNull(),
-    postUri: text("post_uri").notNull(),
-    postCid: text("post_cid").notNull(),
+    /** 本人の列は、全データ削除で抜け殻にした行（withdrawn_at あり）だけ null になる。 */
+    did: text("did"),
+    postUri: text("post_uri"),
+    postCid: text("post_cid"),
     /** 嬉しい「もの・できごと」の見出し。 */
-    titleJa: text("title_ja").notNull(),
-    titleEn: text("title_en").notNull(),
+    titleJa: text("title_ja"),
+    titleEn: text("title_en"),
     /** botたんの一言。 */
-    commentJa: text("comment_ja").notNull(),
-    commentEn: text("comment_en").notNull(),
-    displayName: text("display_name").notNull(),
-    handle: text("handle").notNull(),
+    commentJa: text("comment_ja"),
+    commentEn: text("comment_en"),
+    displayName: text("display_name"),
+    handle: text("handle"),
     avatarCid: text("avatar_cid"),
     publishAt: timestamp("publish_at", { withTimezone: true }).notNull(),
     notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    /** 書いた人が全データ削除をした時刻。日付だけを残す（SEASON-16）。 */
+    withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -2256,6 +2259,13 @@ export const nagiAdventCards = nagiSchema.table(
     index("nagi_advent_cards_did_idx").on(t.did),
     // 同じポストは2度選ばない。
     uniqueIndex("nagi_advent_cards_post_idx").on(t.postUri),
+    check(
+      "nagi_advent_cards_author_present",
+      sql`${t.withdrawnAt} IS NOT NULL OR (${t.did} IS NOT NULL AND ${t.postUri} IS NOT NULL
+        AND ${t.postCid} IS NOT NULL AND ${t.titleJa} IS NOT NULL AND ${t.titleEn} IS NOT NULL
+        AND ${t.commentJa} IS NOT NULL AND ${t.commentEn} IS NOT NULL
+        AND ${t.displayName} IS NOT NULL AND ${t.handle} IS NOT NULL)`,
+    ),
   ],
 );
 

@@ -87,6 +87,7 @@ export async function getOmikujiBoard(year: number, viewerDid?: string, now = ne
       slot: nagiOmikujiDraws.slot,
       recordUri: nagiOmikujiDraws.recordUri,
       handle: nagiActors.handle,
+      status: nagiActors.status,
       displayName: nagiProfiles.displayName,
       avatarCid: nagiProfiles.avatarCid,
     })
@@ -99,7 +100,12 @@ export async function getOmikujiBoard(year: number, viewerDid?: string, now = ne
   const knots = rows
     .filter((row) => row.recordUri !== null)
     .map((row) =>
-      muted.includes(row.did) ? { slot: row.slot!, muted: true } : { slot: row.slot!, actor: actorOf(row) },
+      muted.includes(row.did)
+        ? { slot: row.slot!, muted: true }
+        : row.status !== "active"
+          ? // SEASON-17: 使えないアカウントは紐から外さず、名前を伏せた紙にする。
+            { slot: row.slot!, unavailable: true }
+          : { slot: row.slot!, actor: actorOf(row) },
     );
   const reservedSlots = rows.filter((row) => row.recordUri === null).map((row) => row.slot!);
   let mine: OmikujiMineView | undefined;
@@ -127,11 +133,12 @@ export async function getOmikuji(
   did: string,
   year: number,
   viewerDid?: string,
-): Promise<OmikujiView | { muted: true }> {
+): Promise<OmikujiView | { muted: true } | { unavailable: true }> {
   const [row] = await db
     .select({
       draw: nagiOmikujiDraws,
       handle: nagiActors.handle,
+      status: nagiActors.status,
       displayName: nagiProfiles.displayName,
       avatarCid: nagiProfiles.avatarCid,
     })
@@ -146,6 +153,7 @@ export async function getOmikuji(
     const { actors: muted } = await loadMutes(viewerDid);
     if (muted.includes(did)) return { muted: true };
   }
+  if (row.status !== "active") return { unavailable: true };
   return {
     ...toPaper(row.draw),
     actor: actorOf({ did, handle: row.handle, displayName: row.displayName, avatarCid: row.avatarCid }),

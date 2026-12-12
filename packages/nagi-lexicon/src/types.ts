@@ -1597,6 +1597,8 @@ export type AdventCalendarView = {
   cards: AdventCardView[];
   /** 閲覧者がミュートした相手のカードを伏せた日。閲覧者付きの応答にだけ付く。 */
   mutedDays?: number[];
+  /** 書いた人のアカウントが使えない（全データ削除・PDS の停止など）カードを伏せた日。閲覧者によらない。 */
+  unavailableDays?: number[];
 };
 /** 送った項目だけを進める。既読の日は戻らず、開封済みの日は消えない。 */
 export type PutAdventReadInput = {
@@ -1680,7 +1682,8 @@ export type OmikujiView = OmikujiPaperView & {
   tiedAt: string;
 };
 /** 結び目。閲覧者がミュートした相手なら actor を付けず muted を立てる（SEASON-11）。 */
-export type OmikujiKnotView = { slot: number; actor?: ActorView; muted?: boolean };
+/** muted は閲覧者がミュートした相手、unavailable は書いた人のアカウントが使えない（どちらも actor を付けない）。 */
+export type OmikujiKnotView = { slot: number; actor?: ActorView; muted?: boolean; unavailable?: boolean };
 export type OmikujiMineView = {
   paper: OmikujiPaperView;
   /** 結んだ場所。まだ結んでいなければ付かない。 */
