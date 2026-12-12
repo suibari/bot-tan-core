@@ -107,16 +107,23 @@ export class FollowerManager {
     const followings = await this.deps.api.listAllFollowers(this.deps.botUserId);
     const current = new Map<string, MisskeyFollowing>();
     for (const following of followings) current.set(following.followerId, following);
-    // botたんが実際にフォローしている相手。登録済みでもフォローが届いていない人を拾う
-    const followedByBot = new Set(
-      (await this.deps.api.listAllFollowing(this.deps.botUserId)).map((following) => following.followeeId),
-    );
-
     // API の不調で空が返ったとき、全員のフォローを外さない
     if (current.size === 0 && this.followerIds.size > 5) {
       console.warn("[WARN][FEDI][FOLLOW] follower list came back empty; skipping removals");
       return;
     }
+
+    for (const userId of [...this.followerIds]) {
+      if (!current.has(userId)) await this.release(userId, userId);
+    }
+
+    // フォローの取りこぼし確認にだけ使う。失敗しても登録の解除や #nobot の確認は続ける。
+    const followedByBot = await this.deps.api.listAllFollowing(this.deps.botUserId)
+      .then((following) => new Set(following.map(({ followeeId }) => followeeId)))
+      .catch(() => {
+        console.warn("[WARN][FEDI][FOLLOW] following list unavailable; skipping follow repair");
+        return undefined;
+      });
 
     for (const [userId, following] of current) {
       const user =
@@ -124,10 +131,7 @@ export class FollowerManager {
           ? following.follower
           : await this.deps.api.showUser(userId);
       // 登録済みでも #nobot を後から書いた人は外す（accept が判定する）
-      await this.accept(user, { followedByBot: followedByBot.has(userId) });
-    }
-    for (const userId of [...this.followerIds]) {
-      if (!current.has(userId)) await this.release(userId, userId);
+      await this.accept(user, { followedByBot: followedByBot?.has(userId) ?? this.followerIds.has(userId) });
     }
   }
 }
