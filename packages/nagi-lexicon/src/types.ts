@@ -1682,7 +1682,8 @@ export type OmikujiView = OmikujiPaperView & {
   tiedAt: string;
 };
 /** 結び目。閲覧者がミュートした相手なら actor を付けず muted を立てる（SEASON-11）。 */
-export type OmikujiKnotView = { slot: number; actor?: ActorView; muted?: boolean };
+/** muted は閲覧者がミュートした相手、unavailable は書いた人のアカウントが使えない（どちらも actor を付けない）。 */
+export type OmikujiKnotView = { slot: number; actor?: ActorView; muted?: boolean; unavailable?: boolean };
 export type OmikujiMineView = {
   paper: OmikujiPaperView;
   /** 結んだ場所。まだ結んでいなければ付かない。 */
