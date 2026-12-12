@@ -148,13 +148,31 @@ export function opsAlertsAllowed(
 
 const tracker = createOutageTracker();
 
+function discordWebhookUrl(configured: string): URL | null {
+  try {
+    const url = new URL(configured);
+    const isWebhookPath = /^\/api\/(?:v\d+\/)?webhooks\/\d+\/[\w-]+$/.test(url.pathname);
+    if (url.origin === "https://discord.com" && !url.username && !url.password && !url.hash && isWebhookPath) {
+      return url;
+    }
+  } catch {
+    // URL のパスに Webhook トークンがあるため、設定値も例外もログに残さない。
+  }
+  return null;
+}
+
 /**
  * ヘルス判定のたびに呼ぶ。通知先が無ければ何もしない。
  * 送信失敗はログだけ残し、down は次の判定で再送する（recovered は再送しない）。
  */
 export async function checkLlmOutage(api: HealthPart, placement: HealthPart, now = Date.now()): Promise<void> {
-  const webhook = process.env.OPS_DISCORD_WEBHOOK_URL?.trim();
-  if (!webhook || !opsAlertsAllowed()) return;
+  const configured = process.env.OPS_DISCORD_WEBHOOK_URL?.trim();
+  if (!configured || !opsAlertsAllowed()) return;
+  const webhook = discordWebhookUrl(configured);
+  if (!webhook) {
+    console.error("[ERROR][LLM_OUTAGE] Discord Webhook の設定が無効です");
+    return;
+  }
 
   const event = stepOutageTracker(tracker, classifyLlmAvailability(api, placement), now);
   if (!event) return;
@@ -162,6 +180,7 @@ export async function checkLlmOutage(api: HealthPart, placement: HealthPart, now
   try {
     const response = await fetch(webhook, {
       method: "POST",
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content: formatOutageMessage(event, now) }),
       signal: AbortSignal.timeout(15_000),

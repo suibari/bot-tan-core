@@ -60,6 +60,8 @@ Jetstreamの切り替え履歴と5分以上古い配送測定値は現在の異�
 LLM 機を外から見張り、`OPS_DISCORD_WEBHOOK_URL` へ知らせる。LLM 機が落ちると自分では報告
 できないため、判定は本番機側で行う。`NODE_ENV=production` 以外では送らない
 （開発で試すときは `ALLOW_DEV_OPS_ALERTS=true`）。
+送信先には Discord が発行する `https://discord.com` の Webhook URL を指定する。
+送信時はリダイレクトを追わない。
 
 ダウンとみなすのは次のどれか。GPU 一部の混在は上の自動回復の担当なので含めない。
 
