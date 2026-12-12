@@ -1,6 +1,6 @@
 import { safeFetch } from "@bsky-affirmative-bot/shared-configs/ssrf";
 import { blueskyVideoUrls } from "@bsky-affirmative-bot/shared-configs/blueskyVideo";
-import { fetchPlcDocument } from "@bsky-affirmative-bot/shared-configs/plcDirectory";
+import { DEFAULT_PLC_DIRECTORY_URL, fetchPlcDocument } from "@bsky-affirmative-bot/shared-configs/plcDirectory";
 
 export type BlobImage = {
   image?: {
@@ -14,15 +14,23 @@ export type RuntimeImageRef = {
   mimeType: string;
 };
 
-export async function resolvePdsUrl(did: string): Promise<string> {
+export async function resolvePdsUrl(
+  did: string,
+  options: { forCredentials?: boolean } = {},
+): Promise<string> {
   const decoded = did.startsWith("did:") ? did : decodeURIComponent(did);
   const init = {
     headers: { "Cache-Control": "no-cache" },
     signal: AbortSignal.timeout(10_000),
+    ...(options.forCredentials ? { redirect: "error" as const } : {}),
   };
   let response: Response;
   if (decoded.startsWith("did:plc:")) {
-    response = await fetchPlcDocument(decoded, init);
+    if (options.forCredentials && !/^did:plc:[a-z2-7]+$/.test(decoded))
+      throw new Error("Invalid bot DID");
+    response = options.forCredentials
+      ? await safeFetch(new URL(`/${decoded}`, DEFAULT_PLC_DIRECTORY_URL), init)
+      : await fetchPlcDocument(decoded, init);
   } else if (decoded.startsWith("did:web:")) {
     const [host, ...path] = decoded.slice("did:web:".length).split(":");
     const didUrl = path.length
@@ -37,10 +45,14 @@ export async function resolvePdsUrl(did: string): Promise<string> {
     throw new Error(`Failed to resolve DID: HTTP ${response.status}`);
   }
   const document = (await response.json()) as {
-    service?: Array<{ type?: string; serviceEndpoint?: string }>;
+    id?: string;
+    service?: Array<{ id?: string; type?: string; serviceEndpoint?: string }>;
   };
+  if (options.forCredentials && document.id !== decoded)
+    throw new Error("Bot DID document does not match configured DID");
   const service = document.service?.find(
     (item) =>
+      (!options.forCredentials || item.id === "#atproto_pds" || item.id === `${decoded}#atproto_pds`) &&
       item.type === "AtprotoPersonalDataServer" &&
       typeof item.serviceEndpoint === "string",
   );
