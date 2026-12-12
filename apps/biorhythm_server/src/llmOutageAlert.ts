@@ -71,6 +71,7 @@ export function stepOutageTracker(
   tracker: OutageTracker,
   observed: { availability: LlmAvailability; reason?: string },
   now: number,
+  canNotify = true,
 ): OutageEvent | null {
   // unknown（起動直後や設定なし）では状態を動かさない。
   if (observed.availability === "unknown") return null;
@@ -82,7 +83,7 @@ export function stepOutageTracker(
       tracker.alerted = false;
     }
     tracker.reason = observed.reason ?? tracker.reason;
-    if (!tracker.alerted && now - tracker.downSince >= OUTAGE_ALERT_MS) {
+    if (canNotify && !tracker.alerted && now - tracker.downSince >= OUTAGE_ALERT_MS) {
       return { kind: "down", downSince: tracker.downSince, reason: tracker.reason ?? "原因不明" };
     }
     return null;
@@ -97,6 +98,7 @@ export function stepOutageTracker(
     tracker.upSince - tracker.downSince >= RECOVERY_REPORT_MS || tracker.alerted
       ? { kind: "recovered", downSince: tracker.downSince, recoveredAt: tracker.upSince, alerted: tracker.alerted }
       : null;
+  if (event && !canNotify) return null;
   tracker.downSince = null;
   tracker.upSince = null;
   tracker.alerted = false;
@@ -147,18 +149,21 @@ export function opsAlertsAllowed(
 }
 
 const tracker = createOutageTracker();
+let retryAfterAt = 0;
 
 /**
  * ヘルス判定のたびに呼ぶ。通知先が無ければ何もしない。
- * 送信失敗はログだけ残し、down は次の判定で再送する（recovered は再送しない）。
+ * down の送信に失敗したら次の判定で再送する（recovered は再送しない）。
+ * Discord が Retry-After を返した間は、新しい通知を保留する。
  */
 export async function checkLlmOutage(api: HealthPart, placement: HealthPart, now = Date.now()): Promise<void> {
   const webhook = process.env.OPS_DISCORD_WEBHOOK_URL?.trim();
   if (!webhook || !opsAlertsAllowed()) return;
 
-  const event = stepOutageTracker(tracker, classifyLlmAvailability(api, placement), now);
+  const event = stepOutageTracker(tracker, classifyLlmAvailability(api, placement), now, now >= retryAfterAt);
   if (!event) return;
 
+  const startedAt = performance.now();
   try {
     const response = await fetch(webhook, {
       method: "POST",
@@ -166,6 +171,13 @@ export async function checkLlmOutage(api: HealthPart, placement: HealthPart, now
       body: JSON.stringify({ content: formatOutageMessage(event, now) }),
       signal: AbortSignal.timeout(15_000),
     });
+    if (response.status === 429) {
+      const retryAfter = response.headers.get("retry-after");
+      if (retryAfter && /^\d+(?:\.\d+)?$/.test(retryAfter)) {
+        const delayMs = Math.ceil(Number(retryAfter) * 1000);
+        if (Number.isSafeInteger(delayMs)) retryAfterAt = now + Math.ceil(performance.now() - startedAt) + delayMs;
+      }
+    }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     markSent(tracker, event);
     console.log(`[INFO][LLM_OUTAGE] ${event.kind} を通知した`);
