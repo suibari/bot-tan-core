@@ -30,10 +30,15 @@ function placementWithGpu(gpuPercent: number): HealthPart {
   });
 }
 
-test("API が落ちていれば down、理由に接続エラーを含める", () => {
-  const result = classifyLlmAvailability(api("down", "fetch failed"), placementOk);
-  assert.equal(result.availability, "down");
-  assert.match(result.reason ?? "", /fetch failed/);
+test("API が落ちていれば down、診断は HTTP ステータスに限定する", () => {
+  assert.deepEqual(classifyLlmAvailability(api("down", "HTTP 503"), placementOk), {
+    availability: "down",
+    reason: "Ollama API に繋がらない（HTTP 503）",
+  });
+  assert.deepEqual(classifyLlmAvailability(api("down", "fetch failed"), placementOk), {
+    availability: "down",
+    reason: "Ollama API に繋がらない",
+  });
 });
 
 test("配置のハートビートが途絶えたら down", () => {
