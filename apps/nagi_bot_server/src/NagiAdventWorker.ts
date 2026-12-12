@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { db, nagiAdventCards, nagiAdventJobs } from "@bsky-affirmative-bot/database";
 import {
   adventDueDays,
@@ -113,10 +113,12 @@ async function notifyPublished(year: number, now: Date) {
         eq(nagiAdventCards.year, year),
         lte(nagiAdventCards.publishAt, now),
         isNull(nagiAdventCards.notifiedAt),
+        // 全データ削除で抜け殻にした行は知らせる相手がいない。
+        isNotNull(nagiAdventCards.did),
       ),
     );
   for (const card of cards) {
-    if (!(await notifyAdventCard(card.did, year, card.day))) continue;
+    if (!card.did || !(await notifyAdventCard(card.did, year, card.day))) continue;
     await db
       .update(nagiAdventCards)
       .set({ notifiedAt: new Date() })
