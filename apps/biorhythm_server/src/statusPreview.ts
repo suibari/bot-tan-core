@@ -110,6 +110,7 @@ function buildPreviewPrompt(input: {
   status: Status;
   event: PlannedEvent;
   plan: DailyPlan;
+  hour: number;
   roomEvents: RoomEventForPrompt[];
 }): string {
   const outfitInstruction =
@@ -136,7 +137,7 @@ ${buildRoomEventsSection(input.roomEvents)}
 ステータス：${input.status}
 体力気力（0～100）：${PREVIEW_ENERGY}
 前回した行動：全肯定たんは、机に向かって課題のノートを開いています。
-${buildPlannedEventSection(input.plan, input.event)}`;
+${buildPlannedEventSection(input.plan, input.event, input.hour)}`;
 }
 
 async function previewStatus(plan: DailyPlan, status: Status, withRoomEvents: boolean) {
@@ -159,6 +160,7 @@ async function previewStatus(plan: DailyPlan, status: Status, withRoomEvents: bo
     status,
     event: picked.event,
     plan,
+    hour,
     roomEvents: withRoomEvents ? SAMPLE_ROOM_EVENTS : [],
   });
 

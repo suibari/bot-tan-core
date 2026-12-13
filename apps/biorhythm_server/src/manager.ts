@@ -795,7 +795,7 @@ export class BiorhythmManager extends EventEmitter {
         input.utilities,
         input.roomEvents,
         Boolean(picked),
-      ) + buildPlannedEventSection(input.plan, picked?.event),
+      ) + buildPlannedEventSection(input.plan, picked?.event, input.hour),
     );
     if (input.plan && picked) {
       // 消化を記録するのは生成に成功した回だけ。失敗した回の予定は次の step に残す。
