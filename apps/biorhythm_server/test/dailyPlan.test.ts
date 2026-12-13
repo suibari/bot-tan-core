@@ -783,7 +783,7 @@ test("描写プロンプトに予定の場所を渡し、場所が無ければ�
 
   const withoutPlace = buildPlannedEventSection(plan(), event({ activity: "お茶を飲む" }));
   assert.doesNotMatch(withoutPlace, /場所:/);
-  assert.match(withoutPlace, /予定: お茶を飲む\n  - 今日の主な同行者/);
+  assert.match(withoutPlace, /予定: お茶を飲む\n  - 今日の気分/);
 });
 
 test("withCompanion は true のときだけ true として読む", () => {
@@ -798,4 +798,90 @@ test("withCompanion は true のときだけ true として読む", () => {
     "2026-08-10",
   );
   assert.deepEqual(parsed?.events.map((item) => item.withCompanion), [true, false, false]);
+});
+
+// --- 帰宅後の家に友だちを出さない ---
+
+const homeEvent = (overrides: Partial<PlannedEvent>): PlannedEvent => ({
+  status: "FreeTime",
+  activity: "アニメを観る",
+  durationMinutes: 30,
+  timeSlots: ["evening", "night", "midnight"],
+  place: "自分の部屋",
+  placeKind: "home",
+  withCompanion: false,
+  outdoor: false,
+  ...overrides,
+});
+
+test("帰宅後の家では、友だちが出てくる予定を引かない（モルフォはよい）", () => {
+  const withLatte = homeEvent({ activity: "ラテちゃんと一緒に、新作のボードゲームを遊ぶ", withCompanion: true });
+  const unnamed = homeEvent({ activity: "みんなで温かい飲み物を飲みながらおしゃべり", withCompanion: true });
+  const withMorpho = homeEvent({ activity: "モルフォとソファでくつろぐ", withCompanion: true });
+  const p = plan({ companion: "ラテちゃん・モルフォ", events: [withLatte, unnamed, withMorpho] });
+
+  for (const hour of [18, 23, 1]) {
+    const picked = takePlannedEvent(p, "FreeTime", { hour, isDayOff: true, energy: 35 }, () => 0);
+    assert.equal(picked?.index, 2, `${hour}時`);
+  }
+  // 休日の昼に家へ遊びに来るのはよい。
+  const daytime = plan({
+    companion: "ラテちゃん",
+    events: [homeEvent({ activity: "ラテちゃんと一緒に、新作のボードゲームを遊ぶ", withCompanion: true, timeSlots: ["daytime"] })],
+  });
+  assert.equal(takePlannedEvent(daytime, "FreeTime", { hour: 14, isDayOff: true, energy: 35 })?.index, 0);
+});
+
+test("夢の中には帰宅後でも友だちが出てきてよい", () => {
+  const dream = homeEvent({ status: "Sleep", activity: "ラテちゃんと一緒に夢の世界を歩く", place: "夢の中" });
+  const p = plan({ companion: "ラテちゃん", events: [dream] });
+  assert.equal(takePlannedEvent(p, "Sleep", { hour: 2, isDayOff: true, energy: 35 })?.index, 0);
+});
+
+test("帰宅後の家の描写には、友だちを同行者として渡さない", () => {
+  const solo = homeEvent({ activity: "『薬屋のひとりごと』の動画を観る" });
+  const night = buildPlannedEventSection(plan({ companion: "ラテちゃん" }), solo, 23);
+  assert.doesNotMatch(night, /今日の主な同行者/);
+  assert.match(night, /ことみちゃん・ラテちゃんは帰ったあと/);
+  assert.match(night, /ひとりで過ごしている場面/);
+
+  const withDog = buildPlannedEventSection(plan({ companion: "ラテちゃん・モルフォ" }), solo, 1);
+  assert.match(withDog, /飼い犬のモルフォは家にいます/);
+  assert.doesNotMatch(withDog, /ひとりで過ごしている場面/);
+
+  // 昼・おでかけ・夢では従来どおり同行者を渡す。
+  assert.match(buildPlannedEventSection(plan({ companion: "ラテちゃん" }), solo, 14), /今日の主な同行者: ラテちゃん/);
+  assert.match(
+    buildPlannedEventSection(plan({ companion: "ラテちゃん" }), homeEvent({ placeKind: "outing", place: "駅前のカフェ" }), 18),
+    /今日の主な同行者: ラテちゃん/,
+  );
+  assert.match(
+    buildPlannedEventSection(plan({ companion: "ラテちゃん" }), homeEvent({ status: "Sleep", place: "夢の中" }), 2),
+    /今日の主な同行者: ラテちゃん/,
+  );
+});
+
+test("夕方以降の家に友だちが出てくる予定は、予定表のやり直し対象にする", () => {
+  const latte = homeEvent({ activity: "ラテちゃんと一緒に、新作のボードゲームを遊ぶ", withCompanion: true });
+  const morpho = homeEvent({ activity: "モルフォとソファでくつろぐ", withCompanion: true });
+  const daytime = homeEvent({ activity: "ラテちゃんとお昼ごはん", withCompanion: true, timeSlots: ["daytime"] });
+  const dream = homeEvent({ status: "Sleep", activity: "ラテちゃんと夢の世界を歩く", place: "夢の中" });
+  const issues = findPlanPlaceShortfalls([latte, morpho, daytime, dream], true, [], "ラテちゃん・モルフォ");
+  const friendIssues = issues.filter((line) => line.includes("夕方以降の自宅に友だち"));
+  assert.deepEqual(friendIssues, [
+    "「ラテちゃんと一緒に、新作のボードゲームを遊ぶ」は、夕方以降の自宅に友だちが出てきます。帰宅後はひとり（モルフォはよい）にするか、休日の daytime だけにしてください",
+  ]);
+});
+
+test("予定表のプロンプトで、夕方以降の家に友だちを出さないよう指示する", () => {
+  const prompt = buildDailyPlanPrompt({
+    botDate: "2026-08-20",
+    isWeekend: true,
+    companion: "ラテちゃん",
+    outingPlaces: ["水族館"],
+    whatDay: [],
+    eventSamples: {},
+    worksSection: "",
+  });
+  assert.match(prompt, /夕方以降（evening・night・midnight）の自宅（home）の行動には登場させない/);
 });
