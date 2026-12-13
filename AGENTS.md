@@ -369,5 +369,6 @@ SSH トンネルで入る。開発機（.220）では user サービス `pi-post
   取れない曲は候補から落とし、推測やダミー画像で補わない。
 - 出典（iTunes / Deezer）は DJ の返信にも Nagi の画面にも出さない（2026-12 オーナー決定）。
 - 気分から曲を探す候補源は iTunes のジャンル別ランキングと実績プール（`bot_known_songs`）。
-  実績プールはスクリプトで足す（`pnpm known-songs:tag`、手順は `docs/ai-routes.md`）。
+  本人限定の Nagi ラジオで確定した曲も実績プールに足し、ほかの利用者の選曲に使う。
+  取り込む項目とタグ付けの手順（`pnpm known-songs:tag`）は `docs/ai-routes.md`。
 - ユーザー起点の選曲に YouTube 検索を必須化しない。検索の日次枠は定期ポスト用に残す。
