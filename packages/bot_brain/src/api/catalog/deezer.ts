@@ -1,5 +1,5 @@
 import { catalogRequesterFor } from "./request.js";
-import { catalogImageUrl, type CatalogTrack } from "./types.js";
+import { catalogImageUrl, catalogText, type CatalogTrack } from "./types.js";
 
 // Deezer の公開APIは「5秒に50回」。余裕を見て各プロセスで200msに1回までにする。
 const DEEZER_INTERVAL_MS = 200;
@@ -10,9 +10,9 @@ const deezerRequesters = catalogRequesterFor({
   intervalMs: DEEZER_INTERVAL_MS,
   // 制限超過も 200 の本文 `{ error: { code: 4 } }` で返る。
   bodyError: (body) => {
-    const error = (body as { error?: { code?: number; type?: string } } | null)?.error;
+    const error = (body as { error?: { code?: number } } | null)?.error;
     if (!error) return null;
-    return error.code === 4 ? "rate_limit" : `${error.type ?? "unknown"}_${error.code ?? "?"}`;
+    return error.code === 4 ? "rate_limit" : Number.isSafeInteger(error.code) ? `code_${error.code}` : "unknown";
   },
 });
 export const deezerRequester = deezerRequesters.production;
@@ -41,14 +41,16 @@ export async function searchDeezerTracks(
     if (hit && hit.expiresAt > Date.now()) return hit.value;
   }
   const body = await deezerRequesters.forFetch(options.fetchImpl)<DeezerSearchResponse>("search.track", url, options.fetchImpl);
-  const tracks = (body.data ?? []).flatMap((item, index): CatalogTrack[] => {
-    const title = item.title?.trim();
-    const artist = item.artist?.name?.trim();
+  const entries = Array.isArray(body.data) ? body.data.slice(0, limit) : [];
+  const tracks = entries.flatMap((item, index): CatalogTrack[] => {
+    const title = catalogText(item?.title);
+    const artist = catalogText(item?.artist?.name);
     if (!title || !artist) return [];
     const imageUrl = catalogImageUrl(item.album?.cover_xl || item.album?.cover_big);
+    const album = catalogText(item.album?.title);
     return [{
       title, artist, rank: index + 1,
-      ...(item.album?.title?.trim() ? { album: item.album.title.trim() } : {}),
+      ...(album ? { album } : {}),
       ...(imageUrl ? { imageUrl } : {}),
     }];
   });
