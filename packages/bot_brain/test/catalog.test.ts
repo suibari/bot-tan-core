@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spotifySearchUrl } from "@bsky-affirmative-bot/shared-configs";
+import { createCatalogCache } from "../src/api/catalog/cache.js";
+import { CatalogBusyError } from "../src/api/catalog/request.js";
 import {
   catalogCircuitCooldownMs,
   catalogImageUrl,
@@ -246,4 +248,32 @@ test("ジャケットを持つ検索結果は、追加の通信なしでカー�
   assert.deepEqual(songCardFromTrack(item("A", "B", "https://is1-ssl.mzstatic.com/a.jpg")), {
     title: "A", artist: "B", songUrl: spotifySearchUrl("B", "A"), thumbnailUrl: "https://is1-ssl.mzstatic.com/a.jpg",
   });
+});
+
+test("上限に達したら新規通信を断り、重複は共有して完了後には受付を再開する", async () => {
+  const { request } = fixture({ maxPending: 2 });
+  const active = Promise.withResolvers<Response>();
+  let calls = 0;
+  const fetchImpl: typeof fetch = async () => (++calls === 1 ? active.promise : json({}));
+  const firstUrl = "https://itunes.apple.com/search?term=first";
+  const first = request("search.song", firstUrl, fetchImpl);
+  const waiting = request("search.song", "https://itunes.apple.com/search?term=waiting", fetchImpl);
+  assert.equal(request("search.song", firstUrl, fetchImpl), first);
+  await assert.rejects(request("search.song", "https://itunes.apple.com/search?term=other", fetchImpl), CatalogBusyError);
+  assert.equal(calls, 1);
+  active.resolve(json({}));
+  await Promise.all([first, waiting]);
+  await request("search.song", "https://itunes.apple.com/search?term=next", fetchImpl);
+  assert.equal(calls, 3);
+});
+
+test("キャッシュはTTLと件数を制限し、有効な検索失敗も再利用する", () => {
+  const cache = createCatalogCache<string | null>(2);
+  cache.set("a", null, 10);
+  cache.set("b", "B", 20);
+  assert.equal(cache.get("a", 1), null);
+  cache.set("c", "C", 30);
+  assert.equal(cache.get("b", 2), undefined);
+  assert.equal(cache.get("a", 10), undefined);
+  assert.equal(cache.get("c", 10), "C");
 });
