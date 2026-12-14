@@ -11,17 +11,14 @@ import { ADVENT_DAYS, adventPublishAt } from "./adventCalendar.js";
 export type AdventOrnamentPosition = { x: number; y: number };
 
 /**
- * 人数によらない固定の枠。左右対称で、日ごとの飾り（木の幅の 11%）と星に重ならず、
- * 枠どうしもアバターの丸（木の幅の 4.4%）が重ならない間隔で置いてある。
+ * 人数によらない固定の枠。日ごとの飾り（木の幅の 11%）・右下の番号札・星から余白を取り、
+ * 枠どうしもアバターの丸（木の幅の 4%）が重ならない間隔で置いてある。
  * nagi_client の `ADVENT_ORNAMENT_SOCKETS` と同じ値（25日より前の空の枠を描くのに使う）。
  */
 export const ADVENT_ORNAMENT_SOCKETS: readonly AdventOrnamentPosition[] = [
-  [500, 225], [500, 295], [440, 405], [560, 405], [500, 550], [350, 555], [650, 555],
-  [500, 640], [380, 640], [620, 640], [435, 665], [565, 665], [295, 665], [705, 665],
-  [445, 765], [555, 765], [310, 765], [690, 765], [180, 765], [820, 765],
-  [500, 790], [365, 790], [635, 790], [235, 790], [765, 790],
-  [500, 890], [400, 890], [600, 890], [340, 890], [660, 890], [270, 890], [730, 890],
-  [210, 890], [790, 890], [135, 890], [865, 890],
+  [500, 220], [355, 545], [645, 545], [500, 550], [295, 660], [435, 660], [565, 660], [705, 660],
+  [235, 785], [365, 785], [500, 785], [635, 785], [765, 785],
+  [140, 895], [275, 895], [405, 895], [515, 895], [650, 895], [780, 895],
 ].map(([x, y]) => ({ x, y }));
 
 /** これを超えたら、ログイン中でもほかの人の飾りを光の点にする（nagi_client 側の判断）。 */
@@ -69,21 +66,30 @@ const DAY_SLOTS: { x: number; y: number; r: number }[] = [
   }),
   { x: 50, y: 10, r: 10 },
 ];
-/** ツリーの箱は 4:5 なので、縦の % は横の 1.25 倍の長さ。 */
+/**
+ * 日ごとの飾りと、その右下の番号札（星には無い）に重ならないか。光の点の当たり判定（幅の 3.6%）が
+ * 隠れて押せなくならないよう、半径ぶんの余白を取る。ツリーの箱は 4:5 なので、縦の % は横の 1.25 倍。
+ */
 const clearOfDays = (x: number, y: number, margin: number) =>
-  DAY_SLOTS.every((slot) => Math.hypot(x - slot.x, (y - slot.y) * 1.25) >= slot.r + margin);
+  DAY_SLOTS.every(
+    (slot) =>
+      Math.hypot(x - slot.x, (y - slot.y) * 1.25) >= slot.r + margin &&
+      (slot.r > 6 || Math.hypot(x - (slot.x + 4.3), (y - (slot.y + 3.4)) * 1.25) >= 2.8 + margin),
+  );
 
-/** 枠が埋まったあとの位置。木の三角形の中で、日ごとの飾りに重ならない点をハッシュで選ぶ。 */
+/**
+ * 枠が埋まったあとの位置。木の三角形の中で、日ごとの飾りと番号札に重ならない点をハッシュで選ぶ。
+ * 見つからなければ枠のどれかに重ねる（この人数ではみんな光の点なので、重なっても押せる）。
+ */
 export function scatteredOrnamentPosition(seed: string): AdventOrnamentPosition {
-  let last = { x: 500, y: 600 };
-  for (let attempt = 0; attempt < 32; attempt += 1) {
+  for (let attempt = 0; attempt < 64; attempt += 1) {
     const y = 16 + (hash(`${seed}:${attempt}:y`) / 2 ** 32) * (89 - 16);
     const half = halfWidth(y) * 0.9 - 1;
     const x = 50 + ((hash(`${seed}:${attempt}:x`) / 2 ** 32) * 2 - 1) * half;
-    last = { x: Math.round(x * 10), y: Math.round(y * 10) };
-    if (clearOfDays(x, y, 1.2)) return last;
+    const position = { x: Math.round(x * 10), y: Math.round(y * 10) };
+    if (clearOfDays(position.x / 10, position.y / 10, 1.9)) return position;
   }
-  return last;
+  return ADVENT_ORNAMENT_SOCKETS[hash(`${seed}:socket`) % ADVENT_ORNAMENT_SOCKETS.length];
 }
 
 /**

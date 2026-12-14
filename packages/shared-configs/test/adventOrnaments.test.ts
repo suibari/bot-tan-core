@@ -11,16 +11,14 @@ import {
 const dids = (count: number, prefix = "user") =>
   Array.from({ length: count }, (_, i) => `did:plc:${prefix}${i}`);
 
-test("枠は左右対称の36か所で、重ならない", () => {
-  assert.equal(ADVENT_ORNAMENT_SOCKETS.length, 36);
-  const keys = new Set(ADVENT_ORNAMENT_SOCKETS.map((p) => `${p.x}:${p.y}`));
-  assert.equal(keys.size, 36);
-  for (const p of ADVENT_ORNAMENT_SOCKETS) assert.ok(keys.has(`${1000 - p.x}:${p.y}`));
+test("枠は19か所で、アバターの丸が重ならない", () => {
+  assert.equal(ADVENT_ORNAMENT_SOCKETS.length, 19);
+  assert.equal(new Set(ADVENT_ORNAMENT_SOCKETS.map((p) => `${p.x}:${p.y}`)).size, 19);
   for (const a of ADVENT_ORNAMENT_SOCKETS)
     for (const b of ADVENT_ORNAMENT_SOCKETS) {
       if (a === b) continue;
-      // アバターの丸（幅の 4.4%）どうしが重ならない。縦は 1.25 倍。
-      assert.ok(Math.hypot((a.x - b.x) / 10, ((a.y - b.y) / 10) * 1.25) >= 5.9);
+      // アバターの丸（幅の 4%）どうしに余白を残す。縦は 1.25 倍。
+      assert.ok(Math.hypot((a.x - b.x) / 10, ((a.y - b.y) / 10) * 1.25) >= 5.4);
     }
 });
 
@@ -37,11 +35,11 @@ test("同じ人と順番なら同じ位置になり、入れる順によらな�
   assert.deepEqual([...a.entries()].sort(), [...b.entries()].sort());
 });
 
-test("36人までは枠に入り、それを超えると枠の外へ", () => {
+test("枠の数までは枠に入り、それを超えると枠の外へ", () => {
   const positions = assignAdventOrnamentPositions(2026, dids(50), []);
   const sockets = new Set(ADVENT_ORNAMENT_SOCKETS.map((p) => `${p.x}:${p.y}`));
   const inSocket = [...positions.values()].filter((p) => sockets.has(`${p.x}:${p.y}`));
-  assert.equal(inSocket.length, 36);
+  assert.equal(inSocket.length, ADVENT_ORNAMENT_SOCKETS.length);
   assert.equal(new Set([...positions.values()].map((p) => `${p.x}:${p.y}`)).size, 50);
 });
 
@@ -52,11 +50,28 @@ test("あとから加わる人は、使われている位置を避ける", () =>
   for (const p of later.values()) assert.ok(!used.has(`${p.x}:${p.y}`));
 });
 
-test("枠の外の位置は木の中に収まる", () => {
+test("枠の外の位置は木の中に収まり、日ごとの飾りと番号札に隠れない", () => {
+  const rows = [6, 5, 4, 4, 3, 2];
+  const rowY = [83, 70.5, 58.5, 47, 36, 25.5];
+  const days = rows.flatMap((count, row) => {
+    const half = ((rowY[row] - 9) / 82) * 46 * 0.8;
+    return Array.from({ length: count }, (_, i) => ({ x: 50 - half + (2 * half * i) / (count - 1), y: rowY[row] }));
+  });
+  let clear = 0;
   for (let i = 0; i < 200; i += 1) {
     const p = scatteredOrnamentPosition(`2026:did:plc:x${i}`);
-    assert.ok(p.y >= 160 && p.y <= 890, `y=${p.y}`);
+    assert.ok(p.y >= 160 && p.y <= 895, `y=${p.y}`);
     const half = ((p.y / 10 - 9) / 82) * 46;
     assert.ok(Math.abs(p.x / 10 - 50) <= half, `x=${p.x} y=${p.y}`);
+    const [x, y] = [p.x / 10, p.y / 10];
+    if (
+      days.every(
+        (d) =>
+          Math.hypot(x - d.x, (y - d.y) * 1.25) >= 5.5 + 1.8 &&
+          Math.hypot(x - (d.x + 4.3), (y - (d.y + 3.4)) * 1.25) >= 2.8 + 1.8,
+      )
+    )
+      clear += 1;
   }
+  assert.equal(clear, 200);
 });
