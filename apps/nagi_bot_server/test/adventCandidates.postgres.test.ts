@@ -305,7 +305,7 @@ const text = {
   commentEn: "Your melon bread smelled great. Thank you, and Merry Christmas!",
 };
 
-test("プレゼントの材料は12月の本人の公開投稿だけ（SEASON-20）", { skip }, async () => {
+test("プレゼントの材料は12月の本人の公開投稿だけ（SEASON-23）", { skip }, async () => {
   await actor("did:plc:alice");
   await actor("did:plc:bob");
   const dec = (day: number) => `2026-12-${String(day).padStart(2, "0")}T03:00:00Z`;
@@ -341,7 +341,7 @@ test("プレゼントの材料は12月の本人の公開投稿だけ（SEASON-20
   assert.ok(later.some((post) => post.text === "25日の投稿"));
 });
 
-test("文面は選ばれていない人にだけ書き、材料が無い・書けない・失敗が続く人は定型文にする（SEASON-20）", { skip }, async () => {
+test("文面は選ばれていない人にだけ書き、材料が無い・書けない・失敗が続く人は定型文にする（SEASON-24）", { skip }, async () => {
   for (const did of ["did:plc:alice", "did:plc:kossori", "did:plc:reactor", "did:plc:unsuitable",
     "did:plc:picked", "did:plc:paused"])
     await actor(did);
@@ -398,7 +398,7 @@ test("文面は選ばれていない人にだけ書き、材料が無い・書�
   );
 });
 
-test("生成の例外はやり直し、3回で定型文に決める（SEASON-20）", { skip }, async () => {
+test("生成の例外はやり直し、3回で定型文に決める（SEASON-24）", { skip }, async () => {
   await actor("did:plc:alice");
   await post("did:plc:alice", { text: "メロンパンを焼いた", at: "2026-12-03T03:00:00Z" });
   await client`update nagi.posts set indexed_at = record_created_at`;

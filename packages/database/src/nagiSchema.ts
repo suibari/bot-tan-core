@@ -2433,7 +2433,7 @@ export const nagiAdventOrnaments = nagiSchema.table(
     x: integer("x").notNull(),
     y: integer("y").notNull(),
     presentToken: text("present_token").notNull(),
-    // プレゼントカードの個別の文面（SEASON-20）。NULL は定型文。
+    // プレゼントカードの個別の文面（SEASON-23）。NULL は定型文。
     presentTitleJa: text("present_title_ja"),
     presentTitleEn: text("present_title_en"),
     presentCommentJa: text("present_comment_ja"),

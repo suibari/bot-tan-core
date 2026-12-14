@@ -24,7 +24,7 @@ export interface AdventPresentInput {
 }
 
 /**
- * v1: 公開投稿のある人だけ個別に書く（nagi_client SEASON-20）。
+ * v1: 公開投稿のある人だけ個別に書く（nagi_client SEASON-23）。
  */
 export const NAGI_ADVENT_PRESENT_PROMPT_VERSION = "nagi-advent-present-v1";
 

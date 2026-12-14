@@ -150,7 +150,7 @@ async function syncOrnaments(year: number, now: Date) {
 }
 
 /**
- * プレゼントカードの文面を、取り込んだ対象者に数人ずつ書く（nagi_client SEASON-20）。
+ * プレゼントカードの文面を、取り込んだ対象者に数人ずつ書く（nagi_client SEASON-24）。
  * 取り込みの時間帯が過ぎても、書き残しがあれば季節の終わりまで拾う。
  */
 async function writePresents(year: number, now: Date) {

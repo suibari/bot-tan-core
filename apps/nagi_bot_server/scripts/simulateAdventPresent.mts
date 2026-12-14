@@ -1,5 +1,5 @@
 /**
- * アドカレ25日のプレゼントカードの個別の文面を、DB に書かずに試す（nagi_client SEASON-20）。
+ * アドカレ25日のプレゼントカードの個別の文面を、DB に書かずに試す（nagi_client SEASON-23・24）。
  *
  *   ADVENT_SIM_DATABASE_URL=postgres://... \
  *   pnpm advent:present:simulate -- [--runs=1] [--limit=0] [--out=path.md]

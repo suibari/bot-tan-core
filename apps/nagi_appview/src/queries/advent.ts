@@ -196,7 +196,7 @@ const presentColumns = {
   commentEn: nagiAdventOrnaments.presentCommentEn,
 };
 
-/** botたんが書いた個別の文面（SEASON-20）。欠けていれば定型文の意味なので付けない。 */
+/** botたんが書いた個別の文面（SEASON-23）。欠けていれば定型文の意味なので付けない。 */
 function presentMessage(row: {
   titleJa: string | null;
   titleEn: string | null;

@@ -285,7 +285,7 @@ test("プレゼントカードは値で引け、使えない人・25日より前
   assert.throws(() => parseAdventPresentToken(undefined));
 });
 
-test("個別の文面があれば、本人の応答と公開の取得の両方で返す（SEASON-20・21）", { skip }, async () => {
+test("個別の文面があれば、本人の応答と公開の取得の両方で返す（SEASON-21・23）", { skip }, async () => {
   await actor("did:plc:a");
   await actor("did:plc:b");
   await ornament("did:plc:a", 500, 500, "atoken0000000000000000");

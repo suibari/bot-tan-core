@@ -35,7 +35,7 @@ const jstDate = (value: string | Date) =>
   new Date(new Date(value).getTime() + 9 * 60 * 60_000).toISOString().slice(0, 10);
 
 /**
- * プレゼントカードの材料（nagi_client SEASON-20）。その年の 12/1 0:00（JST）から now までに
+ * プレゼントカードの材料（nagi_client SEASON-23）。その年の 12/1 0:00（JST）から now までに
  * 作られて取り込まれた本人の公開投稿だけ。除外は日ごとのカードの候補（loadAdventCandidates）にそろえる:
  * こっそり・こっそりスレッドへの返信・他人への返信・削除済み・判定待ち・ラベル・セルフラベル・
  * 運営の措置・CW・ブログ記事。リアクションはここでは読まない。
@@ -91,7 +91,7 @@ export async function loadAdventPresentMaterial(
 export type AdventPresentsResult = { personal: number; fixed: number; failed: number };
 
 /**
- * プレゼントカードの文面がまだ無い対象者に、文面を書く（nagi_client SEASON-20）。
+ * プレゼントカードの文面がまだ無い対象者に、文面を書く（nagi_client SEASON-24）。
  *
  * - 書く相手は、文面を書き終えていない・その年のカードに選ばれていない・アカウントが使える人。
  * - 材料の公開投稿が無い人・モデルが載せられないと返した人・検査に通らなかった人は定型文に決める
