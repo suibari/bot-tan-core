@@ -22,3 +22,4 @@ export * from "./seasonalEvents.js";
 export * from "./wrappedStats.js";
 export * from "./omikuji.js";
 export * from "./ngWords.js";
+export * from "./weatherKind.js";

@@ -44,6 +44,18 @@ AppView GET /api/bot-sprite ── done の最新1枚を data URL で返す
 - 画風は MOSS SFT + `moss-suibari-v1-000006`（1.0）。素の MOSS のほうがジト目は残るが、
   オーナーの好みで suibari にした（2026-12-08）。
 
+## 天気
+
+ドット絵には天気を描かない。雨や雪は nagi_client が背景のアニメーションで出す（2026-12 オーナー決定）。
+こちらは、いまの横浜の天気を晴・雨・雪の3区分で渡すだけ。
+
+- 分類は `classifyWeather`（`packages/shared-configs/src/weatherKind.ts`）。曇り・霧は晴に寄せ、霧雨・にわか雨・雷雨は雨。
+  空・「不明」は null。
+- biorhythm の `weatherSync`（10分ごと）が取れた天気を `bot_state` の `weather` キーへ書く（`saveBotWeather`）。
+  biorhythm の状態（`biorhythm` キー）とは書き込みが重なるので別のキーにしている。
+- AppView の `/api/bot-sprite` が `sprite.weather` として返す（`loadCurrentWeatherKind`）。**描いたときの天気ではなく、いまの天気。**
+  1時間以上更新されていなければ（取得が6回続けて失敗）null にする。
+
 ## ドット絵化
 
 生成したままの絵はドット絵「風」で、ピクセルの格子が揃っておらず、ぼかしも残る。
