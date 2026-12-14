@@ -5,6 +5,7 @@ import {
   containsNegativeWord,
   TONE_RULES_JA,
   type BuzzwordCandidate,
+  type BuzzwordRarity,
   type BuzzwordTimeOfDay,
   type WrappedBuzzword,
   type WrappedBuzzwordInput,
@@ -21,7 +22,12 @@ import { generateContentWithRetry } from "./util.js";
  * **選ぶのと書くのを別の呼び出しにしてある。** アドカレ（generateAdventPick）で、12B に選考と
  * 文面を1回でやらせると欄が崩れたため、同じ形にそろえた。
  */
-export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v1";
+/**
+ * v2: 「好き／つながり／肯定」のような汎用語ばかり選ばれ、オーナー判定で「面白くない」となった（2026-12-14）。
+ *     候補に珍しさ（ほかの利用者が使っているか）と言い回しを加え、くすっとする・その人だけの言葉を狙わせる。
+ *     言葉の切れ端（「うどん食」）は、抜粋に実際に出てくる自然な形（「カレーうどん」）で表示できるようにした。
+ */
+export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v2";
 
 export const BUZZWORD_COMMENT_MAX_JA = 70;
 export const BUZZWORD_COMMENT_MAX_EN = 200;
@@ -37,8 +43,15 @@ const TIME_LABEL_JA: Record<BuzzwordTimeOfDay, string> = {
   night: "夜ふけ",
 };
 
+const RARITY_LABEL_JA: Record<BuzzwordRarity, string> = {
+  only: "Nagi でこの人しか使っていない",
+  rare: "Nagi でほかにはほとんど誰も使っていない",
+  common: "ほかの人もよく使う",
+};
+
 function describeCandidate(candidate: BuzzwordCandidate): string {
   const when = [
+    candidate.rarity ? `珍しさ: ${RARITY_LABEL_JA[candidate.rarity]}` : "",
     candidate.months.length ? `よく使った月: ${candidate.months.map((m) => `${m}月`).join("・")}` : "",
     candidate.timeOfDay ? `よく使った時間帯: ${TIME_LABEL_JA[candidate.timeOfDay]}` : "",
   ]
@@ -49,24 +62,36 @@ function describeCandidate(candidate: BuzzwordCandidate): string {
 
 export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): string =>
   `あなた（botたん）は、Nagi のふりかえりで「全肯定流行語大賞」を選びます。
-この人がこの1年、**うれしい・楽しい・好き・がんばった**場面でよく使っていた言葉の中から、
-本人が「たしかにこの言葉、よく使ってた！」と納得してにっこりできるものを選んで表彰します。
-本人が読み、望めばシェアして他の人にも見られます。ここでは**番号を選ぶだけ**です。一言はあとで別に書きます。
+この人がこの1年、楽しい場面でよく使っていた**この人ならではの言葉**を表彰します。
+本人が読んで「あったあった！」とくすっと笑えて、ほかの人が見ても「この人らしいな」と分かるものが理想です。
+本人が読み、望めばシェアして他の人にも見られます。ここでは**選ぶだけ**です。一言はあとで別に書きます。
 
-# 選び方
-* 候補の言葉と、その言葉を使った投稿の抜粋を最後に渡します。候補は使った投稿が多い順に並んでいます。
-* 抜粋を読み、その人らしさや1年の楽しい場面が伝わる言葉を優先する。好きなもの・趣味・口ぐせ・よろこびの言葉など。
-* **大賞をいちばん先頭に**、ノミネートを続けて、合わせて最大${BUZZWORD_MAX_AWARDS}つの番号を picks に入れる。
-  ふさわしい言葉が1つしかなければ1つだけでよい。1つも無ければ picks を空にする。
+# 選びたいもの（上ほど優先）
+* その人だけの言葉・独特の言い回し・口ぐせ・自分で作った言葉。顔文字や決まり文句でもよい。
+* 好きな作品名・キャラ・ゲーム・食べ物・場所・道具・趣味の用語など、**具体的な固有の言葉**。
+* 「珍しさ」が「この人しか使っていない」「ほとんど誰も使っていない」ものは、その人らしさが出やすいので優先する。
+* 大賞は、候補の中でいちばん「その人らしくて、くすっとする」もの。まじめな用語より、好きな作品・遊び・食べ物・口ぐせのほうが向いている。
 
 # 選ばないもの
-* ネガティブな言葉、愚痴・不調・疲れ・落ち込みの場面で使われている言葉。抜粋の中で、つらい話の中に出てくるもの。
+* **誰でも使う汎用的な言葉。** 「好き」「ありがとう」「楽しい」「うれしい」「最高」「すごい」「かわいい」「つながり」
+  「肯定」「みんな」「今日」「アイデア」「機能」「ユーザー」「投稿」「記事」「アプリ」のような、その人でなくても言いそうな言葉は、
+  抜粋を読んでよほどその人ならではの使い方でない限り選ばない。迷ったら選ばない。
+* ネガティブな言葉、愚痴・不調・疲れ・落ち込みの場面で使われている言葉。
 * センシティブな言葉（病気や体のこと、お金の具体的な話、性的な話題、住所・勤務先・本名など個人が分かる情報）。
 * **人の名前・あだ名・アカウント名。** 家族や友だちを指す言葉。
-* 意味の薄い言葉（「本当」「すごく」「今回」「みんな」など）、文の切れ端で言葉になっていないもの。
-* 同じものを指す言葉や、ふだん続けて1つの言葉として使っているもの（「音楽」と「プレーヤー」、「絵かき」と「絵描き」など）は、
-  どちらか1つだけを選ぶ。
-* 皮肉や冗談としてしか使われていないもの。`;
+* 同じものを指す言葉は1つだけ選ぶ（「音楽」と「音楽プレーヤー」など）。皮肉や冗談としてしか使われていないもの。
+
+# 表示する形（display）
+* 候補の言葉が文の切れ端（例:「うどん食」「ガンダムを作」「かぐや」）なら、**抜粋に実際に書かれている**自然な言葉の形
+  （例:「カレーうどん」「ガンダム」「かぐや姫」）を display に書く。抜粋に無い言葉を作らない。そのままでよければ候補の言葉をそのまま書く。
+
+# 出力
+* ratings に、**すべての候補について**1つずつ、番号・種類（kind）・面白さ（fun）・display を入れる。
+  * kind: 「固有」= 作品名・キャラ・ゲーム・食べ物・場所・道具・趣味の用語など具体的な言葉 /
+    「口ぐせ」= その人らしい言い回し・口ぐせ・造語 / 「汎用」= 誰でも使う言葉 /
+    「除外」= 選ばないものに当てはまる言葉（ネガティブ・センシティブ・人の名前・切れ端で意味が通らないなど）。
+  * fun: 1〜5。本人が読んで「あったあった！」とくすっとできて、その人らしさが出ているほど高い。汎用・除外は1。
+* 大賞は fun がいちばん高いものになります。ふさわしい言葉が少なければ、fun を低くつけてよい。`;
 
 export const buildBuzzwordPickCandidates = (input: WrappedBuzzwordInput): string => {
   const list = input.candidates
@@ -88,17 +113,22 @@ export const buildBuzzwordCommentInstruction = (input: { japanese: boolean; gran
 
 # 書き方
 * 長さは ${length}。改行しない。
-* 抜粋から読み取れる場面（何をしているとき・何が好きなとき・どんな気持ちのとき）を、言い換えてまとめる。
+* **具体的に書く。** 抜粋から、その言葉が出てきた場面（何をしていたとき・何について・どんな言い方で）を1つか2つ拾い、
+  その言葉の面白さや、その人らしさが伝わるようにする。くすっと笑えるツッコミや、からかわない程度のいじりはよい。
+* 「〜が伝わってくるね」「〜を大切にしてるんだね」「素敵だね」「かっこいいね」「クリエイティブだね」のような、
+  どの言葉にも言えるまとめ方や褒め方で終わらせない。抜粋に出てくる具体的な物・出来事・言い方を必ず1つ入れる。
+* その言葉が Nagi でこの人だけの言葉なら、そのことに触れてもよい（「〇〇といえばあなた」など）。
   ${input.grand ? "大賞なので、最後に「大賞おめでとう」の気持ちを込める。" : "ノミネートなので、さらっと明るく。"}
 * **うれしい・楽しい場面だけを書く。** 抜粋につらいこと・疲れ・悩みが出てきても、一言では触れない。
 * 抜粋の文章をそのまま長く写さない。抜粋に無いことを足さない。行為の主体と時制を取り違えない。
 * **数字・回数・順位を書かない。** 「〇回」「1位」「いちばん多かった」は書かない。人や去年と比べない。
+* 相手は「あなた」と呼ぶ（「君」は使わない）。呼びかけを省いてもよい。
 * ほかの人の名前、URL・ハッシュタグ・メンションを書かない。見出しや「一言：」などの作業メモを書かない。
 ${TONE_RULES_JA}`;
 };
 
-export const buildBuzzwordCommentMaterial = (candidate: BuzzwordCandidate): string =>
-  `# 選ばれた言葉「${candidate.term}」と、その言葉を使った投稿の抜粋
+export const buildBuzzwordCommentMaterial = (candidate: BuzzwordCandidate, display = candidate.term): string =>
+  `# 選ばれた言葉「${display}」と、その言葉を使った投稿の抜粋
 -----
 ${describeCandidate(candidate)}
 `;
@@ -113,6 +143,9 @@ export function buzzwordCommentProblem(comment: string, japanese: boolean): stri
   if (/https?:|[#＃@]\S/.test(comment)) return "link";
   if (META_PATTERN.test(comment)) return "meta leaked";
   if (containsNegativeWord(comment) || /比べ|compared/i.test(comment)) return "negative";
+  if (/伝わ(って|る)|大切にして|クリエイティブ/.test(comment)) return "generic";
+  // botたんは相手を「あなた」と呼ぶ（TONE_RULES_JA）。
+  if (/君(は|の|が|も|に|を|らし|って)/.test(comment)) return "pronoun";
   if (rejectChronicleTone(comment) || /いちばん多|一番多|most often|the most/i.test(comment)) return "counted";
   if (japanese) {
     if (comment.length < 15 || comment.length > BUZZWORD_COMMENT_MAX_JA + 10) return "length";
@@ -149,8 +182,90 @@ export function dropJoinedPicks(picks: number[], candidates: BuzzwordCandidate[]
   return kept;
 }
 
-/** 候補から大賞を先頭に最大3つの番号（1始まり）を選ぶ。 */
-async function pickBuzzwords(input: WrappedBuzzwordInput): Promise<number[]> {
+/**
+ * 表示する形。モデルの display が抜粋に実際に出てきて、候補の言葉と重なるときだけ使う
+ * （抜粋に無い言葉を作らせないため）。そうでなければ候補の言葉のまま。
+ */
+function atWordBoundaries(text: string, part: string): boolean {
+  const boundaries = new Set([0, text.length]);
+  for (const segment of new Intl.Segmenter("ja", { granularity: "word" }).segment(text)) {
+    boundaries.add(segment.index);
+    boundaries.add(segment.index + segment.segment.length);
+  }
+  for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1))
+    if (boundaries.has(at) && boundaries.has(at + part.length)) return true;
+  return false;
+}
+
+/** 2文字以上の共通部分があるか（「カレーうどん」と「うどん食べた」）。 */
+function sharesPart(a: string, b: string): boolean {
+  const chars = [...a];
+  for (let i = 0; i + 2 <= chars.length; i += 1) if (b.includes(chars.slice(i, i + 2).join(""))) return true;
+  return false;
+}
+
+export function buzzwordDisplay(candidate: BuzzwordCandidate, display: unknown): string {
+  const text = flat(display).replace(/^[「『"“]|[」』"”]$/g, "");
+  const lower = text.toLowerCase();
+  const length = [...text].length;
+  if (length < 2 || length > 15) return asWritten(candidate, candidate.term);
+  if (!sharesPart(lower, candidate.term)) return asWritten(candidate, candidate.term);
+  // 抜粋の中で、単語の切れ目から切れ目までとして出てくること（「お願いします」の「お願」は不可）。
+  const appears = candidate.excerpts.some((e) => atWordBoundaries(e.toLowerCase(), lower));
+  if (!appears) return asWritten(candidate, candidate.term);
+  return asWritten(candidate, text);
+}
+
+/** 大文字・小文字は抜粋に書かれている形にそろえる（候補の言葉は小文字にしてあるため。「mgsd」→「MGSD」）。 */
+function asWritten(candidate: BuzzwordCandidate, text: string): string {
+  const lower = text.toLowerCase();
+  for (const excerpt of candidate.excerpts) {
+    const at = excerpt.toLowerCase().indexOf(lower);
+    if (at >= 0 && excerpt.length === excerpt.toLowerCase().length) return excerpt.slice(at, at + text.length);
+  }
+  return text;
+}
+
+type Pick = { pick: number; display: string };
+
+/** 一言が書けなかった言葉の代わりに、次点まで順に試す上限。 */
+const BUZZWORD_MAX_TRIES = BUZZWORD_MAX_AWARDS + 2;
+const PICKABLE_KINDS = new Set(["固有", "口ぐせ"]);
+/** これ未満の面白さの言葉は表彰しない。 */
+const MIN_FUN = 3;
+
+type Rating = { number?: unknown; kind?: unknown; fun?: unknown; display?: unknown };
+
+/**
+ * 候補ごとの評価から、表彰する順に並べる（番号は1始まり）。一言が書けなかったときのため、次点まで返す。
+ * 「いきなり3つ選ばせる」と上位の汎用語をそのまま選びやすかったため、全候補に種類と面白さをつけさせ、並べ替えはコードで行う。
+ */
+export function picksFromRatings(ratings: unknown, candidates: BuzzwordCandidate[]): Pick[] {
+  if (!Array.isArray(ratings)) return [];
+  const rated = new Map<number, { fun: number; display: string }>();
+  for (const item of ratings as Rating[]) {
+    const n = Number(item?.number);
+    const fun = Number(item?.fun);
+    if (!Number.isInteger(n) || n < 1 || n > candidates.length || rated.has(n)) continue;
+    if (!PICKABLE_KINDS.has(String(item?.kind)) || !(fun >= MIN_FUN)) continue;
+    rated.set(n, { fun, display: buzzwordDisplay(candidates[n - 1], item?.display) });
+  }
+  // 面白さが同じなら、候補の並び（その人らしさの順）が前のもの。
+  const order = [...rated.keys()].sort((a, b) => rated.get(b)!.fun - rated.get(a)!.fun || a - b);
+  const shown = new Set<string>();
+  return dropJoinedPicks(order, candidates)
+    .flatMap((pick) => {
+      const display = rated.get(pick)!.display;
+      // display をそろえた結果、同じ言葉になったものは1つにする。
+      if (shown.has(display.toLowerCase())) return [];
+      shown.add(display.toLowerCase());
+      return [{ pick, display }];
+    })
+    .slice(0, BUZZWORD_MAX_TRIES);
+}
+
+/** 候補を評価させ、大賞を先頭に最大3つを選ぶ。 */
+async function pickBuzzwords(input: WrappedBuzzwordInput): Promise<Pick[]> {
   const response = await generateContentWithRetry(
     {
       feature: "NAGI_WRAPPED_BUZZWORD",
@@ -164,28 +279,32 @@ async function pickBuzzwords(input: WrappedBuzzwordInput): Promise<number[]> {
         responseSchema: {
           type: Type.OBJECT,
           properties: {
-            // 先に短く理由を書かせてから番号を出させる（いきなり番号だと読まずに上から選びやすい）。
-            reason: { type: Type.STRING, description: "選んだ理由（日本語・60文字以内）。" },
-            picks: {
+            ratings: {
               type: Type.ARRAY,
-              items: { type: Type.INTEGER },
-              description: `大賞を先頭に、選んだ言葉の番号（1〜${input.candidates.length}）を最大${BUZZWORD_MAX_AWARDS}つ。無ければ空。`,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  number: { type: Type.INTEGER, description: `候補の番号（1〜${input.candidates.length}）。` },
+                  kind: { type: Type.STRING, enum: ["固有", "口ぐせ", "汎用", "除外"] },
+                  fun: { type: Type.INTEGER, description: "面白さ・その人らしさ（1〜5）。" },
+                  display: { type: Type.STRING, description: "表示する言葉の形（抜粋に書かれている自然な形）。" },
+                },
+                required: ["number", "kind", "fun", "display"],
+                propertyOrdering: ["number", "kind", "fun", "display"],
+              },
+              description: "すべての候補の評価。",
             },
           },
-          required: ["reason", "picks"],
-          propertyOrdering: ["reason", "picks"],
+          required: ["ratings"],
+          propertyOrdering: ["ratings"],
         },
       },
     },
     3,
   );
   try {
-    const picks = (JSON.parse(response.text || "{}") as { picks?: unknown }).picks;
-    if (!Array.isArray(picks)) return [];
-    const valid = picks
-      .map(Number)
-      .filter((n) => Number.isInteger(n) && n >= 1 && n <= input.candidates.length);
-    return dropJoinedPicks([...new Set(valid)], input.candidates).slice(0, BUZZWORD_MAX_AWARDS);
+    const ratings = (JSON.parse(response.text || "{}") as { ratings?: unknown }).ratings;
+    return picksFromRatings(ratings, input.candidates);
   } catch (e) {
     console.error("[ERROR] Failed to parse wrapped buzzword pick JSON:", e);
     return [];
@@ -194,13 +313,14 @@ async function pickBuzzwords(input: WrappedBuzzwordInput): Promise<number[]> {
 
 async function writeBuzzwordComment(
   candidate: BuzzwordCandidate,
+  display: string,
   japanese: boolean,
   grand: boolean,
 ): Promise<string | undefined> {
   const response = await generateContentWithRetry(
     {
       feature: "NAGI_WRAPPED_BUZZWORD",
-      contents: [buildBuzzwordCommentInstruction({ japanese, grand }), buildBuzzwordCommentMaterial(candidate)],
+      contents: [buildBuzzwordCommentInstruction({ japanese, grand }), buildBuzzwordCommentMaterial(candidate, display)],
       maxTextLength: null,
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
@@ -238,12 +358,13 @@ export async function generateWrappedBuzzwords(input: WrappedBuzzwordInput): Pro
   if (!input.candidates.length) return [];
   const picks = await pickBuzzwords(input);
   const awards: WrappedBuzzword[] = [];
-  for (const pick of picks) {
+  for (const { pick, display } of picks) {
+    if (awards.length >= BUZZWORD_MAX_AWARDS) break;
     const candidate = input.candidates[pick - 1];
     for (let attempt = 0; attempt < COMMENT_ATTEMPTS; attempt += 1) {
-      const comment = await writeBuzzwordComment(candidate, input.japanese, awards.length === 0);
+      const comment = await writeBuzzwordComment(candidate, display, input.japanese, awards.length === 0);
       if (comment && !buzzwordCommentProblem(comment, input.japanese)) {
-        awards.push({ term: candidate.term, comment });
+        awards.push({ term: display, comment });
         break;
       }
     }

@@ -2,7 +2,9 @@
  * ふりかえりの全肯定流行語大賞（nagi_client openspec SEASON-18）の候補づくり。DB に依存しない純粋な計算だけを置く。
  *
  * 候補は機械的に拾い、最終選考と一言は LLM が文脈を見て決める（bot_brain の generateWrappedBuzzwords）。
- * ここでは「ポジティブな投稿でよく使った言葉」を拾い、ネガティブな言葉・つらい時期の言葉を外す。
+ * ここでは「ポジティブな投稿でよく使った、その人らしい言葉・言い回し」を拾う。頻度だけで並べると
+ * 「好き」「ありがとう」のような誰でも使う言葉ばかりになるため、ほかの利用者があまり使わない言葉ほど
+ * 高く評価し（TF-IDF の考え方）、汎用的なポジティブワードは外す。ネガティブな言葉・つらい時期の言葉も外す。
  */
 
 import {
@@ -18,10 +20,10 @@ import {
 export const BUZZWORD_MIN_POSITIVE_POSTS = 5;
 /** 候補にする言葉が出てくるポジティブな投稿の最小件数。 */
 export const BUZZWORD_MIN_TERM_POSTS = 3;
-export const BUZZWORD_MAX_CANDIDATES = 15;
+export const BUZZWORD_MAX_CANDIDATES = 25;
 /** 大賞1語とノミネート2語。 */
 export const BUZZWORD_MAX_AWARDS = 3;
-const EXCERPTS_PER_TERM = 4;
+const EXCERPTS_PER_TERM = 3;
 const EXCERPT_RADIUS = 45;
 /** その言葉が出た気分の読める投稿のうち、マイナスの割合がこれ以上なら外す。 */
 const NEGATIVE_SHARE = 1 / 3;
@@ -33,10 +35,31 @@ const TOUGH_WEEK_SHARE = 0.5;
 const NEGATIVE_FRAGMENTS = [
   "つら", "辛い", "しんど", "疲れ", "つかれ", "不安", "憂鬱", "鬱", "死", "病", "痛", "泣", "悲し", "かなし",
   "寂し", "さみし", "さびし", "嫌い", "嫌な", "最悪", "無理", "苦し", "くるし", "怖", "ムカ", "腹立", "イライラ",
-  "落ち込", "凹", "悩", "体調", "風邪", "寝不足", "眠れ", "不調", "失敗", "後悔", "頭痛", "孤独", "絶望", "ストレス",
+  "落ち込", "凹", "悩", "体調", "風邪", "寝不足", "眠れ", "不調", "失敗", "後悔", "頭痛", "孤独", "絶望", "ストレス", "アル中",
 ];
 const NEGATIVE_ENGLISH = /^(sad|tired|anxious|anxiety|depress\w*|hate|pain|sick|lonely|cry\w*|worst|angry|stress\w*|hurt\w*|ill)$/;
 const NEGATIVE_ENGLISH_IN_TEXT = /\b(sad|tired|anxious|anxiety|depress\w*|hate|pain|sick|lonely|worst|angry|stress\w*|hurt\w*)\b/i;
+
+/**
+ * 誰でも使う、汎用的なポジティブワード。これだけでは「その人らしい言葉」にならないので候補にしない
+ * （2026-12-14 オーナー判定：「好き／つながり／肯定」は汎用的すぎて面白くない）。
+ * 言い回しの一部としては残す（「ねこ好き」は候補になる）。
+ */
+const GENERIC_POSITIVE = new Set([
+  "好き", "大好き", "すき", "だいすき", "ありがとう", "ありがとうございます", "感謝", "楽しい", "たのしい", "楽しみ",
+  "楽しかった", "うれしい", "嬉しい", "うれしかった", "嬉しかった", "最高", "素敵", "すてき", "すごい", "凄い",
+  "かわいい", "可愛い", "よかった", "良かった", "おめでとう", "幸せ", "しあわせ", "つながり", "肯定", "全肯定",
+  "大切", "大事", "元気", "笑顔", "応援", "がんばる", "頑張る", "頑張った", "がんばった", "おいしい", "美味しい",
+  "love", "happy", "fun", "thanks", "thank", "great", "nice", "cute", "good", "awesome", "amazing", "wonderful",
+]);
+
+export type BuzzwordRarity = "only" | "rare" | "common";
+
+/**
+ * ほかの利用者がその言葉をどれだけ使っているか。12/25 24:00 の固定時に、その年の全員の公開投稿から作る。
+ * usersByTerm は、その言葉（言い回し）を1回以上使った利用者の数（本人を含む）。
+ */
+export type BuzzwordBackground = { users: number; usersByTerm: Map<string, number> };
 
 export type BuzzwordTimeOfDay = "morning" | "daytime" | "evening" | "night";
 
@@ -48,12 +71,14 @@ export type BuzzwordCandidate = {
   months: number[];
   /** 使った投稿の半分以上が同じ時間帯なら、その時間帯。 */
   timeOfDay?: BuzzwordTimeOfDay;
+  /** ほかの利用者と比べた珍しさ。only: 本人しか使っていない / rare: ほとんど使われていない。 */
+  rarity?: BuzzwordRarity;
 };
 
 /** 流行語大賞の材料。集計と同じ時点で固定する（SEASON-04）。 */
 export type WrappedBuzzwordInput = {
   japanese: boolean;
-  /** 出てきたポジティブな投稿の多い順。 */
+  /** その人らしさ（ポジティブな投稿での多さ×ほかの人と比べた珍しさ）の高い順。 */
   candidates: BuzzwordCandidate[];
 };
 
@@ -86,6 +111,139 @@ export function extractBuzzwordTerms(text: string): string[] {
   flush();
   return terms;
 }
+
+const HIRAGANA = /^[\p{Script=Hiragana}ー]+$/u;
+const LATIN = /^[a-z0-9'’-]+$/;
+const PHRASE_MIN = 3;
+const PHRASE_MAX = 12;
+
+type Token = { text: string; word: boolean };
+
+/** 単語境界で区切った語の並び（続けて書かれたカタカナは1語）。区切り記号は word: false。 */
+function tokenize(text: string): Token[] {
+  const segmenter = new Intl.Segmenter("ja", { granularity: "word" });
+  const tokens: Token[] = [];
+  for (const segment of segmenter.segment(stripNonWords(text))) {
+    const raw = segment.segment.toLowerCase();
+    const word = raw.trim();
+    const last = tokens[tokens.length - 1];
+    if (segment.isWordLike && word && KATAKANA_ONLY.test(word) && last?.word && KATAKANA_ONLY.test(last.text)) {
+      last.text += word;
+      continue;
+    }
+    // 英語の単語の間の空白1つは、言い回しの中にあってよい。
+    if (!segment.isWordLike && raw === " " && last?.word && LATIN.test(last.text)) {
+      tokens.push({ text: " ", word: true });
+      continue;
+    }
+    tokens.push({ text: word, word: !!segment.isWordLike && !!word });
+  }
+  return tokens;
+}
+
+/** 言い回しの端に来ると切れ端に見える助詞・助動詞。ひらがな1文字はすべてこちら（「ねこ」は名詞なので残す）。 */
+const PARTICLES = new Set([
+  "から", "まで", "より", "って", "けど", "ので", "のに", "です", "ます", "でも", "など", "とか", "たり", "ない",
+  "なり", "れる", "られ", "させ", "たい", "てる", "でる", "した", "して", "する", "され", "いる", "ある", "なる",
+  "だっ", "でし", "まし", "ませ", "しか", "こと", "もの", "よう", "そう", "だけ", "ほど", "くらい", "ぐらい",
+]);
+const weakEdge = (token: string) =>
+  token === " " || (HIRAGANA.test(token) && ([...token].length === 1 || PARTICLES.has(token)));
+
+/** 言い回しの頭に来ると、その人らしさではなく文の書き出しになる語（「自分はBluesky」「この記事」）。 */
+const PHRASE_STARTERS = new Set(["自分", "この", "その", "あの", "どの", "これ", "それ", "あれ", "私", "わたし", "僕", "俺", "今日", "今回"]);
+
+const HIRAGANA_CHAR = /^\p{Script=Hiragana}$/u;
+const WORD_CHAR = /[\p{L}\p{N}ー]/u;
+
+/**
+ * ひらがなで終わる言葉が、どの投稿でも同じ続き方をしていれば、その続きまでを1つの言葉にする。
+ * 単語境界の切り方で「超かぐ|や|姫」のように作品名の途中で切れるため。続きがひらがなで終わるだけなら
+ * （「カレー|を」のような助詞）伸ばさない。
+ */
+export function completeFragment(term: string, texts: string[]): string {
+  if (!HIRAGANA_CHAR.test([...term].at(-1) ?? "") || texts.length < 2) return term;
+  const rests = texts.map((text) => {
+    const lower = text.toLowerCase();
+    const at = lower.indexOf(term);
+    return at < 0 ? "" : lower.slice(at + term.length);
+  });
+  let tail = "";
+  for (let i = 0; i < PHRASE_MAX; i += 1) {
+    const next = rests[0][i];
+    if (!next || !WORD_CHAR.test(next) || rests.some((rest) => rest[i] !== next)) break;
+    tail += next;
+  }
+  // 続きの最後がひらがな以外になる位置まで（「や姫」は採るが「を」「って」は採らない）。
+  while (tail && HIRAGANA_CHAR.test([...tail].at(-1)!)) tail = tail.slice(0, -1);
+  return tail && [...term + tail].length <= PHRASE_MAX + 3 ? term + tail : term;
+}
+
+/** 言葉のあとに続いても、そこで言葉が切れているとみなせるひらがな（助詞など）。 */
+const BREAK_AFTER = new Set([..."をがにはでともへやよねなかわぞさ", ...PARTICLES]);
+
+/**
+ * 次の語に続けて書かれていて、そこで切ると活用の途中（「おわっ|た」「仕込|んだ」「おい|しかっ」）になるか。
+ */
+const cutsMidWord = (last: string, next: Token | undefined) => {
+  if (last.endsWith("っ")) return true;
+  if (!next?.word || !HIRAGANA.test(next.text)) return false;
+  // ひらがなの語のあとにひらがなが続くときは、1文字の助詞だけを切れ目とみなす（「おい|しか|っ|た」）。
+  if (HIRAGANA.test(last)) return !(next.text.length === 1 && BREAK_AFTER.has(next.text));
+  return !BREAK_AFTER.has(next.text) && !BREAK_AFTER.has(next.text[0]);
+};
+
+/**
+ * 短い言い回し（続けて書かれた2〜3語）。「ねこ好き」「しか勝たん」「〇〇すぎる」のような、
+ * 単語に切ると消えてしまうその人らしさを拾う。端が助詞だけのものや、短すぎ・長すぎるものは除く。
+ */
+export function extractBuzzwordPhrases(text: string): string[] {
+  const tokens = tokenize(text);
+  const phrases: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    let phrase = tokens[i].text;
+    let words = 1;
+    if (!tokens[i].word || weakEdge(tokens[i].text) || PHRASE_STARTERS.has(tokens[i].text)) continue;
+    for (let j = i + 1; j < tokens.length && words < 3; j += 1) {
+      if (!tokens[j].word) break;
+      phrase += tokens[j].text;
+      if (tokens[j].text === " ") continue;
+      words += 1;
+      const length = [...phrase].length;
+      if (length > PHRASE_MAX) break;
+      if (weakEdge(tokens[j].text) || length < PHRASE_MIN) continue;
+      if (cutsMidWord(tokens[j].text, tokens[j + 1])) continue;
+      if (HIRAGANA.test(phrase) && length < 5) continue;
+      if (!isCountableWord(phrase)) continue;
+      phrases.push(phrase);
+    }
+  }
+  return phrases;
+}
+
+/** 候補にする単位（単語と言い回し）。1つの投稿の中では重複しない。汎用的なポジティブワードは除く。 */
+export function extractBuzzwordUnits(text: string): Set<string> {
+  const units = new Set([...extractBuzzwordTerms(text), ...extractBuzzwordPhrases(text)]);
+  for (const unit of units) if (GENERIC_POSITIVE.has(unit)) units.delete(unit);
+  return units;
+}
+
+/** その年の全員の公開投稿から、言葉ごとの利用者数を数える。 */
+export function buildBuzzwordBackground(posts: Iterable<{ did: string; text: string }>): BuzzwordBackground {
+  const byUser = new Map<string, Set<string>>();
+  for (const post of posts) {
+    const units = byUser.get(post.did) ?? new Set<string>();
+    for (const unit of extractBuzzwordUnits(post.text)) units.add(unit);
+    byUser.set(post.did, units);
+  }
+  const usersByTerm = new Map<string, number>();
+  for (const units of byUser.values())
+    for (const unit of units) usersByTerm.set(unit, (usersByTerm.get(unit) ?? 0) + 1);
+  return { users: byUser.size, usersByTerm };
+}
+
+/** 珍しさを測れるだけの利用者がいないときは、頻度だけで並べる。 */
+const MIN_BACKGROUND_USERS = 5;
 
 /** 「ご機嫌」の「嫌」は否定ではないので、部分一致の前に除く。 */
 const notNegative = (text: string) => text.replace(/機嫌/g, "");
@@ -131,8 +289,10 @@ function spread<T>(items: T[], count: number): T[] {
 }
 
 /**
- * 流行語大賞の候補（SEASON-18）。ポジティブな投稿（valence > 0）で使った言葉を、出てきた投稿の多い順に拾う。
+ * 流行語大賞の候補（SEASON-18）。ポジティブな投稿（valence > 0）で使った言葉・言い回しを、
+ * その人らしさ（ポジティブな投稿での多さ×ほかの人と比べた珍しさ）の高い順に拾う。
  * ネガティブな投稿や、つらい週（weeks の中央値が低い週）によく出てくる言葉は外す。
+ * 同じものを指す単語と言い回し（「ねこ」と「ねこ好き」）は、出てくる投稿が重なっていれば長いほうだけ残す。
  * ポジティブな投稿が少なすぎれば候補を返さない。
  */
 export function pickBuzzwordCandidates(input: {
@@ -140,6 +300,7 @@ export function pickBuzzwordCandidates(input: {
   weeks: WrappedWeek[];
   timeZone: string;
   japanese: boolean;
+  background?: BuzzwordBackground;
 }): WrappedBuzzwordInput {
   const empty = { japanese: input.japanese, candidates: [] };
   const positive = input.posts.filter((p) => p.valence !== null && p.valence > 0);
@@ -160,13 +321,16 @@ export function pickBuzzwordCandidates(input: {
       month: Number(local.date.slice(5, 7)),
     };
     // 1つの投稿で同じ言葉を何度使っても1回と数える。
-    for (const term of new Set(extractBuzzwordTerms(post.text))) usages.set(term, [...(usages.get(term) ?? []), usage]);
+    for (const term of extractBuzzwordUnits(post.text)) usages.set(term, [...(usages.get(term) ?? []), usage]);
   }
 
-  const candidates: Array<BuzzwordCandidate & { score: number }> = [];
-  for (const [term, all] of usages) {
+  const background =
+    input.background && input.background.users >= MIN_BACKGROUND_USERS ? input.background : undefined;
+  const candidates: Array<BuzzwordCandidate & { score: number; count: number }> = [];
+  for (const [unit, all] of usages) {
     const good = all.filter((u) => u.positive);
-    if (good.length < BUZZWORD_MIN_TERM_POSTS || isNegativeTerm(term)) continue;
+    if (good.length < BUZZWORD_MIN_TERM_POSTS || isNegativeTerm(unit)) continue;
+    const term = completeFragment(unit, good.map((u) => u.post.text));
     const moody = all.filter((u) => u.post.valence !== null);
     const negative = moody.filter((u) => (u.post.valence ?? 0) < 0).length;
     if (moody.length && negative / moody.length >= NEGATIVE_SHARE) continue;
@@ -184,9 +348,21 @@ export function pickBuzzwordCandidates(input: {
       const text = buzzwordExcerpt(u.post.text, term);
       if (text && !excerpts.includes(text)) excerpts.push(text);
     }
+    // 本人を除いた、その言葉を使った利用者の数。
+    const others = background ? Math.max(0, (background.usersByTerm.get(term) ?? 1) - 1) : 0;
+    const idf = background ? Math.log(background.users / (others + 1)) : 1;
+    const rarity: BuzzwordRarity | undefined = !background
+      ? undefined
+      : others === 0
+        ? "only"
+        : others <= Math.max(1, Math.floor(background.users * 0.05))
+          ? "rare"
+          : "common";
     candidates.push({
       term,
-      score: good.length,
+      count: good.length,
+      score: Math.log2(1 + good.length) * Math.max(idf, 0.05),
+      ...(rarity ? { rarity } : {}),
       excerpts,
       months: [...monthCounts]
         .sort((a, b) => b[1] - a[1] || a[0] - b[0])
@@ -195,11 +371,21 @@ export function pickBuzzwordCandidates(input: {
       ...(peakCount * 2 >= good.length ? { timeOfDay: peakTime } : {}),
     });
   }
+  candidates.sort((a, b) => b.score - a.score || a.term.localeCompare(b.term));
+  const accepted: typeof candidates = [];
+  for (const candidate of candidates) {
+    if (accepted.length >= BUZZWORD_MAX_CANDIDATES) break;
+    // 片方がもう片方を含み、出てくる投稿の数が近ければ同じものとみなし、長い（具体的な）ほうを残す。
+    const at = accepted.findIndex(
+      (a) =>
+        (a.term.includes(candidate.term) || candidate.term.includes(a.term)) &&
+        Math.min(a.count, candidate.count) / Math.max(a.count, candidate.count) >= 0.6,
+    );
+    if (at < 0) accepted.push(candidate);
+    else if ([...candidate.term].length > [...accepted[at].term].length) accepted[at] = candidate;
+  }
   return {
     japanese: input.japanese,
-    candidates: candidates
-      .sort((a, b) => b.score - a.score || a.term.localeCompare(b.term))
-      .slice(0, BUZZWORD_MAX_CANDIDATES)
-      .map(({ score: _score, ...candidate }) => candidate),
+    candidates: accepted.map(({ score: _score, count: _count, ...candidate }) => candidate),
   };
 }

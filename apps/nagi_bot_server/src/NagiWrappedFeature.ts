@@ -17,11 +17,13 @@ import {
 } from "@bsky-affirmative-bot/bot-brain";
 import {
   WRAPPED_MIN_POSTS_FOR_REVIEW,
+  buildBuzzwordBackground,
   computeWrappedStats,
   localParts,
   pickBuzzwordCandidates,
   wrappedPeriodStart,
   wrappedSnapshotAt,
+  type BuzzwordBackground,
   type InteractionEvent,
   type WrappedBuzzwordInput,
   type WrappedPostInput,
@@ -262,7 +264,12 @@ export function buildWrappedReviewInput(material: WrappedMaterial, stats: Wrappe
  */
 export type StoredWrappedReviewInput = WrappedReviewInput & { buzzword?: WrappedBuzzwordInput };
 
-export function buildStoredReviewInput(material: WrappedMaterial, stats: WrappedStats, year: number): StoredWrappedReviewInput {
+export function buildStoredReviewInput(
+  material: WrappedMaterial,
+  stats: WrappedStats,
+  year: number,
+  background?: BuzzwordBackground,
+): StoredWrappedReviewInput {
   return {
     ...buildWrappedReviewInput(material, stats, year),
     buzzword: pickBuzzwordCandidates({
@@ -270,8 +277,46 @@ export function buildStoredReviewInput(material: WrappedMaterial, stats: Wrapped
       weeks: stats.weeks,
       timeZone: material.timeZone,
       japanese: material.japanese,
+      background,
     }),
   };
+}
+
+/**
+ * 流行語大賞の「珍しさ」の物差し（SEASON-18）。その年の全員の公開投稿から、言葉ごとの利用者数を数える。
+ * 期間は固定後なので結果は変わらない。sweep のたびに作り直さないよう、プロセスの中で年ごとに持つ。
+ * 2026-12 時点で全員ぶんの公開投稿は1.4万件ほどで、1回の計算は数秒で済む。
+ */
+const backgroundCache = new Map<number, Promise<BuzzwordBackground>>();
+
+export async function loadBuzzwordBackground(year: number): Promise<BuzzwordBackground> {
+  const root = alias(nagiPosts, "root");
+  const rows = await db
+    .select({ did: nagiPosts.did, text: nagiPosts.text })
+    .from(nagiPosts)
+    .leftJoin(root, eq(root.uri, nagiPosts.replyRootUri))
+    .where(
+      and(
+        isNull(nagiPosts.deletedAt),
+        eq(nagiPosts.kossori, false),
+        eq(nagiPosts.appviewOnly, false),
+        or(isNull(nagiPosts.replyRootUri), eq(sql`coalesce(${root.kossori}, false)`, false)),
+        gte(nagiPosts.recordCreatedAt, wrappedPeriodStart(year)),
+        lt(nagiPosts.recordCreatedAt, wrappedSnapshotAt(year)),
+      ),
+    );
+  return buildBuzzwordBackground(rows);
+}
+
+function cachedBuzzwordBackground(year: number): Promise<BuzzwordBackground> {
+  let cached = backgroundCache.get(year);
+  if (!cached) {
+    cached = loadBuzzwordBackground(year);
+    // 失敗したら次の sweep で作り直す。
+    cached.catch(() => backgroundCache.delete(year));
+    backgroundCache.set(year, cached);
+  }
+  return cached;
 }
 
 /**
@@ -293,6 +338,7 @@ export async function sweepWrapped(year: number, now: Date, limit: number): Prom
     )
     .limit(limit);
   let created = 0;
+  const background = candidates.length ? await cachedBuzzwordBackground(year) : undefined;
   for (const { did } of candidates) {
     const material = await loadWrappedMaterial(did, year);
     const stats = buildWrappedStats(material, year, did);
@@ -303,7 +349,7 @@ export async function sweepWrapped(year: number, now: Date, limit: number): Prom
         did,
         year,
         stats,
-        reviewInput: stats.postCount ? buildStoredReviewInput(material, stats, year) : null,
+        reviewInput: stats.postCount ? buildStoredReviewInput(material, stats, year, background) : null,
         state: stats.postCount === 0 ? "empty" : "pending",
       })
       .onConflictDoNothing();
