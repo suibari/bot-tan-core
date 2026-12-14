@@ -14,7 +14,9 @@ process.env.NAGI_BOT_DID = "did:plc:bot";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
-const { loadWrappedMaterial, buildWrappedStats } = await import("../src/NagiWrappedFeature.js");
+const { loadWrappedMaterial, buildWrappedStats, buildStoredReviewInput } = await import(
+  "../src/NagiWrappedFeature.js"
+);
 
 const skip = testUrl ? false : "NAGI_WRAPPED_TEST_DATABASE_URL が未設定";
 const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
@@ -101,4 +103,25 @@ test("リアクション・返信・引用を数え、こっそりと期間外�
     { did: "did:plc:bot", count: 1 },
     { did: "did:plc:carol", count: 1 },
   ]);
+});
+
+test("流行語大賞の材料の投稿を総評の材料と一緒に固定し、総評の言葉は頻度のまま（SEASON-25）", () => {
+  const at = (day: number) => new Date(`2026-06-${String(day).padStart(2, "0")}T20:00:00+09:00`);
+  const material = {
+    displayName: "テスト",
+    japanese: true,
+    timeZone: "Asia/Tokyo",
+    posts: [
+      ...[1, 2, 3, 4, 5].map((d) => ({ uri: `p${d}`, text: "散歩たのしかった", createdAt: at(d), valence: 3 })),
+      ...[6, 7, 8, 9, 10, 11].map((d) => ({ uri: `q${d}`, text: "残業つらい会議", createdAt: at(d), valence: -3 })),
+    ],
+    reactions: [],
+    interactions: [],
+  };
+  const stats = buildWrappedStats(material, 2026, "did:plc:me");
+  const input = buildStoredReviewInput(material, stats, 2026);
+  // 気分がプラスの投稿だけを材料にする。
+  assert.deepEqual(input.buzzword, { japanese: true, posts: [1, 2, 3, 4, 5].map(() => ({ text: "散歩たのしかった", month: 6 })) });
+  // 総評の材料の「よく使った言葉」は従来どおり頻度の上位（会議も入る）。
+  assert.equal(input.words.includes("会議"), true);
 });

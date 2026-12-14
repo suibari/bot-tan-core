@@ -1668,10 +1668,11 @@ export type SeasonalSeen = { event: SeasonalEvent; year: number };
 /** ふりかえりの1週。気分は -5〜+5（本人の修正を優先）の中央値と中央50%帯。 */
 export type WrappedWeekView = { start: string; median?: number; q1?: number; q3?: number };
 /** weight はワードクラウドの大きさの段階（1〜5）。回数は本人にだけ付く（SEASON-05）。 */
-export type WrappedTermView = { term: string; weight: number; count?: number };
 export type WrappedEmojiView = { emoji: string; emojiUri?: string; weight: number; count?: number };
 /** よく関わった人。本人にだけ返す（SEASON-13）。weight はアバターの大きさの段階（1〜5）。 */
 export type WrappedPersonView = { actor: ActorView; weight: number; count: number };
+/** 全肯定流行語大賞の1語と botたんの一言（SEASON-25）。回数は誰にも返さない。 */
+export type WrappedBuzzwordView = { term: string; comment: string };
 export type WrappedView = {
   year: number;
   actor: ActorView;
@@ -1686,7 +1687,10 @@ export type WrappedView = {
   hours?: number[];
   /** 月〜日の投稿数。本人にだけ返す（SEASON-13）。 */
   weekdays?: number[];
-  words?: WrappedTermView[];
+  /** 全肯定流行語大賞。先頭が大賞、続く最大2語がノミネート。出さない人には付かない（SEASON-25）。 */
+  buzzwords?: WrappedBuzzwordView[];
+  /** 流行語大賞の一言に添える botたん（名前・アバター）。buzzwords があるときだけ付く。 */
+  botActor?: ActorView;
   emojis?: WrappedEmojiView[];
   /** よく関わった人。本人にだけ返す（SEASON-13）。 */
   people?: WrappedPersonView[];
