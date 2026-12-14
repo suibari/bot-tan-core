@@ -110,7 +110,7 @@ function toBuzzwords(value: unknown): WrappedBuzzword[] {
  * 保存した集計を応答の形にする（SEASON-05）。
  * 気分（週ごと）と時間帯ごとの件数、絵文字の回数、よく関わった人は本人にだけ返す。
  * シェア向けには、絵文字の大きさの段階（weight）だけを返す。
- * 流行語大賞（SEASON-23）は本人にもシェア向けにも同じものを返し、回数は誰にも返さない。
+ * 流行語大賞（SEASON-25）は本人にもシェア向けにも同じものを返し、回数は誰にも返さない。
  * 頻度だけの言葉の順位（stats.words）は総評の材料にだけ使い、応答には載せない。
  */
 export function toWrappedView(input: {
@@ -127,7 +127,7 @@ export function toWrappedView(input: {
   };
   /** 本人向けのよく関わった人。本人以外の応答には渡さない。 */
   people?: WrappedPersonView[];
-  /** 流行語大賞の一言に添える botたんのアバター（SEASON-23）。 */
+  /** 流行語大賞の一言に添える botたんのアバター（SEASON-25）。 */
   botActor?: ActorView;
 }): WrappedView {
   const { row, owner } = input;

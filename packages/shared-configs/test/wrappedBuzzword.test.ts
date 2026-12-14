@@ -30,7 +30,7 @@ const day = (i: number) => `2026-06-${String((i % 28) + 1).padStart(2, "0")}T12:
 const positives = (n: number, text = (i: number) => `楽しい日${i}`) =>
   Array.from({ length: n }, (_, i) => post(text(i), 2, day(i)));
 
-test("気分がプラスの投稿を、古い順に、本人のタイムゾーンでの月を付けて材料にする（SEASON-23）", () => {
+test("気分がプラスの投稿を、古い順に、本人のタイムゾーンでの月を付けて材料にする（SEASON-25）", () => {
   const posts = [
     post("二番目", 2, "2026-03-01T00:30:00+09:00"),
     post("一番目", 3, "2026-01-31T23:30:00+09:00"),

@@ -30,7 +30,7 @@ const input = {
   candidates: [candidate("カレー", 5, { excerpts: ["休みの日にカレー作った！"] }), candidate("散歩")],
 };
 
-test("拾う段階：投稿に書かれているとおりの形で、その人らしい言い回しを拾わせる（SEASON-23）", () => {
+test("拾う段階：投稿に書かれているとおりの形で、その人らしい言い回しを拾わせる（SEASON-25）", () => {
   const instruction = buildBuzzwordExtractInstruction(true);
   assert.match(instruction, /投稿に書かれているとおりの形/);
   assert.match(instruction, /カセットフーフー/);

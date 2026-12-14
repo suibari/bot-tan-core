@@ -94,7 +94,7 @@ test("本人には気分・時間帯ごとの件数・回数を返す（SEASON-0
   await wrapped("did:plc:a");
   const view = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:a", now: afterSnapshot });
   assert.equal(view.status, "ready");
-  // 流行語大賞は本人にも回数を付けない。頻度だけの言葉の順位は返さない（SEASON-23）。
+  // 流行語大賞は本人にも回数を付けない。頻度だけの言葉の順位は返さない（SEASON-25）。
   assert.deepEqual(view.buzzwords, buzzwords);
   assert.equal("words" in view, false);
   assert.equal(view.emojis?.[0].count, 30);
@@ -146,7 +146,7 @@ test("シェアしていなければ他人には NotFound、シェア中は回�
   await putWrappedShare("did:plc:a", 2026, true);
   const view = await getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot });
   assert.deepEqual(view.buzzwords, buzzwords);
-  // 一言には botたんのアバターを添える（SEASON-23）。
+  // 一言には botたんのアバターを添える（SEASON-25）。
   assert.equal(view.botActor?.did, "did:plc:bot");
   assert.equal(view.botActor?.avatar, "/api/blob/did%3Aplc%3Abot/bafyavatar");
   assert.equal("words" in view, false);
@@ -161,7 +161,7 @@ test("シェアしていなければ他人には NotFound、シェア中は回�
   assert.equal(await getSharedWrappedYear("did:plc:a"), undefined);
 });
 
-test("流行語大賞が無い・まだ選んでいない結果には欄を付けない（SEASON-23）", { skip }, async () => {
+test("流行語大賞が無い・まだ選んでいない結果には欄を付けない（SEASON-25）", { skip }, async () => {
   await wrapped("did:plc:a", "ready", false, []);
   await wrapped("did:plc:z", "ready", false, null);
   const empty = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:a", now: afterSnapshot });

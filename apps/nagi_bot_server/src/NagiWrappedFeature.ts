@@ -257,7 +257,7 @@ export function buildWrappedReviewInput(material: WrappedMaterial, stats: Wrappe
 }
 
 /**
- * 総評の材料と一緒に固定する保存形。流行語大賞の材料の投稿（SEASON-23）も同じ時点で選んで入れる。
+ * 総評の材料と一緒に固定する保存形。流行語大賞の材料の投稿（SEASON-25）も同じ時点で選んで入れる。
  * 総評の生成（generateWrappedReview）は buzzword を読まない。
  */
 export type StoredWrappedReviewInput = WrappedReviewInput & { buzzword?: WrappedBuzzwordInput };
@@ -313,7 +313,7 @@ export async function sweepWrapped(year: number, now: Date, limit: number): Prom
 }
 
 /**
- * 流行語大賞を選んで保存する（SEASON-23）。総評より先に一度だけ作り、総評の再試行では作り直さない。
+ * 流行語大賞を選んで保存する（SEASON-25）。総評より先に一度だけ作り、総評の再試行では作り直さない。
  * 生成に失敗しても総評は止めず、空配列（欄を出さない）にする。頻度だけの機械的な大賞には落とさない。
  */
 async function writeWrappedBuzzwords(did: string, year: number, input: StoredWrappedReviewInput): Promise<void> {

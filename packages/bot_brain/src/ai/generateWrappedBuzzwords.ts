@@ -17,7 +17,7 @@ import { rejectChronicleTone } from "./generateChronicleMonth.js";
 import { generateContentWithRetry } from "./util.js";
 
 /**
- * ふりかえりの全肯定流行語大賞（nagi_client openspec SEASON-23）。二段階方式。
+ * ふりかえりの全肯定流行語大賞（nagi_client openspec SEASON-25）。二段階方式。
  *
  * 1. 拾う：材料の投稿を月ごとの小さなまとまりで LLM に読ませ、その人らしい言い回し・口ぐせ・略し方・フレーズ・
  *    顔文字を拾わせる。投稿に書かれているとおりに出てくる言葉だけを残す。
@@ -452,7 +452,7 @@ export async function generateWrappedBuzzwords(input: WrappedBuzzwordInput): Pro
   const awards: WrappedBuzzword[] = [];
   for (const candidate of ranked.slice(0, BUZZWORD_MAX_TRIES)) {
     if (awards.length >= BUZZWORD_MAX_AWARDS) break;
-    // ハッシュタグは1つまで（SEASON-23）。
+    // ハッシュタグは1つまで（SEASON-25）。
     if (candidate.term.startsWith("#") && awards.some((a) => a.term.startsWith("#"))) continue;
     for (let attempt = 0; attempt < COMMENT_ATTEMPTS; attempt += 1) {
       const comment = await writeBuzzwordComment(candidate, candidate.term, input.japanese, awards.length === 0);
