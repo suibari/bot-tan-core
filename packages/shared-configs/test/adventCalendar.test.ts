@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   adventDueDays,
   adventOpenedDay,
+  isAdventCardDay,
   adventCandidateTier,
   adventPublishAt,
   joinedInAdventMonth,
@@ -17,6 +18,15 @@ test("公開は JST 0:00、選出はその1時間前", () => {
   assert.equal(adventOpenedDay(2026, new Date("2026-11-30T14:30:00Z")), 0);
   assert.equal(adventOpenedDay(2026, new Date("2026-11-30T15:00:00Z")), 1);
   assert.equal(adventOpenedDay(2026, new Date("2026-12-31T00:00:00Z")), 25);
+});
+
+test("カードを選ぶのは24日まで。25日は開くが選ばない", () => {
+  const days = adventDueDays(2026, new Date("2026-12-31T00:00:00Z"));
+  assert.equal(days.length, 24);
+  assert.equal(days.at(-1), 24);
+  assert.equal(isAdventCardDay(24), true);
+  assert.equal(isAdventCardDay(25), false);
+  assert.equal(isAdventCardDay(0), false);
 });
 
 test("12月の始めた人は JST で判定する", () => {

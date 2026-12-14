@@ -7,7 +7,7 @@ import {
   NAGI_INGEST_COLLECTIONS,
   appviewRecordUri,
 } from "@bsky-affirmative-bot/nagi-lexicon";
-import { isAdventDay } from "@bsky-affirmative-bot/shared-configs";
+import { isAdventCardDay } from "@bsky-affirmative-bot/shared-configs";
 import { config } from "../config.js";
 import { applyMutation } from "../ingest/applyMutation.js";
 import { botWriteWatch } from "../ingest/botWriteWatch.js";
@@ -266,8 +266,8 @@ internal.post("/notifications/advent", async (req, res, next) => {
       res.status(400).json({ error: "did is required" });
       return;
     }
-    if (!Number.isInteger(year) || !isAdventDay(day)) {
-      res.status(400).json({ error: "year and day (1-25) are required" });
+    if (!Number.isInteger(year) || !isAdventCardDay(day)) {
+      res.status(400).json({ error: "year and day (1-24) are required" });
       return;
     }
     const date = `${year}-12-${String(day).padStart(2, "0")}`;

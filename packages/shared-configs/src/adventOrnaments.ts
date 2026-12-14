@@ -11,14 +11,20 @@ import { ADVENT_DAYS, adventPublishAt } from "./adventCalendar.js";
 export type AdventOrnamentPosition = { x: number; y: number };
 
 /**
- * 人数によらない固定の枠。日ごとの飾り（木の幅の 11%）・右下の番号札・星から余白を取り、
- * 枠どうしもアバターの丸（木の幅の 4%）が重ならない間隔で置いてある。
+ * 人数によらない固定の枠。日ごとの飾り（木の幅の 5%）・右下の番号札から余白を取り、星（てっぺん）より
+ * 下に置く。枠どうしはアバターの丸（幅の 5%）が重ならない間隔（幅の 10% 以上）にしてある。
  * nagi_client の `ADVENT_ORNAMENT_SOCKETS` と同じ値（25日より前の空の枠を描くのに使う）。
  */
 export const ADVENT_ORNAMENT_SOCKETS: readonly AdventOrnamentPosition[] = [
-  [500, 220], [355, 545], [645, 545], [500, 550], [295, 660], [435, 660], [565, 660], [705, 660],
-  [235, 785], [365, 785], [500, 785], [635, 785], [765, 785],
-  [140, 895], [275, 895], [405, 895], [515, 895], [650, 895], [780, 895],
+  [500, 280],
+  [440, 345], [560, 345],
+  [385, 445], [500, 450], [615, 445],
+  [310, 535], [450, 535], [550, 535], [710, 535],
+  [370, 610], [500, 605], [650, 600],
+  [310, 675], [450, 675], [550, 675], [690, 675],
+  [150, 780], [305, 755], [430, 755], [570, 755], [695, 755], [850, 780],
+  [240, 820], [365, 820], [500, 815], [635, 820], [760, 820],
+  [100, 895], [200, 895], [300, 895], [400, 895], [500, 895], [600, 895], [700, 895], [800, 895], [900, 895],
 ].map(([x, y]) => ({ x, y }));
 
 /** これを超えたら、ログイン中でもほかの人の飾りを光の点にする（nagi_client 側の判断）。 */
@@ -54,27 +60,25 @@ const DAY_ROW_Y = [83, 70.5, 58.5, 47, 36, 25.5] as const;
 const TREE_TOP_Y = 9;
 const TREE_BASE_Y = 91;
 const halfWidth = (y: number) => ((y - TREE_TOP_Y) / (TREE_BASE_Y - TREE_TOP_Y)) * 46;
-const DAY_SLOTS: { x: number; y: number; r: number }[] = [
-  ...DAY_ROWS.flatMap((count, row) => {
-    const y = DAY_ROW_Y[row];
-    const half = halfWidth(y) * 0.8;
-    return Array.from({ length: count }, (_, i) => ({
-      x: 50 - half + (2 * half * i) / (count - 1),
-      y,
-      r: 5.5,
-    }));
-  }),
-  { x: 50, y: 10, r: 10 },
-];
+const DAY_SLOTS = DAY_ROWS.flatMap((count, row) => {
+  const y = DAY_ROW_Y[row];
+  const half = halfWidth(y) * 0.8;
+  return Array.from({ length: count }, (_, i) => ({ x: 50 - half + (2 * half * i) / (count - 1), y }));
+});
+/** 日ごとの飾りの半径と、右下の番号札の中心・半径（幅の %）。 */
+const DAY_RADIUS = 2.5;
+const TAG = { dx: 2.2, dy: 1.9, r: 2 } as const;
+/** 星の下端より下にだけ置く（%）。星の位置には飾りを置かない。 */
+const ORNAMENT_TOP_Y = 22;
 /**
- * 日ごとの飾りと、その右下の番号札（星には無い）に重ならないか。光の点の当たり判定（幅の 3.6%）が
+ * 日ごとの飾りと、その右下の番号札に重ならないか。光の点の当たり判定（幅の 3.6%）が
  * 隠れて押せなくならないよう、半径ぶんの余白を取る。ツリーの箱は 4:5 なので、縦の % は横の 1.25 倍。
  */
 const clearOfDays = (x: number, y: number, margin: number) =>
   DAY_SLOTS.every(
     (slot) =>
-      Math.hypot(x - slot.x, (y - slot.y) * 1.25) >= slot.r + margin &&
-      (slot.r > 6 || Math.hypot(x - (slot.x + 4.3), (y - (slot.y + 3.4)) * 1.25) >= 2.8 + margin),
+      Math.hypot(x - slot.x, (y - slot.y) * 1.25) >= DAY_RADIUS + margin &&
+      Math.hypot(x - (slot.x + TAG.dx), (y - (slot.y + TAG.dy)) * 1.25) >= TAG.r + margin,
   );
 
 /**
@@ -83,7 +87,7 @@ const clearOfDays = (x: number, y: number, margin: number) =>
  */
 export function scatteredOrnamentPosition(seed: string): AdventOrnamentPosition {
   for (let attempt = 0; attempt < 64; attempt += 1) {
-    const y = 16 + (hash(`${seed}:${attempt}:y`) / 2 ** 32) * (89 - 16);
+    const y = ORNAMENT_TOP_Y + (hash(`${seed}:${attempt}:y`) / 2 ** 32) * (89 - ORNAMENT_TOP_Y);
     const half = halfWidth(y) * 0.9 - 1;
     const x = 50 + ((hash(`${seed}:${attempt}:x`) / 2 ** 32) * 2 - 1) * half;
     const position = { x: Math.round(x * 10), y: Math.round(y * 10) };
