@@ -9,6 +9,7 @@ import {
   pixelizeSprite,
   planMoodSprite,
   spriteChromaKey,
+  withSpriteWeather,
   type MoodSpritePlan,
 } from "../src/ai/moodSprite.js";
 
@@ -66,6 +67,35 @@ test("normalizeMoodSpritePlan draws only the friends who are there right now", (
 test("planMoodSprite does not ask gemma while sleeping", async () => {
   // Ollama が未設定でも Sleep は固定の描写を返す（呼べば例外になる）
   assert.equal(await planMoodSprite("Sleep", "夢の中で戦場を駆け抜けています"), SLEEP_SPRITE_PLAN);
+  assert.deepEqual(await planMoodSprite("Sleep", "夢の中です", "snowy"), { ...SLEEP_SPRITE_PLAN, weather: "snowy" });
+});
+
+test("normalizeMoodSpritePlan keeps outdoors only when she is outside", () => {
+  const base = { action: "She walks to the station.", people: [] };
+  assert.equal(normalizeMoodSpritePlan({ ...base, place: "outdoors" })?.outdoors, true);
+  assert.equal("outdoors" in normalizeMoodSpritePlan({ ...base, place: "indoors" })!, false);
+  assert.equal("outdoors" in normalizeMoodSpritePlan(base)!, false);
+});
+
+test("buildMoodSpritePrompt draws the weather around her, or through a window indoors", () => {
+  // 天気が無い・晴のときは従来どおり
+  const plain = buildMoodSpritePrompt(plan());
+  assert.equal(buildMoodSpritePrompt(withSpriteWeather(plan(), null)), plain);
+  assert.equal(buildMoodSpritePrompt(withSpriteWeather(plan(), "sunny")), plain);
+
+  const rainOut = buildMoodSpritePrompt(withSpriteWeather(plan({ outdoors: true }), "rainy"));
+  assert.match(rainOut, /umbrella/);
+  assert.doesNotMatch(rainOut, /window/);
+  const snowOut = buildMoodSpritePrompt(withSpriteWeather(plan({ outdoors: true }), "snowy"));
+  assert.match(snowOut, /snowflakes fall around her/);
+
+  const rainIn = buildMoodSpritePrompt(withSpriteWeather(plan(), "rainy"));
+  assert.match(rainIn, /window with raindrops/);
+  assert.doesNotMatch(rainIn, /umbrella/);
+  const snowAsleep = buildMoodSpritePrompt(withSpriteWeather(SLEEP_SPRITE_PLAN, "snowy"));
+  assert.match(snowAsleep, /window with snowflakes/);
+  // 天気の文はキー色の指定より前に置く
+  assert.ok(rainIn.indexOf("window") < rainIn.indexOf("chroma key"));
 });
 
 test("buildMoodSpritePrompt closes her eyes only while sleeping", () => {

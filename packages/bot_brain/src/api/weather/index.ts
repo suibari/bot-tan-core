@@ -58,3 +58,24 @@ export async function getYokohamaWeather(): Promise<string> {
     const code = response.data.current_weather.weathercode;
     return weatherCodeMap[code] || '不明';
 }
+
+/**
+ * 絵に出す天気の区分。Nagi の「いまのbotたん」のドット絵が使う（docs/mood-sprite.md）。
+ * 粒度は晴・雨・雪の3つでよい（2026-12 オーナー決定）。
+ */
+export type WeatherKind = "sunny" | "rainy" | "snowy";
+
+export const WEATHER_KINDS: readonly WeatherKind[] = ["sunny", "rainy", "snowy"];
+
+/**
+ * getYokohamaWeather の文字列を3区分に分ける。曇り・霧は晴に寄せ、霧雨・にわか雨・雷雨は雨にする。
+ * 空・「不明」・知らない文字列は null（天気を絵に出さない）。
+ */
+export function classifyWeather(weather: string | null | undefined): WeatherKind | null {
+    const text = weather?.trim();
+    if (!text || text === '不明') return null;
+    if (/雪/.test(text)) return 'snowy';
+    if (/雨/.test(text)) return 'rainy';
+    if (/晴|曇|くもり|霧/.test(text)) return 'sunny';
+    return null;
+}

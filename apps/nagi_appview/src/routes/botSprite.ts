@@ -28,6 +28,8 @@ export const getBotSprite: RequestHandler = async (_req, res, next) => {
       sprite: {
         id: sprite.id,
         status: sprite.status,
+        // 描いたときの横浜の天気の区分（sunny / rainy / snowy）。天気なしで描いた絵は null
+        weather: sprite.weather ?? null,
         image: `data:image/png;base64,${sprite.image}`,
         width: size.width,
         height: size.height,

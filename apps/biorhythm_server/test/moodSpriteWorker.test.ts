@@ -5,6 +5,8 @@ import type { MoodSpriteRow } from "@bsky-affirmative-bot/database";
 import {
   moodSpriteTick,
   resetMoodSpriteWorkerState,
+  rowWeather,
+  shouldRedrawForWeather,
   type MoodSpriteDeps,
 } from "../src/moodSpriteWorker.js";
 
@@ -12,6 +14,7 @@ const row = (overrides: Partial<MoodSpriteRow> = {}): MoodSpriteRow => ({
   id: 10,
   status: "FreeTime",
   mood: "全肯定たんは自室のソファでモルフォの隣に座っています。",
+  weather: null,
   state: "queued",
   plan: null,
   image: null,
@@ -148,4 +151,44 @@ test("does nothing while disabled", async () => {
   const { deps, calls } = fakeDeps({ enabled: () => false, take: async () => assert.fail("must not take") });
   await moodSpriteTick(deps);
   assert.deepEqual(calls, []);
+});
+
+test("passes the row's weather to planning and to the sleep pool", async () => {
+  resetMoodSpriteWorkerState();
+  const seen: unknown[] = [];
+  const { deps } = fakeDeps({
+    take: async () => row({ weather: "rainy" }),
+    plan: async (_status, _mood, weather) => {
+      seen.push(["plan", weather]);
+      return plan;
+    },
+  });
+  await moodSpriteTick(deps);
+  const sleeping = fakeDeps({
+    take: async () => row({ status: "Sleep", weather: "snowy" }),
+    pickSleep: async (_previousId, weather) => {
+      seen.push(["pickSleep", weather]);
+      return { id: 5, image: "c2xlZXA=", plan: { sleeping: true } };
+    },
+  });
+  await moodSpriteTick(sleeping.deps);
+  assert.deepEqual(seen, [["plan", "rainy"], ["pickSleep", "snowy"]]);
+});
+
+test("rowWeather ignores unknown or missing weather", () => {
+  assert.equal(rowWeather({ weather: "sunny" }), "sunny");
+  assert.equal(rowWeather({ weather: null }), null);
+  assert.equal(rowWeather({ weather: "foggy" }), null);
+});
+
+test("shouldRedrawForWeather queues a redraw only when the weather kind changes", () => {
+  const mood = "全肯定たんは駅へ歩いています。";
+  assert.equal(shouldRedrawForWeather("sunny", "rainy", mood), true);
+  assert.equal(shouldRedrawForWeather("rainy", "snowy", mood), true);
+  assert.equal(shouldRedrawForWeather("rainy", "rainy", mood), false);
+  // 起動直後の初回取得と、取れなかった天気では積まない
+  assert.equal(shouldRedrawForWeather(null, "rainy", mood), false);
+  assert.equal(shouldRedrawForWeather("sunny", null, mood), false);
+  // まだ mood が無ければ描くものが無い
+  assert.equal(shouldRedrawForWeather("sunny", "rainy", ""), false);
 });
