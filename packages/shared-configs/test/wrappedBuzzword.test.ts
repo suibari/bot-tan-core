@@ -4,6 +4,7 @@ import {
   BUZZWORD_MAX_CANDIDATES,
   buildBuzzwordBackground,
   completeFragment,
+  isGenericExpression,
   extractKaomoji,
   buzzwordExcerpt,
   extractBuzzwordPhrases,
@@ -148,7 +149,7 @@ test("単語だけでなく短い言い回しも候補にする", () => {
   assert.equal(extractBuzzwordPhrases("それはそう").some((p) => [...p].length < 5 && /^[ぁ-ん]+$/.test(p)), false);
 });
 
-test("ほかの利用者があまり使わない言葉を、よく使う言葉より先に並べ、珍しさを付ける", () => {
+test("ほかの利用者があまり使わない言葉に珍しさを付け、よく使う言葉は候補にしない", () => {
   const posts = [
     ...Array.from({ length: 5 }, (_, i) => post("ご飯おいしかった", 2, `2026-06-0${i + 1}T12:00:00+09:00`)),
     ...Array.from({ length: 3 }, (_, i) => post("盆栽の手入れ", 2, `2026-07-0${i + 1}T12:00:00+09:00`)),
@@ -158,9 +159,10 @@ test("ほかの利用者があまり使わない言葉を、よく使う言葉�
   const { candidates } = pickBuzzwordCandidates({ ...base, posts, background });
   const nuka = candidates.findIndex((c) => c.term.startsWith("盆栽"));
   const gohan = candidates.findIndex((c) => c.term === "ご飯");
-  assert.ok(nuka >= 0 && gohan >= 0 && nuka < gohan, JSON.stringify(candidates.map((c) => c.term)));
+  assert.ok(nuka >= 0, JSON.stringify(candidates.map((c) => c.term)));
   assert.equal(candidates[nuka].rarity, "only");
-  assert.equal(candidates[gohan].rarity, "common");
+  // ほかの利用者もよく使う言葉は候補にしない。
+  assert.equal(gohan, -1);
 });
 
 test("片方がもう片方を含み、出てくる投稿の数が近い言葉は長いほうだけ残す", () => {
@@ -203,10 +205,10 @@ test("顔文字も候補にする", () => {
 test("言い回し・顔文字は、同じくらいの名詞より前に並べる", () => {
   const posts = [
     ...Array.from({ length: 4 }, (_, i) => post("ガジェット買った", 2, `2026-06-0${i + 1}T12:00:00+09:00`)),
-    ...Array.from({ length: 4 }, (_, i) => post("いい感じにやっていき", 2, `2026-07-0${i + 1}T12:00:00+09:00`)),
+    ...Array.from({ length: 4 }, (_, i) => post("おやつ会議！", 2, `2026-07-0${i + 1}T12:00:00+09:00`)),
   ];
   const terms = pickBuzzwordCandidates({ ...base, posts }).candidates.map((c) => c.term);
-  const phrase = terms.indexOf("いい感じ");
+  const phrase = terms.findIndex((t) => t.endsWith("会議"));
   assert.ok(phrase >= 0 && phrase < terms.indexOf("ガジェット"), JSON.stringify(terms));
 });
 
@@ -235,4 +237,20 @@ test("Nagi と botたん自身の名前は候補にしない", () => {
   const terms = pickBuzzwordCandidates({ ...base, posts }).candidates.map((c) => c.term);
   assert.equal(terms.some((t) => /botたん|nagi/.test(t)), false, JSON.stringify(terms));
   assert.equal(terms.includes("ドーナツ"), true);
+});
+
+test("汎用語と強調・決まり文句だけの言い回しは、その人しか書かない形でも候補にしない", () => {
+  for (const term of ["好きすぎる", "ほんとすき", "とてもいい", "すぎて草", "みたいな感じ", "かもだけど", "おもしろい"])
+    assert.equal(isGenericExpression(term), true, term);
+  for (const term of ["超かぐ", "ぬか床", "プリン会議", "チンアナゴハット", "(*´ω`*)"])
+    assert.equal(isGenericExpression(term), false, term);
+});
+
+test("ほかの人もよく使う単語だけを組み合わせた言い回しは候補にしない", () => {
+  const posts = Array.from({ length: 5 }, (_, i) => post("ゲームのアイデア出し。チンアナゴハット", 2, `2026-06-0${i + 1}T12:00:00+09:00`));
+  const others = Array.from({ length: 20 }, (_, i) => ({ did: `did:plc:other${i}`, text: "ゲームとアイデア" }));
+  const background = buildBuzzwordBackground([...others, ...posts.map((p) => ({ did: "did:plc:me", text: p.text }))]);
+  const terms = pickBuzzwordCandidates({ ...base, posts, background }).candidates.map((c) => c.term);
+  assert.equal(terms.includes("ゲームのアイデア"), false, JSON.stringify(terms));
+  assert.equal(terms.some((t) => t.includes("チンアナゴハット")), true, JSON.stringify(terms));
 });

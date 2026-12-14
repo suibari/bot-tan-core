@@ -127,3 +127,44 @@ test("評価から、口ぐせ・ニッチな名前を優先し、有名な名�
   assert.deepEqual(picksFromRatings(undefined, candidates), []);
   assert.deepEqual(picksFromRatings([{ number: 2, kind: "汎用", fun: 5 }], candidates), []);
 });
+
+test("珍しさで並べ替え、その人しか使っていない言葉を強く優先する", () => {
+  const candidates = [
+    { term: "口ぐせA", excerpts: ["口ぐせAだよ"], months: [1], rarity: "rare" as const },
+    { term: "ニッチB", excerpts: ["ニッチBだよ"], months: [1], rarity: "only" as const },
+  ];
+  const picks = picksFromRatings(
+    [
+      { number: 1, kind: "口ぐせ", fun: 5, display: "口ぐせA" },
+      { number: 2, kind: "ニッチ", fun: 4, display: "ニッチB" },
+    ],
+    candidates,
+  );
+  // 口ぐせA: 5+2+1=8、ニッチB: 4+0+3=7 → 口ぐせAが先。fun が同じなら only が勝つ。
+  assert.deepEqual(picks.map((p) => p.display), ["口ぐせA", "ニッチB"]);
+  const tie = picksFromRatings(
+    [
+      { number: 1, kind: "ニッチ", fun: 4, display: "口ぐせA" },
+      { number: 2, kind: "ニッチ", fun: 4, display: "ニッチB" },
+    ],
+    candidates,
+  );
+  assert.deepEqual(tie.map((p) => p.display), ["ニッチB", "口ぐせA"]);
+});
+
+test("片方がもう片方を含む言葉は、短いほう（略し方）を1つだけ残す", () => {
+  const candidates = [
+    { term: "超かぐや姫", excerpts: ["超かぐや姫を観たい"], months: [1], rarity: "only" as const },
+    { term: "ドットコム", excerpts: ["ドットコムを取る"], months: [1], rarity: "only" as const },
+    { term: "超かぐ", excerpts: ["超かぐも楽しみ"], months: [1], rarity: "rare" as const },
+  ];
+  const picks = picksFromRatings(
+    [
+      { number: 1, kind: "ニッチ", fun: 5, display: "超かぐや姫" },
+      { number: 2, kind: "ニッチ", fun: 4, display: "ドットコム" },
+      { number: 3, kind: "口ぐせ", fun: 4, display: "超かぐ" },
+    ],
+    candidates,
+  );
+  assert.deepEqual(picks.map((p) => p.display), ["超かぐ", "ドットコム"]);
+});

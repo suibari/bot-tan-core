@@ -26,10 +26,11 @@ import { generateContentWithRetry } from "./util.js";
  * v2: 「好き／つながり／肯定」のような汎用語ばかり選ばれ、オーナー判定で「面白くない」となった（2026-12-14）。
  *     候補に珍しさ（ほかの利用者が使っているか）と言い回しを加え、くすっとする・その人だけの言葉を狙わせる。
  *     言葉の切れ端（「うどん食」）は、抜粋に実際に出てくる自然な形（「カレーうどん」）で表示できるようにした。
+ * v5: その人しか使っていない言葉を強く優先し、汎用的な言い回しは口ぐせらしくても選ばないようにした（2026-12-14、オーナー判定）。
  * v4: 選考を、大きな作品名より口ぐせ・略し方・変な固有名詞をあえて選ぶ方向に寄せた（2026-12-14、オーナー判定）。
  * v3: 一言を褒め言葉から、選考委員長botたんの選評（言葉の説明・使われ方・選んだ理由）に変えた（2026-12-14、オーナー指定）。
  */
-export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v4";
+export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v5";
 
 export const BUZZWORD_COMMENT_MAX_JA = 130;
 export const BUZZWORD_COMMENT_MAX_EN = 280;
@@ -76,13 +77,15 @@ export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): strin
   自分へのツッコミ（「ポンコツ」）、あいさつを崩したもの（「おはしゅけ」）のような種類の言葉。
 * 次に：**変な固有名詞・ニッチな名前。** その人の持ち物や自作のものの名前、マニアックなキャラや技の名前、
   それ自体がちょっと笑える名前（「チンアナゴハット」のような）。
-* 「珍しさ」が「この人しか使っていない」「ほとんど誰も使っていない」ものは、その人らしさが出やすいので優先する。
+* **「珍しさ」が「Nagi でこの人しか使っていない」言葉をいちばん強く優先する。** 次が「ほとんど誰も使っていない」言葉。
+  面白さと納得感が両立するのは、その人しか使わない言葉だから。
 * **誰でも知っている大きな作品名・ゲーム名・サービス名・一般的な趣味の用語**（たとえば有名なアニメやカードゲームのタイトルそのもの、
   「デッキ」「AI」のような用語）は、話題に多く出ていても優先しない。その作品の中のニッチな言葉や、その人独特の呼び方・略し方があれば、そちらを選ぶ。
 * 上の例の言葉そのものは候補に無いので選べない。種類の参考にだけする。
 * 作品の正式なタイトルは「有名」、その人独自の略し方や呼び方（タイトルを縮めたものなど）は「口ぐせ」にする。
-* ふつうの言葉が入っていても、その人独特の崩し方・強調・組み合わせ（ひらがな書き、「〜すぎて草」「〜すぎる」のような言い回し）は口ぐせとして扱う。
-  珍しさが「この人しか使っていない」言い回しは、汎用にしない。
+* **汎用的な言い回しは、口ぐせらしく見えても「汎用」にする。** 「〜すぎる」「ほんと〜」「〜みたいな感じ」「〜かもだけど」「〜すぎて草」
+  のように、誰でも言える言葉を組み合わせただけのものは、この人の書き方がたまたま珍しくても選ばない。
+  口ぐせとして選ぶのは、その人が作った言葉・独特の略し方・その人だけの語尾など、ほかの人からは出てこない言葉だけ。
 
 # 選ばないもの
 * **誰でも使う汎用的な言葉。** 「好き」「ありがとう」「楽しい」「うれしい」「最高」「すごい」「かわいい」「つながり」
@@ -270,6 +273,8 @@ const BUZZWORD_MAX_TRIES = BUZZWORD_MAX_AWARDS + 2;
  * あえて選ぶ方針にしたため、有名な名前は面白さを大きく割り引き、口ぐせを最優先にする。
  */
 const KIND_BONUS: Record<string, number> = { 口ぐせ: 2, ニッチ: 0, 有名: -2 };
+/** 珍しさの加点。その人しか使っていない言葉を強く優先する（オーナー判定、2026-12-14）。 */
+const RARITY_BONUS: Record<string, number> = { only: 3, rare: 1, common: -3 };
 /** これ未満の面白さの言葉は表彰しない。 */
 const MIN_FUN = 3;
 
@@ -288,12 +293,25 @@ export function picksFromRatings(ratings: unknown, candidates: BuzzwordCandidate
     if (!Number.isInteger(n) || n < 1 || n > candidates.length || rated.has(n)) continue;
     const bonus = KIND_BONUS[String(item?.kind)];
     if (bonus === undefined || !(fun >= MIN_FUN)) continue;
-    rated.set(n, { fun: fun + bonus, display: buzzwordDisplay(candidates[n - 1], item?.display) });
+    const rarity = candidates[n - 1].rarity;
+    rated.set(n, {
+      fun: fun + bonus + (rarity ? RARITY_BONUS[rarity] : 0),
+      display: buzzwordDisplay(candidates[n - 1], item?.display),
+    });
   }
   // 面白さが同じなら、候補の並び（その人らしさの順）が前のもの。
   const order = [...rated.keys()].sort((a, b) => rated.get(b)!.fun - rated.get(a)!.fun || a - b);
+  // 片方がもう片方を含む言葉（「超かぐや姫」と「超かぐ」）は同じものなので1つにする。候補では短いほうを
+  // 単独でも使っているときだけ両方残しているので、短いほう（その人の略し方）を、先に並んだほうの位置に置く。
+  const merged: number[] = [];
+  for (const pick of order) {
+    const term = candidates[pick - 1].term;
+    const at = merged.findIndex((m) => candidates[m - 1].term.includes(term) || term.includes(candidates[m - 1].term));
+    if (at < 0) merged.push(pick);
+    else if (term.length < candidates[merged[at] - 1].term.length) merged[at] = pick;
+  }
   const shown = new Set<string>();
-  return dropJoinedPicks(order, candidates)
+  return dropJoinedPicks(merged, candidates)
     .flatMap((pick) => {
       const display = rated.get(pick)!.display;
       // display をそろえた結果、同じ言葉になったものは1つにする。

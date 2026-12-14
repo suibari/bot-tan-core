@@ -54,6 +54,34 @@ const FUNCTION_WORDS = new Set([
   "ああいう", "どういう", "たくさん", "そのもの", "それぞれ", "いろいろ", "いろんな", "みたいな", "なんだか", "なんとなく",
   "やっぱり", "やはり", "けっこう", "わりと", "とにかく", "しっかり", "ちゃんと", "そもそも", "あらためて", "ついに",
 ]);
+/**
+ * 誰でも使う形容・強調・ネットの決まり文句。汎用的なポジティブワードとこれらだけでできた言い回し
+ * （「好きすぎる」「ほんとすき」「とてもいい」「すぎて草」）は、その人しか書かない形でも汎用的とみなす（オーナー判定、2026-12-14）。
+ */
+const GENERIC_PARTS = [
+  "おもしろい", "面白い", "すばらしい", "素晴らしい", "すばらしさ", "美しい", "きれい", "綺麗", "かっこいい", "やばい", "エモい",
+  "尊い", "いい", "良い", "よい", "ほんとうに", "ほんとに", "本当に", "ほんとう", "本当", "ほんと", "とても", "すごく", "めっちゃ",
+  "めちゃくちゃ", "まじで", "まじ", "マジ", "かなり", "すぎる", "すぎて", "すぎ", "過ぎる", "過ぎ", "草", "ｗ", "w",
+  "感じ", "みたいな", "みたい", "こんな", "そんな", "あんな", "かも", "だけど", "けど", "だから", "こそ", "かな", "思う", "思",
+];
+const GENERIC_WORDS_LONGEST_FIRST = (() => {
+  const all = new Set<string>();
+  return () => {
+    if (!all.size) for (const w of [...GENERIC_POSITIVE, ...GENERIC_PARTS]) all.add(w);
+    return [...all].sort((a, b) => b.length - a.length);
+  };
+})();
+
+/** 汎用語・強調・決まり文句と、助詞（ひらがな1〜2文字）を除くと何も残らないか。 */
+export function isGenericExpression(term: string): boolean {
+  let rest = term.toLowerCase();
+  for (const word of GENERIC_WORDS_LONGEST_FIRST()) rest = rest.split(word).join(" ");
+  return rest
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((piece) => /^[\p{Script=Hiragana}ー]{1,2}$/u.test(piece));
+}
+
 /** Nagi と botたん自身の名前。botたんが自分やこのサービスの名前を表彰するのは不自然なので外す。 */
 const SELF_NAMES = /botたん|bot-tan|ボットたん|nagi|全肯定/u;
 
@@ -324,6 +352,17 @@ export function buildBuzzwordBackground(posts: Iterable<{ did: string; text: str
 
 /** 珍しさを測れるだけの利用者がいないときは、頻度だけで並べる。 */
 const MIN_BACKGROUND_USERS = 5;
+const RARE_SHARE = 0.05;
+
+const othersUsing = (term: string, background: BuzzwordBackground) =>
+  Math.max(0, (background.usersByTerm.get(term) ?? 1) - 1);
+const isCommon = (term: string, background: BuzzwordBackground) =>
+  othersUsing(term, background) > Math.max(1, Math.floor(background.users * RARE_SHARE));
+
+function isCommonCombination(term: string, background: BuzzwordBackground): boolean {
+  const parts = extractBuzzwordTerms(term).filter((part) => part !== term);
+  return parts.length > 0 && parts.join("").length >= [...term].length / 2 && parts.every((part) => isCommon(part, background));
+}
 
 /** 「ご機嫌」の「嫌」は否定ではないので、部分一致の前に除く。 */
 const notNegative = (text: string) => text.replace(/機嫌/g, "");
@@ -411,7 +450,7 @@ export function pickBuzzwordCandidates(input: {
     const good = all.filter((u) => u.positive);
     if (good.length < BUZZWORD_MIN_TERM_POSTS || isNegativeTerm(unit)) continue;
     const term = completeFragment(unit, good.map((u) => u.post.text));
-    if (SELF_NAMES.test(term)) continue;
+    if (SELF_NAMES.test(term) || isGenericExpression(term)) continue;
     const moody = all.filter((u) => u.post.valence !== null);
     const negative = moody.filter((u) => (u.post.valence ?? 0) < 0).length;
     if (moody.length && negative / moody.length >= NEGATIVE_SHARE) continue;
@@ -430,19 +469,24 @@ export function pickBuzzwordCandidates(input: {
       if (text && !excerpts.includes(text)) excerpts.push(text);
     }
     // 本人を除いた、その言葉を使った利用者の数。
-    const others = background ? Math.max(0, (background.usersByTerm.get(term) ?? 1) - 1) : 0;
+    const others = background ? othersUsing(term, background) : 0;
     const idf = background ? Math.log(background.users / (others + 1)) : 1;
     const rarity: BuzzwordRarity | undefined = !background
       ? undefined
       : others === 0
         ? "only"
-        : others <= Math.max(1, Math.floor(background.users * 0.05))
+        : !isCommon(term, background)
           ? "rare"
           : "common";
+    // ほかの利用者もよく使う言葉は、その人らしさが無いので候補にしない（オーナー判定、2026-12-14）。
+    if (rarity === "common") continue;
+    // 言い回しは、組み立てている単語がどれもほかの人もよく使うものなら、ありふれた組み合わせとみなす（「ゲームのアイデア」）。
+    if (background && isCommonCombination(term, background)) continue;
     candidates.push({
       term,
       count: good.length,
-      score: Math.log2(1 + good.length) * Math.max(idf, 0.05) * (looksLikeExpression(term) ? EXPRESSION_BOOST : 1),
+      // 珍しさを強く効かせるため idf を二乗する。
+      score: Math.log2(1 + good.length) * Math.max(idf, 0.05) ** 2 * (looksLikeExpression(term) ? EXPRESSION_BOOST : 1),
       ...(rarity ? { rarity } : {}),
       excerpts,
       months: [...monthCounts]
