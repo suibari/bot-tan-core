@@ -73,6 +73,7 @@ export * from './scheduledPostNews.js';
 export * from './botMemoryPronunciation.js';
 export * from './researchJobs.js';
 export * from './drawingClaims.js';
+export * from './subscriberRegistration.js';
 export * from './songSelections.js';
 export * from './knownSongs.js';
 export * from './polaritySamples.js';
