@@ -97,7 +97,7 @@ async function main() {
   console.log(`[INFO][FEDI] loaded ${followers.count} followers`);
 
   // 返信は home。パブリックを返信で埋めない（misskey.io 規約、docs/fedi-bot.md）
-  // ダイレクトへの返事だけは、本人に届くダイレクトで返す（replyVisibilityFor）
+  // フォロワー限定にも home。ダイレクトへの返事だけは、本人に届くダイレクトで返す（replyVisibilityFor）
   const createReply = (target: MisskeyNote, text: string) =>
     api.createNote({ text, replyId: target.id, ...replyVisibilityFor(target) });
 

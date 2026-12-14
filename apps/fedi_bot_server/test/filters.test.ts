@@ -32,14 +32,11 @@ test("フォロワー限定・ダイレクトの投稿も対象にする（返�
   );
 });
 
-test("返信は元の投稿より広げない。ただし最大でも home", () => {
+test("返信はダイレクトにだけダイレクトで返し、それ以外は home", () => {
   assert.deepEqual(replyVisibilityFor({ visibility: "public", userId: "alice" }), { visibility: "home" });
   assert.deepEqual(replyVisibilityFor({ visibility: "home", userId: "alice" }), { visibility: "home" });
-  // botたんのフォロワー限定は投稿者のフォロワーとは別の人に見えるので、本人だけのダイレクトにする
-  assert.deepEqual(replyVisibilityFor({ visibility: "followers", userId: "alice" }), {
-    visibility: "specified",
-    visibleUserIds: ["alice"],
-  });
+  // フォロワー限定にダイレクトで返すと個別に話しかけられた形になるので、home で返す
+  assert.deepEqual(replyVisibilityFor({ visibility: "followers", userId: "alice" }), { visibility: "home" });
   assert.deepEqual(replyVisibilityFor({ visibility: "specified", userId: "alice" }), {
     visibility: "specified",
     visibleUserIds: ["alice"],
