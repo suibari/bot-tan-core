@@ -26,11 +26,12 @@ import { generateContentWithRetry } from "./util.js";
  * v2: 「好き／つながり／肯定」のような汎用語ばかり選ばれ、オーナー判定で「面白くない」となった（2026-12-14）。
  *     候補に珍しさ（ほかの利用者が使っているか）と言い回しを加え、くすっとする・その人だけの言葉を狙わせる。
  *     言葉の切れ端（「うどん食」）は、抜粋に実際に出てくる自然な形（「カレーうどん」）で表示できるようにした。
+ * v3: 一言を褒め言葉から、選考委員長botたんの選評（言葉の説明・使われ方・選んだ理由）に変えた（2026-12-14、オーナー指定）。
  */
-export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v2";
+export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v3";
 
-export const BUZZWORD_COMMENT_MAX_JA = 70;
-export const BUZZWORD_COMMENT_MAX_EN = 200;
+export const BUZZWORD_COMMENT_MAX_JA = 120;
+export const BUZZWORD_COMMENT_MAX_EN = 280;
 /** 一言が検査に通らなかったときに書き直させる回数。 */
 const COMMENT_ATTEMPTS = 3;
 
@@ -61,7 +62,7 @@ function describeCandidate(candidate: BuzzwordCandidate): string {
 }
 
 export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): string =>
-  `あなた（botたん）は、Nagi のふりかえりで「全肯定流行語大賞」を選びます。
+  `あなた（botたん）は、Nagi のふりかえりの「全肯定流行語大賞」の選考委員長として、受賞する言葉を選びます。
 この人がこの1年、楽しい場面でよく使っていた**この人ならではの言葉**を表彰します。
 本人が読んで「あったあった！」とくすっと笑えて、ほかの人が見ても「この人らしいな」と分かるものが理想です。
 本人が読み、望めばシェアして他の人にも見られます。ここでは**選ぶだけ**です。一言はあとで別に書きます。
@@ -105,25 +106,40 @@ ${list}
 
 export const buildBuzzwordCommentInstruction = (input: { japanese: boolean; grand: boolean }): string => {
   const lang = input.japanese ? "日本語" : "英語";
-  const length = input.japanese ? `1〜2文、${BUZZWORD_COMMENT_MAX_JA}文字以内` : `1–2 sentences, within ${BUZZWORD_COMMENT_MAX_EN} characters`;
-  return `あなた（botたん）は、Nagi のふりかえりの「全肯定流行語大賞」で、${input.grand ? "**大賞**" : "ノミネート"}に選ばれた言葉に一言を添えます。
-最後に渡す言葉と、本人がその言葉を使った投稿の抜粋を読んで、
-**この人がどんな場面でこの言葉をよく使っていたか**を、本人に語りかけるように${lang}で書きます。
-本人が読み、望めばシェアして他の人にも見られます。
+  const length = input.japanese
+    ? `2〜3文、${BUZZWORD_COMMENT_MAX_JA}文字以内`
+    : `2–3 sentences, within ${BUZZWORD_COMMENT_MAX_EN} characters`;
+  return `あなた（botたん）は、Nagi の「全肯定流行語大賞」の**選考委員長**です。
+${input.grand ? "**大賞**" : "ノミネート"}に選んだ言葉に、委員長としての**選評**を${lang}で書きます。
+選評は褒め言葉だけではなく、「その言葉が何を指すか」「この人がどんな場面で使っていたか」「なぜ選んだか（どこがよいか）」を、この順に書きます。
+最後に渡す言葉と、本人がその言葉を使った投稿の抜粋だけを根拠にします。本人が読み、望めばシェアして他の人にも見られます。
+
+# 選評の組み立て
+1. **言葉の説明。** その言葉が何か（作品名・ゲーム・道具・食べ物・口ぐせ・語尾など）を、知らない人にも分かるように短く言う。
+   口ぐせや言い回しなら、どんなニュアンスの言葉かを言う。
+   略称なら、元の言葉が抜粋に書かれているときだけ、抜粋に書かれているとおりの形で元の言葉を言う（勝手に縮めたり言い換えたりしない）。
+   抜粋から分からない意味は作らない。
+2. **使われ方。** 抜粋から、その言葉が出てきた具体的な場面（何をしていたとき・何について・どんな言い方で）を1つか2つ挙げる。
+3. **選んだ理由。** その言葉のどこがよいか、どこがこの人らしいかを、委員長として言い切る。
+   「素敵」「情熱」「こだわり」「愛が詰まった」のような、どの言葉にも言える理由で済ませない。
+   その言葉ならではの良さ（響きや言い方の面白さ、略し方のセンス、場面とのぴったり具合など）を具体的に言う。
+   その言葉が Nagi でこの人だけの言葉なら、そのことを理由にしてよい。
+   ${input.grand ? "大賞なので、最後に「大賞おめでとう」の気持ちを込めてよい。" : "ノミネートなので、さらっと明るく。"}
+
+選評の例（口ぐせ「〜どん」の場合）：
+「『〜どん』は、気合を入れたいときに付ける、トレードマークの語尾だよ。目標に向かってがんばるときや、自分を奮い立たせたいときにいつも添えられてたね。見てるだけで応援したくなる、あなたらしい語尾として選んだよ！」
+（例の言葉や内容は使わない。組み立てだけをまねる）
 
 # 書き方
 * 長さは ${length}。改行しない。
-* **具体的に書く。** 抜粋から、その言葉が出てきた場面（何をしていたとき・何について・どんな言い方で）を1つか2つ拾い、
-  その言葉の面白さや、その人らしさが伝わるようにする。くすっと笑えるツッコミや、からかわない程度のいじりはよい。
-* 「〜が伝わってくるね」「〜を大切にしてるんだね」「素敵だね」「かっこいいね」「クリエイティブだね」のような、
-  どの言葉にも言えるまとめ方や褒め方で終わらせない。抜粋に出てくる具体的な物・出来事・言い方を必ず1つ入れる。
-* その言葉が Nagi でこの人だけの言葉なら、そのことに触れてもよい（「〇〇といえばあなた」など）。
-  ${input.grand ? "大賞なので、最後に「大賞おめでとう」の気持ちを込める。" : "ノミネートなので、さらっと明るく。"}
-* **うれしい・楽しい場面だけを書く。** 抜粋につらいこと・疲れ・悩みが出てきても、一言では触れない。
-* 抜粋の文章をそのまま長く写さない。抜粋に無いことを足さない。行為の主体と時制を取り違えない。
+* 「素敵だね」「かっこいいね」「最高だね」「〜が伝わってくるね」「クリエイティブ」だけで終わる、どの言葉にも言える褒め方にしない。
+* **うれしい・楽しい場面だけを書く。** 抜粋につらいこと・疲れ・悩みが出てきても、選評では触れない。
+* 抜粋の文章をそのまま長く写さない。抜粋に無いことを足さない。言葉の意味が抜粋から分からないときは、言い切らずに使われ方から説明する。
+  行為の主体と時制を取り違えない。
 * **数字・回数・順位を書かない。** 「〇回」「1位」「いちばん多かった」は書かない。人や去年と比べない。
 * 相手は「あなた」と呼ぶ（「君」は使わない）。呼びかけを省いてもよい。
-* ほかの人の名前、URL・ハッシュタグ・メンションを書かない。見出しや「一言：」などの作業メモを書かない。
+* ほかの人の名前、URL・ハッシュタグ・メンションを書かない。見出しや「選評：」などの作業メモを書かない。
+* 委員長でも口調はいつもの botたん。敬語にしない。
 ${TONE_RULES_JA}`;
 };
 
@@ -139,7 +155,8 @@ const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/gu;
 
 /** 載せられない一言なら理由を返す。通れば undefined。 */
 export function buzzwordCommentProblem(comment: string, japanese: boolean): string | undefined {
-  if (/[0-9０-９]/.test(comment)) return "number";
+  // 英字と続けて書かれた数字（「MX4D」「4DX」のような名前の一部）は回数・順位ではないので見逃す。
+  if (/[0-9０-９]/.test(comment.replace(/[A-Za-z]+[0-9]+[A-Za-z0-9]*|[0-9]+[A-Za-z]+[A-Za-z0-9]*/g, ""))) return "number";
   if (/https?:|[#＃@]\S/.test(comment)) return "link";
   if (META_PATTERN.test(comment)) return "meta leaked";
   if (containsNegativeWord(comment) || /比べ|compared/i.test(comment)) return "negative";
@@ -148,11 +165,11 @@ export function buzzwordCommentProblem(comment: string, japanese: boolean): stri
   if (/君(は|の|が|も|に|を|らし|って)/.test(comment)) return "pronoun";
   if (rejectChronicleTone(comment) || /いちばん多|一番多|most often|the most/i.test(comment)) return "counted";
   if (japanese) {
-    if (comment.length < 15 || comment.length > BUZZWORD_COMMENT_MAX_JA + 10) return "length";
+    if (comment.length < 40 || comment.length > BUZZWORD_COMMENT_MAX_JA + 10) return "length";
     if (!KANA.test(comment)) return "not japanese";
     if (/(です|ます|でした|ました|ください)[。！!]?$/.test(comment)) return "polite";
   } else {
-    if (comment.length < 20 || comment.length > BUZZWORD_COMMENT_MAX_EN + 20) return "length";
+    if (comment.length < 60 || comment.length > BUZZWORD_COMMENT_MAX_EN + 20) return "length";
     if ((comment.match(JAPANESE) ?? []).length > 2) return "english has japanese";
   }
   return undefined;
@@ -332,8 +349,8 @@ async function writeBuzzwordComment(
             comment: {
               type: Type.STRING,
               description: japanese
-                ? `botたんの一言（日本語・1〜2文・${BUZZWORD_COMMENT_MAX_JA}文字以内）。`
-                : `bot-tan's comment in English (1–2 sentences, within ${BUZZWORD_COMMENT_MAX_EN} characters).`,
+                ? `委員長botたんの選評（日本語・2〜3文・${BUZZWORD_COMMENT_MAX_JA}文字以内）。`
+                : `bot-tan's judging comment as committee chair, in English (2–3 sentences, within ${BUZZWORD_COMMENT_MAX_EN} characters).`,
             },
           },
           required: ["comment"],

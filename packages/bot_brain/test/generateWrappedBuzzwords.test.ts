@@ -33,6 +33,13 @@ test("選考の候補は番号つきで、本人の抜粋は指示のあとに�
   assert.match(instruction, /くすっと/);
 });
 
+test("一言は委員長の選評として、言葉の説明・使われ方・選んだ理由の順に書かせる", () => {
+  const instruction = buildBuzzwordCommentInstruction({ japanese: true, grand: true });
+  assert.match(instruction, /選考委員長/);
+  assert.match(instruction, /言葉の説明[\s\S]*使われ方[\s\S]*選んだ理由/);
+  assert.match(instruction, /敬語にしない/);
+});
+
 test("一言の指示は大賞とノミネートで書き分け、数字を禁じる", () => {
   assert.match(buildBuzzwordCommentInstruction({ japanese: true, grand: true }), /大賞おめでとう/);
   assert.match(buildBuzzwordCommentInstruction({ japanese: true, grand: false }), /さらっと/);
@@ -42,24 +49,28 @@ test("一言の指示は大賞とノミネートで書き分け、数字を禁�
 });
 
 test("一言の検査", () => {
-  const ok = "休みの日にカレーを作っては、うれしそうに報告してたね。大賞おめでとう！";
+  const ok = "「カレー」は、あなたがお休みの日にスパイスから作る定番ごはんだよ。できあがるたびにうれしそうに報告してたね。週末の楽しみが詰まった言葉として選んだよ、大賞おめでとう！";
   assert.equal(buzzwordCommentProblem(ok, true), undefined);
-  assert.equal(buzzwordCommentProblem("カレーを30回も作ってたね、すごいよ！おめでとう", true), "number");
+  assert.equal(buzzwordCommentProblem("「カレー」は休日の定番ごはんだよ。カレーを30回も作ってたね、すごいよ！おめでとう", true), "number");
+  assert.equal(
+    buzzwordCommentProblem("「超かぐ」は映画の略し方だね。MX4D版や4DXで観たいってワクワクしてたよ。略し方のかわいさで選んだよ！", true),
+    undefined,
+  );
   assert.equal(buzzwordCommentProblem("いちばん多く使った言葉だね、カレー大好きなんだね！", true), "counted");
-  assert.equal(buzzwordCommentProblem("休みの日にカレーを作っていましたね。おめでとうございます", true), "polite");
+  assert.equal(buzzwordCommentProblem("「カレー」は休日の定番ごはんです。休みの日にスパイスから作っては報告していましたね。おめでとうございます", true), "polite");
   assert.equal(buzzwordCommentProblem("一言：カレーが好きなんだね、休みの日はいつもカレー！", true), "meta leaked");
   assert.equal(buzzwordCommentProblem("短い", true), "length");
   assert.equal(buzzwordCommentProblem("TRPGのネタに仕込んでる君の遊び心、最高に面白いよ！", true), "pronoun");
   assert.equal(buzzwordCommentProblem("カレーへの愛がたっぷり伝わるよ。大賞おめでとう！", true), "generic");
   assert.equal(buzzwordCommentProblem("毎日の暮らしを大切にしてるんだね、すてきな言葉だよ！", true), "generic");
-  assert.equal(buzzwordCommentProblem("You always said this on cozy weekend cooking days!", false), undefined);
-  assert.equal(buzzwordCommentProblem("You always said 休みの日 on cozy weekend days!", false), "english has japanese");
+  assert.equal(buzzwordCommentProblem("Curry is your weekend go-to dish. You shared it every time a new pot came out of the kitchen, and that cozy joy is why it won!", false), undefined);
+  assert.equal(buzzwordCommentProblem("Curry is your weekend go-to dish. You shared it on 休みの日 every time a new pot came out of the kitchen!", false), "english has japanese");
 });
 
 test("ネガティブな場面や比較に触れた一言は通さない", () => {
   assert.equal(buzzwordCommentProblem("仕事の憂鬱を吹き飛ばしたいときに使ってたんだね、えらいよ！", true), "negative");
   assert.equal(buzzwordCommentProblem("自分の作品と比べながら、新しいのを買うときに使ってたね！", true), "negative");
-  assert.equal(buzzwordCommentProblem("ご機嫌な休日にカレーを作るとき、いつもこの言葉だったね！", true), undefined);
+  assert.equal(buzzwordCommentProblem("「カレー」は休日のごちそうだよ。ご機嫌な休日にカレーを作るとき、いつもこの言葉だったね！あなたの週末の顔として選んだよ。", true), undefined);
 });
 
 test("ふだん続けて書く言葉は、先に選んだほうだけ残す", () => {
