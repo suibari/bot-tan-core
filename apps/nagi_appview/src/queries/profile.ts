@@ -43,6 +43,7 @@ import {
 import { getApprovedNewsViews, type NewsLang } from "./positiveNews.js";
 import { emojiColumns, emojiView } from "../services/emoji.js";
 import { isBirthdayToday } from "../services/ageAssurance.js";
+import { dropInaccessibleListRows } from "./listVisibility.js";
 
 export function profileInterestKeywords(
   rows: readonly { keyword: string }[],
@@ -251,9 +252,17 @@ export async function getReactedFeed(opts: {
   // 「押したはずのものが無い」になるため、時系列の位置は保ったままプレースホルダにする。
   // 判定を kossori 列で行うので、URI が不透明化される前に押された既存のリアクションも
   // まとめて伏せられる（バックフィル不要）。
+  // リストから外れた人が以前押したリスト限定投稿も、同じプレースホルダにする（FEED-21）。
+  const visibleListRows = new Set(
+    (await dropInaccessibleListRows(postRows, opts.viewerDid)).map(({ post }) => post.uri),
+  );
   const hiddenKossoriUris = new Set(
     postRows
-      .filter(({ post }) => post.kossori && post.did !== opts.viewerDid)
+      .filter(
+        ({ post }) =>
+          (post.kossori && post.did !== opts.viewerDid) ||
+          (post.listOnly && !visibleListRows.has(post.uri)),
+      )
       .map(({ post }) => post.uri),
   );
   // 元投稿の情報は返さず、履歴カードに必要な「本人が押した絵文字」だけを解決する。

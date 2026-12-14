@@ -43,7 +43,10 @@ test("the affirmation feed excludes even the viewer own kossori threads", () => 
   assert.ok(text.includes("from nagi.posts as thread_root"), text);
   // ルート未解決は fail closed（共有TLと同じ）。
   assert.ok(text.includes("coalesce("), text);
-  assert.equal(params.includes("did:plc:self"), false);
+  // 閲覧者の DID はリスト限定の判定（FEED-21）にだけ使い、こっそりの判定には入れない。
+  assert.equal(text.includes("thread_root.did ="), false, text);
+  assert.ok(params.includes("did:plc:self"));
+  assert.ok(text.includes("list_member.member_did ="), text);
 });
 
 test("the affirmation feed applies actor and tag mutes", () => {
@@ -104,7 +107,15 @@ test("the daily-best pick only competes against posts the viewer can see", () =>
   assert.equal(text.includes("best_score.score >="), false);
   assert.ok(text.includes("best.deleted_at is null"), text);
   assert.ok(text.includes("best.reply_parent_uri is null"), text);
-  assert.equal(params.includes("did:plc:self"), false);
+  // 読めないリスト限定は代表を争わない（FEED-21）。閲覧者の DID はその判定にだけ使う。
+  assert.ok(text.includes("best.list_only"), text);
+  assert.ok(text.includes("best_member.member_did ="), text);
+  assert.ok(params.includes("did:plc:self"));
+});
+
+test("anonymous viewers never get list-only posts as the daily best", () => {
+  const { text } = render([dailyBestPerAuthor(undefined, true)]);
+  assert.ok(text.includes("not best.list_only"), text);
 });
 
 test("adults do not get the adult guard inside the daily-best subquery", () => {

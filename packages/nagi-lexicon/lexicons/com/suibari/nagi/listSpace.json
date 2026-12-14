@@ -1,0 +1,19 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.listSpace",
+  "defs": {
+    "main": {
+      "type": "space",
+      "description": "Nagi のリスト限定投稿を置く memberspace。持ち主1人に1つで、space key は home だけを使う。メンバーは持ち主のホームリストと botたんで、持ち主の投稿と、そのスレッドへのメンバーの返信・リアクションを書き手それぞれの repo に置く。読み手はメンバーと、メンバーが認可した Nagi AppView だけ。",
+      "key": "literal:home",
+      "title": "Nagi のリスト限定投稿",
+      "title:lang": {
+        "en": "Nagi list posts"
+      },
+      "collections": [
+        "com.suibari.nagi.post",
+        "com.suibari.nagi.reaction"
+      ]
+    }
+  }
+}

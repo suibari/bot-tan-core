@@ -521,6 +521,8 @@ export type PostView = {
   kossori?: boolean;
   /** ルート投稿から解決した、スレッド全体の有効なこっそり状態。 */
   threadKossori?: boolean;
+  /** リスト限定投稿のスレッド（持ち主のリスト space から取り込んだ行）。行ごとではなくスレッドで決まる。 */
+  threadListOnly?: boolean;
   /** 投稿後に編集された（AppView が cid 変化を観測した）か。UI の「編集済み」バッジ用。 */
   edited?: boolean;
   deleted?: boolean;

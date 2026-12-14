@@ -178,6 +178,10 @@ export const nagiPosts = nagiSchema.table(
     // reconcile の削除対象から外し、削除は PDS ではなく XRPC 経由にする。
     // 既存のこっそり投稿は PDS に正本があるので false のまま（バックフィルなし）。
     appviewOnly: boolean("appview_only").default(false).notNull(),
+    // 投稿者のリスト限定の space（memberspace）から取り込んだ行。読めるのは投稿者・投稿者の
+    // ホームリストの人・botたんだけ（nagi_client API-28）。こっそりと同じくスレッドルートが範囲を
+    // 所有し、返信はルートの値で判定する。URI は space のレコード（at:space/...）になる。
+    listOnly: boolean("list_only").default(false).notNull(),
     repoRev: text("repo_rev"),
     recordCreatedAt: timestamp("record_created_at", {
       withTimezone: true,
@@ -213,6 +217,24 @@ export const nagiPosts = nagiSchema.table(
     index("nagi_posts_text_trgm_idx").using("gin", t.text.op("gin_trgm_ops")),
   ],
 );
+
+/**
+ * 投稿者ごとのリスト限定の space（memberspace、skey は home）。取り込みの状態だけを持ち、
+ * 読める人の正本はホームリスト（private_list_members）とする（nagi_client API-27）。
+ */
+export const nagiListSpaces = nagiSchema.table("list_spaces", {
+  ownerDid: text("owner_did").primaryKey(),
+  /** at:space/<owner>/com.suibari.nagi.listSpace/home */
+  spaceUri: text("space_uri").notNull(),
+  syncedAt: timestamp("synced_at", { withTimezone: true }),
+  /** 直近の取り込みの失敗理由。運用確認用。 */
+  lastError: text("last_error"),
+  /** 直近の取り込みで検証や規則に通らず飛ばしたレコード数。 */
+  skippedRecords: integer("skipped_records").default(0).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
 
 /**
  * モデレーション判定の記録。allow / label / reject を問わず全件残す。

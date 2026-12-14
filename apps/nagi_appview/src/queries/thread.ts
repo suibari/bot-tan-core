@@ -1,4 +1,5 @@
 import { db, nagiPosts } from "@bsky-affirmative-bot/database";
+import { listOwnersVisibleTo } from "./listVisibility.js";
 import type { ThreadView } from "@bsky-affirmative-bot/nagi-lexicon";
 import { eq, or } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
@@ -24,12 +25,15 @@ export async function getThread(
   // 直接指定して来る経路なので、フィルタではなく 404 で存在ごと伏せる（「あるが読めない」と
   // 分かるだけで、誰がいつ書いたかの手がかりになるため）。
   const [root] = await db
-    .select({ did: nagiPosts.did, kossori: nagiPosts.kossori })
+    .select({ did: nagiPosts.did, kossori: nagiPosts.kossori, listOnly: nagiPosts.listOnly })
     .from(nagiPosts)
     .where(eq(nagiPosts.uri, rootUri))
     .limit(1);
   if (!root) throw new ApiError(404, "not_found", "Thread not found");
   if (root.kossori && root.did !== viewerDid)
+    throw new ApiError(404, "not_found", "Thread not found");
+  // リスト限定もこっそりと同じく、読めない人には存在ごと伏せる（FEED-21）。
+  if (root.listOnly && !(await listOwnersVisibleTo([root.did], viewerDid)).has(root.did))
     throw new ApiError(404, "not_found", "Thread not found");
 
   const rows = await db

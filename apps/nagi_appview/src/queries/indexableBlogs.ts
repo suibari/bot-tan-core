@@ -17,6 +17,7 @@ export function indexableBlogConditions(mutes: MuteSet, cursor?: [Date, string])
     isNull(nagiPosts.channelUri),
     isNull(nagiPosts.quoteUri),
     eq(nagiPosts.kossori, false),
+    eq(nagiPosts.listOnly, false),
     sql`${nagiPosts.moderationVersion} is not null`,
     sql`not (${nagiPosts.moderationLabels} && ${adultLabels})`,
     sql`not (${nagiPosts.selfLabels} && ${adultLabels})`,

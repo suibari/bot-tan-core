@@ -49,10 +49,11 @@ import { viewerIsAdult } from "../services/ageAssurance.js";
 import { loadPrivateListMemberDids } from "./privateList.js";
 import { postHasAnyTag } from "./tags.js";
 import { crosspostView } from "./crosspost.js";
+import { dropInaccessibleListRows, listVisibility } from "./listVisibility.js";
 import { isQuotablePostUri, trilinesView } from "./trilines.js";
 import { getTrilinesLikedMap } from "../services/trilinesLikes.js";
 import { getRadioQuoteViews } from "./radioShares.js";
-import { ADULT_LABELS_ARRAY, adultContentVisibility, operatorVisibility, searchPostVisibility } from "./postVisibility.js";
+import { ADULT_LABELS_ARRAY, adultContentVisibility, kossoriThreadVisibility, operatorVisibility, searchPostVisibility } from "./postVisibility.js";
 export { ADULT_LABELS_ARRAY, adultContentVisibility, searchPostVisibility } from "./postVisibility.js";
 export const encodeCursor = (date: Date, uri: string) =>
   Buffer.from(JSON.stringify([date.toISOString(), uri])).toString("base64url");
@@ -135,9 +136,12 @@ export function kossoriVisibility(viewerDid?: string): SQL {
   `;
 }
 
-/** 共有フィードは本人分も除外する。検索では本人分を許可する。 */
+/**
+ * 共有フィードは本人分のこっそりも除外する。検索では本人分を許可する。
+ * リスト限定は閲覧者で決まるので、timelineVisibilityFilters が listVisibility で別に絞る。
+ */
 export function sharedFeedVisibility(): SQL {
-  return searchPostVisibility();
+  return kossoriThreadVisibility();
 }
 
 /** 未成年ビューアが見てはいけない行か。SQL を通らない経路の最後の砦。 */
@@ -148,18 +152,30 @@ export function isAdultOnlyRow(post: typeof nagiPosts.$inferSelect): boolean {
   );
 }
 
+/** dailyBestPerAuthor の best 行に対する listVisibility。読めないリスト限定は代表を争わない。 */
+function listBestVisibility(viewerDid: string | undefined): SQL {
+  if (!viewerDid) return sql`not best.list_only`;
+  if (viewerDid === config.botDid) return sql`true`;
+  const owner = sql`split_part(coalesce(best.reply_root_uri, best.uri), '/', 2)`;
+  return sql`(not best.list_only or ${owner} = ${viewerDid} or exists (
+    select 1 from nagi.private_list_members as best_member
+    where best_member.owner_did = ${owner} and best_member.member_did = ${viewerDid}
+  ))`;
+}
+
 /**
  * my Nagi の「リストの動き」用。1人1件の最新ルート投稿を選ぶ経路なので、返信は候補に
  * 入れない（スレッド単位の最新活動順で見せるホームTLとは意味が違う）。
  */
 export function homeRootVisibility(
-  _homeDid: string,
+  homeDid: string,
   actorDids: string[],
 ): SQL[] {
   return [
     isNull(nagiPosts.replyParentUri),
     inArray(nagiPosts.did, actorDids),
     eq(nagiPosts.kossori, false),
+    listVisibility(homeDid),
   ];
 }
 export type PostRow = {
@@ -197,6 +213,7 @@ export async function hydratePostViews(
   // hydrate でも必ず落とす。未成年に成人向けを渡さないことをここ1箇所で担保する。
   if (!(await viewerIsAdult(viewerDid)))
     rows = rows.filter((r) => !isAdultOnlyRow(r.post));
+  rows = await dropInaccessibleListRows(rows, viewerDid);
   const uris = rows.map((r) => r.post.uri);
   const [reactions, operatorPosts, trilinesLiked] = await Promise.all([
     getReactionViews(uris, viewerDid),
@@ -392,6 +409,7 @@ export async function hydratePostViews(
         : {}),
       kossori: post.kossori || undefined,
       threadKossori: threadKossori || undefined,
+      threadListOnly: post.listOnly || undefined,
       deleted: deleted || undefined,
       ...(hiddenFromViewer
         ? { unavailableReason: "operator-hidden" as const }
@@ -854,6 +872,8 @@ export function timelineVisibilityFilters(
       ),
     );
   }
+  // リスト限定は持ち主・ホームリスト・botたんにだけ、どのタブにも出す（FEED-21）。
+  filters.push(listVisibility(opts.viewerDid));
   // 会話グループ化: 同スレッドに自分より後の共有可視投稿(=非削除・非bot返信)が無い投稿=代表
   // だけを残す。これで1スレッド1回・最新活動順になる。cursor/orderBy はそのまま代表に効く。
   // kossori判定は上の case 式が担うので、ここでは重複して書かない。
@@ -996,7 +1016,7 @@ export async function getTimeline(opts: {
  *
  * ミュートは考慮しない。著者ごと消えるので、その人の投稿は1件も出ず穴にならない。
  */
-export function dailyBestPerAuthor(_viewerDid: string | undefined, isAdult: boolean): SQL {
+export function dailyBestPerAuthor(viewerDid: string | undefined, isAdult: boolean): SQL {
   const adultFilter = isAdult
     ? sql``
     : sql`
@@ -1011,6 +1031,7 @@ export function dailyBestPerAuthor(_viewerDid: string | undefined, isAdult: bool
          where best.did = ${nagiPosts.did}
            and best.deleted_at is null
            and (best.did <> ${config.botDid} or best.reply_parent_uri is null)
+           and ${listBestVisibility(viewerDid)}
            and (best.indexed_at at time zone 'Asia/Tokyo')::date
              = (${nagiPosts.indexedAt} at time zone 'Asia/Tokyo')::date
            and case
