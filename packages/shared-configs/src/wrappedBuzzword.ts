@@ -20,7 +20,7 @@ import {
 export const BUZZWORD_MIN_POSITIVE_POSTS = 5;
 /** 候補にする言葉が出てくるポジティブな投稿の最小件数。 */
 export const BUZZWORD_MIN_TERM_POSTS = 3;
-export const BUZZWORD_MAX_CANDIDATES = 25;
+export const BUZZWORD_MAX_CANDIDATES = 40;
 /** 大賞1語とノミネート2語。 */
 export const BUZZWORD_MAX_AWARDS = 3;
 const EXCERPTS_PER_TERM = 3;
@@ -45,6 +45,21 @@ const NEGATIVE_ENGLISH_IN_TEXT = /\b(sad|tired|anxious|anxiety|depress\w*|hate|p
  * （2026-12-14 オーナー判定：「好き／つながり／肯定」は汎用的すぎて面白くない）。
  * 言い回しの一部としては残す（「ねこ好き」は候補になる）。
  */
+/**
+ * 文をつなぐだけの言葉（機能語）。言い回しを優先して並べると上に来やすいが、その人らしさは無いので外す。
+ * 「という〜」「を〜」で始まるものも同じ理由で外す（looksLikeFunctionWord）。
+ */
+const FUNCTION_WORDS = new Set([
+  "にとって", "について", "によって", "として", "ところが", "ところで", "ちなみに", "もっとも", "こういう", "そういう",
+  "ああいう", "どういう", "たくさん", "そのもの", "それぞれ", "いろいろ", "いろんな", "みたいな", "なんだか", "なんとなく",
+  "やっぱり", "やはり", "けっこう", "わりと", "とにかく", "しっかり", "ちゃんと", "そもそも", "あらためて", "ついに",
+]);
+/** Nagi と botたん自身の名前。botたんが自分やこのサービスの名前を表彰するのは不自然なので外す。 */
+const SELF_NAMES = /botたん|bot-tan|ボットたん|nagi|全肯定/u;
+
+const looksLikeFunctionWord = (unit: string) =>
+  FUNCTION_WORDS.has(unit) || /^(という|といった|を|にとって|として|について)/u.test(unit);
+
 const GENERIC_POSITIVE = new Set([
   "好き", "大好き", "すき", "だいすき", "ありがとう", "ありがとうございます", "感謝", "楽しい", "たのしい", "楽しみ",
   "楽しかった", "うれしい", "嬉しい", "うれしかった", "嬉しかった", "最高", "素敵", "すてき", "すごい", "凄い",
@@ -162,6 +177,30 @@ const WORD_CHAR = /[\p{L}\p{N}ー]/u;
  * （「カレー|を」のような助詞）伸ばさない。
  */
 export function completeFragment(term: string, texts: string[]): string {
+  return completeRight(completeLeft(term, texts), texts);
+}
+
+/**
+ * どの投稿でも、言葉の直前に同じ英字・カタカナ・漢字が続いていれば、そこまでを1つの言葉にする
+ * （英字とかなの境目で「bot|たんのお部屋」と切れるため）。ひらがなは助詞なので伸ばさない。
+ */
+function completeLeft(term: string, texts: string[]): string {
+  if (texts.length < 2) return term;
+  const befores = texts.map((text) => {
+    const lower = text.toLowerCase();
+    const at = lower.indexOf(term);
+    return at < 0 ? "" : lower.slice(0, at);
+  });
+  let head = "";
+  for (let i = 1; i <= PHRASE_MAX; i += 1) {
+    const prev = befores[0].at(-i);
+    if (!prev || !WORD_CHAR.test(prev) || HIRAGANA_CHAR.test(prev) || befores.some((b) => b.at(-i) !== prev)) break;
+    head = prev + head;
+  }
+  return head && [...head + term].length <= PHRASE_MAX + 3 ? head + term : term;
+}
+
+function completeRight(term: string, texts: string[]): string {
   if (!HIRAGANA_CHAR.test([...term].at(-1) ?? "") || texts.length < 2) return term;
   const rests = texts.map((text) => {
     const lower = text.toLowerCase();
@@ -186,7 +225,7 @@ const BREAK_AFTER = new Set([..."をがにはでともへやよねなかわぞ�
  * 次の語に続けて書かれていて、そこで切ると活用の途中（「おわっ|た」「仕込|んだ」「おい|しかっ」）になるか。
  */
 const cutsMidWord = (last: string, next: Token | undefined) => {
-  if (last.endsWith("っ")) return true;
+  if (last.endsWith("っ") || (next?.word && next.text.startsWith("っ"))) return true;
   if (!next?.word || !HIRAGANA.test(next.text)) return false;
   // ひらがなの語のあとにひらがなが続くときは、1文字の助詞だけを切れ目とみなす（「おい|しか|っ|た」）。
   if (HIRAGANA.test(last)) return !(next.text.length === 1 && BREAK_AFTER.has(next.text));
@@ -221,10 +260,51 @@ export function extractBuzzwordPhrases(text: string): string[] {
   return phrases;
 }
 
+const KAOMOJI = /[(（][^()（）\n]{1,12}[)）]/gu;
+const SYMBOL = /[^\p{L}\p{N}\s]/u;
+
+/**
+ * 顔文字（「(｀・ω・´)」「(笑)」のような括弧でくくった短い表情）。Intl.Segmenter では記号が単語にならず消えるため、
+ * 別に拾う。中身に記号を含むか、2文字以下のもの（「(笑)」「(仮)」）だけ。
+ */
+export function extractKaomoji(text: string): string[] {
+  return [...stripNonWords(text).matchAll(KAOMOJI)]
+    .map((m) => m[0].toLowerCase())
+    .filter((k) => {
+      const inner = [...k].slice(1, -1).join("");
+      return SYMBOL.test(inner) || [...inner.trim()].length <= 2;
+    })
+    .filter((k) => [...k.slice(1, -1).trim()].length > 0);
+}
+
+/**
+ * 口ぐせ・言い回し・顔文字らしい単位（ひらがなを含む4文字以上か、顔文字）。流行語大賞は大きな名詞より
+ * その人の言い回しを優先する方針（2026-12-14、オーナー判定）なので、候補の並びで少し前に出す。
+ */
+const EXPRESSION_BOOST = 1.5;
+function looksLikeExpression(term: string): boolean {
+  if (/^[(（].*[)）]$/u.test(term)) return true;
+  return [...term].length >= 4 && /\p{Script=Hiragana}/u.test(term);
+}
+
+/**
+ * 短いほうの言葉が、長いほうの一部としてではなく単独でも抜粋に出てくるか（「超かぐや姫」と、その略し方の「超かぐ」）。
+ * 単独で使っているなら、略し方や口ぐせとして別の言葉とみなす。
+ */
+function standsAlone(a: { term: string; excerpts: string[] }, b: { term: string; excerpts: string[] }): boolean {
+  const [short, long] = a.term.length <= b.term.length ? [a, b] : [b, a];
+  if (short.term === long.term) return false;
+  return short.excerpts.some((e) => {
+    const lower = e.toLowerCase();
+    return lower.includes(short.term) && lower.split(long.term).join("").includes(short.term);
+  });
+}
+
 /** 候補にする単位（単語と言い回し）。1つの投稿の中では重複しない。汎用的なポジティブワードは除く。 */
 export function extractBuzzwordUnits(text: string): Set<string> {
-  const units = new Set([...extractBuzzwordTerms(text), ...extractBuzzwordPhrases(text)]);
-  for (const unit of units) if (GENERIC_POSITIVE.has(unit)) units.delete(unit);
+  const units = new Set([...extractBuzzwordTerms(text), ...extractBuzzwordPhrases(text), ...extractKaomoji(text)]);
+  for (const unit of units)
+    if (GENERIC_POSITIVE.has(unit) || looksLikeFunctionWord(unit) || SELF_NAMES.test(unit)) units.delete(unit);
   return units;
 }
 
@@ -331,6 +411,7 @@ export function pickBuzzwordCandidates(input: {
     const good = all.filter((u) => u.positive);
     if (good.length < BUZZWORD_MIN_TERM_POSTS || isNegativeTerm(unit)) continue;
     const term = completeFragment(unit, good.map((u) => u.post.text));
+    if (SELF_NAMES.test(term)) continue;
     const moody = all.filter((u) => u.post.valence !== null);
     const negative = moody.filter((u) => (u.post.valence ?? 0) < 0).length;
     if (moody.length && negative / moody.length >= NEGATIVE_SHARE) continue;
@@ -361,7 +442,7 @@ export function pickBuzzwordCandidates(input: {
     candidates.push({
       term,
       count: good.length,
-      score: Math.log2(1 + good.length) * Math.max(idf, 0.05),
+      score: Math.log2(1 + good.length) * Math.max(idf, 0.05) * (looksLikeExpression(term) ? EXPRESSION_BOOST : 1),
       ...(rarity ? { rarity } : {}),
       excerpts,
       months: [...monthCounts]
@@ -379,7 +460,8 @@ export function pickBuzzwordCandidates(input: {
     const at = accepted.findIndex(
       (a) =>
         (a.term.includes(candidate.term) || candidate.term.includes(a.term)) &&
-        Math.min(a.count, candidate.count) / Math.max(a.count, candidate.count) >= 0.6,
+        Math.min(a.count, candidate.count) / Math.max(a.count, candidate.count) >= 0.6 &&
+        !standsAlone(a, candidate),
     );
     if (at < 0) accepted.push(candidate);
     else if ([...candidate.term].length > [...accepted[at].term].length) accepted[at] = candidate;

@@ -60,9 +60,10 @@ test("一言の検査", () => {
   assert.equal(buzzwordCommentProblem("「カレー」は休日の定番ごはんです。休みの日にスパイスから作っては報告していましたね。おめでとうございます", true), "polite");
   assert.equal(buzzwordCommentProblem("一言：カレーが好きなんだね、休みの日はいつもカレー！", true), "meta leaked");
   assert.equal(buzzwordCommentProblem("短い", true), "length");
+  assert.equal(buzzwordCommentProblem("`カレー`は休日のごちそうだよ。休みの日にスパイスから作っては報告してたね。香りまで届きそうな報告ぶりで選んだよ！", true), "markdown");
   assert.equal(buzzwordCommentProblem("TRPGのネタに仕込んでる君の遊び心、最高に面白いよ！", true), "pronoun");
-  assert.equal(buzzwordCommentProblem("カレーへの愛がたっぷり伝わるよ。大賞おめでとう！", true), "generic");
-  assert.equal(buzzwordCommentProblem("毎日の暮らしを大切にしてるんだね、すてきな言葉だよ！", true), "generic");
+  assert.equal(buzzwordCommentProblem("「カレー」は休日のごちそうだよ。カレーへの愛がたっぷり伝わってくるよ。大賞おめでとう！", true), "generic");
+  assert.equal(buzzwordCommentProblem("「カレー」は休日のごちそうだよ。毎日の暮らしがクリエイティブだね、すてきな言葉だから選んだよ！", true), "generic");
   assert.equal(buzzwordCommentProblem("Curry is your weekend go-to dish. You shared it every time a new pot came out of the kitchen, and that cozy joy is why it won!", false), undefined);
   assert.equal(buzzwordCommentProblem("Curry is your weekend go-to dish. You shared it on 休みの日 every time a new pot came out of the kitchen!", false), "english has japanese");
 });
@@ -100,7 +101,7 @@ test("表示する形は、抜粋に実際に出てきて候補と重なると�
   assert.equal(buzzwordDisplay({ term: "mgsd", excerpts: ["MGSDのガンダム"], months: [1] }, "mgsd"), "MGSD");
 });
 
-test("評価から、固有の言葉と口ぐせだけを面白さの順に並べる", () => {
+test("評価から、口ぐせ・ニッチな名前を優先し、有名な名前は後回しにして並べる", () => {
   const candidates = ["好きすぎる", "アイデア", "遊戯王", "グラボ", "ドットコム", "愚痴"].map((term) => ({
     term,
     excerpts: [`${term}の話`],
@@ -110,18 +111,19 @@ test("評価から、固有の言葉と口ぐせだけを面白さの順に並�
     [
       { number: 1, kind: "口ぐせ", fun: 4, display: "好きすぎる" },
       { number: 2, kind: "汎用", fun: 5, display: "アイデア" },
-      { number: 3, kind: "固有", fun: 5, display: "遊戯王" },
-      { number: 4, kind: "固有", fun: 2, display: "グラボ" },
-      { number: 5, kind: "固有", fun: 4, display: "ドットコム" },
+      { number: 3, kind: "有名", fun: 5, display: "遊戯王" },
+      { number: 4, kind: "ニッチ", fun: 2, display: "グラボ" },
+      { number: 5, kind: "ニッチ", fun: 4, display: "ドットコム" },
       { number: 6, kind: "除外", fun: 5, display: "愚痴" },
-      { number: 99, kind: "固有", fun: 5, display: "x" },
+      { number: 99, kind: "口ぐせ", fun: 5, display: "x" },
     ],
     candidates,
   );
-  assert.deepEqual(picks.map((p) => p.display), ["遊戯王", "好きすぎる", "ドットコム"]);
+  // 有名な作品名は面白さが高くても、口ぐせ・ニッチな名前より後ろ。
+  assert.deepEqual(picks.map((p) => p.display), ["好きすぎる", "ドットコム", "遊戯王"]);
   // 一言が書けなかったときの次点まで返す（最大5つ）。
   const many = Array.from({ length: 8 }, (_, i) => ({ term: `作品${"あいうえおかきく"[i]}`, excerpts: [`作品${"あいうえおかきく"[i]}`], months: [1] }));
-  assert.equal(picksFromRatings(many.map((_, i) => ({ number: i + 1, kind: "固有", fun: 4 })), many).length, 5);
+  assert.equal(picksFromRatings(many.map((_, i) => ({ number: i + 1, kind: "ニッチ", fun: 4 })), many).length, 5);
   assert.deepEqual(picksFromRatings(undefined, candidates), []);
   assert.deepEqual(picksFromRatings([{ number: 2, kind: "汎用", fun: 5 }], candidates), []);
 });

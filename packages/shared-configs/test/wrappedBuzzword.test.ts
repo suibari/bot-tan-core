@@ -4,6 +4,7 @@ import {
   BUZZWORD_MAX_CANDIDATES,
   buildBuzzwordBackground,
   completeFragment,
+  extractKaomoji,
   buzzwordExcerpt,
   extractBuzzwordPhrases,
   extractBuzzwordTerms,
@@ -105,7 +106,7 @@ test("否定的な言葉そのものは気分によらず外す", () => {
 
 test("候補は上限まで", () => {
   const words =
-    "カレー 散歩 映画 音楽 読書 旅行 写真 料理 珈琲 紅茶 公園 図書館 自転車 温泉 花火 紅葉 桜 雪景色 海辺 山登り 将棋 囲碁 釣り 盆栽 落語 俳句 茶道 書道 陶芸 登山".split(" ");
+    "カレー 散歩 映画 音楽 読書 旅行 写真 料理 珈琲 紅茶 公園 図書館 自転車 温泉 花火 紅葉 桜 雪景色 海辺 山登り 将棋 囲碁 釣り 盆栽 落語 俳句 茶道 書道 陶芸 登山 水族館 動物園 美術館 博物館 天体観測 編み物 刺繍 水彩画 油絵 写経 座禅 尺八 琴 三味線".split(" ");
   const posts = words.flatMap((word, w) =>
     Array.from({ length: 3 }, (_, i) => post(word, 2, `2026-06-${String(i + 1).padStart(2, "0")}T${String(w % 24).padStart(2, "0")}:00:00+09:00`)),
   );
@@ -155,7 +156,7 @@ test("ほかの利用者があまり使わない言葉を、よく使う言葉�
   const others = Array.from({ length: 20 }, (_, i) => ({ did: `did:plc:other${i}`, text: "ご飯たべた" }));
   const background = buildBuzzwordBackground([...others, ...posts.map((p) => ({ did: "did:plc:me", text: p.text }))]);
   const { candidates } = pickBuzzwordCandidates({ ...base, posts, background });
-  const nuka = candidates.findIndex((c) => c.term === "盆栽");
+  const nuka = candidates.findIndex((c) => c.term.startsWith("盆栽"));
   const gohan = candidates.findIndex((c) => c.term === "ご飯");
   assert.ok(nuka >= 0 && gohan >= 0 && nuka < gohan, JSON.stringify(candidates.map((c) => c.term)));
   assert.equal(candidates[nuka].rarity, "only");
@@ -175,8 +176,8 @@ test("片方がもう片方を含み、出てくる投稿の数が近い言葉�
 });
 
 test("活用の途中で切れた言い回しは拾わない", () => {
-  const phrases = extractBuzzwordPhrases("仕事おわった。ぬか漬けを仕込んだ");
-  assert.equal(phrases.some((p) => p.endsWith("おわっ") || p.endsWith("仕込")), false);
+  const phrases = extractBuzzwordPhrases("仕事おわった。ぬか漬けを仕込んだ。Nagiを使ってみた");
+  assert.equal(phrases.some((p) => p.endsWith("おわっ") || p.endsWith("仕込") || p.endsWith("を使")), false);
   // 文の書き出し（「自分は〜」「この〜」）は言い回しにしない。
   assert.deepEqual(extractBuzzwordPhrases("自分はBluesky派。この記事よかった").filter((p) => /^(自分|この)/.test(p)), []);
 });
@@ -187,4 +188,51 @@ test("作品名などの途中で切れた言葉は、どの投稿でも同じ�
   assert.equal(completeFragment("超かぐ", ["超かぐや姫", "超かぐら"]), "超かぐ");
   assert.equal(completeFragment("ほんとすき", ["ほんとすきって", "ほんとすきって"]), "ほんとすき");
   assert.equal(completeFragment("カレー", ["カレー作った", "カレー作る"]), "カレー");
+  // 英字とかなの境目で切れた頭も、どの投稿でも同じならつなぐ。助詞（ひらがな）はつながない。
+  assert.equal(completeFragment("たんのお部屋", ["botたんのお部屋に行った", "今日もbotたんのお部屋"]), "botたんのお部屋");
+  assert.equal(completeFragment("カレー", ["今日のカレー", "夜のカレー"]), "カレー");
+});
+
+test("顔文字も候補にする", () => {
+  assert.deepEqual(extractKaomoji("できた(｀・ω・´)ｷﾘｯ 明日も(笑) (これは普通の補足です)"), ["(｀・ω・´)", "(笑)"]);
+  const posts = Array.from({ length: 5 }, (_, i) => post("ラーメンうまい(*´ω`*)", 2, `2026-06-0${i + 1}T12:00:00+09:00`));
+  const terms = pickBuzzwordCandidates({ ...base, posts }).candidates.map((c) => c.term);
+  assert.equal(terms.includes("(*´ω`*)"), true);
+});
+
+test("言い回し・顔文字は、同じくらいの名詞より前に並べる", () => {
+  const posts = [
+    ...Array.from({ length: 4 }, (_, i) => post("ガジェット買った", 2, `2026-06-0${i + 1}T12:00:00+09:00`)),
+    ...Array.from({ length: 4 }, (_, i) => post("いい感じにやっていき", 2, `2026-07-0${i + 1}T12:00:00+09:00`)),
+  ];
+  const terms = pickBuzzwordCandidates({ ...base, posts }).candidates.map((c) => c.term);
+  const phrase = terms.indexOf("いい感じ");
+  assert.ok(phrase >= 0 && phrase < terms.indexOf("ガジェット"), JSON.stringify(terms));
+});
+
+test("文をつなぐだけの言葉は候補にしない", () => {
+  const posts = Array.from({ length: 5 }, (_, i) =>
+    post("ちなみにこれは自分にとって、という点で、を通じてドーナツ", 2, `2026-06-0${i + 1}T12:00:00+09:00`),
+  );
+  const terms = pickBuzzwordCandidates({ ...base, posts }).candidates.map((c) => c.term);
+  for (const word of ["ちなみに", "にとって", "という点", "を通じて"]) assert.equal(terms.includes(word), false, word);
+});
+
+test("短いほうを単独でも使っていれば、略し方として両方残す", () => {
+  const posts = [
+    ...Array.from({ length: 4 }, (_, i) => post("超かぐや姫を観たい", 2, `2026-06-0${i + 1}T12:00:00+09:00`)),
+    post("もちろん超かぐも楽しみ", 2, "2026-07-01T12:00:00+09:00"),
+  ];
+  const terms = pickBuzzwordCandidates({ ...base, posts }).candidates.map((c) => c.term);
+  assert.equal(terms.includes("超かぐ"), true, JSON.stringify(terms));
+  assert.equal(terms.includes("超かぐや姫"), true, JSON.stringify(terms));
+});
+
+test("Nagi と botたん自身の名前は候補にしない", () => {
+  const posts = Array.from({ length: 5 }, (_, i) =>
+    post("botたんのお部屋でNagiを触った。ドーナツ", 2, `2026-06-0${i + 1}T12:00:00+09:00`),
+  );
+  const terms = pickBuzzwordCandidates({ ...base, posts }).candidates.map((c) => c.term);
+  assert.equal(terms.some((t) => /botたん|nagi/.test(t)), false, JSON.stringify(terms));
+  assert.equal(terms.includes("ドーナツ"), true);
 });

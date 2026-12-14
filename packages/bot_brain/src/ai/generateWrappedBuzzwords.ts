@@ -26,11 +26,12 @@ import { generateContentWithRetry } from "./util.js";
  * v2: 「好き／つながり／肯定」のような汎用語ばかり選ばれ、オーナー判定で「面白くない」となった（2026-12-14）。
  *     候補に珍しさ（ほかの利用者が使っているか）と言い回しを加え、くすっとする・その人だけの言葉を狙わせる。
  *     言葉の切れ端（「うどん食」）は、抜粋に実際に出てくる自然な形（「カレーうどん」）で表示できるようにした。
+ * v4: 選考を、大きな作品名より口ぐせ・略し方・変な固有名詞をあえて選ぶ方向に寄せた（2026-12-14、オーナー判定）。
  * v3: 一言を褒め言葉から、選考委員長botたんの選評（言葉の説明・使われ方・選んだ理由）に変えた（2026-12-14、オーナー指定）。
  */
-export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v3";
+export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v4";
 
-export const BUZZWORD_COMMENT_MAX_JA = 120;
+export const BUZZWORD_COMMENT_MAX_JA = 130;
 export const BUZZWORD_COMMENT_MAX_EN = 280;
 /** 一言が検査に通らなかったときに書き直させる回数。 */
 const COMMENT_ATTEMPTS = 3;
@@ -68,10 +69,20 @@ export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): strin
 本人が読み、望めばシェアして他の人にも見られます。ここでは**選ぶだけ**です。一言はあとで別に書きます。
 
 # 選びたいもの（上ほど優先）
-* その人だけの言葉・独特の言い回し・口ぐせ・自分で作った言葉。顔文字や決まり文句でもよい。
-* 好きな作品名・キャラ・ゲーム・食べ物・場所・道具・趣味の用語など、**具体的な固有の言葉**。
+**あえて面白い言葉を選ぶ。** 流行語大賞なので、まじめに「よく話題にしたもの」を選ぶのではなく、
+「その言い方するの、あなただけ！」とツッコミたくなる言葉を選ぶ。
+* いちばん優先：**その人だけの言い回し・略し方・口ぐせ・語尾・造語・あいさつの崩し方・顔文字。**
+  たとえば、気合の入った語尾（「〜どん」）、独特の略し方（「おめあり」）、仲間の呼び方（「いつメン」）、
+  自分へのツッコミ（「ポンコツ」）、あいさつを崩したもの（「おはしゅけ」）のような種類の言葉。
+* 次に：**変な固有名詞・ニッチな名前。** その人の持ち物や自作のものの名前、マニアックなキャラや技の名前、
+  それ自体がちょっと笑える名前（「チンアナゴハット」のような）。
 * 「珍しさ」が「この人しか使っていない」「ほとんど誰も使っていない」ものは、その人らしさが出やすいので優先する。
-* 大賞は、候補の中でいちばん「その人らしくて、くすっとする」もの。まじめな用語より、好きな作品・遊び・食べ物・口ぐせのほうが向いている。
+* **誰でも知っている大きな作品名・ゲーム名・サービス名・一般的な趣味の用語**（たとえば有名なアニメやカードゲームのタイトルそのもの、
+  「デッキ」「AI」のような用語）は、話題に多く出ていても優先しない。その作品の中のニッチな言葉や、その人独特の呼び方・略し方があれば、そちらを選ぶ。
+* 上の例の言葉そのものは候補に無いので選べない。種類の参考にだけする。
+* 作品の正式なタイトルは「有名」、その人独自の略し方や呼び方（タイトルを縮めたものなど）は「口ぐせ」にする。
+* ふつうの言葉が入っていても、その人独特の崩し方・強調・組み合わせ（ひらがな書き、「〜すぎて草」「〜すぎる」のような言い回し）は口ぐせとして扱う。
+  珍しさが「この人しか使っていない」言い回しは、汎用にしない。
 
 # 選ばないもの
 * **誰でも使う汎用的な言葉。** 「好き」「ありがとう」「楽しい」「うれしい」「最高」「すごい」「かわいい」「つながり」
@@ -80,6 +91,7 @@ export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): strin
 * ネガティブな言葉、愚痴・不調・疲れ・落ち込みの場面で使われている言葉。
 * センシティブな言葉（病気や体のこと、お金の具体的な話、性的な話題、住所・勤務先・本名など個人が分かる情報）。
 * **人の名前・あだ名・アカウント名。** 家族や友だちを指す言葉。
+* **Nagi・botたん（わたし）など、このサービスやわたし自身の名前**と、それを含む言葉（「全肯定botたん」など）。
 * 同じものを指す言葉は1つだけ選ぶ（「音楽」と「音楽プレーヤー」など）。皮肉や冗談としてしか使われていないもの。
 
 # 表示する形（display）
@@ -88,11 +100,15 @@ export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): strin
 
 # 出力
 * ratings に、**すべての候補について**1つずつ、番号・種類（kind）・面白さ（fun）・display を入れる。
-  * kind: 「固有」= 作品名・キャラ・ゲーム・食べ物・場所・道具・趣味の用語など具体的な言葉 /
-    「口ぐせ」= その人らしい言い回し・口ぐせ・造語 / 「汎用」= 誰でも使う言葉 /
+  * kind:
+    「口ぐせ」= その人らしい言い回し・略し方・口ぐせ・語尾・造語・顔文字 /
+    「ニッチ」= 変な固有名詞・ニッチな名前（持ち物や自作のものの名前、マニアックなキャラや技の名前など） /
+    「有名」= 作品・番組・ゲーム・サービスの正式なタイトル（マイナーな作品でも）・一般的な趣味や仕事の用語 /
+    「汎用」= 誰でも使う言葉 /
     「除外」= 選ばないものに当てはまる言葉（ネガティブ・センシティブ・人の名前・切れ端で意味が通らないなど）。
   * fun: 1〜5。本人が読んで「あったあった！」とくすっとできて、その人らしさが出ているほど高い。汎用・除外は1。
-* 大賞は fun がいちばん高いものになります。ふさわしい言葉が少なければ、fun を低くつけてよい。`;
+    口ぐせ・言い回しは、ありふれた言い方でなければ遠慮せず4〜5をつける（流行語大賞の主役は言い回し）。
+* 大賞は、口ぐせ・ニッチのうち fun がいちばん高いものになります。ふさわしい言葉が少なければ、fun を低くつけてよい。`;
 
 export const buildBuzzwordPickCandidates = (input: WrappedBuzzwordInput): string => {
   const list = input.candidates
@@ -158,14 +174,16 @@ export function buzzwordCommentProblem(comment: string, japanese: boolean): stri
   // 英字と続けて書かれた数字（「MX4D」「4DX」のような名前の一部）は回数・順位ではないので見逃す。
   if (/[0-9０-９]/.test(comment.replace(/[A-Za-z]+[0-9]+[A-Za-z0-9]*|[0-9]+[A-Za-z]+[A-Za-z0-9]*/g, ""))) return "number";
   if (/https?:|[#＃@]\S/.test(comment)) return "link";
+  if (/[`*_]/.test(comment)) return "markdown";
   if (META_PATTERN.test(comment)) return "meta leaked";
   if (containsNegativeWord(comment) || /比べ|compared/i.test(comment)) return "negative";
-  if (/伝わ(って|る)|大切にして|クリエイティブ/.test(comment)) return "generic";
+  // 選評は「何が伝わるか」を説明する文なので「伝わる」自体は許し、決まり文句の言い回しだけ書き直させる。
+  if (/伝わってく|クリエイティブ/.test(comment)) return "generic";
   // botたんは相手を「あなた」と呼ぶ（TONE_RULES_JA）。
   if (/君(は|の|が|も|に|を|らし|って)/.test(comment)) return "pronoun";
   if (rejectChronicleTone(comment) || /いちばん多|一番多|most often|the most/i.test(comment)) return "counted";
   if (japanese) {
-    if (comment.length < 40 || comment.length > BUZZWORD_COMMENT_MAX_JA + 10) return "length";
+    if (comment.length < 40 || comment.length > BUZZWORD_COMMENT_MAX_JA + 20) return "length";
     if (!KANA.test(comment)) return "not japanese";
     if (/(です|ます|でした|ました|ください)[。！!]?$/.test(comment)) return "polite";
   } else {
@@ -247,7 +265,11 @@ type Pick = { pick: number; display: string };
 
 /** 一言が書けなかった言葉の代わりに、次点まで順に試す上限。 */
 const BUZZWORD_MAX_TRIES = BUZZWORD_MAX_AWARDS + 2;
-const PICKABLE_KINDS = new Set(["固有", "口ぐせ"]);
+/**
+ * 種類ごとの並びの加点。オーナー判定（2026-12-14）で、大きな作品名そのものより口ぐせ・略し方・変な固有名詞を
+ * あえて選ぶ方針にしたため、有名な名前は面白さを大きく割り引き、口ぐせを最優先にする。
+ */
+const KIND_BONUS: Record<string, number> = { 口ぐせ: 2, ニッチ: 0, 有名: -2 };
 /** これ未満の面白さの言葉は表彰しない。 */
 const MIN_FUN = 3;
 
@@ -264,8 +286,9 @@ export function picksFromRatings(ratings: unknown, candidates: BuzzwordCandidate
     const n = Number(item?.number);
     const fun = Number(item?.fun);
     if (!Number.isInteger(n) || n < 1 || n > candidates.length || rated.has(n)) continue;
-    if (!PICKABLE_KINDS.has(String(item?.kind)) || !(fun >= MIN_FUN)) continue;
-    rated.set(n, { fun, display: buzzwordDisplay(candidates[n - 1], item?.display) });
+    const bonus = KIND_BONUS[String(item?.kind)];
+    if (bonus === undefined || !(fun >= MIN_FUN)) continue;
+    rated.set(n, { fun: fun + bonus, display: buzzwordDisplay(candidates[n - 1], item?.display) });
   }
   // 面白さが同じなら、候補の並び（その人らしさの順）が前のもの。
   const order = [...rated.keys()].sort((a, b) => rated.get(b)!.fun - rated.get(a)!.fun || a - b);
@@ -302,7 +325,7 @@ async function pickBuzzwords(input: WrappedBuzzwordInput): Promise<Pick[]> {
                 type: Type.OBJECT,
                 properties: {
                   number: { type: Type.INTEGER, description: `候補の番号（1〜${input.candidates.length}）。` },
-                  kind: { type: Type.STRING, enum: ["固有", "口ぐせ", "汎用", "除外"] },
+                  kind: { type: Type.STRING, enum: ["口ぐせ", "ニッチ", "有名", "汎用", "除外"] },
                   fun: { type: Type.INTEGER, description: "面白さ・その人らしさ（1〜5）。" },
                   display: { type: Type.STRING, description: "表示する言葉の形（抜粋に書かれている自然な形）。" },
                 },
