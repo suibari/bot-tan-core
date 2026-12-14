@@ -35,6 +35,7 @@ before(async () => {
   for (const name of [
     "0017_nagi_push_subscriptions.sql",
     "0053_nagi_push_installations.sql",
+    "0118_push_subscription_locale.sql",
   ]) {
     for (const statement of migration(name)) await client.unsafe(statement);
   }
@@ -46,7 +47,9 @@ before(async () => {
   const results = await Promise.all([runPrepare(), runPrepare()]);
   assert.equal(results.filter(({ stdout }) => stdout.includes("Widened push subscription primary key")).length, 1);
   assert.equal(results.filter(({ stdout }) => stdout.includes("Push subscription primary key is already compatible")).length, 1);
-  assert.deepEqual(await listSubscriptions(did), [{ endpoint, p256dh: "legacy-key", auth: "legacy-auth" }]);
+  assert.deepEqual(await listSubscriptions(did), [
+    { endpoint, p256dh: "legacy-key", auth: "legacy-auth", locale: undefined },
+  ]);
 });
 after(() => client.end());
 
@@ -151,4 +154,24 @@ test("capability で別の installation を置き換えず、旧クライアン�
     reason: "invalid_capability",
   });
   assert.deepEqual(await endpoints(did), [other]);
+});
+
+test("登録時の言語を購読ごとに保存し、送らない旧クライアントは保存済みの言語を変えない", { skip }, async () => {
+  const did = "did:plc:push-locale";
+  const device = `https://push.example/${randomUUID()}`;
+  const ia = installation();
+  const locale = async () => (await listSubscriptions(did)).find((s) => s.endpoint === device)?.locale;
+
+  assert.deepEqual(await upsertSubscription(did, sub(device), ia, "en"), { registered: true });
+  assert.equal(await locale(), "en");
+  // 言語を変えたら再登録で追従する。
+  assert.deepEqual(await upsertSubscription(did, sub(device), ia, "ja"), { registered: true });
+  assert.equal(await locale(), "ja");
+  assert.deepEqual(await upsertSubscription(did, sub(device), ia), { registered: true });
+  assert.equal(await locale(), "ja");
+  // SW の鍵の更新では言語を変えない。
+  const rotated = `https://push.example/${randomUUID()}`;
+  await upsertSubscription(did, sub(device), ia, "en");
+  assert.deepEqual(await refreshSubscription(ia, sub(rotated)), { registered: true });
+  assert.equal((await listSubscriptions(did)).find((s) => s.endpoint === rotated)?.locale, "en");
 });

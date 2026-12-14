@@ -69,6 +69,7 @@ import {
   refreshSubscription,
   upsertSubscription,
 } from "../queries/pushSubscriptions.js";
+import { normalizePushLocale } from "../services/pushPayload.js";
 import { translatePost, translatePosts } from "../services/translation.js";
 import { generatePostAssist } from "../services/postAssist.js";
 import { generateTrilinesAssist } from "../services/trilinesAssist.js";
@@ -1876,6 +1877,7 @@ xrpc.post(
         req.viewerDid!,
         sub,
         installation,
+        normalizePushLocale(req.body?.locale),
       );
       if (!result.registered)
         throw new ApiError(

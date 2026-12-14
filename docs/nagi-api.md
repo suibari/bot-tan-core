@@ -95,7 +95,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `putWrappedShare` | POST | 必須 | ○ | 自分のふりかえりをシェアする・取り消す。 |
 | `refreshPushSubscription` | POST | 不要 |  |  |
 | `register` | POST | 必須 | ○ | Register the authenticated account as a Nagi user. Records from accounts that have not registered are not indexed. Idempotent: calling it again keeps the original registration time. |
-| `registerPushSubscription` | POST | 必須 | ○ |  |
+| `registerPushSubscription` | POST | 必須 | ○ | 本人の端末のWeb Push購読を登録する。 |
 | `requestNewsReview` | POST | 必須 | ○ | 本人のPDSに作成したニュースレコードを受け付け、その場で掲載する。 |
 | `resetZenkatsu` | POST | 必須 | ○ | **開発専用。 |
 | `resolveLexicon` | GET | 不要 |  | NSID を受け、publish 済み Lexicon のスキーマ定義を解決して返す。 |

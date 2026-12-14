@@ -1232,6 +1232,8 @@ export const nagiPushSubscriptions = nagiSchema.table(
     installationId: uuid("installation_id"),
     /** OAuthなしで同じ installation の購読だけを更新するbearer capabilityのSHA-256。 */
     capabilityHash: text("capability_hash"),
+    /** 通知の文面の言語（"ja" | "en"）。登録時のクライアントのUI言語。null は日本語。 */
+    locale: text("locale"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
