@@ -2423,6 +2423,7 @@ export const nagiOmikujiDraws = nagiSchema.table(
  * 25日の公開の1時間前から 26日 0:10 まで、ワーカーが対象者を足していく（スナップショット）。
  * 位置（1000 分率）は足したときに決めて以後動かさない。あとで投稿を消しても行は残し、
  * 全データ削除でだけ消す。present_token はプレゼントカードの公開 URL に載せる推測できない値。
+ * present_* は公開投稿のある人へ botたんが書いた文面で、取り込みに続けて書く。
  */
 export const nagiAdventOrnaments = nagiSchema.table(
   "advent_ornaments",
@@ -2432,6 +2433,15 @@ export const nagiAdventOrnaments = nagiSchema.table(
     x: integer("x").notNull(),
     y: integer("y").notNull(),
     presentToken: text("present_token").notNull(),
+    // プレゼントカードの個別の文面（SEASON-23）。NULL は定型文。
+    presentTitleJa: text("present_title_ja"),
+    presentTitleEn: text("present_title_en"),
+    presentCommentJa: text("present_comment_ja"),
+    presentCommentEn: text("present_comment_en"),
+    /** 文面を書き終えた時刻。文面の列が NULL のまま入っていれば定型文に決めた。 */
+    presentWrittenAt: timestamp("present_written_at", { withTimezone: true }),
+    /** 生成が例外で終わった回数。上限で諦めて定型文にする。 */
+    presentAttempts: integer("present_attempts").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

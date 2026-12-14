@@ -13,6 +13,7 @@ import {
   isAdventOrnamentsSyncWindow,
   syncAdventOrnaments,
 } from "./nagiAdventOrnaments.js";
+import { isAdventPresentWriteTime, writeAdventPresents } from "./nagiAdventPresents.js";
 import { startWorkerLoop } from "./workerLoop.js";
 
 const LEASE_DURATION_MS = 600_000;
@@ -44,6 +45,7 @@ export function startNagiAdventWorker() {
     const year = adventYear(now);
     if (now.getTime() > adventPublishAt(year, ADVENT_DAYS).getTime() + SEASON_TAIL_MS) return;
     await syncOrnaments(year, now);
+    await writePresents(year, now);
     const due = adventDueDays(year, now);
     if (!due.length) return;
 
@@ -144,5 +146,23 @@ async function syncOrnaments(year: number, now: Date) {
   } catch (error) {
     // 飾りの失敗でカードの選出・通知を止めない。次の回にもう一度足す。
     console.error(`[ERROR][NAGI_ADVENT] ornaments ${year}:`, error);
+  }
+}
+
+/**
+ * プレゼントカードの文面を、取り込んだ対象者に数人ずつ書く（nagi_client SEASON-24）。
+ * 取り込みの時間帯が過ぎても、書き残しがあれば季節の終わりまで拾う。
+ */
+async function writePresents(year: number, now: Date) {
+  if (!isAdventPresentWriteTime(year, now)) return;
+  try {
+    const { personal, fixed, failed } = await writeAdventPresents(year, { now });
+    if (personal || fixed || failed)
+      console.log(
+        `[INFO][NAGI_ADVENT] presents personal=${personal} fixed=${fixed} retry=${failed} (${year})`,
+      );
+  } catch (error) {
+    // 文面の失敗でカードの選出・通知を止めない。文面が無くてもカードは定型文で出る。
+    console.error(`[ERROR][NAGI_ADVENT] presents ${year}:`, error);
   }
 }

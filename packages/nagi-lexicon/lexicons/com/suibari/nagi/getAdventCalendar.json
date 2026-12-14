@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "アドベントカレンダー（12/1〜25）。botたんが 12/1〜24 に毎日1枚選ぶカード（12/25 は選ばない）のうち、公開済み（JST 0:00 を過ぎた日）のものだけを返す。公開情報なので未認証でも読める。認証した閲覧者には、ミュートした相手のカードを cards から除き mutedDays で示す。書いた人のアカウントが使えないカードは、閲覧者によらず cards から除き unavailableDays で示す。既読は getPreferences の adventRead で持つ。 12/25 0:00 以降は、12月に投稿かリアクションをした人全員の飾り（ornaments）を位置の順で返す。飾りの actor は認証した閲覧者への応答にだけ付け、閲覧者がミュートした相手には付けない。認証した閲覧者がカードに選ばれていない対象者なら、プレゼントカードの公開 URL の値（present.token）を返す。",
+      "description": "アドベントカレンダー（12/1〜25）。botたんが 12/1〜24 に毎日1枚選ぶカード（12/25 は選ばない）のうち、公開済み（JST 0:00 を過ぎた日）のものだけを返す。公開情報なので未認証でも読める。認証した閲覧者には、ミュートした相手のカードを cards から除き mutedDays で示す。書いた人のアカウントが使えないカードは、閲覧者によらず cards から除き unavailableDays で示す。既読は getPreferences の adventRead で持つ。 12/25 0:00 以降は、12月に投稿かリアクションをした人全員の飾り（ornaments）を位置の順で返す。飾りの actor は認証した閲覧者への応答にだけ付け、閲覧者がミュートした相手には付けない。認証した閲覧者がカードに選ばれていない対象者なら、プレゼントカードの公開 URL の値（present.token）と、あれば個別の文面（present.message）を返す。",
       "parameters": {
         "type": "params",
         "properties": {
@@ -111,6 +111,11 @@
         "token": {
           "type": "string",
           "description": "getAdventPresent に渡す値。推測できない乱数で、DID やハンドルを含まない。"
+        },
+        "message": {
+          "type": "ref",
+          "ref": "com.suibari.nagi.getAdventPresent#message",
+          "description": "botたんが書いた個別の文面。無ければ定型文。"
         }
       }
     }
