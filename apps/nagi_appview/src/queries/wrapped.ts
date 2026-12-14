@@ -6,6 +6,7 @@ import {
   wrappedWeight,
   displayEmoji,
   wrappedYear,
+  type WrappedBuzzword,
   type WrappedStats,
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
@@ -95,16 +96,34 @@ async function loadWrappedPeople(
   });
 }
 
+/** 保存した流行語大賞のうち、形の正しいものだけ。 */
+function toBuzzwords(value: unknown): WrappedBuzzword[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const { term, comment } = (item ?? {}) as Partial<WrappedBuzzword>;
+    return typeof term === "string" && term && typeof comment === "string" && comment ? [{ term, comment }] : [];
+  });
+}
+
 /**
  * 保存した集計を応答の形にする（SEASON-05）。
- * 気分（週ごと）と時間帯ごとの件数、言葉と絵文字の回数、よく関わった人は本人にだけ返す。
- * シェア向けには、言葉と絵文字の大きさの段階（weight）だけを返す。
+ * 気分（週ごと）と時間帯ごとの件数、絵文字の回数、よく関わった人は本人にだけ返す。
+ * シェア向けには、絵文字の大きさの段階（weight）だけを返す。
+ * 流行語大賞（SEASON-18）は本人にもシェア向けにも同じものを返し、回数は誰にも返さない。
+ * 頻度だけの言葉の順位（stats.words）は総評の材料にだけ使い、応答には載せない。
  */
 export function toWrappedView(input: {
   year: number;
   actor: ActorView;
   owner: boolean;
-  row?: { state: string; stats: unknown; review: string | null; reviewLang: string | null; sharedAt: Date | null };
+  row?: {
+    state: string;
+    stats: unknown;
+    review: string | null;
+    reviewLang: string | null;
+    sharedAt: Date | null;
+    buzzwords?: unknown;
+  };
   /** 本人向けのよく関わった人。本人以外の応答には渡さない。 */
   people?: WrappedPersonView[];
 }): WrappedView {
@@ -114,7 +133,7 @@ export function toWrappedView(input: {
   if (!row || (row.state !== "ready" && row.state !== "failed"))
     return { year: input.year, actor: input.actor, status: "preparing", shared };
   const stats = row.stats as WrappedStats;
-  const maxWord = Math.max(0, ...stats.words.map((w) => w.count));
+  const buzzwords = toBuzzwords(row.buzzwords);
   const maxEmoji = Math.max(0, ...stats.emojis.map((e) => e.count));
   return {
     year: input.year,
@@ -133,11 +152,7 @@ export function toWrappedView(input: {
           ...(input.people?.length ? { people: input.people } : {}),
         }
       : {}),
-    words: stats.words.map(({ term, count }) => ({
-      term,
-      weight: wrappedWeight(count, maxWord),
-      ...(owner ? { count } : {}),
-    })),
+    ...(buzzwords.length ? { buzzwords } : {}),
     emojis: stats.emojis.map(({ emoji, emojiUri, count }) => ({
       emoji: emojiUri ? emoji : displayEmoji(emoji),
       ...(emojiUri ? { emojiUri } : {}),

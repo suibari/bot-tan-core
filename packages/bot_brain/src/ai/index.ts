@@ -35,6 +35,7 @@ export * from './knownSongTags.js';
 export * from './generateOmikuji.js';
 export * from './generateNagiOmikuji.js';
 export * from './generateWrappedReview.js';
+export * from './generateWrappedBuzzwords.js';
 export * from './generateQuestion.js';
 export * from './generateQuestionsAnswer.js';
 export * from './questionThemes.js';

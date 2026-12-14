@@ -171,18 +171,22 @@ export function stripNonWords(text: string): string {
     .replace(/:[a-zA-Z0-9_-]{1,32}:/g, " ");
 }
 
+/** 言葉として数えるか（短いひらがな・数字だけ・除外語を落とす）。word は小文字化済み。 */
+export function isCountableWord(word: string): boolean {
+  const length = [...word].length;
+  if (length < 2 || !HAS_LETTER.test(word) || DIGITS_ONLY.test(word)) return false;
+  if (HIRAGANA_ONLY.test(word) && length <= 3) return false;
+  if (/^[a-z]+$/.test(word) && length < 3) return false;
+  return !STOP_WORDS.has(word);
+}
+
 export function extractWords(text: string): string[] {
   const segmenter = new Intl.Segmenter("ja", { granularity: "word" });
   const words: string[] = [];
   for (const segment of segmenter.segment(stripNonWords(text))) {
     if (!segment.isWordLike) continue;
     const word = segment.segment.trim().toLowerCase();
-    const length = [...word].length;
-    if (length < 2 || !HAS_LETTER.test(word) || DIGITS_ONLY.test(word)) continue;
-    if (HIRAGANA_ONLY.test(word) && length <= 3) continue;
-    if (/^[a-z]+$/.test(word) && length < 3) continue;
-    if (STOP_WORDS.has(word)) continue;
-    words.push(word);
+    if (isCountableWord(word)) words.push(word);
   }
   return words;
 }

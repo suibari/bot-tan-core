@@ -10,6 +10,7 @@ import {
 } from "@bsky-affirmative-bot/database";
 import {
   NAGI_WRAPPED_PROMPT_VERSION,
+  generateWrappedBuzzwords,
   generateWrappedReview,
   type WrappedReviewInput,
   type WrappedReviewMonth,
@@ -18,9 +19,11 @@ import {
   WRAPPED_MIN_POSTS_FOR_REVIEW,
   computeWrappedStats,
   localParts,
+  pickBuzzwordCandidates,
   wrappedPeriodStart,
   wrappedSnapshotAt,
   type InteractionEvent,
+  type WrappedBuzzwordInput,
   type WrappedPostInput,
   type WrappedStats,
 } from "@bsky-affirmative-bot/shared-configs";
@@ -254,6 +257,24 @@ export function buildWrappedReviewInput(material: WrappedMaterial, stats: Wrappe
 }
 
 /**
+ * 総評の材料と一緒に固定する保存形。流行語大賞の候補（SEASON-18）も同じ時点で作って入れる。
+ * 総評の生成（generateWrappedReview）は buzzword を読まない。
+ */
+export type StoredWrappedReviewInput = WrappedReviewInput & { buzzword?: WrappedBuzzwordInput };
+
+export function buildStoredReviewInput(material: WrappedMaterial, stats: WrappedStats, year: number): StoredWrappedReviewInput {
+  return {
+    ...buildWrappedReviewInput(material, stats, year),
+    buzzword: pickBuzzwordCandidates({
+      posts: material.posts,
+      weeks: stats.weeks,
+      timeZone: material.timeZone,
+      japanese: material.japanese,
+    }),
+  };
+}
+
+/**
  * スナップショットを過ぎた年について、まだ行の無い登録者の集計を作る。
  * その年に公開投稿が1件も無い人には作らない（タブは「まとめているところ」のまま）。
  */
@@ -282,7 +303,7 @@ export async function sweepWrapped(year: number, now: Date, limit: number): Prom
         did,
         year,
         stats,
-        reviewInput: stats.postCount ? buildWrappedReviewInput(material, stats, year) : null,
+        reviewInput: stats.postCount ? buildStoredReviewInput(material, stats, year) : null,
         state: stats.postCount === 0 ? "empty" : "pending",
       })
       .onConflictDoNothing();
@@ -291,15 +312,35 @@ export async function sweepWrapped(year: number, now: Date, limit: number): Prom
   return created;
 }
 
-/** 1人ぶんの総評を書く。材料は集計と同時に固定したものを使う。 */
+/**
+ * 流行語大賞を選んで保存する（SEASON-18）。総評より先に一度だけ作り、総評の再試行では作り直さない。
+ * 生成に失敗しても総評は止めず、空配列（欄を出さない）にする。頻度だけの機械的な大賞には落とさない。
+ */
+async function writeWrappedBuzzwords(did: string, year: number, input: StoredWrappedReviewInput): Promise<void> {
+  let buzzwords: unknown[] = [];
+  if (input.buzzword?.candidates.length) {
+    try {
+      buzzwords = await generateWrappedBuzzwords(input.buzzword);
+    } catch (error) {
+      console.error("[NAGI_WRAPPED] buzzword generation failed:", error);
+    }
+  }
+  await db
+    .update(nagiWrappedResults)
+    .set({ buzzwords, updatedAt: new Date() })
+    .where(and(eq(nagiWrappedResults.did, did), eq(nagiWrappedResults.year, year)));
+}
+
+/** 1人ぶんの流行語大賞と総評を書く。材料は集計と同時に固定したものを使う。 */
 export async function writeWrappedReview(did: string, year: number): Promise<void> {
   const [row] = await db
-    .select({ reviewInput: nagiWrappedResults.reviewInput })
+    .select({ reviewInput: nagiWrappedResults.reviewInput, buzzwords: nagiWrappedResults.buzzwords })
     .from(nagiWrappedResults)
     .where(and(eq(nagiWrappedResults.did, did), eq(nagiWrappedResults.year, year)))
     .limit(1);
   if (!row?.reviewInput) throw new Error("wrapped review input missing");
-  const input = row.reviewInput as WrappedReviewInput;
+  const input = row.reviewInput as StoredWrappedReviewInput;
+  if (row.buzzwords === null) await writeWrappedBuzzwords(did, year, input);
   const review = await generateWrappedReview(input);
   await db
     .update(nagiWrappedResults)

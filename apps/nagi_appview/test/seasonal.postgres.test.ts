@@ -79,17 +79,23 @@ const stats = {
   ],
 };
 const afterSnapshot = new Date("2026-12-26T01:00:00+09:00");
+const buzzwords = [
+  { term: "カレー", comment: "休みの日に作ってはうれしそうに報告してたね。大賞おめでとう！" },
+  { term: "散歩", comment: "朝の散歩の写真、いつも気持ちよさそうだったよ。" },
+];
 
-async function wrapped(did: string, state = "ready", shared = false) {
-  await client`insert into nagi.wrapped_results (did, year, state, stats, review, review_lang, shared_at)
-    values (${did}, 2026, ${state}, ${JSON.stringify(stats)}::jsonb, ${"いい1年だったね。"}, 'ja', ${shared ? new Date().toISOString() : null})`;
+async function wrapped(did: string, state = "ready", shared = false, awards: unknown = buzzwords) {
+  await client`insert into nagi.wrapped_results (did, year, state, stats, review, review_lang, shared_at, buzzwords)
+    values (${did}, 2026, ${state}, ${JSON.stringify(stats)}::jsonb, ${"いい1年だったね。"}, 'ja', ${shared ? new Date().toISOString() : null}, ${awards === null ? null : JSON.stringify(awards)}::jsonb)`;
 }
 
 test("本人には気分・時間帯ごとの件数・回数を返す（SEASON-05）", { skip }, async () => {
   await wrapped("did:plc:a");
   const view = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:a", now: afterSnapshot });
   assert.equal(view.status, "ready");
-  assert.deepEqual(view.words, [{ term: "カレー", weight: 5, count: 9 }]);
+  // 流行語大賞は本人にも回数を付けない。頻度だけの言葉の順位は返さない（SEASON-18）。
+  assert.deepEqual(view.buzzwords, buzzwords);
+  assert.equal("words" in view, false);
   assert.equal(view.emojis?.[0].count, 30);
   assert.equal(view.emojis?.[1].weight, 2);
   assert.equal(view.hours?.[2], 4);
@@ -134,7 +140,8 @@ test("シェアしていなければ他人には NotFound、シェア中は回�
 
   await putWrappedShare("did:plc:a", 2026, true);
   const view = await getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot });
-  assert.deepEqual(view.words, [{ term: "カレー", weight: 5 }]);
+  assert.deepEqual(view.buzzwords, buzzwords);
+  assert.equal("words" in view, false);
   assert.equal(view.emojis?.some((e) => "count" in e), false);
   // 気分と時間帯は本人だけ。
   assert.equal(view.weeks, undefined);
@@ -146,11 +153,21 @@ test("シェアしていなければ他人には NotFound、シェア中は回�
   assert.equal(await getSharedWrappedYear("did:plc:a"), undefined);
 });
 
+test("流行語大賞が無い・まだ選んでいない結果には欄を付けない（SEASON-18）", { skip }, async () => {
+  await wrapped("did:plc:a", "ready", false, []);
+  await wrapped("did:plc:z", "ready", false, null);
+  const empty = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:a", now: afterSnapshot });
+  const unset = await getWrapped({ did: "did:plc:z", year: 2026, viewerDid: "did:plc:z", now: afterSnapshot });
+  assert.equal(empty.buzzwords, undefined);
+  assert.equal(unset.buzzwords, undefined);
+  assert.equal(empty.emojis?.length, 2);
+});
+
 test("まとめ中はシェアできず、点の対象にもならない", { skip }, async () => {
   await wrapped("did:plc:a", "pending");
   const view = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:a", now: afterSnapshot });
   assert.equal(view.status, "preparing");
-  assert.equal(view.words, undefined);
+  assert.equal(view.buzzwords, undefined);
   await assert.rejects(putWrappedShare("did:plc:a", 2026, true), /not ready/i);
   assert.equal(await getWrappedReadyYear("did:plc:a", afterSnapshot), undefined);
   // スナップショット前は本人にも出さない。

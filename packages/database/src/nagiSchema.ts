@@ -2333,6 +2333,11 @@ export const nagiWrappedResults = nagiSchema.table(
      */
     reviewInput: jsonb("review_input"),
     review: text("review"),
+    /**
+     * 全肯定流行語大賞（WrappedBuzzword[]、先頭が大賞）。null はまだ選んでいない、空配列は出さない。
+     * 総評より先に作って保存し、総評の再試行で作り直さない。
+     */
+    buzzwords: jsonb("buzzwords"),
     /** 総評の言語（"ja" / "en"）。 */
     reviewLang: text("review_lang"),
     promptVersion: text("prompt_version"),
