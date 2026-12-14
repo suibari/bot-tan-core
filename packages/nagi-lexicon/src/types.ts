@@ -1602,7 +1602,7 @@ export type AdventCalendarView = {
   /** みんなの飾り。12/25 0:00 以降だけ付く。位置の順。 */
   ornaments?: AdventOrnamentView[];
   /** 閲覧者がプレゼントカードの対象者のときだけ付く。 */
-  present?: { token: string };
+  present?: { token: string; message?: AdventPresentMessage };
 };
 /**
  * みんなの飾り1つ。座標はツリーの箱に対する 1000 分率。actor は認証した閲覧者への応答で、
@@ -1614,9 +1614,20 @@ export type AdventOrnamentView = {
   actor?: ActorView;
 };
 /** プレゼントカードの受け取った人。文面は定型文なのでクライアントが持つ。 */
+/**
+ * プレゼントカードの botたんが書いた個別の文面（公開投稿のある人だけ）。
+ * 無ければクライアントが定型文を出す。
+ */
+export type AdventPresentMessage = {
+  titleJa: string;
+  titleEn: string;
+  commentJa: string;
+  commentEn: string;
+};
 export type AdventPresentView = {
   year: number;
   actor: ActorView;
+  message?: AdventPresentMessage;
 };
 /** 送った項目だけを進める。既読の日は戻らず、開封済みの日は消えない。 */
 export type PutAdventReadInput = {

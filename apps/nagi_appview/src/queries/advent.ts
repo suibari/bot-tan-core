@@ -12,6 +12,7 @@ import type {
   AdventCalendarView,
   AdventCardView,
   AdventOrnamentView,
+  AdventPresentMessage,
   AdventPresentView,
   AdventReadState,
   PutAdventReadInput,
@@ -120,7 +121,7 @@ export async function getAdventCalendar(
     openedDay >= ADVENT_DAYS ? await loadAdventOrnaments(year, viewerDid, mutedActors) : undefined;
   // プレゼントカードは、カードに選ばれていない対象者だけ（SEASON-20）。
   const present =
-    ornaments && viewerDid ? await loadPresentToken(year, viewerDid) : undefined;
+    ornaments && viewerDid ? await loadOwnPresent(year, viewerDid) : undefined;
   return {
     year,
     openedDay,
@@ -131,7 +132,7 @@ export async function getAdventCalendar(
     ...(viewerDid ? { mutedDays } : {}),
     unavailableDays,
     ...(ornaments ? { ornaments } : {}),
-    ...(present ? { present: { token: present } } : {}),
+    ...(present ? { present } : {}),
   };
 }
 
@@ -188,15 +189,40 @@ const notPicked = sql`not exists (
   where card.year = ${nagiAdventOrnaments.year} and card.did = ${nagiAdventOrnaments.did}
 )`;
 
-async function loadPresentToken(year: number, did: string): Promise<string | undefined> {
+const presentColumns = {
+  titleJa: nagiAdventOrnaments.presentTitleJa,
+  titleEn: nagiAdventOrnaments.presentTitleEn,
+  commentJa: nagiAdventOrnaments.presentCommentJa,
+  commentEn: nagiAdventOrnaments.presentCommentEn,
+};
+
+/** botたんが書いた個別の文面（SEASON-23）。欠けていれば定型文の意味なので付けない。 */
+function presentMessage(row: {
+  titleJa: string | null;
+  titleEn: string | null;
+  commentJa: string | null;
+  commentEn: string | null;
+}): AdventPresentMessage | undefined {
+  const { titleJa, titleEn, commentJa, commentEn } = row;
+  return titleJa && titleEn && commentJa && commentEn
+    ? { titleJa, titleEn, commentJa, commentEn }
+    : undefined;
+}
+
+async function loadOwnPresent(
+  year: number,
+  did: string,
+): Promise<{ token: string; message?: AdventPresentMessage } | undefined> {
   const [row] = await db
-    .select({ token: nagiAdventOrnaments.presentToken })
+    .select({ token: nagiAdventOrnaments.presentToken, ...presentColumns })
     .from(nagiAdventOrnaments)
     .where(
       and(eq(nagiAdventOrnaments.year, year), eq(nagiAdventOrnaments.did, did), notPicked),
     )
     .limit(1);
-  return row?.token;
+  if (!row) return undefined;
+  const message = presentMessage(row);
+  return { token: row.token, ...(message ? { message } : {}) };
 }
 
 /** プレゼントカードの公開 URL の値。英数字と - _ だけの 22 文字（128 ビット）。 */
@@ -209,6 +235,7 @@ export function parseAdventPresentToken(value: unknown): string {
 /**
  * プレゼントカード（SEASON-20・21）。公開 URL と OGP 画像のために閲覧者を伴わずに返す。
  * 値が無い・25日の公開前・カードに選ばれた人・アカウントが使えない人は、区別せず見つからない扱い。
+ * 個別の文面があれば message で返す（本人の画面と共有画像で同じ文面にするため）。
  */
 export async function getAdventPresent(
   token: string,
@@ -221,6 +248,7 @@ export async function getAdventPresent(
       handle: nagiActors.handle,
       displayName: nagiProfiles.displayName,
       avatarCid: nagiProfiles.avatarCid,
+      ...presentColumns,
     })
     .from(nagiAdventOrnaments)
     .innerJoin(
@@ -237,7 +265,8 @@ export async function getAdventPresent(
     .limit(1);
   if (!row || adventOpenedDay(row.year, now) < ADVENT_DAYS)
     throw new ApiError(404, "not_found", "Present not found");
-  return { year: row.year, actor: ornamentActor(row) };
+  const message = presentMessage(row);
+  return { year: row.year, actor: ornamentActor(row), ...(message ? { message } : {}) };
 }
 
 export async function getAdventReadState(

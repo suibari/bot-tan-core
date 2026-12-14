@@ -284,3 +284,31 @@ test("プレゼントカードは値で引け、使えない人・25日より前
   assert.throws(() => parseAdventPresentToken("did:plc:a"));
   assert.throws(() => parseAdventPresentToken(undefined));
 });
+
+test("個別の文面があれば、本人の応答と公開の取得の両方で返す（SEASON-21・23）", { skip }, async () => {
+  await actor("did:plc:a");
+  await actor("did:plc:b");
+  await ornament("did:plc:a", 500, 500, "atoken0000000000000000");
+  await ornament("did:plc:b", 300, 500, "btoken0000000000000000");
+  const message = {
+    titleJa: "焼きたてのメロンパン",
+    titleEn: "Fresh melon bread",
+    commentJa: "aさんのメロンパン、いい匂いがしたよ。ありがとう、メリークリスマス！",
+    commentEn: "Your melon bread smelled great. Thank you, and Merry Christmas!",
+  };
+  await client`update nagi.advent_ornaments set present_title_ja = ${message.titleJa},
+      present_title_en = ${message.titleEn}, present_comment_ja = ${message.commentJa},
+      present_comment_en = ${message.commentEn}, present_written_at = now()
+    where did = 'did:plc:a'`;
+  // b は定型文に決めた行（文面の列は NULL）。
+  await client`update nagi.advent_ornaments set present_written_at = now() where did = 'did:plc:b'`;
+
+  const mine = await getAdventCalendar(2026, CHRISTMAS, "did:plc:a");
+  assert.deepEqual(mine.present, { token: "atoken0000000000000000", message });
+  const shared = await getAdventPresent("atoken0000000000000000", CHRISTMAS);
+  assert.deepEqual(shared.message, message);
+
+  const fixed = await getAdventCalendar(2026, CHRISTMAS, "did:plc:b");
+  assert.deepEqual(fixed.present, { token: "btoken0000000000000000" });
+  assert.equal((await getAdventPresent("btoken0000000000000000", CHRISTMAS)).message, undefined);
+});

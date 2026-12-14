@@ -18,6 +18,9 @@ const { loadAdventCandidates } = await import("../src/NagiAdventFeature.js");
 const { isAdventOrnamentsSyncWindow, syncAdventOrnaments } = await import(
   "../src/nagiAdventOrnaments.js"
 );
+const { isAdventPresentWriteTime, loadAdventPresentMaterial, writeAdventPresents } = await import(
+  "../src/nagiAdventPresents.js"
+);
 
 const skip = testUrl ? false : "NAGI_ADVENT_TEST_DATABASE_URL が未設定";
 const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
@@ -284,4 +287,137 @@ test("みんなの飾りは12月に投稿かリアクションをした使える
     const same = after.find((r) => r.did === row.did)!;
     assert.deepEqual([same.x, same.y, same.present_token], [row.x, row.y, row.present_token]);
   }
+});
+
+async function presentRow(did: string, createdAt = "2026-12-24T14:00:00Z") {
+  await client`insert into nagi.advent_ornaments (year, did, x, y, present_token, created_at)
+    values (2026, ${did}, 500, 500, ${did.slice(8).padEnd(22, "0")}, ${createdAt})`;
+}
+const presents = () =>
+  client`select did, present_title_ja, present_comment_ja, present_title_en, present_comment_en,
+      present_written_at, present_attempts
+    from nagi.advent_ornaments order by did`;
+const PRESENT_AT = new Date("2026-12-24T14:00:00Z"); // 24日 23:00 JST
+const text = {
+  titleJa: "焼きたてのメロンパン",
+  titleEn: "Fresh melon bread",
+  commentJa: "メロンパン、いい匂いがしたよ。ありがとう、メリークリスマス！",
+  commentEn: "Your melon bread smelled great. Thank you, and Merry Christmas!",
+};
+
+test("プレゼントの材料は12月の本人の公開投稿だけ（SEASON-23）", { skip }, async () => {
+  await actor("did:plc:alice");
+  await actor("did:plc:bob");
+  const dec = (day: number) => `2026-12-${String(day).padStart(2, "0")}T03:00:00Z`;
+  const root = await post("did:plc:alice", { text: "メロンパンを焼いた", at: dec(3), valence: 5 });
+  await post("did:plc:alice", { text: "続き：ふわふわだった", root, parent: root, at: dec(3), valence: 1 });
+  const other = await post("did:plc:bob", { text: "ボブの投稿", at: dec(4) });
+  await post("did:plc:alice", { text: "ボブへの返信", root: other, parent: other, at: dec(4) });
+  await post("did:plc:alice", { text: "こっそりの話", kossori: true, at: dec(5) });
+  const secret = await post("did:plc:alice", { text: "こっそりの親", kossori: true, at: dec(5) });
+  await post("did:plc:alice", { text: "こっそりへの返信", root: secret, parent: secret, at: dec(5) });
+  await post("did:plc:alice", { text: "ラベル付き", labels: ["graphic"], at: dec(6) });
+  await post("did:plc:alice", { text: "セルフラベル", selfLabels: ["nudity"], at: dec(6) });
+  await post("did:plc:alice", { text: "判定待ちの投稿", moderationVersion: null, at: dec(6) });
+  await post("did:plc:alice", { text: "||ネタバレ||の話", at: dec(6) });
+  await post("did:plc:alice", { text: "ブログ記事の本文", article: true, at: dec(6) });
+  await post("did:plc:alice", { text: "消した投稿", deleted: true, at: dec(6) });
+  await post("did:plc:alice", { text: "11月の投稿", at: "2026-11-30T14:59:00Z" });
+  // 文面を書く時点より後の投稿は入らない。
+  await post("did:plc:alice", { text: "25日の投稿", at: "2026-12-24T15:30:00Z" });
+  await client`update nagi.posts set indexed_at = record_created_at`;
+  const action = await post("did:plc:alice", { text: "運営が措置した投稿", at: dec(7) });
+  await client`update nagi.posts set indexed_at = record_created_at`;
+  await client`insert into nagi.operator_actions (target_type, target_key, action, created_at)
+    values ('post', ${action}, 'hide', now())`;
+
+  const material = await loadAdventPresentMaterial(2026, "did:plc:alice", PRESENT_AT);
+  // 気分の高い順。
+  assert.deepEqual(material, [
+    { date: "2026-12-03", text: "メロンパンを焼いた" },
+    { date: "2026-12-03", text: "続き：ふわふわだった" },
+  ]);
+  const later = await loadAdventPresentMaterial(2026, "did:plc:alice", new Date("2026-12-25T00:00:00Z"));
+  assert.ok(later.some((post) => post.text === "25日の投稿"));
+});
+
+test("文面は選ばれていない人にだけ書き、材料が無い・書けない・失敗が続く人は定型文にする（SEASON-24）", { skip }, async () => {
+  for (const did of ["did:plc:alice", "did:plc:kossori", "did:plc:reactor", "did:plc:unsuitable",
+    "did:plc:picked", "did:plc:paused"])
+    await actor(did);
+  await client`update nagi.actors set status = 'suspended' where did = 'did:plc:paused'`;
+  const dec3 = "2026-12-03T03:00:00Z";
+  await post("did:plc:alice", { text: "メロンパンを焼いた", at: dec3 });
+  await post("did:plc:alice", { text: "こっそりの話", kossori: true, at: dec3 });
+  await post("did:plc:kossori", { text: "こっそりだけの人", kossori: true, at: dec3 });
+  await post("did:plc:unsuitable", { text: "なんとなく投稿", at: dec3 });
+  await post("did:plc:picked", { text: "カードになった人", at: dec3 });
+  await post("did:plc:paused", { text: "止まった人", at: dec3 });
+  await client`update nagi.posts set indexed_at = record_created_at`;
+  await client`insert into nagi.advent_cards (year, day, did, post_uri, post_cid, title_ja, title_en,
+      comment_ja, comment_en, display_name, handle, avatar_cid, publish_at, created_at)
+    values (2026, 5, 'did:plc:picked', 'at://did:plc:picked/p/1', 'cid', 't', 't', 'c', 'c',
+      'picked', 'picked.test', null, '2026-12-04T15:00:00Z', now())`;
+  for (const did of ["did:plc:alice", "did:plc:kossori", "did:plc:reactor", "did:plc:unsuitable",
+    "did:plc:picked", "did:plc:paused"])
+    await presentRow(did);
+
+  assert.equal(isAdventPresentWriteTime(2026, new Date(PRESENT_AT.getTime() - 1)), false);
+  assert.equal(isAdventPresentWriteTime(2026, PRESENT_AT), true);
+  const seen: { displayName: string; texts: string[] }[] = [];
+  const result = await writeAdventPresents(2026, {
+    now: PRESENT_AT,
+    limit: 10,
+    writer: async (input) => {
+      seen.push({ displayName: input.displayName, texts: input.posts.map((p) => p.text) });
+      return input.displayName === "alice" ? text : undefined;
+    },
+  });
+  assert.deepEqual(result, { personal: 1, fixed: 3, failed: 0 });
+  // こっそりの投稿もリアクションだけの人も、モデルへは渡さない。
+  assert.deepEqual(seen.sort((a, b) => a.displayName.localeCompare(b.displayName)), [
+    { displayName: "alice", texts: ["メロンパンを焼いた"] },
+    { displayName: "unsuitable", texts: ["なんとなく投稿"] },
+  ]);
+  const rows = await presents();
+  const by = (did: string) => rows.find((row) => row.did === did)!;
+  assert.deepEqual(
+    [by("did:plc:alice").present_title_ja, by("did:plc:alice").present_comment_en],
+    [text.titleJa, text.commentEn],
+  );
+  for (const did of ["did:plc:kossori", "did:plc:reactor", "did:plc:unsuitable"]) {
+    assert.ok(by(did).present_written_at, did);
+    assert.equal(by(did).present_title_ja, null, did);
+  }
+  for (const did of ["did:plc:picked", "did:plc:paused"]) assert.equal(by(did).present_written_at, null, did);
+
+  // 書き終えた人には二度と書かない。
+  assert.deepEqual(
+    await writeAdventPresents(2026, { now: PRESENT_AT, limit: 10, writer: async () => text }),
+    { personal: 0, fixed: 0, failed: 0 },
+  );
+});
+
+test("生成の例外はやり直し、3回で定型文に決める（SEASON-24）", { skip }, async () => {
+  await actor("did:plc:alice");
+  await post("did:plc:alice", { text: "メロンパンを焼いた", at: "2026-12-03T03:00:00Z" });
+  await client`update nagi.posts set indexed_at = record_created_at`;
+  await presentRow("did:plc:alice");
+  const failing = async () => {
+    throw new Error("ollama down");
+  };
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    for (const expected of [{ failed: 1, fixed: 0 }, { failed: 1, fixed: 0 }, { failed: 0, fixed: 1 }]) {
+      const result = await writeAdventPresents(2026, { now: PRESENT_AT, writer: failing });
+      assert.deepEqual(result, { personal: 0, ...expected });
+    }
+  } finally {
+    console.error = errors;
+  }
+  const [row] = await presents();
+  assert.equal(row.present_attempts, 3);
+  assert.ok(row.present_written_at);
+  assert.equal(row.present_title_ja, null);
 });

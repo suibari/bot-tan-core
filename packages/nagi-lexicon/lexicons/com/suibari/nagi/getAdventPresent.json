@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "アドカレのプレゼントカード（12月に投稿かリアクションをしたが、その年のカードに選ばれなかった人へ 12/25 に渡す定型文のカード）。公開 URL とその OGP 画像のために未認証で読める。値が無い・カードに選ばれた人・アカウントが使えない・12/25 0:00 より前のときは NotFound。文面は定型文なのでクライアントが持ち、ここでは受け取った人だけを返す。",
+      "description": "アドカレのプレゼントカード（12月に投稿かリアクションをしたが、その年のカードに選ばれなかった人へ 12/25 に渡すカード）。公開 URL とその OGP 画像のために未認証で読める。値が無い・カードに選ばれた人・アカウントが使えない・12/25 0:00 より前のときは NotFound。受け取った人と、botたんが書いた個別の文面（message、公開投稿のある人だけ）を返す。message が無ければクライアントが定型文を出す。",
       "parameters": {
         "type": "params",
         "required": [
@@ -32,6 +32,10 @@
             "actor": {
               "type": "unknown",
               "description": "受け取った人（ActorView）。"
+            },
+            "message": {
+              "type": "ref",
+              "ref": "#message"
             }
           }
         }
@@ -41,6 +45,30 @@
           "name": "NotFound"
         }
       ]
+    },
+    "message": {
+      "type": "object",
+      "description": "botたんが受け取った人の12月の公開投稿から書いた、プレゼントカードの個別の見出しと一言。公開投稿の無い人・書けなかった人には付かず、クライアントは定型文を出す。",
+      "required": [
+        "titleJa",
+        "titleEn",
+        "commentJa",
+        "commentEn"
+      ],
+      "properties": {
+        "titleJa": {
+          "type": "string"
+        },
+        "titleEn": {
+          "type": "string"
+        },
+        "commentJa": {
+          "type": "string"
+        },
+        "commentEn": {
+          "type": "string"
+        }
+      }
     }
   }
 }

@@ -28,14 +28,13 @@ export function isAdventOrnamentsSyncWindow(year: number, now: Date): boolean {
 }
 
 /**
- * アドカレのみんなの飾り（nagi_client SEASON-18）の対象者を足す。
+ * アドカレのみんなの飾り（nagi_client SEASON-18）の対象者。
  *
  * その年の 12/1〜12/25（JST）に作られて取り込まれた、消されていない投稿（こっそりを含む）と
  * リアクション（公開 repo・space の両方）の持ち主のうち、アカウントが使える人。botたんは除く。
  * 作成時刻と取り込み時刻の両方で絞るので、日付を偽ったレコードや取り込み直しでは増えない。
- * 一度足した行は消さない（全データ削除を除く）。戻り値は足した人数。
  */
-export async function syncAdventOrnaments(year: number, now = new Date()): Promise<number> {
+export async function loadAdventOrnamentCandidates(year: number, now = new Date()): Promise<string[]> {
   const { from, until } = adventOrnamentsPeriod(year);
   const indexedUntil = new Date(
     Math.min(now.getTime(), until.getTime() + ADVENT_ORNAMENTS_INDEX_GRACE_MS),
@@ -69,6 +68,20 @@ export async function syncAdventOrnaments(year: number, now = new Date()): Promi
   const candidates = [...new Set([...posters, ...reactors].map((row) => row.did))].filter(
     (did) => !excluded.has(did),
   );
+  if (!candidates.length) return [];
+  const active = await db
+    .select({ did: nagiActors.did })
+    .from(nagiActors)
+    .where(and(inArray(nagiActors.did, candidates), eq(nagiActors.status, "active")));
+  return active.map((row) => row.did);
+}
+
+/**
+ * 対象者（loadAdventOrnamentCandidates）のうち、まだ無い人を足す。
+ * 一度足した行は消さない（全データ削除を除く）。戻り値は足した人数。
+ */
+export async function syncAdventOrnaments(year: number, now = new Date()): Promise<number> {
+  const candidates = await loadAdventOrnamentCandidates(year, now);
   if (!candidates.length) return 0;
 
   const existing = await db
@@ -79,17 +92,7 @@ export async function syncAdventOrnaments(year: number, now = new Date()): Promi
   const fresh = candidates.filter((did) => !known.has(did));
   if (!fresh.length) return 0;
 
-  const active = await db
-    .select({ did: nagiActors.did })
-    .from(nagiActors)
-    .where(and(inArray(nagiActors.did, fresh), eq(nagiActors.status, "active")));
-  if (!active.length) return 0;
-
-  const positions = assignAdventOrnamentPositions(
-    year,
-    active.map((row) => row.did),
-    existing,
-  );
+  const positions = assignAdventOrnamentPositions(year, fresh, existing);
   const values = [...positions].map(([did, { x, y }]) => ({
     year,
     did,
