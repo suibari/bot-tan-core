@@ -48,14 +48,34 @@ export interface PushPayload {
   recipientHandle?: string;
 }
 
+/**
+ * 通知の文面の言語。購読ごとにクライアントのUI言語を保存し、送るときにその言語で組み立てる。
+ * 言語を知らない旧クライアントの購読は日本語。
+ */
+export type PushLocale = "ja" | "en";
+
+export function normalizePushLocale(value: unknown): PushLocale | undefined {
+  return value === "ja" || value === "en" ? value : undefined;
+}
+
+/**
+ * 言語で変わる短い文字列。投稿本文のように言語を持たないものは string のまま渡す。
+ */
+export type PushText = string | { ja: string; en: string };
+
+export function pushText(text: PushText | undefined, locale: PushLocale): string {
+  if (text === undefined) return "";
+  return typeof text === "string" ? text : text[locale];
+}
+
 /** 通知一覧ページ。今はすべての通知がここへ着地する。 */
 const NOTIF_URL = "/notifications";
 const ADVENT_URL = "/advent";
 
-const CONTENT_WARNING_BODY = "Content Warning付き投稿";
-const IMAGE_POST_BODY = "画像付きの投稿";
-const VIDEO_POST_BODY = "動画付きの投稿";
-const QUOTE_POST_BODY = "引用付きの投稿";
+const CONTENT_WARNING_BODY = { ja: "Content Warning付き投稿", en: "Post with a content warning" };
+const IMAGE_POST_BODY = { ja: "画像付きの投稿", en: "Post with images" };
+const VIDEO_POST_BODY = { ja: "動画付きの投稿", en: "Post with a video" };
+const QUOTE_POST_BODY = { ja: "引用付きの投稿", en: "Post with a quote" };
 
 /**
  * 投稿を端末通知へ安全に載せるための共通プレビュー。
@@ -69,7 +89,7 @@ export function postPushBody(input: {
   hasImages?: boolean;
   hasVideo?: boolean;
   hasQuote?: boolean;
-}): string {
+}): PushText {
   if (input.contentWarning) return CONTENT_WARNING_BODY;
   const text =
     typeof input.text === "string"
@@ -83,8 +103,7 @@ export function postPushBody(input: {
 }
 
 /**
- * payload を組み立てる唯一の入口。文面はサーバー側で作る（受信者の locale を
- * 持たないため日本語既定）。
+ * payload を組み立てる唯一の入口。文面はサーバー側で、購読に保存した言語で作る。
  *
  * @param notificationId nagi.notifications.id（uuid）。tag の一意性の担保はこれだけ
  *   なので、呼び出し側で必ず実レコードの id を渡すこと。
@@ -94,13 +113,18 @@ export function buildPushPayload(input: {
   notificationId: string;
   actorName: string;
   /** リアクション絵文字など、操作そのものを説明する短い文字列。 */
-  actionText?: string;
+  actionText?: PushText;
   /** 新規内容。リアクションだけは対象投稿のプレビュー。 */
-  contentText?: string;
+  contentText?: PushText;
+  locale?: PushLocale;
 }): PushPayload {
-  const { type, notificationId, actorName, actionText, contentText } = input;
+  const { type, notificationId, actorName, locale = "ja" } = input;
+  const actionText = pushText(input.actionText, locale);
+  const contentText = pushText(input.contentText, locale);
   return {
-    ...compose(type, actorName, actionText, contentText),
+    ...(locale === "en"
+      ? composeEn(type, actorName, actionText, contentText)
+      : compose(type, actorName, actionText, contentText)),
     type,
     tag: `${type}-${notificationId}`,
     // アドカレは開いた先で手紙の開封演出が始まるので、通知一覧ではなくカレンダーへ。
@@ -171,6 +195,60 @@ function compose(
   }
 }
 
+function composeEn(
+  type: PushNotificationType,
+  name: string,
+  actionText = "",
+  contentText = "",
+): { title: string; body: string } {
+  switch (type) {
+    case "reply":
+      return { title: `${name} replied`, body: contentText };
+    case "mention":
+      return { title: `${name} mentioned you`, body: contentText };
+    case "reaction":
+      return {
+        title: actionText
+          ? `${name} reacted with ${actionText}`
+          : `${name} reacted to your post`,
+        body: contentText,
+      };
+    case "diary":
+      return { title: "Bot-tan wrote your diary", body: contentText };
+    case "analysis":
+      return { title: "Bot-tan updated your name card", body: "" };
+    case "mood":
+      return {
+        title: "Your feelings are now on your mood chart",
+        body: "You can look back on the feelings read from your posts in Activity",
+      };
+    case "advent":
+      return {
+        title: "A Christmas card from Bot-tan has arrived",
+        body: actionText
+          ? `Your post became the card for day ${actionText} of the Advent Calendar`
+          : "Your post became a card in the Advent Calendar",
+      };
+    case "chronicle":
+      return { title: "Bot-tan updated your timeline", body: "" };
+    case "gift":
+      return {
+        title: actionText
+          ? `Your "${actionText}" reached ${name}`
+          : `Your card reached ${name}`,
+        body: "",
+      };
+    case "emoji":
+      return {
+        title:
+          contentText === "failed"
+            ? `Could not create the emoji for "${actionText}"`
+            : `The emoji for "${actionText}" is ready`,
+        body: contentText === "failed" ? "" : "Choose from the candidates to add it",
+      };
+  }
+}
+
 /**
  * 全肯定カードまわり（ゼンカツの提出・ドローの控え）への通知本文。
  *
@@ -179,12 +257,21 @@ function compose(
  */
 export function cardSubjectPushBody(
   subject:
-    | { kind: "zenkatsu"; themeJa?: string; cardNames: string[] }
-    | { kind: "cardGet"; cardNameJa: string },
-): string {
-  if (subject.kind === "cardGet") return `${subject.cardNameJa} をゲット`;
-  const cards = subject.cardNames.join("・");
-  return subject.themeJa ? `「${subject.themeJa}」に ${cards}` : cards;
+    | {
+        kind: "zenkatsu";
+        theme?: { ja: string; en: string };
+        cardNames: { ja: string; en: string }[];
+      }
+    | { kind: "cardGet"; cardName: { ja: string; en: string } },
+): PushText {
+  if (subject.kind === "cardGet")
+    return { ja: `${subject.cardName.ja} をゲット`, en: `Got ${subject.cardName.en}` };
+  const cardsJa = subject.cardNames.map((c) => c.ja).join("・");
+  const cardsEn = subject.cardNames.map((c) => c.en).join(", ");
+  return {
+    ja: subject.theme ? `「${subject.theme.ja}」に ${cardsJa}` : cardsJa,
+    en: subject.theme ? `${cardsEn} for "${subject.theme.en}"` : cardsEn,
+  };
 }
 
 /** Bluesky の通知の Push を開いた先。通知画面の Bluesky タブ。 */
@@ -210,11 +297,40 @@ export function buildBlueskyPushPayload(input: {
   recordUri: string;
   recipientDid: string;
   actorName: string;
-  body: string;
+  body: PushText;
+  locale?: PushLocale;
 }): PushPayload {
-  const { type, recordUri, recipientDid, actorName: name, body } = input;
-  const title =
-    type === "blueskyReply"
+  const { type, recordUri, recipientDid, actorName: name, locale = "ja" } = input;
+  const body = pushText(input.body, locale);
+  const title = locale === "en" ? blueskyTitleEn(type, name) : blueskyTitleJa(type, name);
+  return {
+    title,
+    body: type === "blueskyFollow" ? "" : body,
+    type,
+    tag: `${type}-${recipientDid}-${recordUri}`,
+    url: BLUESKY_NOTIF_URL,
+  };
+}
+
+function blueskyTitleEn(type: BlueskyPushType, name: string): string {
+  switch (type) {
+    case "blueskyReply":
+      return `${name} replied on Bluesky`;
+    case "blueskyMention":
+      return `${name} mentioned you on Bluesky`;
+    case "blueskyQuote":
+      return `${name} quoted you on Bluesky`;
+    case "blueskyLike":
+      return `${name} liked your post on Bluesky`;
+    case "blueskyRepost":
+      return `${name} reposted your post on Bluesky`;
+    case "blueskyFollow":
+      return `${name} followed you on Bluesky`;
+  }
+}
+
+function blueskyTitleJa(type: BlueskyPushType, name: string): string {
+  return type === "blueskyReply"
       ? `${name}さんがBlueskyで返信しました`
       : type === "blueskyMention"
         ? `${name}さんがBlueskyであなたをメンションしました`
@@ -225,11 +341,4 @@ export function buildBlueskyPushPayload(input: {
             : type === "blueskyRepost"
               ? `${name}さんがBlueskyでリポストしました`
               : `${name}さんにBlueskyでフォローされました`;
-  return {
-    title,
-    body: type === "blueskyFollow" ? "" : body,
-    type,
-    tag: `${type}-${recipientDid}-${recordUri}`,
-    url: BLUESKY_NOTIF_URL,
-  };
 }

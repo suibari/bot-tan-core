@@ -4,6 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
+      "description": "本人の端末のWeb Push購読を登録する。locale を送ると、その言語で通知の文面を作る。",
       "input": {
         "encoding": "application/json",
         "schema": {
@@ -21,7 +22,12 @@
               "minLength": 32,
               "maxLength": 128
             },
-            "keys": { "type": "ref", "ref": "#pushKeys" }
+            "keys": { "type": "ref", "ref": "#pushKeys" },
+            "locale": {
+              "type": "string",
+              "knownValues": ["ja", "en"],
+              "description": "Language of notification text. Omitted keeps the stored value; unknown or never stored means Japanese."
+            }
           }
         }
       },

@@ -11,8 +11,10 @@ import { loadMutes } from "../queries/mutes.js";
 import { hiddenByReportActions } from "../queries/notifications.js";
 import {
   buildPushPayload,
+  type PushLocale,
   type PushNotificationType,
   type PushPayload,
+  type PushText,
 } from "./pushPayload.js";
 import {
   loadNotificationPreferences,
@@ -55,12 +57,12 @@ export interface PushJob {
    */
   notificationId: string;
   /** リアクション絵文字など、操作そのものを説明する短い文字列。 */
-  actionText?: string;
+  actionText?: PushText;
   /** 新規内容。リアクションだけは対象投稿のプレビュー。 */
-  contentText?: string;
+  contentText?: PushText;
 }
 
-async function actorName(did: string): Promise<string> {
+async function actorName(did: string): Promise<string | undefined> {
   const [profile] = await db
     .select({ displayName: nagiProfiles.displayName })
     .from(nagiProfiles)
@@ -72,8 +74,10 @@ async function actorName(did: string): Promise<string> {
     .from(nagiActors)
     .where(eq(nagiActors.did, did))
     .limit(1);
-  return actor?.handle ?? "だれか";
+  return actor?.handle;
 }
+
+const SOMEONE: Record<PushLocale, string> = { ja: "だれか", en: "Someone" };
 
 /** 宛先の表示用（NOTIFY-10）。分からなければ省き、端末側は宛先を出さない。 */
 async function recipientHandle(did: string): Promise<string | undefined> {
@@ -119,28 +123,29 @@ export async function dispatchPush(job: PushJob): Promise<void> {
     );
     return;
   }
-  await deliverPush(
-    job.recipientDid,
-    job.type,
-    async () =>
-      buildPushPayload({
-        type: job.type,
-        notificationId: job.notificationId,
-        actorName: await actorName(job.actorDid),
-        actionText: job.actionText,
-        contentText: job.contentText,
-      }),
-  );
+  let name: Promise<string | undefined> | undefined;
+  await deliverPush(job.recipientDid, job.type, async (locale) => {
+    name ??= actorName(job.actorDid);
+    return buildPushPayload({
+      type: job.type,
+      notificationId: job.notificationId,
+      actorName: (await name) ?? SOMEONE[locale],
+      actionText: job.actionText,
+      contentText: job.contentText,
+      locale,
+    });
+  });
 }
 
 /**
  * 組み立てた payload を受信者の全購読へ送る。Nagi の通知と Bluesky の通知（blueskyPush.ts）で共用する。
  * payload は購読があると分かってから作る（表示名の取得などを無駄にしない）。
+ * 文面は購読ごとに保存した言語で作る。同じ言語の購読には同じ payload を送る。
  */
 export async function deliverPush(
   recipientDid: string,
   type: string,
-  build: () => Promise<PushPayload>,
+  build: (locale: PushLocale) => Promise<PushPayload>,
 ): Promise<void> {
   if (!ensureConfigured()) return;
   const subs = await listSubscriptions(recipientDid);
@@ -148,11 +153,22 @@ export async function deliverPush(
     console.info(`[push] no subscriptions type=${type} recipient=${recipientDid}`);
     return;
   }
-  const payload = JSON.stringify({
-    ...(await build()),
-    recipientDid,
-    recipientHandle: await recipientHandle(recipientDid),
-  } satisfies PushPayload);
+  const handle = await recipientHandle(recipientDid);
+  const payloads = new Map<PushLocale, Promise<string>>();
+  const payloadFor = (locale: PushLocale) => {
+    let payload = payloads.get(locale);
+    if (!payload) {
+      payload = build(locale).then((built) =>
+        JSON.stringify({
+          ...built,
+          recipientDid,
+          recipientHandle: handle,
+        } satisfies PushPayload),
+      );
+      payloads.set(locale, payload);
+    }
+    return payload;
+  };
   let accepted = 0;
   let expired = 0;
   let failed = 0;
@@ -164,7 +180,7 @@ export async function deliverPush(
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
-          payload,
+          await payloadFor(sub.locale ?? "ja"),
           {
             // web-push の既定は4週間。端末が長く落ちていた場合に、もう意味のない
             // 通知が後からまとめて溢れるのを避ける。

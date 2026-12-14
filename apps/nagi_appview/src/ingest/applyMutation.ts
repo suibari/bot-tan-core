@@ -51,7 +51,11 @@ import {
   getThemeDef,
   resolveCardDef,
 } from "@bsky-affirmative-bot/shared-configs";
-import { cardSubjectPushBody, postPushBody } from "../services/pushPayload.js";
+import {
+  cardSubjectPushBody,
+  postPushBody,
+  type PushText,
+} from "../services/pushPayload.js";
 import {
   mentionNotificationRecipients,
   shouldNotifyReply,
@@ -1300,7 +1304,7 @@ export async function applyMutation(
 async function resolveReactionSubject(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   subjectUri: string,
-): Promise<{ did: string; uri: string; contentText: string } | undefined> {
+): Promise<{ did: string; uri: string; contentText: PushText } | undefined> {
   const collection = subjectUri.split("/")[3];
 
   if (collection === NAGI.zenkatsu) {
@@ -1334,10 +1338,10 @@ async function resolveReactionSubject(
       uri: row.uri,
       contentText: cardSubjectPushBody({
         kind: "zenkatsu",
-        ...(theme ? { themeJa: theme.textJa } : {}),
+        ...(theme ? { theme: { ja: theme.textJa, en: theme.textEn } } : {}),
         cardNames: cards.flatMap((c) => {
           const def = resolveCardDef(c.cardVolume, c.cardNumber);
-          return def ? [def.nameJa] : [];
+          return def ? [{ ja: def.nameJa, en: def.nameEn }] : [];
         }),
       }),
     };
@@ -1357,7 +1361,7 @@ async function resolveReactionSubject(
       uri: row.uri,
       contentText: cardSubjectPushBody({
         kind: "cardGet",
-        cardNameJa: def.nameJa,
+        cardName: { ja: def.nameJa, en: def.nameEn },
       }),
     };
   }

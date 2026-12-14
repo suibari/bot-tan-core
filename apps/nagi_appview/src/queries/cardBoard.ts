@@ -470,7 +470,7 @@ export async function takeBoardCard(
       type: "gift",
       actorDid: viewerDid,
       notificationId: taken.notificationId,
-      actionText: def.nameJa,
+      actionText: { ja: def.nameJa, en: def.nameEn },
     });
 
   const [row] = await db

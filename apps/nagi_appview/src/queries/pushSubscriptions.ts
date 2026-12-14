@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { db, nagiPushSubscriptions } from "@bsky-affirmative-bot/database";
 import { and, eq, isNull, ne, or } from "drizzle-orm";
+import {
+  normalizePushLocale,
+  type PushLocale,
+} from "../services/pushPayload.js";
 
 export interface PushSubscriptionInput {
   endpoint: string;
@@ -26,8 +30,11 @@ export async function upsertSubscription(
   did: string,
   sub: PushSubscriptionInput,
   installation?: PushInstallationInput,
+  /** 送らない旧クライアントでは undefined。保存済みの言語を変えない。 */
+  locale?: PushLocale,
 ) {
   const now = new Date();
+  const localeSet = locale ? { locale } : {};
   return db.transaction(async (tx) => {
     if (installation) {
       const [existingInstallation] = await tx
@@ -69,6 +76,7 @@ export async function upsertSubscription(
             p256dh: sub.keys.p256dh,
             auth: sub.keys.auth,
             capabilityHash: hashPushCapability(installation.capability),
+            ...localeSet,
             updatedAt: now,
             lastConfirmedAt: now,
             invalidatedAt: null,
@@ -95,6 +103,7 @@ export async function upsertSubscription(
         capabilityHash: installation
           ? hashPushCapability(installation.capability)
           : undefined,
+        ...localeSet,
         updatedAt: now,
         lastConfirmedAt: now,
       })
@@ -110,6 +119,7 @@ export async function upsertSubscription(
           capabilityHash: installation
             ? hashPushCapability(installation.capability)
             : undefined,
+          ...localeSet,
           updatedAt: now,
           lastConfirmedAt: now,
           invalidatedAt: null,
@@ -285,6 +295,7 @@ export async function listSubscriptions(did: string) {
       endpoint: nagiPushSubscriptions.endpoint,
       p256dh: nagiPushSubscriptions.p256dh,
       auth: nagiPushSubscriptions.auth,
+      locale: nagiPushSubscriptions.locale,
     })
     .from(nagiPushSubscriptions)
     .where(
@@ -292,5 +303,8 @@ export async function listSubscriptions(did: string) {
         eq(nagiPushSubscriptions.recipientDid, did),
         isNull(nagiPushSubscriptions.invalidatedAt),
       ),
+    )
+    .then((rows) =>
+      rows.map((row) => ({ ...row, locale: normalizePushLocale(row.locale) })),
     );
 }
