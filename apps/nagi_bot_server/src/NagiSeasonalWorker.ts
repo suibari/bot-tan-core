@@ -12,7 +12,11 @@ const MAX_BACKOFF_MS = 900_000;
  * 1 tick 1件で、そのまま Ollama へのレート制御にする（年表と同じ考え方）。
  */
 const WRAPPED_INTERVAL_MS = 20_000;
-const WRAPPED_LEASE_MS = 600_000;
+/**
+ * 流行語大賞（二段階方式）は投稿の多い人で LLM を二十回ほど呼び、Ollama が混んでいると10分を超えた
+ * （2026-12-15 の試し）。総評と合わせても切れないよう長めにとる。
+ */
+const WRAPPED_LEASE_MS = 1_800_000;
 const WRAPPED_SWEEP_LIMIT = 200;
 /**
  * おみくじの解説。利用者が待っている経路は AppView → POST /omikuji/run の即時起動で、

@@ -105,7 +105,7 @@ test("リアクション・返信・引用を数え、こっそりと期間外�
   ]);
 });
 
-test("流行語大賞の候補を総評の材料と一緒に固定し、総評の言葉は頻度のまま（SEASON-23）", () => {
+test("流行語大賞の材料の投稿を総評の材料と一緒に固定し、総評の言葉は頻度のまま（SEASON-23）", () => {
   const at = (day: number) => new Date(`2026-06-${String(day).padStart(2, "0")}T20:00:00+09:00`);
   const material = {
     displayName: "テスト",
@@ -120,9 +120,8 @@ test("流行語大賞の候補を総評の材料と一緒に固定し、総評�
   };
   const stats = buildWrappedStats(material, 2026, "did:plc:me");
   const input = buildStoredReviewInput(material, stats, 2026);
-  const terms = input.buzzword?.candidates.map((c) => c.term) ?? [];
-  assert.equal(terms[0], "散歩");
-  assert.equal(terms.includes("会議") || terms.includes("残業"), false);
+  // 気分がプラスの投稿だけを材料にする。
+  assert.deepEqual(input.buzzword, { japanese: true, posts: [1, 2, 3, 4, 5].map(() => ({ text: "散歩たのしかった", month: 6 })) });
   // 総評の材料の「よく使った言葉」は従来どおり頻度の上位（会議も入る）。
   assert.equal(input.words.includes("会議"), true);
 });
