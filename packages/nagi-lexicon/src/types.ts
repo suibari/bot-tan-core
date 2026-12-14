@@ -1599,6 +1599,24 @@ export type AdventCalendarView = {
   mutedDays?: number[];
   /** 書いた人のアカウントが使えない（全データ削除・PDS の停止など）カードを伏せた日。閲覧者によらない。 */
   unavailableDays?: number[];
+  /** みんなの飾り。12/25 0:00 以降だけ付く。位置の順。 */
+  ornaments?: AdventOrnamentView[];
+  /** 閲覧者がプレゼントカードの対象者のときだけ付く。 */
+  present?: { token: string };
+};
+/**
+ * みんなの飾り1つ。座標はツリーの箱に対する 1000 分率。actor は認証した閲覧者への応答で、
+ * ミュートしていない相手にだけ付く（未認証の応答は位置だけ）。
+ */
+export type AdventOrnamentView = {
+  x: number;
+  y: number;
+  actor?: ActorView;
+};
+/** プレゼントカードの受け取った人。文面は定型文なのでクライアントが持つ。 */
+export type AdventPresentView = {
+  year: number;
+  actor: ActorView;
 };
 /** 送った項目だけを進める。既読の日は戻らず、開封済みの日は消えない。 */
 export type PutAdventReadInput = {

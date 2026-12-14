@@ -50,7 +50,7 @@ const SELECT_STEPS = [
 /** 短すぎるポストは「もの・できごと」が読み取れない。 */
 const MIN_TEXT_LENGTH = 12;
 
-const botDids = (): string[] => [
+export const botDids = (): string[] => [
   ...new Set(
     [process.env.NAGI_BOT_DID, process.env.BSKY_DID].filter(
       (did): did is string => !!did,

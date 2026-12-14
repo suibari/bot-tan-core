@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（100件）
+## エンドポイント（101件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -38,6 +38,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `generatePostAssist` | POST | 必須 | ○ | 投稿を書いている本人へ、書きかけの具体的な良さを肯定するか、未入力・削除時に発想を促すひとことを生成する。 |
 | `generateTrilinesAssist` | POST | 必須 | ○ | 3行日記の「botたんに相談」。 |
 | `getAdventCalendar` | GET | 任意 | ○ | アドベントカレンダー（12/1〜25）。 |
+| `getAdventPresent` | GET | 不要 |  | アドカレのプレゼントカード（12月に投稿かリアクションをしたが、その年のカードに選ばれなかった人へ 12/25 に渡す定型文のカード）。 |
 | `getAffirmation` | GET | 任意 | ○ |  |
 | `getAppIcon` | GET | 不要 |  | アプリの Web サイト URL を受け、ページの <link rel=icon> 等を解析して favicon の絶対URLを返す。 |
 | `getBlueskyMoodImport` | GET | 必須 | ○ | Bluesky の過去投稿から作る感情グラフ（由来 source=bluesky）の取り込みの状態を、認証した本人の分だけ返す。 |

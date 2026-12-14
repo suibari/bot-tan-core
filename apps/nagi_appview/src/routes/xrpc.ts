@@ -37,7 +37,12 @@ import {
 } from "../services/blueskyMoodImport.js";
 import { getRadioHistory, getRadioTrack, markRadioSeen } from "../queries/radio.js";
 import { getChronicle } from "../queries/chronicle.js";
-import { getAdventCalendar, parseAdventYear } from "../queries/advent.js";
+import {
+  getAdventCalendar,
+  getAdventPresent,
+  parseAdventPresentToken,
+  parseAdventYear,
+} from "../queries/advent.js";
 import { getWrapped, parseWrappedYear, putWrappedShare } from "../queries/wrapped.js";
 import {
   drawOmikuji,
@@ -1528,6 +1533,16 @@ xrpc.get(
     }
   },
 );
+// アドカレのプレゼントカード（SEASON-20・21）。公開 URL と OGP 画像が読むので認証は取らない。
+// ミュートはクライアントが手元の一覧で伏せる（API-15）。
+xrpc.get(`/${NAGI.getAdventPresent}`, async (req, res, next) => {
+  try {
+    const token = parseAdventPresentToken(req.query.token);
+    res.set("Cache-Control", "public, max-age=300").json(await getAdventPresent(token));
+  } catch (e) {
+    next(e);
+  }
+});
 // ふりかえり（SEASON-04〜07）。本人には回数込み、ほかの人にはシェア中だけ回数を除いて返す。
 // シェアの取り消しをすぐ効かせるため、共有キャッシュには載せない。
 xrpc.get(

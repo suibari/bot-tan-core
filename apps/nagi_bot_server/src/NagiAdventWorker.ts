@@ -8,6 +8,11 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { runNagiAdvent } from "./NagiAdventFeature.js";
 import { notifyAdventCard } from "./appviewInternal.js";
+import {
+  ADVENT_ORNAMENTS_SYNC_INTERVAL_MS,
+  isAdventOrnamentsSyncWindow,
+  syncAdventOrnaments,
+} from "./nagiAdventOrnaments.js";
 import { startWorkerLoop } from "./workerLoop.js";
 
 const LEASE_DURATION_MS = 600_000;
@@ -21,6 +26,7 @@ const MAX_BACKOFF_MS = 30 * 60_000;
 const SEASON_TAIL_MS = 7 * 24 * 60 * 60_000;
 
 let running = false;
+let lastOrnamentsSync = 0;
 
 /**
  * アドベントカレンダーの選出ワーカー。
@@ -37,6 +43,7 @@ export function startNagiAdventWorker() {
     const now = new Date();
     const year = adventYear(now);
     if (now.getTime() > adventPublishAt(year, ADVENT_DAYS).getTime() + SEASON_TAIL_MS) return;
+    await syncOrnaments(year, now);
     const due = adventDueDays(year, now);
     if (!due.length) return;
 
@@ -123,5 +130,19 @@ async function notifyPublished(year: number, now: Date) {
       .update(nagiAdventCards)
       .set({ notifiedAt: new Date() })
       .where(and(eq(nagiAdventCards.year, year), eq(nagiAdventCards.day, card.day)));
+  }
+}
+
+/** みんなの飾りの対象者を、25日の前後だけ5分ごとに足す（nagi_client SEASON-18）。 */
+async function syncOrnaments(year: number, now: Date) {
+  if (!isAdventOrnamentsSyncWindow(year, now)) return;
+  if (now.getTime() - lastOrnamentsSync < ADVENT_ORNAMENTS_SYNC_INTERVAL_MS) return;
+  lastOrnamentsSync = now.getTime();
+  try {
+    const added = await syncAdventOrnaments(year, now);
+    if (added) console.log(`[INFO][NAGI_ADVENT] ornaments +${added} (${year})`);
+  } catch (error) {
+    // 飾りの失敗でカードの選出・通知を止めない。次の回にもう一度足す。
+    console.error(`[ERROR][NAGI_ADVENT] ornaments ${year}:`, error);
   }
 }

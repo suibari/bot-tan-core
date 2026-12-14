@@ -9,6 +9,7 @@ import {
   nagiActors,
   nagiAdventCards,
   nagiAdventJobs,
+  nagiAdventOrnaments,
   nagiAdventReadStates,
   nagiAdventRejections,
   nagiBookmarkFolders,
@@ -483,4 +484,6 @@ export async function purgeAdventCards(
     .delete(nagiAdventRejections)
     .where(like(nagiAdventRejections.postUri, postUriPattern));
   await tx.delete(nagiAdventReadStates).where(eq(nagiAdventReadStates.did, did));
+  // みんなの飾りとプレゼントカードの URL も消す（SEASON-16）。
+  await tx.delete(nagiAdventOrnaments).where(eq(nagiAdventOrnaments.did, did));
 }
