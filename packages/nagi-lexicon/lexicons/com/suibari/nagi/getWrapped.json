@@ -76,6 +76,10 @@
               },
               "description": "全肯定流行語大賞（言葉と botたんの一言）。先頭が大賞、続く最大2語がノミネート。回数は含めない。"
             },
+            "botActor": {
+              "type": "unknown",
+              "description": "流行語大賞の一言に添える botたん（名前・アバター）。buzzwords があるときだけ返す。"
+            },
             "emojis": {
               "type": "array",
               "items": {

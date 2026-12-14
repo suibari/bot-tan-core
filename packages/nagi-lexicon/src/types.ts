@@ -1660,6 +1660,8 @@ export type WrappedView = {
   weekdays?: number[];
   /** 全肯定流行語大賞。先頭が大賞、続く最大2語がノミネート。出さない人には付かない（SEASON-18）。 */
   buzzwords?: WrappedBuzzwordView[];
+  /** 流行語大賞の一言に添える botたん（名前・アバター）。buzzwords があるときだけ付く。 */
+  botActor?: ActorView;
   emojis?: WrappedEmojiView[];
   /** よく関わった人。本人にだけ返す（SEASON-13）。 */
   people?: WrappedPersonView[];

@@ -10,6 +10,7 @@ if (testUrl) {
 } else {
   process.env.DATABASE_URL = "postgres://user:pass@localhost:5432/nagi_seasonal_test";
 }
+process.env.NAGI_BOT_DID = "did:plc:bot";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
@@ -128,7 +129,10 @@ test("本人にはよく関わった人を返し、ミュートした相手と�
 
   const shared = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:b", now: afterSnapshot });
   assert.equal(shared.people, undefined);
-  assert.equal(JSON.stringify(shared).includes("did:plc:bot"), false);
+  // botたんは流行語大賞の一言の話し手として botActor にだけ出る。関わった人としては出さない。
+  const { botActor: _bot, ...rest } = shared;
+  assert.equal(JSON.stringify(rest).includes("did:plc:bot"), false);
+  assert.equal(JSON.stringify(rest).includes("did:plc:b\""), false);
 });
 
 test("シェアしていなければ他人には NotFound、シェア中は回数を除いて返す（SEASON-07）", { skip }, async () => {
@@ -138,9 +142,13 @@ test("シェアしていなければ他人には NotFound、シェア中は回�
   await assert.rejects(getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot }), /not found/i);
   assert.equal(await getSharedWrappedYear("did:plc:a"), undefined);
 
+  await actor("did:plc:bot");
   await putWrappedShare("did:plc:a", 2026, true);
   const view = await getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot });
   assert.deepEqual(view.buzzwords, buzzwords);
+  // 一言には botたんのアバターを添える（SEASON-18）。
+  assert.equal(view.botActor?.did, "did:plc:bot");
+  assert.equal(view.botActor?.avatar, "/api/blob/did%3Aplc%3Abot/bafyavatar");
   assert.equal("words" in view, false);
   assert.equal(view.emojis?.some((e) => "count" in e), false);
   // 気分と時間帯は本人だけ。
@@ -160,6 +168,7 @@ test("流行語大賞が無い・まだ選んでいない結果には欄を付�
   const unset = await getWrapped({ did: "did:plc:z", year: 2026, viewerDid: "did:plc:z", now: afterSnapshot });
   assert.equal(empty.buzzwords, undefined);
   assert.equal(unset.buzzwords, undefined);
+  assert.equal(empty.botActor, undefined);
   assert.equal(empty.emojis?.length, 2);
 });
 

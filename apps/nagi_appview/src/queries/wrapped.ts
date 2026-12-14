@@ -13,6 +13,7 @@ import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
 import { loadMutes } from "./mutes.js";
+import { getBotActor } from "./timeline.js";
 
 /** 受け付けるふりかえりの年。省略は直近（1月は前年）。 */
 export function parseWrappedYear(value: unknown, now = new Date()): number {
@@ -126,6 +127,8 @@ export function toWrappedView(input: {
   };
   /** 本人向けのよく関わった人。本人以外の応答には渡さない。 */
   people?: WrappedPersonView[];
+  /** 流行語大賞の一言に添える botたんのアバター（SEASON-18）。 */
+  botActor?: ActorView;
 }): WrappedView {
   const { row, owner } = input;
   const shared = !!row?.sharedAt;
@@ -152,7 +155,7 @@ export function toWrappedView(input: {
           ...(input.people?.length ? { people: input.people } : {}),
         }
       : {}),
-    ...(buzzwords.length ? { buzzwords } : {}),
+    ...(buzzwords.length ? { buzzwords, ...(input.botActor ? { botActor: input.botActor } : {}) } : {}),
     emojis: stats.emojis.map(({ emoji, emojiUri, count }) => ({
       emoji: emojiUri ? emoji : displayEmoji(emoji),
       ...(emojiUri ? { emojiUri } : {}),
@@ -190,7 +193,12 @@ export async function getWrapped(input: {
     owner && row?.state !== "empty" && stats?.people?.length
       ? await loadWrappedPeople(stats.people, input.did)
       : undefined;
-  return toWrappedView({ year: input.year, actor: await loadActor(input.did), owner, row, people });
+  const hasBuzzwords = Array.isArray(row?.buzzwords) && row.buzzwords.length > 0;
+  const [actor, botActor] = await Promise.all([
+    loadActor(input.did),
+    hasBuzzwords ? getBotActor() : Promise.resolve(undefined),
+  ]);
+  return toWrappedView({ year: input.year, actor, owner, row, people, botActor });
 }
 
 /** シェアする・取り消す。結果ができていないうちはシェアできない。 */
