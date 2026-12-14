@@ -105,7 +105,7 @@ test("リアクション・返信・引用を数え、こっそりと期間外�
   ]);
 });
 
-test("流行語大賞の候補を総評の材料と一緒に固定し、総評の言葉は頻度のまま（SEASON-18）", () => {
+test("流行語大賞の候補を総評の材料と一緒に固定し、総評の言葉は頻度のまま（SEASON-23）", () => {
   const at = (day: number) => new Date(`2026-06-${String(day).padStart(2, "0")}T20:00:00+09:00`);
   const material = {
     displayName: "テスト",

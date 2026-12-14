@@ -22,7 +22,7 @@ const post = (text: string, valence: number | null, iso: string): WrappedPostInp
 
 const base = { timeZone: "Asia/Tokyo", japanese: true, weeks: [] as WrappedWeek[] };
 
-test("ポジティブな投稿でよく使った言葉を、出てきた投稿の多い順に拾う（SEASON-18）", () => {
+test("ポジティブな投稿でよく使った言葉を、出てきた投稿の多い順に拾う（SEASON-23）", () => {
   const posts = [
     post("カレー作った！おいしい", 3, "2026-03-01T12:00:00+09:00"),
     post("今日もカレー。カレーカレー", 2, "2026-04-01T12:00:00+09:00"),

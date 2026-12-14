@@ -14,7 +14,7 @@ import { rejectChronicleTone } from "./generateChronicleMonth.js";
 import { generateContentWithRetry } from "./util.js";
 
 /**
- * ふりかえりの全肯定流行語大賞（nagi_client openspec SEASON-18）。
+ * ふりかえりの全肯定流行語大賞（nagi_client openspec SEASON-23）。
  *
  * 候補はサーバが「ポジティブな投稿でよく使った言葉」から機械的に拾ってある（pickBuzzwordCandidates）。
  * ここでは LLM が抜粋の文脈を見て大賞とノミネートを選び、1語ずつ botたんの一言を書く。
