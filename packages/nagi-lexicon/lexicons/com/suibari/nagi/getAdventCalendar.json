@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "アドベントカレンダー（12/1〜25）。botたんが毎日1枚選ぶカードのうち、公開済み（JST 0:00 を過ぎた日）のものだけを返す。公開情報なので未認証でも読める。認証した閲覧者には、ミュートした相手のカードを cards から除き mutedDays で示す。書いた人のアカウントが使えないカードは、閲覧者によらず cards から除き unavailableDays で示す。既読は getPreferences の adventRead で持つ。",
+      "description": "アドベントカレンダー（12/1〜25）。botたんが毎日1枚選ぶカードのうち、公開済み（JST 0:00 を過ぎた日）のものだけを返す。公開情報なので未認証でも読める。認証した閲覧者には、ミュートした相手のカードを cards から除き mutedDays で示す。書いた人のアカウントが使えないカードは、閲覧者によらず cards から除き unavailableDays で示す。既読は getPreferences の adventRead で持つ。 12/25 0:00 以降は、12月に投稿かリアクションをした人全員の飾り（ornaments）を位置の順で返す。飾りの actor は認証した閲覧者への応答にだけ付け、閲覧者がミュートした相手には付けない。認証した閲覧者がカードに選ばれていない対象者なら、プレゼントカードの公開 URL の値（present.token）を返す。",
       "parameters": {
         "type": "params",
         "properties": {
@@ -59,8 +59,58 @@
                 "minimum": 1,
                 "maximum": 25
               }
+            },
+            "ornaments": {
+              "type": "array",
+              "description": "みんなの飾り。12/25 0:00 より前は付かない。並びは位置の順（上から、左から）で、対象になった順ではない。",
+              "items": {
+                "type": "ref",
+                "ref": "#ornament"
+              }
+            },
+            "present": {
+              "type": "ref",
+              "ref": "#present",
+              "description": "認証した閲覧者がプレゼントカードの対象者のときだけ付く。"
             }
           }
+        }
+      }
+    },
+    "ornament": {
+      "type": "object",
+      "required": [
+        "x",
+        "y"
+      ],
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "ツリーの箱の左端からの位置（1000 分率）。"
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "description": "ツリーの箱の上端からの位置（1000 分率）。"
+        },
+        "actor": {
+          "type": "unknown",
+          "description": "飾りの人（ActorView）。認証した閲覧者への応答で、ミュートしていない相手にだけ付く。"
+        }
+      }
+    },
+    "present": {
+      "type": "object",
+      "required": [
+        "token"
+      ],
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": "getAdventPresent に渡す値。推測できない乱数で、DID やハンドルを含まない。"
         }
       }
     }
