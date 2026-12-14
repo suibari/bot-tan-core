@@ -4,6 +4,9 @@ import {
   BUZZWORD_MAX_CANDIDATES,
   buildBuzzwordBackground,
   completeFragment,
+  extractEmoticons,
+  extractHashtags,
+  mentionsSelf,
   isGenericExpression,
   extractKaomoji,
   buzzwordExcerpt,
@@ -286,10 +289,55 @@ test("言葉の途中や、呼び方・形式名詞・形容詞のあとから�
   assert.equal(extractBuzzwordPhrases("早い時刻の出勤日です").some((p) => p.startsWith("時刻")), false);
   assert.equal(extractBuzzwordPhrases("早い時刻の出勤日です").includes("出勤"), false);
   assert.ok(extractBuzzwordPhrases("おやつ会議！").includes("おやつ会議"));
+  assert.equal(extractBuzzwordPhrases("艦これの方は進んだ").includes("艦これの方"), false);
 });
 
 test("続きを伸ばすときに、送りがなの手前で切れる形にはしない", () => {
   const texts = ["投稿しますのでみなさんよろしくお願いします", "始めますのでみなさんよろしくお願いします🙇"];
   assert.equal(completeFragment("みなさんよろしく", texts), "みなさんよろしく");
   assert.equal(completeFragment("超かぐ", ["超かぐや姫を観た", "超かぐや姫を観たい"]), "超かぐや姫");
+});
+
+test("その人のハッシュタグと英語圏の顔文字も候補の単位にする", () => {
+  assert.deepEqual(extractHashtags("おはよう #月曜日撲滅委員会 と #Nagiラーメン部。"), ["#月曜日撲滅委員会", "#nagiラーメン部"]);
+  assert.deepEqual(extractEmoticons("so cute =w= and >_< but not a=w=b"), ["=w=", ">_<"]);
+  // Nagi の部活のタグは残し、名前だけのタグは除く。
+  assert.equal(mentionsSelf("#nagiラーメン部"), false);
+  assert.equal(mentionsSelf("#nagi"), true);
+  assert.equal(mentionsSelf("#nagi開発部"), true);
+  assert.equal(mentionsSelf("#botたん開発部"), true);
+  assert.equal(mentionsSelf("#全肯定botたん"), true);
+  assert.equal(mentionsSelf("botたんのお部屋"), true);
+});
+
+test("ポジティブな投稿が少ない人は、2件の投稿に出た言葉から拾う", () => {
+  const posts = [
+    post("leading scientists around GAMMA is so fun =w=", 2, "2026-03-01T12:00:00+09:00"),
+    post("GAMMA mod pack is neat =w=", 2, "2026-04-01T12:00:00+09:00"),
+    post("hello there", 1, "2026-05-01T12:00:00+09:00"),
+    post("nice weather", 1, "2026-06-01T12:00:00+09:00"),
+    post("so true", 1, "2026-07-01T12:00:00+09:00"),
+  ];
+  const terms = pickBuzzwordCandidates({ ...base, japanese: false, posts }).candidates.map((c) => c.term);
+  assert.ok(terms.includes("gamma"), JSON.stringify(terms));
+  assert.ok(terms.includes("=w="), JSON.stringify(terms));
+  // ありふれた英単語は残さない。
+  assert.equal(terms.some((t) => ["so", "is", "neat", "fun"].includes(t)), false, JSON.stringify(terms));
+});
+
+test("ポジティブな投稿が少ない人は中立の投稿も材料にするが、ポジティブな投稿に一度も出ない言葉は拾わない", () => {
+  const posts = [
+    post("GAMMA is great", 2, "2026-03-01T12:00:00+09:00"),
+    post("playing GAMMA again tonight", null, "2026-03-02T12:00:00+09:00"),
+    post("nix config time", null, "2026-03-03T12:00:00+09:00"),
+    post("nix rebuild done", 0, "2026-03-04T12:00:00+09:00"),
+    ...Array.from({ length: 4 }, (_, i) => post(`hello ${i}`, 1, `2026-04-0${i + 1}T12:00:00+09:00`)),
+  ];
+  const terms = pickBuzzwordCandidates({ ...base, japanese: false, posts }).candidates.map((c) => c.term);
+  assert.ok(terms.includes("gamma"), JSON.stringify(terms));
+  assert.equal(terms.includes("nix"), false, JSON.stringify(terms));
+});
+
+test("ハッシュタグの抜粋には、そのタグを書かれた形で残す", () => {
+  assert.match(buzzwordExcerpt("今日の工作 #Nagi工作部 https://example.com", "#nagi工作部"), /#Nagi工作部/);
 });

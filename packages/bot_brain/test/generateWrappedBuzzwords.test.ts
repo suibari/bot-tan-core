@@ -7,7 +7,9 @@ import {
   buildBuzzwordPickInstruction,
   buzzwordCommentProblem,
   buzzwordDisplay,
+  buildBuzzwordOrdinaryInstruction,
   dropJoinedPicks,
+  dropOrdinaryPicks,
   picksFromRatings,
 } from "../src/ai/generateWrappedBuzzwords.js";
 
@@ -121,9 +123,9 @@ test("評価から、口ぐせ・ニッチな名前を優先し、有名な名�
   );
   // 有名な作品名は大賞にせず、ノミネートの2つ目（3語目）に入る。
   assert.deepEqual(picks.map((p) => p.display), ["好きすぎる", "ドットコム", "遊戯王"]);
-  // 一言が書けなかったときの次点まで返す（最大5つ）。
-  const many = Array.from({ length: 8 }, (_, i) => ({ term: `作品${"あいうえおかきく"[i]}`, excerpts: [`作品${"あいうえおかきく"[i]}`], months: [1] }));
-  assert.equal(picksFromRatings(many.map((_, i) => ({ number: i + 1, kind: "ニッチ", fun: 4 })), many).length, 5);
+  // 普通の言葉として外したり、一言が書けなかったりしたときの次点まで返す（最大8つ）。
+  const many = Array.from({ length: 10 }, (_, i) => ({ term: `作品${"あいうえおかきくけこ"[i]}`, excerpts: [`作品${"あいうえおかきくけこ"[i]}`], months: [1] }));
+  assert.equal(picksFromRatings(many.map((_, i) => ({ number: i + 1, kind: "ニッチ", fun: 4 })), many).length, 8);
   assert.deepEqual(picksFromRatings(undefined, candidates), []);
   assert.deepEqual(picksFromRatings([{ number: 2, kind: "汎用", fun: 5 }], candidates), []);
 });
@@ -217,4 +219,39 @@ test("辞書どおりの普通の言葉は、その人しか使っていなく�
 test("候補の言葉を途中で切っただけの表示は使わない", () => {
   const candidate = { term: "ここんとこ最近", excerpts: ["ここんとこ最近ずっと描いてる"], months: [1], rarity: "only" as const };
   assert.equal(buzzwordDisplay(candidate, "ここんとこ最"), "ここんとこ最近");
+});
+
+test("選んだ言葉のうち、普通の言葉と判定されたものを外す。作品名・顔文字・ハッシュタグは外さない", () => {
+  const picks = [
+    { pick: 1, display: "超かぐ" },
+    { pick: 2, display: "多々" },
+    { pick: 3, display: "遊戯王", favorite: true as const },
+    { pick: 4, display: "(^o^)" },
+    { pick: 5, display: "#月曜日撲滅委員会" },
+  ];
+  const verdicts = [1, 2, 3, 4, 5].map((number) => ({ number, ordinary: number !== 1 }));
+  assert.deepEqual(dropOrdinaryPicks(picks, verdicts).map((p) => p.display), ["超かぐ", "遊戯王", "(^o^)", "#月曜日撲滅委員会"]);
+  // 判定が壊れていれば何も外さない。
+  assert.equal(dropOrdinaryPicks(picks, "broken").length, 5);
+  const instruction = buildBuzzwordOrdinaryInstruction([{ display: "超かぐ", excerpt: "超かぐ観たい" }, { display: "多々" }], true);
+  assert.match(instruction, /1\. 超かぐ（使われ方：超かぐ観たい）\n2\. 多々/);
+  assert.match(instruction, /国語辞典/);
+});
+
+test("受賞した言葉そのものの記号や数字は、選評の検査でリンクや回数とみなさない", () => {
+  const comment = "「#月曜日撲滅委員会」は、月曜日の朝をみんなで乗り切るための、あなたが作ったタグだね。週の始まりのあいさつに添えられてたよ。憂うつな日を笑いに変える名前のセンスで選んだよ！";
+  assert.equal(buzzwordCommentProblem(comment, true), "link");
+  assert.equal(buzzwordCommentProblem(comment, true, "#月曜日撲滅委員会"), undefined);
+  const numbered = "「まさかの名鉄100」は、思いがけず出会った電車にびっくりしたときの言い方だね。撮影に出かけた日の投稿で使われてたよ。驚きと喜びがそのまま詰まった響きで選んだよ！";
+  assert.equal(buzzwordCommentProblem(numbered, true, "まさかの名鉄100"), undefined);
+});
+
+test("ハッシュタグは並びのいちばん上の1つだけにする", () => {
+  const candidates = ["#川柳", "#今日の3ds", "ぬか床"].map((term) => ({ term, excerpts: [`${term} よかった`], months: [1], rarity: "only" as const }));
+  const ratings = [
+    { number: 1, kind: "口ぐせ", fun: 5, display: "#川柳" },
+    { number: 2, kind: "口ぐせ", fun: 5, display: "#今日の3ds" },
+    { number: 3, kind: "ニッチ", fun: 4, display: "ぬか床" },
+  ];
+  assert.deepEqual(picksFromRatings(ratings, candidates).map((p) => p.display), ["#川柳", "ぬか床"]);
 });

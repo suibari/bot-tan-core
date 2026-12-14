@@ -20,6 +20,8 @@ import {
 export const BUZZWORD_MIN_POSITIVE_POSTS = 5;
 /** 候補にする言葉が出てくるポジティブな投稿の最小件数。 */
 export const BUZZWORD_MIN_TERM_POSTS = 3;
+/** ポジティブな投稿がこれより少ない人は、中立の投稿も材料にし、2件の投稿に出た言葉から拾う。 */
+export const BUZZWORD_SMALL_POSITIVE_POSTS = 150;
 export const BUZZWORD_MAX_CANDIDATES = 40;
 /** 大賞1語とノミネート2語。 */
 export const BUZZWORD_MAX_AWARDS = 3;
@@ -82,16 +84,7 @@ const GENERIC_WORDS_LONGEST_FIRST = (() => {
  * Nagi の利用者が少なく珍しく見えても、その人らしさが無いので汎用とみなす。
  */
 const COMMON_ENGLISH = new Set(
-  (
-    "a about above after again against all also am an and any are around as at be because been before being below between both but by " +
-    "can could did do does doing down during each even ever every few for from further get gets got had has have having he her here hers " +
-    "him his how i if in into is it its just let like lot lots made make many may me might more most much must my myself never new no nor " +
-    "not now of off often on once one only or other our out over own pretty probably quite rather really said same saw see seem seems " +
-    "she should so some still stuff such than that the their them then there these they thing things think this those through to too " +
-    "under until up us very want was we well were what when where which while who why will with would yes yet you your " +
-    "able back day days time today way year good great nice cool fun funny love lovely happy glad best better awesome amazing cute " +
-    "beautiful wonderful excited exciting especially entire similar enjoy enjoyed thanks thank lol omg yeah okay ok"
-  ).split(" "),
+  `a about above across actually after again against ago ahead all almost alone along already also although always am among an and another any anyone anything anyway anywhere are aren't around as ask asked at away back bad be became because become been before began begin behind being believe below best better between big bit both bring but buy by call called came can can't cannot care case cause certain change check clear close come comes coming could couldn't day days did didn't different do does doesn't doing don't done down during each early easy either else end enough entire especially even ever every everyone everything exactly except fact far feel feeling feels felt few find fine first for found free from full fun funny gave get gets getting give given go goes going gone good got great guess had hadn't half happen happened happening happens hard has hasn't have haven't having he he's head hear heard help her here here's hers herself high him himself his hold home hope how however huge i i'd i'll i'm i've idea if important in instead into is isn't it it's its itself just keep kind kinda knew know known last late later least leave left less let let's life like liked likes line little live long look looked looking looks lot lots love loved made main make makes making man many may maybe me mean means meant might mind mine more most mostly move much must my myself name need needed needs never new next nice no nobody none nor not nothing now of off often oh ok okay old on once one ones only or other others our ours out over own part people perhaps person place play played playing point post posted posts pretty probably put quite rather read real really reason right said same saw say saying says see seem seemed seems seen self send sent set she she's should shouldn't show side since small so some someone something sometimes somewhere soon sort start started stay still stop stuff such sure take taken talk talking tell than thank thanks that that's the their theirs them themselves then there there's these they they're thing things think thinking this those though thought through time times to today together too took top toward tried true try trying turn two under understand until up upon us use used using usually very via want wanted wants was wasn't watch watching way ways we we're we've week well went were weren't what what's whatever when where whether which while who whole whom whose why will wish with within without won't wonder word words work worked works world would wouldn't wow yeah year years yes yet you you'd you'll you're you've your yours yourself able amazing awesome beautiful cool cute excited exciting enjoy enjoyed glad happy lovely nice wonderful lol lmao omg idk tbh btw imo yup nope hey hi hello thx pls please sorry game games video videos thing music song songs movie show art picture photo image link site app website account bot dev version update feature character characters story friend friends`.split(" "),
 );
 
 export function isGenericExpression(term: string): boolean {
@@ -215,8 +208,17 @@ const PARTICLES = new Set([
   "なり", "れる", "られ", "させ", "たい", "てる", "でる", "した", "して", "する", "され", "いる", "ある", "なる",
   "だっ", "でし", "まし", "ませ", "しか", "こと", "もの", "よう", "そう", "だけ", "ほど", "くらい", "ぐらい",
 ]);
+/** 英語の言い回しの端に来ると切れ端に見える語（「in gamma」「your fault」「unfair to」）。 */
+const ENGLISH_EDGES = new Set(
+  "a an the in on at to of for from by with as into about my your his her its our their it this that and or but so is are was i you we they me".split(" "),
+);
 const weakEdge = (token: string) =>
-  token === " " || (HIRAGANA.test(token) && ([...token].length === 1 || PARTICLES.has(token)));
+  token === " " ||
+  (HIRAGANA.test(token) && ([...token].length === 1 || PARTICLES.has(token))) ||
+  ENGLISH_EDGES.has(token);
+
+/** 言い回しの終わりに来ると、続きのある切れ端になる形式名詞（「艦これの方|は」）。 */
+const FORMAL_NOUN_ENDS = new Set(["方", "事", "こと", "時", "とき", "ところ", "ため", "もの", "感じ"]);
 
 /** 言い回しの頭に来ると、その人らしさではなく文の書き出しになる語（「自分はBluesky」「この記事」）。 */
 const PHRASE_STARTERS = new Set([
@@ -338,7 +340,7 @@ export function extractBuzzwordPhrases(text: string): string[] {
       words += 1;
       const length = [...phrase].length;
       if (length > PHRASE_MAX) break;
-      if (weakEdge(tokens[j].text) || length < PHRASE_MIN) continue;
+      if (weakEdge(tokens[j].text) || FORMAL_NOUN_ENDS.has(tokens[j].text) || length < PHRASE_MIN) continue;
       if (cutsMidWord(tokens[j].text, tokens[j + 1])) continue;
       if (HIRAGANA.test(phrase) && length < 5) continue;
       if (!isCountableWord(phrase)) continue;
@@ -366,12 +368,32 @@ export function extractKaomoji(text: string): string[] {
 }
 
 /**
+ * ハッシュタグ（「#月曜日撲滅委員会」「#Nagiポケモン部」）。その人が作った独自のタグは、その人らしい言い回しになる。
+ * stripNonWords は単語の集計のためにタグを消すので、ここで元の文から拾う。
+ */
+const HASHTAG = /(?:^|\s)[#＃]([^\s#＃]{2,20}?)(?=[\s、。！？!?.,…]|$)/gu;
+export function extractHashtags(text: string): string[] {
+  return [...text.matchAll(HASHTAG)]
+    .map((m) => m[1].replace(/[、。！？!?.,…]+$/u, "").toLowerCase())
+    .filter((tag) => isCountableWord(tag) || /\p{Script=Han}|\p{Script=Katakana}/u.test(tag))
+    .map((tag) => `#${tag}`);
+}
+
+/**
+ * 英語圏の顔文字（「=w=」「>_<」「^^」「uwu」）。括弧を使わないので extractKaomoji では拾えない。
+ */
+const EMOTICON = /(?<![\p{L}\p{N}])(=w=|[=^>;tT][wωoO_.][=^<;tT]|\^\^|uwu|owo|xd)(?![\p{L}\p{N}])/giu;
+export function extractEmoticons(text: string): string[] {
+  return [...stripNonWords(text).matchAll(EMOTICON)].map((m) => m[1].toLowerCase());
+}
+
+/**
  * 口ぐせ・言い回し・顔文字らしい単位（ひらがなを含む4文字以上か、顔文字）。流行語大賞は大きな名詞より
  * その人の言い回しを優先する方針（2026-12-14、オーナー判定）なので、候補の並びで少し前に出す。
  */
 const EXPRESSION_BOOST = 1.5;
 function looksLikeExpression(term: string): boolean {
-  if (/^[(（].*[)）]$/u.test(term)) return true;
+  if (/^[(（].*[)）]$/u.test(term) || term.startsWith("#") || !/[\p{L}\p{N}]{2}/u.test(term)) return true;
   return [...term].length >= 4 && /\p{Script=Hiragana}/u.test(term);
 }
 
@@ -388,11 +410,29 @@ function standsAlone(a: { term: string; excerpts: string[] }, b: { term: string;
   });
 }
 
+/**
+ * Nagi・botたん自身の名前か。ハッシュタグは、名前のほかに中身があれば（「#Nagiラーメン部」のような Nagi の部活）
+ * その人の活動なので残し、名前だけのタグ（「#nagi」「#全肯定botたん」）は除く。
+ */
+export function mentionsSelf(term: string): boolean {
+  if (!term.startsWith("#")) return SELF_NAMES.test(term);
+  // Nagi・botたんの開発報告のタグ（「#Nagi開発部」）は、その人の言葉ではなくサービス自身の話。
+  if (SELF_NAMES.test(term) && term.includes("開発")) return true;
+  const rest = term.slice(1).replace(new RegExp(SELF_NAMES.source, "giu"), "").replace(/[の_\-・]/gu, "");
+  return [...rest].length < 2;
+}
+
 /** 候補にする単位（単語と言い回し）。1つの投稿の中では重複しない。汎用的なポジティブワードは除く。 */
 export function extractBuzzwordUnits(text: string): Set<string> {
-  const units = new Set([...extractBuzzwordTerms(text), ...extractBuzzwordPhrases(text), ...extractKaomoji(text)]);
+  const units = new Set([
+    ...extractBuzzwordTerms(text),
+    ...extractBuzzwordPhrases(text),
+    ...extractKaomoji(text),
+    ...extractEmoticons(text),
+    ...extractHashtags(text),
+  ]);
   for (const unit of units)
-    if (GENERIC_POSITIVE.has(unit) || looksLikeFunctionWord(unit) || SELF_NAMES.test(unit)) units.delete(unit);
+    if (GENERIC_POSITIVE.has(unit) || looksLikeFunctionWord(unit) || mentionsSelf(unit)) units.delete(unit);
   return units;
 }
 
@@ -445,7 +485,11 @@ function timeOfDay(hour: number): BuzzwordTimeOfDay {
 
 /** 言葉の前後だけを切り出した抜粋。言葉が見つからなければ先頭から。 */
 export function buzzwordExcerpt(text: string, term: string): string {
-  const clean = stripNonWords(text).replace(/\s+/g, " ").trim();
+  // ハッシュタグの抜粋では、そのタグ自体を消さない（stripNonWords はタグを消す）。
+  const base = term.startsWith("#")
+    ? text.replace(/https?:\/\/\S+/g, " ").replace(/(^|\s)@[\w.:-]+/g, " ").replace(/:[a-zA-Z0-9_-]{1,32}:/g, " ")
+    : stripNonWords(text);
+  const clean = base.replace(/\s+/g, " ").trim();
   const chars = [...clean];
   const lower = [...clean.toLowerCase()];
   const termChars = [...term];
@@ -498,17 +542,22 @@ export function pickBuzzwordCandidates(input: {
   const empty = { japanese: input.japanese, candidates: [] };
   const positive = input.posts.filter((p) => p.valence !== null && p.valence > 0);
   if (positive.length < BUZZWORD_MIN_POSITIVE_POSTS) return empty;
+  // ポジティブな投稿が少ない人は、気分が読めない・中立の投稿も材料にし、2件の投稿に出た言葉から拾う。
+  // 英語で投稿する人は、ポジティブと読めた投稿が数十件しかなく、候補がほとんど残らなかったため（2026-12-15、オーナー判定）。
+  const small = positive.length < BUZZWORD_SMALL_POSITIVE_POSTS;
+  const minTermPosts = small ? 2 : BUZZWORD_MIN_TERM_POSTS;
   const toughWeeks = new Set(
     input.weeks.filter((w) => w.median !== undefined && w.median <= TOUGH_WEEK_MEDIAN).map((w) => w.start),
   );
 
-  type Usage = { post: WrappedPostInput; positive: boolean; tough: boolean; hour: number; month: number };
+  type Usage = { post: WrappedPostInput; positive: boolean; neutral: boolean; tough: boolean; hour: number; month: number };
   const usages = new Map<string, Usage[]>();
   for (const post of [...input.posts].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())) {
     const local = localParts(post.createdAt, input.timeZone);
     const usage = {
       post,
       positive: post.valence !== null && post.valence > 0,
+      neutral: post.valence === null || post.valence === 0,
       tough: toughWeeks.has(weekStartOf(local.date)),
       hour: local.hour,
       month: Number(local.date.slice(5, 7)),
@@ -522,10 +571,11 @@ export function pickBuzzwordCandidates(input: {
   const candidates: Array<BuzzwordCandidate & { score: number; count: number }> = [];
   const commons: typeof candidates = [];
   for (const [unit, all] of usages) {
-    const good = all.filter((u) => u.positive);
-    if (good.length < BUZZWORD_MIN_TERM_POSTS || isNegativeTerm(unit)) continue;
-    const term = completeFragment(unit, good.map((u) => u.post.text));
-    if (SELF_NAMES.test(term) || isGenericExpression(term) || followsSelfName(term, good.map((u) => u.post.text))) continue;
+    const good = all.filter((u) => u.positive || (small && u.neutral));
+    // 中立の投稿も材料にするときも、うれしい場面の言葉にするため、ポジティブな投稿に1回は出ていること。
+    if (good.length < minTermPosts || !good.some((u) => u.positive) || isNegativeTerm(unit)) continue;
+    const term = unit.startsWith("#") ? unit : completeFragment(unit, good.map((u) => u.post.text));
+    if (mentionsSelf(term) || isGenericExpression(term) || followsSelfName(term, good.map((u) => u.post.text))) continue;
     const moody = all.filter((u) => u.post.valence !== null);
     const negative = moody.filter((u) => (u.post.valence ?? 0) < 0).length;
     if (moody.length && negative / moody.length >= NEGATIVE_SHARE) continue;

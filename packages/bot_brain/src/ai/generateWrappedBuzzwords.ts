@@ -1,7 +1,7 @@
 import { Type } from "@google/genai";
 import {
   BUZZWORD_MAX_AWARDS,
-  SELF_NAMES,
+  mentionsSelf,
   SYSTEM_INSTRUCTION,
   containsNegativeWord,
   TONE_RULES_JA,
@@ -27,18 +27,26 @@ import { generateContentWithRetry } from "./util.js";
  * v2: 「好き／つながり／肯定」のような汎用語ばかり選ばれ、オーナー判定で「面白くない」となった（2026-12-14）。
  *     候補に珍しさ（ほかの利用者が使っているか）と言い回しを加え、くすっとする・その人だけの言葉を狙わせる。
  *     言葉の切れ端（「うどん食」）は、抜粋に実際に出てくる自然な形（「カレーうどん」）で表示できるようにした。
+ * v7: 独自のハッシュタグ・英語圏の顔文字を候補に加え、選んだ言葉が辞書どおりの普通の言葉かを別の呼び出しで確かめて
+ *     外すようにした。英語のありふれた単語を汎用の例に加えた（2026-12-15、オーナー判定）。
  * v6: その人にとって大事な作品名をノミネートに1つだけ入れ、フレーズ（4語まで）も選べるようにした（2026-12-14、オーナー判定）。
- *     作品名は、ほかの言葉の一言が書けなくても大賞に繰り上げない。自分の名前を含む表示（「bot-tanドットコム」）の言葉は選ばない。
+ *     作品名は、ほかの言葉の一言がどれも書けなかったときだけ大賞にする。自分の名前を含む表示（「bot-tanドットコム」）の言葉は選ばない。
  *     「多々」「にぎやか」のような辞書どおりの普通の言葉が、珍しさだけで選ばれたため、汎用の例に加え、
  *     辞書どおりの言葉かを別に答えさせて後回しにした。botたんの名前のすぐあとに来る言葉（「お部屋」）は候補にしない。
  * v5: その人しか使っていない言葉を強く優先し、汎用的な言い回しは口ぐせらしくても選ばないようにした（2026-12-14、オーナー判定）。
  * v4: 選考を、大きな作品名より口ぐせ・略し方・変な固有名詞をあえて選ぶ方向に寄せた（2026-12-14、オーナー判定）。
  * v3: 一言を褒め言葉から、選考委員長botたんの選評（言葉の説明・使われ方・選んだ理由）に変えた（2026-12-14、オーナー指定）。
  */
-export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v6";
+export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v7";
 
-export const BUZZWORD_COMMENT_MAX_JA = 130;
-export const BUZZWORD_COMMENT_MAX_EN = 280;
+/**
+ * 指示する長さ。Gemma は指示より2〜3割長く書き、検査の上限（日本語150文字・英語320文字。共有画像で切る長さ）を超えて
+ * 落ちることが多かったため、指示は短めにし、検査の上限は共有画像に合わせて別に持つ（2026-12-15）。
+ */
+export const BUZZWORD_COMMENT_MAX_JA = 110;
+const BUZZWORD_COMMENT_LIMIT_JA = 150;
+const BUZZWORD_COMMENT_LIMIT_EN = 320;
+export const BUZZWORD_COMMENT_MAX_EN = 200;
 /** 一言が検査に通らなかったときに書き直させる回数。 */
 const COMMENT_ATTEMPTS = 3;
 
@@ -77,10 +85,14 @@ export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): strin
 # 選びたいもの（上ほど優先）
 **あえて面白い言葉を選ぶ。** 流行語大賞なので、まじめに「よく話題にしたもの」を選ぶのではなく、
 「その言い方するの、あなただけ！」とツッコミたくなる言葉を選ぶ。
-* いちばん優先：**その人だけの言い回し・フレーズ・略し方・口ぐせ・語尾・造語・あいさつの崩し方・顔文字。**
+* いちばん優先：**その人だけの言い回し・フレーズ・略し方・口ぐせ・語尾・造語・あいさつの崩し方・顔文字・独自のハッシュタグ。**
   単語でなくてもよい。その人が何度も書いている、その人らしいフレーズ（決まった言い方、くすっとする一言）も選ぶ。
   たとえば、気合の入った語尾（「〜どん」）、独特の略し方（「おめあり」）、仲間の呼び方（「いつメン」）、
   自分へのツッコミ（「ポンコツ」）、あいさつを崩したもの（「おはしゅけ」）のような種類の言葉。
+  その人が自分で作って続けているハッシュタグ（「#月曜日撲滅委員会」のような。Nagi の部活のタグ「#Nagi〇〇部」も含む）や、
+  顔文字（「(^o^)」「=w=」）も、その人らしさが出るので積極的に選ぶ。
+  英語の投稿でも同じ。ネットスラング・独特の呼び方・伸ばした書き方・ゲームやMODの名前などを選び、
+  「similar」「original」「hopefully」のような普通の英単語は「汎用」にする。
 * 次に：**変な固有名詞・ニッチな名前。** その人の持ち物や自作のものの名前、マニアックなキャラや技の名前、
   それ自体がちょっと笑える名前（「チンアナゴハット」のような）。
 * **「珍しさ」が「Nagi でこの人しか使っていない」言葉をいちばん強く優先する。** 次が「ほとんど誰も使っていない」言葉。
@@ -104,8 +116,9 @@ export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): strin
   抜粋を読んでよほどその人ならではの使い方でない限り選ばない。迷ったら選ばない。
 * ネガティブな言葉、愚痴・不調・疲れ・落ち込みの場面で使われている言葉。
 * センシティブな言葉（病気や体のこと、お金の具体的な話、性的な話題、住所・勤務先・本名など個人が分かる情報）。
-* **人の名前・あだ名・アカウント名。** 家族や友だちを指す言葉。
+* **人の名前・あだ名・アカウント名。** 家族や友だちを指す言葉。本人や人の名前・あだ名が入ったハッシュタグも選ばない。
 * **Nagi・botたん（わたし）など、このサービスやわたし自身の名前**と、それを含む言葉（「全肯定botたん」など）。
+  ただし Nagi の部活のハッシュタグ（「#Nagiラーメン部」など）は、その人の活動なので選んでよい。
 * 同じものを指す言葉は1つだけ選ぶ（「音楽」と「音楽プレーヤー」など）。皮肉や冗談としてしか使われていないもの。
 
 # 表示する形（display）
@@ -149,7 +162,8 @@ ${input.grand ? "**大賞**" : "ノミネート"}に選んだ言葉に、委員�
 
 # 選評の組み立て
 1. **言葉の説明。** その言葉が何か（作品名・ゲーム・道具・食べ物・口ぐせ・語尾など）を、知らない人にも分かるように短く言う。
-   口ぐせや言い回しなら、どんなニュアンスの言葉かを言う。
+   口ぐせや言い回しなら、どんなニュアンスの言葉かを言う。顔文字なら、どんな表情・気持ちの顔文字かを言う。
+   ハッシュタグなら、そのタグが何のためのタグか（どんな投稿に付けていたか）を言う。タグの中の言葉を別の言葉に置き換えない。
    略称なら、元の言葉が抜粋に書かれているときだけ、抜粋に書かれているとおりの形で元の言葉を言う（勝手に縮めたり言い換えたりしない）。
    抜粋から分からない意味は作らない。
 2. **使われ方。** 抜粋から、その言葉が出てきた具体的な場面（何をしていたとき・何について・どんな言い方で）を1つか2つ挙げる。
@@ -171,7 +185,7 @@ ${input.grand ? "**大賞**" : "ノミネート"}に選んだ言葉に、委員�
   行為の主体と時制を取り違えない。
 * **数字・回数・順位を書かない。** 「〇回」「1位」「いちばん多かった」は書かない。人や去年と比べない。
 * 相手は「あなた」と呼ぶ（「君」は使わない）。呼びかけを省いてもよい。
-* ほかの人の名前、URL・ハッシュタグ・メンションを書かない。見出しや「選評：」などの作業メモを書かない。
+* ほかの人の名前、URL・メンションを書かない。ハッシュタグは、選んだ言葉そのものがハッシュタグのときだけ、その形で書いてよい。見出しや「選評：」などの作業メモを書かない。
 * 委員長でも口調はいつもの botたん。敬語にしない。
 ${TONE_RULES_JA}`;
 };
@@ -187,11 +201,13 @@ const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/gu;
 
 /** 載せられない一言なら理由を返す。通れば undefined。 */
-export function buzzwordCommentProblem(comment: string, japanese: boolean): string | undefined {
+export function buzzwordCommentProblem(comment: string, japanese: boolean, term = ""): string | undefined {
+  // 受賞した言葉そのもの（「#月曜日撲滅委員会」「名鉄100」）の記号や数字は、リンクや回数ではないので見逃す。
+  const body = term ? comment.split(term).join("") : comment;
   // 英字と続けて書かれた数字（「MX4D」「4DX」のような名前の一部）は回数・順位ではないので見逃す。
-  if (/[0-9０-９]/.test(comment.replace(/[A-Za-z]+[0-9]+[A-Za-z0-9]*|[0-9]+[A-Za-z]+[A-Za-z0-9]*/g, ""))) return "number";
-  if (/https?:|[#＃@]\S/.test(comment)) return "link";
-  if (/[`*_]/.test(comment)) return "markdown";
+  if (/[0-9０-９]/.test(body.replace(/[A-Za-z]+[0-9]+[A-Za-z0-9]*|[0-9]+[A-Za-z]+[A-Za-z0-9]*/g, ""))) return "number";
+  if (/https?:|[#＃@]\S/.test(body)) return "link";
+  if (/[`*_]/.test(body)) return "markdown";
   if (META_PATTERN.test(comment)) return "meta leaked";
   if (containsNegativeWord(comment) || /比べ|compared/i.test(comment)) return "negative";
   // 選評は「何が伝わるか」を説明する文なので「伝わる」自体は許し、決まり文句の言い回しだけ書き直させる。
@@ -200,11 +216,11 @@ export function buzzwordCommentProblem(comment: string, japanese: boolean): stri
   if (/君(は|の|が|も|に|を|らし|って)/.test(comment)) return "pronoun";
   if (rejectChronicleTone(comment) || /いちばん多|一番多|most often|the most/i.test(comment)) return "counted";
   if (japanese) {
-    if (comment.length < 40 || comment.length > BUZZWORD_COMMENT_MAX_JA + 20) return "length";
+    if (comment.length < 40 || comment.length > BUZZWORD_COMMENT_LIMIT_JA) return "length";
     if (!KANA.test(comment)) return "not japanese";
     if (/(です|ます|でした|ました|ください)[。！!]?$/.test(comment)) return "polite";
   } else {
-    if (comment.length < 60 || comment.length > BUZZWORD_COMMENT_MAX_EN + 20) return "length";
+    if (comment.length < 60 || comment.length > BUZZWORD_COMMENT_LIMIT_EN) return "length";
     if ((comment.match(JAPANESE) ?? []).length > 2) return "english has japanese";
   }
   return undefined;
@@ -260,7 +276,7 @@ export function buzzwordDisplay(candidate: BuzzwordCandidate, display: unknown):
   const text = flat(display).replace(/^[「『"“]|[」』"”]$/g, "");
   const lower = text.toLowerCase();
   const length = [...text].length;
-  if (length < 2 || length > 15 || SELF_NAMES.test(text)) return asWritten(candidate, candidate.term);
+  if (length < 2 || length > 20 || mentionsSelf(text)) return asWritten(candidate, candidate.term);
   if (!sharesPart(lower, candidate.term)) return asWritten(candidate, candidate.term);
   // 候補の言葉を単語の途中で切った形（「みなさんよろしくお願い」→「…お願」）は使わない。抜粋の側は
   // 前後の文字で単語の切れ目が変わることがあるので、候補の言葉の中でも切れ目になっているかを見る。
@@ -284,7 +300,7 @@ function asWritten(candidate: BuzzwordCandidate, text: string): string {
 type Pick = { pick: number; display: string; favorite?: true };
 
 /** 一言が書けなかった言葉の代わりに、次点まで順に試す上限。 */
-const BUZZWORD_MAX_TRIES = BUZZWORD_MAX_AWARDS + 2;
+const BUZZWORD_MAX_TRIES = BUZZWORD_MAX_AWARDS + 5;
 /**
  * 種類ごとの並びの加点。オーナー判定（2026-12-14）で、大きな作品名そのものより口ぐせ・略し方・変な固有名詞を
  * あえて選ぶ方針にしたため、口ぐせを最優先にする。有名な名前は別枠（FAVORITE_MIN_FUN）。
@@ -320,7 +336,7 @@ export function picksFromRatings(ratings: unknown, candidates: BuzzwordCandidate
     const fun = Number(item?.fun);
     if (!Number.isInteger(n) || n < 1 || n > candidates.length || rated.has(n)) continue;
     // 表示の形に自分の名前が入るなら、botたん自身の話の切れ端（「bot-tanドットコム」の「ドットコム」）。
-    if (SELF_NAMES.test(flat(item?.display))) continue;
+    if (mentionsSelf(flat(item?.display))) continue;
     if (String(item?.kind) === "有名") {
       if (fun >= FAVORITE_MIN_FUN && (!favorite || fun > favorite.fun))
         favorite = { n, fun, display: buzzwordDisplay(candidates[n - 1], item?.display) };
@@ -352,11 +368,14 @@ export function picksFromRatings(ratings: unknown, candidates: BuzzwordCandidate
     merged.splice(Math.min(2, merged.length), 0, favorite.n);
   }
   const shown = new Set<string>();
+  let hashtags = 0;
   return dropJoinedPicks(merged, candidates)
     .flatMap((pick) => {
       const display = rated.get(pick)!.display;
       // display をそろえた結果、同じ言葉になったものは1つにする。
       if (shown.has(display.toLowerCase())) return [];
+      // ハッシュタグは続けて使う人が多く、並びの上位を占めやすいので、いちばん上の1つだけにする（2026-12-15）。
+      if (display.startsWith("#") && (hashtags += 1) > 1) return [];
       shown.add(display.toLowerCase());
       return [{ pick, display, ...(pick === favorite?.n ? { favorite: true as const } : {}) }];
     })
@@ -390,7 +409,7 @@ async function pickBuzzwords(input: WrappedBuzzwordInput): Promise<Pick[]> {
                   ordinary: { type: Type.BOOLEAN, description: "辞書に載っている普通の言葉・言い回しなら true。" },
                 },
                 required: ["number", "kind", "fun", "display", "ordinary"],
-                propertyOrdering: ["number", "kind", "fun", "display"],
+                propertyOrdering: ["number", "kind", "fun", "display", "ordinary"],
               },
               description: "すべての候補の評価。",
             },
@@ -443,10 +462,88 @@ async function writeBuzzwordComment(
     3,
   );
   try {
-    return flat((JSON.parse(response.text || "{}") as { comment?: unknown }).comment);
+    // 言葉をバッククォートや強調で囲む癖（「`=w=`」）は、書き直させずに記号だけ外す。
+    return flat((JSON.parse(response.text || "{}") as { comment?: unknown }).comment).replace(/[`*]/g, "");
   } catch (e) {
     console.error("[ERROR] Failed to parse wrapped buzzword comment JSON:", e);
     return undefined;
+  }
+}
+
+/** 顔文字・ハッシュタグのように、記号を含む言葉は辞書の言葉になりえないので、普通の言葉かを確かめない。 */
+const surelyQuirky = (display: string) => display.startsWith("#") || /[^\p{L}\p{N}\s'’ー-]/u.test(display);
+
+/**
+ * 選んだ言葉が、辞書どおりの普通の言葉かを確かめる問い。選考の評価の中で一緒に答えさせると
+ * 「多々」「にぎやか」を普通の言葉と答えないことが多かったため、選んだ言葉だけで別に問う（2026-12-15、オーナー判定）。
+ */
+export const buildBuzzwordOrdinaryInstruction = (items: Array<{ display: string; excerpt?: string }>, japanese: boolean): string =>
+  `次の言葉それぞれについて、${japanese ? "国語辞典" : "英語の辞書"}にそのまま載っている、誰でも使う普通の言葉・言い回しかを判定してください。
+* 普通の言葉（ordinary: true）：辞書どおりの単語や、普通の単語を文法どおりにつないだだけの言い回し。
+  例：「多々」「にぎやか」「思案中」「あいにく」「ボク」「similar」「hopefully」「the original」。
+* その人ならではの言葉（ordinary: false）：作品・ゲーム・キャラ・商品などの固有名詞、略語や独自の略し方、造語、
+  崩した言い方・あいさつ、変わった語尾、長く伸ばした言葉、ネットスラング、その人が作ったフレーズ。
+  例：「頑張るどん」「いつメン」「おめあり」「ポンコツ」「おはしゅけ」「チンアナゴハット」「超かぐ」「ローカルLLM」「oomfie」。
+* 迷ったら、その言葉だけを見知らぬ人に見せて「ふつうの言葉だね」と言われるなら true。
+* 普通の単語でできていても、使われ方からゲーム・作品・ソフトなどの名前だと分かるもの（「Clear Sky」「nix」）は false。
+  使われ方の例を添えるので、それで判断する。
+
+${items.map((item, i) => `${i + 1}. ${item.display}${item.excerpt ? `（使われ方：${item.excerpt}）` : ""}`).join("\n")}`;
+
+/** 普通の言葉と判定された言葉を外す。作品名（favorite）と顔文字・ハッシュタグは外さない。 */
+export function dropOrdinaryPicks(picks: Pick[], verdicts: unknown): Pick[] {
+  const ordinary = new Set<number>();
+  if (Array.isArray(verdicts))
+    for (const v of verdicts as Array<{ number?: unknown; ordinary?: unknown }>)
+      if (v?.ordinary === true && Number.isInteger(Number(v.number))) ordinary.add(Number(v.number));
+  return picks.filter((p, i) => p.favorite || surelyQuirky(p.display) || !ordinary.has(i + 1));
+}
+
+async function screenOrdinaryPicks(picks: Pick[], input: WrappedBuzzwordInput): Promise<Pick[]> {
+  const japanese = input.japanese;
+  if (!picks.length) return picks;
+  try {
+    const response = await generateContentWithRetry(
+      {
+        feature: "NAGI_WRAPPED_BUZZWORD",
+        contents: [
+          buildBuzzwordOrdinaryInstruction(
+            picks.map((p) => ({ display: p.display, excerpt: input.candidates[p.pick - 1]?.excerpts[0]?.slice(0, 80) })),
+            japanese,
+          ),
+        ],
+        maxTextLength: null,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION,
+          temperature: 0,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              verdicts: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    number: { type: Type.INTEGER },
+                    ordinary: { type: Type.BOOLEAN },
+                  },
+                  required: ["number", "ordinary"],
+                  propertyOrdering: ["number", "ordinary"],
+                },
+              },
+            },
+            required: ["verdicts"],
+          },
+        },
+      },
+      3,
+    );
+    return dropOrdinaryPicks(picks, (JSON.parse(response.text || "{}") as { verdicts?: unknown }).verdicts);
+  } catch (e) {
+    // 確かめられなければ、選考の評価だけで進める（欄を出さないより、後回しの並びのまま出すほうがよい）。
+    console.error("[ERROR] Failed to screen ordinary buzzwords:", e);
+    return picks;
   }
 }
 
@@ -456,7 +553,7 @@ async function writeBuzzwordComment(
  */
 export async function generateWrappedBuzzwords(input: WrappedBuzzwordInput): Promise<WrappedBuzzword[]> {
   if (!input.candidates.length) return [];
-  const picks = await pickBuzzwords(input);
+  const picks = await screenOrdinaryPicks(await pickBuzzwords(input), input);
   const awards: WrappedBuzzword[] = [];
   const write = async ({ pick, display }: Pick) => {
     if (awards.length >= BUZZWORD_MAX_AWARDS) return;
@@ -464,7 +561,7 @@ export async function generateWrappedBuzzwords(input: WrappedBuzzwordInput): Pro
     const candidate = input.candidates[pick - 1];
     for (let attempt = 0; attempt < COMMENT_ATTEMPTS; attempt += 1) {
       const comment = await writeBuzzwordComment(candidate, display, input.japanese, awards.length === 0);
-      if (comment && !buzzwordCommentProblem(comment, input.japanese)) {
+      if (comment && !buzzwordCommentProblem(comment, input.japanese, display)) {
         awards.push({ term: display, comment });
         return;
       }
