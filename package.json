@@ -14,6 +14,7 @@
     "mood-song:discovery:evaluate": "tsx --env-file=.env scripts/evaluateMoodSongDiscovery.mts",
     "embedding:evaluate": "tsx --env-file=.env scripts/evaluateEmbeddingModels.mts",
     "test:embedding": "tsx --test scripts/test/embeddingEvaluation.test.ts",
+    "test:subscriber": "tsx --test scripts/test/addSubscriber.test.ts",
     "searxng:probe": "tsx --env-file=.env scripts/probeSearxng.mts",
     "search-api:compare": "tsx --env-file=.env scripts/compareSearchApis.mts",
     "reply:probe": "tsx --env-file=.env scripts/probeReply.mts",
@@ -26,6 +27,7 @@
     "bot-memory:backfill": "tsx --env-file=.env scripts/backfillBotMemory.ts",
     "bot-memory:purge-reactions": "tsx --env-file=.env scripts/purgeReactionBotMemory.ts",
     "tts-pronunciation": "tsx --env-file=.env scripts/manageTtsPronunciations.ts",
+    "subscriber:add": "tsx --env-file=.env scripts/addSubscriber.mts",
     "dev": "pnpm -r dev"
   },
   "devDependencies": {
