@@ -1,14 +1,17 @@
 /**
  * Nagi のアドベントカレンダー（12/1〜12/25）。
  *
- * 毎日ひとつ、botたんがみんなの今年のポストから嬉しい「もの・できごと」を選んで、
- * Nagi ユーザーみんなへのプレゼントカードにする。
+ * 1〜24日は毎日ひとつ、botたんがみんなの今年のポストから嬉しい「もの・できごと」を選んで、
+ * Nagi ユーザーみんなへのプレゼントカードにする。25日は選ばず、みんなの飾りを灯して、
+ * 選ばれなかった人へプレゼントカードを渡す（nagi_client SEASON-18〜21）。
  *
  * **日付の区切りは JST 0:00**（カードの 4:00 境界ではない）。カレンダーの「◯日」は
  * 暦どおりに開くもので、公開の少し前にサーバが選んでおき、0:00 にだけ見せる。
  */
 
 export const ADVENT_DAYS = 25;
+/** カードを選ぶ最後の日。25日は選ばない。 */
+export const ADVENT_CARD_DAYS = 24;
 /** botたんが選ぶ時刻は、公開（JST 0:00）のこれだけ前。LLM が遅れても 0:00 に間に合わせる。 */
 export const ADVENT_SELECT_LEAD_MS = 60 * 60_000;
 /** 対象にするポストの起点。Nagi のリリース月（2026-07）から。 */
@@ -38,16 +41,20 @@ export function adventOpenedDay(year: number, now: Date = new Date()): number {
   return opened;
 }
 
-/** 選出を始めてよい日（選出時刻を過ぎた日）。 */
+/** 選出を始めてよい日（選出時刻を過ぎた日）。1〜24日だけ。 */
 export function adventDueDays(year: number, now: Date = new Date()): number[] {
   const days: number[] = [];
-  for (let day = 1; day <= ADVENT_DAYS; day += 1)
+  for (let day = 1; day <= ADVENT_CARD_DAYS; day += 1)
     if (adventSelectAt(year, day).getTime() <= now.getTime()) days.push(day);
   return days;
 }
 
 export const isAdventDay = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) >= 1 && (value as number) <= ADVENT_DAYS;
+
+/** カードのある日（1〜24）。 */
+export const isAdventCardDay = (value: unknown): value is number =>
+  isAdventDay(value) && value <= ADVENT_CARD_DAYS;
 
 /**
  * 「いま Nagi を使っている人」とみなす期間。選出時刻からさかのぼって、この間に

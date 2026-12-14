@@ -15,6 +15,9 @@ const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
 const { loadAdventCandidates } = await import("../src/NagiAdventFeature.js");
+const { isAdventOrnamentsSyncWindow, syncAdventOrnaments } = await import(
+  "../src/nagiAdventOrnaments.js"
+);
 
 const skip = testUrl ? false : "NAGI_ADVENT_TEST_DATABASE_URL が未設定";
 const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
@@ -26,6 +29,8 @@ const tables = [
   database.nagiAdventCards,
   database.nagiAdventRejections,
   database.nagiOperatorActions,
+  database.nagiReactions,
+  database.nagiAdventOrnaments,
 ];
 
 before(async () => {
@@ -44,7 +49,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.posts, nagi.post_moods, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_rejections, nagi.operator_actions`;
+  await client`truncate nagi.posts, nagi.post_moods, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_rejections, nagi.operator_actions, nagi.reactions, nagi.advent_ornaments`;
 });
 after(() => client.end());
 
@@ -209,4 +214,74 @@ test("非公開の活動も数え、運営の措置がある本文はカード�
   const [candidate] = await loadAdventCandidates({ year: 2026, day: 1, minValence: 3 });
   assert.equal(candidate.active, true);
   assert.deepEqual(candidate.posts.map((item) => item.uri), [publicPost]);
+});
+
+/** 作成時刻と取り込み時刻を指定した、みんなの飾りの判定用の投稿・リアクション。 */
+async function activity(
+  kind: "post" | "reaction",
+  did: string,
+  createdAt: string,
+  indexedAt = createdAt,
+  options: { kossori?: boolean; deleted?: boolean } = {},
+) {
+  seq += 1;
+  if (kind === "post")
+    await client`insert into nagi.posts
+      (uri, cid, rkey, did, text, moderation_labels, self_labels, kossori, record_created_at,
+       indexed_at, deleted_at, quote_valid, appview_only, edited)
+      values (${`at://${did}/com.suibari.nagi.post/o${seq}`}, 'cid', ${`o${seq}`}, ${did}, 'x', '{}', '{}',
+        ${options.kossori ?? false}, ${createdAt}, ${indexedAt},
+        ${options.deleted ? indexedAt : null}, false, false, false)`;
+  else
+    await client`insert into nagi.reactions
+      (uri, cid, did, subject_uri, emoji, emoji_key, created_at, indexed_at)
+      values (${`at://${did}/com.suibari.nagi.reaction/${seq}`}, 'cid', ${did}, 'at://x/p/1', '👍', '👍',
+        ${createdAt}, ${indexedAt})`;
+}
+
+test("みんなの飾りは12月に投稿かリアクションをした使えるアカウントだけを足す（SEASON-18）", { skip }, async () => {
+  for (const did of ["did:plc:poster", "did:plc:reactor", "did:plc:kossori", "did:plc:november",
+    "did:plc:backdated", "did:plc:deleted", "did:plc:bot", "did:plc:late"])
+    await actor(did);
+  await actor("did:plc:paused");
+  await client`update nagi.actors set status = 'suspended' where did = 'did:plc:paused'`;
+
+  await activity("post", "did:plc:poster", "2026-12-03T00:00:00Z");
+  await activity("reaction", "did:plc:reactor", "2026-12-24T14:59:00Z");
+  await activity("post", "did:plc:kossori", "2026-12-10T00:00:00Z", undefined, { kossori: true });
+  await activity("post", "did:plc:november", "2026-11-30T14:59:59Z");
+  // 12月の日付を付けて、11月に取り込まれたレコード。
+  await activity("post", "did:plc:backdated", "2026-12-02T00:00:00Z", "2026-11-20T00:00:00Z");
+  await activity("post", "did:plc:deleted", "2026-12-05T00:00:00Z", undefined, { deleted: true });
+  await activity("post", "did:plc:bot", "2026-12-05T00:00:00Z");
+  await activity("post", "did:plc:paused", "2026-12-05T00:00:00Z");
+
+  const first = new Date("2026-12-24T14:00:00Z"); // 24日 23:00 JST
+  assert.equal(isAdventOrnamentsSyncWindow(2026, new Date(first.getTime() - 1)), false);
+  assert.equal(isAdventOrnamentsSyncWindow(2026, first), true);
+  // 24日 23:00 の時点では、23:59 のリアクションはまだ取り込まれていない。
+  assert.equal(await syncAdventOrnaments(2026, first), 2);
+  assert.equal(await syncAdventOrnaments(2026, new Date("2026-12-25T00:00:00Z")), 1);
+  const before = await client`select did, x, y, present_token from nagi.advent_ornaments order by did`;
+  assert.deepEqual(before.map((r) => r.did), ["did:plc:kossori", "did:plc:poster", "did:plc:reactor"]);
+  assert.equal(new Set(before.map((r) => r.present_token)).size, 3);
+  for (const row of before) assert.match(row.present_token, /^[A-Za-z0-9_-]{22}$/);
+
+  // 25日 23:59 の投稿は締め切りの後に取り込まれても加わり、26日の投稿は加わらない。
+  await activity("post", "did:plc:late", "2026-12-25T14:59:00Z", "2026-12-25T15:03:00Z");
+  await activity("post", "did:plc:november", "2026-12-25T15:00:00Z");
+  const end = new Date("2026-12-25T15:05:00Z");
+  assert.equal(isAdventOrnamentsSyncWindow(2026, end), true);
+  assert.equal(await syncAdventOrnaments(2026, end), 1);
+  assert.equal(isAdventOrnamentsSyncWindow(2026, new Date("2026-12-25T15:10:00Z")), false);
+
+  // 投稿を消しても行は残り、位置も変わらない。
+  await client`update nagi.posts set deleted_at = now() where did = 'did:plc:poster'`;
+  assert.equal(await syncAdventOrnaments(2026, end), 0);
+  const after = await client`select did, x, y, present_token from nagi.advent_ornaments order by did`;
+  assert.deepEqual(after.map((r) => r.did), ["did:plc:kossori", "did:plc:late", "did:plc:poster", "did:plc:reactor"]);
+  for (const row of before) {
+    const same = after.find((r) => r.did === row.did)!;
+    assert.deepEqual([same.x, same.y, same.present_token], [row.x, row.y, row.present_token]);
+  }
 });

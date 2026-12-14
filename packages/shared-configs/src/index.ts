@@ -24,3 +24,4 @@ export * from "./wrappedBuzzword.js";
 export * from "./omikuji.js";
 export * from "./ngWords.js";
 export * from "./weatherKind.js";
+export * from "./adventOrnaments.js";

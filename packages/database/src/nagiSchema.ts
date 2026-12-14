@@ -2423,6 +2423,32 @@ export const nagiOmikujiDraws = nagiSchema.table(
 );
 
 /**
+ * アドカレのみんなの飾り（nagi_client SEASON-18〜21）。12月に Nagi へ投稿かリアクションをした人。
+ *
+ * 25日の公開の1時間前から 26日 0:10 まで、ワーカーが対象者を足していく（スナップショット）。
+ * 位置（1000 分率）は足したときに決めて以後動かさない。あとで投稿を消しても行は残し、
+ * 全データ削除でだけ消す。present_token はプレゼントカードの公開 URL に載せる推測できない値。
+ */
+export const nagiAdventOrnaments = nagiSchema.table(
+  "advent_ornaments",
+  {
+    year: integer("year").notNull(),
+    did: text("did").notNull(),
+    x: integer("x").notNull(),
+    y: integer("y").notNull(),
+    presentToken: text("present_token").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.year, t.did] }),
+    uniqueIndex("nagi_advent_ornaments_present_token_idx").on(t.presentToken),
+    index("nagi_advent_ornaments_did_idx").on(t.did),
+  ],
+);
+
+/**
  * アドカレの既読。メニューのバッジ（新しいカードが開いた）と、
  * 自分のカードの開封演出（1枚につき1回だけ）に使う。端末をまたいで効かせるため AppView に持つ。
  */

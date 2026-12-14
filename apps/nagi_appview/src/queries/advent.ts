@@ -2,13 +2,17 @@ import {
   db,
   nagiActors,
   nagiAdventCards,
+  nagiAdventOrnaments,
   nagiAdventReadStates,
   nagiPosts,
   nagiProfiles,
 } from "@bsky-affirmative-bot/database";
 import type {
+  ActorView,
   AdventCalendarView,
   AdventCardView,
+  AdventOrnamentView,
+  AdventPresentView,
   AdventReadState,
   PutAdventReadInput,
 } from "@bsky-affirmative-bot/nagi-lexicon";
@@ -112,6 +116,11 @@ export async function getAdventCalendar(
     });
 
   const openedDay = adventOpenedDay(year, now);
+  const ornaments =
+    openedDay >= ADVENT_DAYS ? await loadAdventOrnaments(year, viewerDid, mutedActors) : undefined;
+  // プレゼントカードは、カードに選ばれていない対象者だけ（SEASON-20）。
+  const present =
+    ornaments && viewerDid ? await loadPresentToken(year, viewerDid) : undefined;
   return {
     year,
     openedDay,
@@ -121,7 +130,114 @@ export async function getAdventCalendar(
     cards,
     ...(viewerDid ? { mutedDays } : {}),
     unavailableDays,
+    ...(ornaments ? { ornaments } : {}),
+    ...(present ? { present: { token: present } } : {}),
   };
+}
+
+/**
+ * みんなの飾り（SEASON-18・19）。アカウントが使える人だけを、位置の順で返す。
+ * 取り込んだ順に返すと対象になった時刻の手がかりになるため。
+ * 人の情報は閲覧者付きの応答にだけ付け、ミュートした相手には付けない（API-15）。
+ */
+async function loadAdventOrnaments(
+  year: number,
+  viewerDid: string | undefined,
+  mutedActors: readonly string[],
+): Promise<AdventOrnamentView[]> {
+  const rows = await db
+    .select({
+      did: nagiAdventOrnaments.did,
+      x: nagiAdventOrnaments.x,
+      y: nagiAdventOrnaments.y,
+      handle: nagiActors.handle,
+      displayName: nagiProfiles.displayName,
+      avatarCid: nagiProfiles.avatarCid,
+    })
+    .from(nagiAdventOrnaments)
+    .innerJoin(
+      nagiActors,
+      and(eq(nagiActors.did, nagiAdventOrnaments.did), eq(nagiActors.status, "active")),
+    )
+    .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiAdventOrnaments.did))
+    .where(eq(nagiAdventOrnaments.year, year))
+    .orderBy(asc(nagiAdventOrnaments.y), asc(nagiAdventOrnaments.x), asc(nagiAdventOrnaments.did));
+  return rows.map((row) => {
+    if (!viewerDid || mutedActors.includes(row.did)) return { x: row.x, y: row.y };
+    return { x: row.x, y: row.y, actor: ornamentActor(row) };
+  });
+}
+
+function ornamentActor(row: {
+  did: string;
+  handle: string;
+  displayName: string | null;
+  avatarCid: string | null;
+}): ActorView {
+  return {
+    did: row.did,
+    handle: row.handle,
+    ...(row.displayName ? { displayName: row.displayName } : {}),
+    ...(row.avatarCid ? { avatar: avatarUrl(row.did, row.avatarCid) } : {}),
+  };
+}
+
+/** その年のカードに選ばれていない（運営が伏せたカードや公開前のカードも「選ばれた」に数える）。 */
+const notPicked = sql`not exists (
+  select 1 from nagi.advent_cards card
+  where card.year = ${nagiAdventOrnaments.year} and card.did = ${nagiAdventOrnaments.did}
+)`;
+
+async function loadPresentToken(year: number, did: string): Promise<string | undefined> {
+  const [row] = await db
+    .select({ token: nagiAdventOrnaments.presentToken })
+    .from(nagiAdventOrnaments)
+    .where(
+      and(eq(nagiAdventOrnaments.year, year), eq(nagiAdventOrnaments.did, did), notPicked),
+    )
+    .limit(1);
+  return row?.token;
+}
+
+/** プレゼントカードの公開 URL の値。英数字と - _ だけの 22 文字（128 ビット）。 */
+export function parseAdventPresentToken(value: unknown): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(value))
+    throw new ApiError(400, "invalid_request", "Invalid token");
+  return value;
+}
+
+/**
+ * プレゼントカード（SEASON-20・21）。公開 URL と OGP 画像のために閲覧者を伴わずに返す。
+ * 値が無い・25日の公開前・カードに選ばれた人・アカウントが使えない人は、区別せず見つからない扱い。
+ */
+export async function getAdventPresent(
+  token: string,
+  now = new Date(),
+): Promise<AdventPresentView> {
+  const [row] = await db
+    .select({
+      year: nagiAdventOrnaments.year,
+      did: nagiAdventOrnaments.did,
+      handle: nagiActors.handle,
+      displayName: nagiProfiles.displayName,
+      avatarCid: nagiProfiles.avatarCid,
+    })
+    .from(nagiAdventOrnaments)
+    .innerJoin(
+      nagiActors,
+      and(eq(nagiActors.did, nagiAdventOrnaments.did), eq(nagiActors.status, "active")),
+    )
+    .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiAdventOrnaments.did))
+    .where(
+      and(
+        eq(nagiAdventOrnaments.presentToken, token),
+        notPicked,
+      ),
+    )
+    .limit(1);
+  if (!row || adventOpenedDay(row.year, now) < ADVENT_DAYS)
+    throw new ApiError(404, "not_found", "Present not found");
+  return { year: row.year, actor: ornamentActor(row) };
 }
 
 export async function getAdventReadState(

@@ -13,8 +13,14 @@ if (testUrl) {
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
-const { getAdventCalendar, getAdventReadState, parseAdventReadInput, putAdventReadState } =
-  await import("../src/queries/advent.js");
+const {
+  getAdventCalendar,
+  getAdventPresent,
+  getAdventReadState,
+  parseAdventPresentToken,
+  parseAdventReadInput,
+  putAdventReadState,
+} = await import("../src/queries/advent.js");
 const { purgeAdventCards } = await import("../src/services/deleteAccountData.js");
 
 const skip = testUrl ? false : "NAGI_ADVENT_TEST_DATABASE_URL が未設定";
@@ -31,6 +37,7 @@ before(async () => {
     database.nagiAdventReadStates,
     database.nagiAdventJobs,
     database.nagiAdventRejections,
+    database.nagiAdventOrnaments,
     database.nagiMutes,
     database.nagiOperatorActions,
   ]) {
@@ -50,7 +57,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.posts, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_read_states, nagi.advent_jobs, nagi.advent_rejections, nagi.mutes, nagi.operator_actions`;
+  await client`truncate nagi.posts, nagi.actors, nagi.profiles, nagi.advent_cards, nagi.advent_read_states, nagi.advent_jobs, nagi.advent_rejections, nagi.advent_ornaments, nagi.mutes, nagi.operator_actions`;
 });
 after(() => client.end());
 
@@ -64,6 +71,11 @@ async function card(day: number, did: string, postUri: string) {
       comment_ja, comment_en, display_name, handle, avatar_cid, publish_at, created_at)
     values (2026, ${day}, ${did}, ${postUri}, 'cid', ${"見出し" + day}, 'title', '一言', 'comment',
       '控えの名前', 'old.test', 'oldcid', ${new Date(Date.UTC(2026, 11, day) - 9 * 3600_000).toISOString()}, now())`;
+}
+
+async function ornament(did: string, x: number, y: number, token: string) {
+  await client`insert into nagi.advent_ornaments (year, did, x, y, present_token, created_at)
+    values (2026, ${did}, ${x}, ${y}, ${token}, now())`;
 }
 
 test("公開時刻前のカードは返さず、プロフィールは現在の値を優先する", { skip }, async () => {
@@ -135,6 +147,7 @@ test("全データ削除で公開済みのカードは日付だけを残し、�
   await client`insert into nagi.advent_rejections (year, post_uri, created_at)
     values (2026, ${`at://${did}/com.suibari.nagi.post/9`}, now())`;
   await client`insert into nagi.advent_read_states (did, year) values (${did}, 2026)`;
+  await ornament(did, 500, 500, "leavingtoken0000000000");
   const now = new Date("2026-12-02T14:30:00Z"); // 12/2 23:30 JST。3日は選出済み・公開前。
 
   await purgeAdventCards(database.db, did, `at://${did}/%`, now);
@@ -151,6 +164,7 @@ test("全データ削除で公開済みのカードは日付だけを残し、�
   assert.equal(job.state, "pending");
   assert.equal((await client`select 1 from nagi.advent_rejections`).length, 0);
   assert.equal((await client`select 1 from nagi.advent_read_states`).length, 0);
+  assert.equal((await client`select 1 from nagi.advent_ornaments`).length, 0);
 
   // もう一度登録しても抜け殻の日は戻らない。
   await actor(did);
@@ -200,4 +214,73 @@ test("公開済みでも運営が措置した投稿を元にしたカードは�
   await client`insert into nagi.operator_actions (target_type, target_key, action, actor, created_at)
     values ('post', ${uri}, 'hide', 'moderator fixture', now())`;
   assert.deepEqual((await getAdventCalendar(2026, now)).cards, []);
+});
+
+const CHRISTMAS = new Date("2026-12-24T15:00:00Z"); // 12/25 0:00 JST
+
+test("みんなの飾りは25日から位置の順で返し、人の情報は閲覧者付きの応答にだけ付ける（SEASON-18・19）", { skip }, async () => {
+  for (const did of ["did:plc:a", "did:plc:b", "did:plc:muted", "did:plc:viewer"]) await actor(did);
+  await actor("did:plc:paused", "suspended");
+  await client`insert into nagi.profiles (did, display_name, avatar_cid, moderation_labels, created_at, indexed_at)
+    values ('did:plc:a', 'エー', 'acid', '{}', now(), now())`;
+  await ornament("did:plc:viewer", 500, 890, "viewertoken00000000000");
+  await ornament("did:plc:a", 300, 400, "atoken0000000000000000");
+  await ornament("did:plc:b", 700, 400, "btoken0000000000000000");
+  await ornament("did:plc:muted", 500, 225, "mutedtoken000000000000");
+  await ornament("did:plc:paused", 500, 600, "pausedtoken00000000000");
+  await client`insert into nagi.mutes (muter_did, subject_type, subject, created_at)
+    values ('did:plc:viewer', 'actor', 'did:plc:muted', now())`;
+
+  const before = await getAdventCalendar(2026, new Date(CHRISTMAS.getTime() - 1), "did:plc:viewer");
+  assert.equal(before.ornaments, undefined);
+  assert.equal(before.present, undefined);
+
+  const viewer = await getAdventCalendar(2026, CHRISTMAS, "did:plc:viewer");
+  assert.deepEqual(viewer.ornaments!.map((o) => [o.x, o.y, o.actor?.did]), [
+    [500, 225, undefined],
+    [300, 400, "did:plc:a"],
+    [700, 400, "did:plc:b"],
+    [500, 890, "did:plc:viewer"],
+  ]);
+  assert.deepEqual(viewer.ornaments![1].actor, {
+    did: "did:plc:a",
+    handle: "a.test",
+    displayName: "エー",
+    avatar: "/api/blob/did%3Aplc%3Aa/acid",
+  });
+  assert.deepEqual(viewer.present, { token: "viewertoken00000000000" });
+  assert.equal(JSON.stringify(viewer).includes("did:plc:muted"), false);
+
+  const anonymous = await getAdventCalendar(2026, CHRISTMAS);
+  assert.deepEqual(anonymous.ornaments!.map((o) => Object.keys(o)), [
+    ["x", "y"], ["x", "y"], ["x", "y"], ["x", "y"],
+  ]);
+  assert.equal(anonymous.present, undefined);
+});
+
+test("カードに選ばれた人にはプレゼントカードを渡さない（SEASON-20）", { skip }, async () => {
+  await actor("did:plc:a");
+  await ornament("did:plc:a", 500, 500, "atoken0000000000000000");
+  await card(3, "did:plc:a", "at://did:plc:a/p/1");
+  const view = await getAdventCalendar(2026, CHRISTMAS, "did:plc:a");
+  assert.equal(view.ornaments!.length, 1);
+  assert.equal(view.present, undefined);
+  await assert.rejects(getAdventPresent("atoken0000000000000000", CHRISTMAS), { status: 404 });
+});
+
+test("プレゼントカードは値で引け、使えない人・25日より前・知らない値は見つからない（SEASON-21）", { skip }, async () => {
+  await actor("did:plc:a");
+  await actor("did:plc:paused", "suspended");
+  await ornament("did:plc:a", 500, 500, "atoken0000000000000000");
+  await ornament("did:plc:paused", 300, 500, "pausedtoken00000000000");
+  const present = await getAdventPresent("atoken0000000000000000", CHRISTMAS);
+  assert.deepEqual(present, { year: 2026, actor: { did: "did:plc:a", handle: "a.test" } });
+  for (const [token, at] of [
+    ["atoken0000000000000000", new Date(CHRISTMAS.getTime() - 1)],
+    ["pausedtoken00000000000", CHRISTMAS],
+    ["unknowntoken0000000000", CHRISTMAS],
+  ] as const)
+    await assert.rejects(getAdventPresent(token, at), { status: 404 });
+  assert.throws(() => parseAdventPresentToken("did:plc:a"));
+  assert.throws(() => parseAdventPresentToken(undefined));
 });
