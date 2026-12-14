@@ -46,18 +46,15 @@ AppView GET /api/bot-sprite ── done の最新1枚を data URL で返す
 
 ## 天気
 
-横浜の天気（biorhythm の `weatherSync`、10分ごと）を晴・雨・雪の3区分にして絵に出す（2026-12 オーナー決定）。
+ドット絵には天気を描かない。雨や雪は nagi_client が背景のアニメーションで出す（2026-12 オーナー決定）。
+こちらは、いまの横浜の天気を晴・雨・雪の3区分で渡すだけ。
 
-- 分類は `classifyWeather`（`packages/bot_brain/src/api/weather/index.ts`）。曇り・霧は晴に寄せ、霧雨・にわか雨・雷雨は雨。
-  空・「不明」は null で、天気を描かない（従来どおりの絵）。
-- 区分は積むときに `bot_mood_sprites.weather` へ入れる。step で積む行は step 開始時の天気。
-- **区分が変わったら、次の mood を待たずにいまの mood のまま積み直す**（`manager.setWeather` → `shouldRedrawForWeather`）。
-  起動直後の初回取得（前が null）では積まない。次の step で天気込みで描く。
-- gemma に `place`（indoors / outdoors）も答えさせる。背景はクロマキーで抜くので、空や景色ではなく被写体まわりに残るもので描く。
-  外の雨は透明な傘・雨粒・水たまり、外の雪は舞う雪・足元の雪・マフラー。室内（就寝・お風呂を含む）は小さな窓の外に雨や雪。
-  晴は何も足さない（従来の絵がそのまま晴の絵）。
-- Sleep の使い回しは天気ごとに手持ちを分ける（雨の夜に晴の寝姿を出さない）。区分ごとに4枚たまるまでは描き足す。
-- AppView の `/api/bot-sprite` は `sprite.weather`（描いたときの区分、天気なしは null）も返す。
+- 分類は `classifyWeather`（`packages/shared-configs/src/weatherKind.ts`）。曇り・霧は晴に寄せ、霧雨・にわか雨・雷雨は雨。
+  空・「不明」は null。
+- biorhythm の `weatherSync`（10分ごと）が取れた天気を `bot_state` の `weather` キーへ書く（`saveBotWeather`）。
+  biorhythm の状態（`biorhythm` キー）とは書き込みが重なるので別のキーにしている。
+- AppView の `/api/bot-sprite` が `sprite.weather` として返す（`loadCurrentWeatherKind`）。**描いたときの天気ではなく、いまの天気。**
+  1時間以上更新されていなければ（取得が6回続けて失敗）null にする。
 
 ## ドット絵化
 

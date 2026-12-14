@@ -1,7 +1,6 @@
 import {
   MOOD_SPRITE_IMAGE,
   SPRITE_CONFLICT_THRESHOLD,
-  WEATHER_KINDS,
   buildMoodSpritePrompt,
   isImageGenConfigured,
   isOllamaConfigured,
@@ -15,7 +14,6 @@ import {
   type GeneratedImage,
   type MoodSpritePlan,
   type SpriteChromaKey,
-  type WeatherKind,
 } from "@bsky-affirmative-bot/bot-brain";
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import {
@@ -33,7 +31,6 @@ import {
  * Nagi の「いまのbotたん」のドット絵を描くワーカー（docs/mood-sprite.md）。
  *
  * step が mood を更新するたびに1行積み（enqueueMoodSprite）、ここが最新の1行だけを描く。
- * 横浜の天気の区分（晴・雨・雪）が変わったときも、いまの mood のまま積む（manager.setWeather）。
  * 誰も待っていない飾りなので、間隔は回収できれば十分（mood の更新は最短5分おき）。
  * GPU の守り方は Nagi の絵文字ワーカーと同じ（docs/emoji-generation.md「GPU の同居」）:
  *  - Ollama が全層 GPU に載っていなければ描かない（ComfyUI を降ろして待つ）
@@ -49,15 +46,11 @@ export function moodSpriteEnabled(): boolean {
   return process.env.MOOD_SPRITE_ENABLED === "true" && isImageGenConfigured() && isOllamaConfigured();
 }
 
-/** step と天気の更新から呼ぶ。失敗しても mood の更新は止めない。 */
-export async function enqueueMoodSpriteSafely(
-  status: string,
-  mood: string,
-  weather: WeatherKind | null = null,
-): Promise<void> {
+/** step から呼ぶ。失敗しても mood の更新は止めない。 */
+export async function enqueueMoodSpriteSafely(status: string, mood: string): Promise<void> {
   if (!moodSpriteEnabled()) return;
   try {
-    await enqueueMoodSprite(status, mood, weather);
+    await enqueueMoodSprite(status, mood);
   } catch (error) {
     console.error("[ERROR][MOOD_SPRITE] 積めなかった:", error);
   }
@@ -68,12 +61,9 @@ export interface MoodSpriteDeps {
   take(): Promise<MoodSpriteRow | undefined>;
   /** いま出している絵の元の行（使い回しなら使い回し元）。Sleep で同じ絵を続けて出さないため。 */
   currentSourceId(): Promise<number | undefined>;
-  pickSleep(
-    previousId: number | undefined,
-    weather: WeatherKind | null,
-  ): Promise<{ id: number; image: string; plan: unknown } | undefined>;
+  pickSleep(previousId?: number): Promise<{ id: number; image: string; plan: unknown } | undefined>;
   ollamaReady(): Promise<boolean>;
-  plan(status: string, mood: string, weather: WeatherKind | null): Promise<MoodSpritePlan | null>;
+  plan(status: string, mood: string): Promise<MoodSpritePlan | null>;
   draw(prompt: string): Promise<GeneratedImage | null>;
   pixelize(png: Buffer): Promise<Buffer | null>;
   complete(id: number, result: { plan: unknown; image: string; reusedFrom?: number }): Promise<void>;
@@ -90,7 +80,7 @@ export const moodSpriteDeps: MoodSpriteDeps = {
     const current = await latestMoodSprite();
     return current ? (current.reused_from ?? current.id) : undefined;
   },
-  pickSleep: (previousId, weather) => pickSleepSprite(Math.random, previousId, weather),
+  pickSleep: (previousId) => pickSleepSprite(Math.random, previousId),
   ollamaReady: () => isOllamaFullyOnGpu(),
   plan: planMoodSprite,
   draw: (prompt) =>
@@ -147,24 +137,6 @@ async function drawWithKey(deps: MoodSpriteDeps, plan: MoodSpritePlan): Promise<
   return retry.cutout.conflict < first.cutout.conflict ? retry : first;
 }
 
-/**
- * 天気の更新で描き直しを積むか。区分（晴・雨・雪）が変わったときだけ積み、次の mood を待たない。
- * 起動直後の初回取得（前が null）は積まない。直前の mood の絵が残っており、次の step で天気込みで描く。
- * 取得に失敗した回は weatherSync が値を変えないので、ここには来ない。
- */
-export function shouldRedrawForWeather(
-  previous: WeatherKind | null,
-  next: WeatherKind | null,
-  mood: string,
-): boolean {
-  return Boolean(mood) && previous !== null && next !== null && previous !== next;
-}
-
-/** 行の weather 列を区分に戻す。知らない値は天気なし（従来どおりの絵）。 */
-export function rowWeather(row: Pick<MoodSpriteRow, "weather">): WeatherKind | null {
-  return WEATHER_KINDS.includes(row.weather as WeatherKind) ? (row.weather as WeatherKind) : null;
-}
-
 /** 1回の tick で1枚だけ描く。 */
 export async function moodSpriteTick(deps: MoodSpriteDeps = moodSpriteDeps): Promise<void> {
   if (!deps.enabled()) return;
@@ -181,11 +153,9 @@ export async function moodSpriteTick(deps: MoodSpriteDeps = moodSpriteDeps): Pro
     return;
   }
 
-  const weather = rowWeather(row);
-
-  // Sleep の手持ち（同じ天気のもの）が揃っていれば描かずに使い回す（GPU を使わない）
+  // Sleep の手持ちが揃っていれば描かずに使い回す（GPU を使わない）
   if (row.status === "Sleep") {
-    const reuse = await deps.pickSleep(await deps.currentSourceId(), weather);
+    const reuse = await deps.pickSleep(await deps.currentSourceId());
     if (reuse) {
       await deps.complete(row.id, { plan: reuse.plan, image: reuse.image, reusedFrom: reuse.id });
       return;
@@ -204,7 +174,7 @@ export async function moodSpriteTick(deps: MoodSpriteDeps = moodSpriteDeps): Pro
   let plan: MoodSpritePlan | null = null;
   try {
     // 描写は描く前に作る。ComfyUI が VRAM を使っている最中に Ollama を叩かない
-    plan = await deps.plan(row.status, row.mood, weather);
+    plan = await deps.plan(row.status, row.mood);
     if (!plan) {
       await deps.fail(row.id, "plan_failed");
       return;
@@ -221,7 +191,7 @@ export async function moodSpriteTick(deps: MoodSpriteDeps = moodSpriteDeps): Pro
       return;
     }
     await deps.complete(row.id, { plan, image: sprite.toString("base64") });
-    console.log(`[INFO][MOOD_SPRITE] #${row.id} ${row.status}${weather ? `/${weather}` : ""} を描いた (${sprite.byteLength}B)`);
+    console.log(`[INFO][MOOD_SPRITE] #${row.id} ${row.status} を描いた (${sprite.byteLength}B)`);
   } catch (error) {
     // サイドカーは同時実行1でリトライも悪化させるだけ（imageGenClient と同じ方針）
     console.error("[ERROR][MOOD_SPRITE] 生成に失敗した:", error);

@@ -745,8 +745,6 @@ export const bot_mood_sprites = affirmativeBotSchema.table(
     id: serial("id").primaryKey(),
     status: text("status").notNull(),
     mood: text("mood").notNull(),
-    /** 積んだときの横浜の天気の区分（sunny / rainy / snowy）。取れていなければ null で、天気を描かない。 */
-    weather: text("weather"),
     state: text("state").default("queued").notNull(),
     /** gemma が mood から起こした描写（MoodSpritePlan）。Sleep は固定の描写。 */
     plan: jsonb("plan"),
