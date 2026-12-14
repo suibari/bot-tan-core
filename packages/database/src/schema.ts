@@ -745,6 +745,8 @@ export const bot_mood_sprites = affirmativeBotSchema.table(
     id: serial("id").primaryKey(),
     status: text("status").notNull(),
     mood: text("mood").notNull(),
+    /** 平日の二度寝（学校）か。Sleep の使い回しは、これが同じ絵の中だけで行う。 */
+    school_nap: boolean("school_nap").default(false).notNull(),
     state: text("state").default("queued").notNull(),
     /** gemma が mood から起こした描写（MoodSpritePlan）。Sleep は固定の描写。 */
     plan: jsonb("plan"),

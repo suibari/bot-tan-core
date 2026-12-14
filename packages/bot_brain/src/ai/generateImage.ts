@@ -3,6 +3,7 @@ import {
   buildImagePrompt,
   buildMossImagePrompt,
   planImageScene,
+  schoolNapScene,
   type ImageScenePurpose,
   type ImageStyle,
   type ImageWriting,
@@ -61,9 +62,10 @@ export async function generateImage(
     purpose?: ImageScenePurpose;
     /**
      * 服を選ぶ材料（botOutfit.ts）。status はバイオリズムの状態で、いまの botたんを描くとき
-     * （ひとりごと）だけ渡す。casualOutfit は予定表の「今日の服」の文。
+     * （ひとりごと）だけ渡す。casualOutfit は予定表の「今日の服」の文。schoolNap は平日の二度寝中か
+     * その寝起きで、true なら場面も教室に差し替える。
      */
-    outfit?: { status?: string; casualOutfit?: string; now?: Date };
+    outfit?: { status?: string; schoolNap?: boolean; casualOutfit?: string; now?: Date };
     /**
      * 絵の中に書かせる言葉（buildImagePrompt.ts の ImageWriting）。省くと文字を書かせない。
      * MOSS だけが読む。SDXL は文字を書けないので無視する。
@@ -89,8 +91,10 @@ export async function generateImage(
     // 既定は MOSS-Image（自然文）。SDXL へ戻すときだけ IMAGEGEN_ENGINE=sdxl にする。
     // サイドカーは MOSS 対応版が要る（古いサイドカーは engine を無視し、英文をそのまま SDXL に渡す）。
     const moss = process.env.IMAGEGEN_ENGINE !== "sdxl";
-    const plan = await planImageScene(sourceText, options.purpose, { prose: moss });
-    if (!plan) return null;
+    const scene = await planImageScene(sourceText, options.purpose, { prose: moss });
+    if (!scene) return null;
+    const schoolNap = options.outfit?.schoolNap === true;
+    const plan = schoolNap ? schoolNapScene(scene, options.outfit?.status) : scene;
 
     // 既存キャラの名前は Danbooru のタグへ解決する。解決できなければ botたんの絵に戻る。
     const characters = await resolveCharacters(plan.characters);
@@ -99,10 +103,11 @@ export async function generateImage(
     const outfitKind = chooseBotOutfit({
       cues: plan.cues ?? DEFAULT_SCENE_CUES,
       status: options.outfit?.status,
+      schoolNap,
       now: options.outfit?.now ?? new Date(),
     });
     const casualTags = outfitKind === "casual" ? await casualOutfitTags(options.outfit?.casualOutfit) : "";
-    console.log(`[INFO][IMGGEN] outfit=${outfitKind} cues=${JSON.stringify(plan.cues ?? DEFAULT_SCENE_CUES)}`);
+    console.log(`[INFO][IMGGEN] outfit=${outfitKind} schoolNap=${schoolNap} cues=${JSON.stringify(plan.cues ?? DEFAULT_SCENE_CUES)}`);
     const built = moss
       ? buildMossImagePrompt(plan, style, characters, { outfit: { kind: outfitKind, casualTags }, writing: options.writing })
       : buildImagePrompt(plan, style, characters, { outfit: botOutfitSpec(outfitKind, casualTags) });

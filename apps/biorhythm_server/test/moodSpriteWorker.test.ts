@@ -12,6 +12,7 @@ const row = (overrides: Partial<MoodSpriteRow> = {}): MoodSpriteRow => ({
   id: 10,
   status: "FreeTime",
   mood: "全肯定たんは自室のソファでモルフォの隣に座っています。",
+  school_nap: false,
   state: "queued",
   plan: null,
   image: null,
@@ -100,7 +101,7 @@ test("reuses a sleeping sprite without touching the GPU", async () => {
   const { deps, calls, results } = fakeDeps({
     take: async () => row({ status: "Sleep" }),
     currentSourceId: async () => 3,
-    pickSleep: async (previousId) => {
+    pickSleep: async (_schoolNap, previousId) => {
       previous = previousId;
       return { id: 5, image: "c2xlZXA=", plan: { sleeping: true } };
     },
@@ -110,6 +111,24 @@ test("reuses a sleeping sprite without touching the GPU", async () => {
   assert.equal(previous, 3);
   assert.deepEqual(calls, []);
   assert.deepEqual(results, [{ id: 10, result: { plan: { sleeping: true }, image: "c2xlZXA=", reusedFrom: 5 } }]);
+});
+
+test("asks for the school pool and the school plan during a weekday second sleep", async () => {
+  resetMoodSpriteWorkerState();
+  const asked: unknown[] = [];
+  const { deps } = fakeDeps({
+    take: async () => row({ status: "Sleep", school_nap: true }),
+    pickSleep: async (schoolNap) => {
+      asked.push(schoolNap);
+      return undefined;
+    },
+    plan: async (status, _mood, schoolNap) => {
+      asked.push([status, schoolNap]);
+      return plan;
+    },
+  });
+  await moodSpriteTick(deps);
+  assert.deepEqual(asked, [true, ["Sleep", true]]);
 });
 
 test("redraws once with the other chroma key when the subject clashes", async () => {

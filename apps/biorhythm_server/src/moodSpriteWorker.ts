@@ -47,10 +47,10 @@ export function moodSpriteEnabled(): boolean {
 }
 
 /** step から呼ぶ。失敗しても mood の更新は止めない。 */
-export async function enqueueMoodSpriteSafely(status: string, mood: string): Promise<void> {
+export async function enqueueMoodSpriteSafely(status: string, mood: string, schoolNap: boolean): Promise<void> {
   if (!moodSpriteEnabled()) return;
   try {
-    await enqueueMoodSprite(status, mood);
+    await enqueueMoodSprite(status, mood, schoolNap);
   } catch (error) {
     console.error("[ERROR][MOOD_SPRITE] 積めなかった:", error);
   }
@@ -61,9 +61,10 @@ export interface MoodSpriteDeps {
   take(): Promise<MoodSpriteRow | undefined>;
   /** いま出している絵の元の行（使い回しなら使い回し元）。Sleep で同じ絵を続けて出さないため。 */
   currentSourceId(): Promise<number | undefined>;
-  pickSleep(previousId?: number): Promise<{ id: number; image: string; plan: unknown } | undefined>;
+  /** schoolNap が同じ絵の中からだけ選ぶ（夜の寝室に教室の絵を出さない）。 */
+  pickSleep(schoolNap: boolean, previousId?: number): Promise<{ id: number; image: string; plan: unknown } | undefined>;
   ollamaReady(): Promise<boolean>;
-  plan(status: string, mood: string): Promise<MoodSpritePlan | null>;
+  plan(status: string, mood: string, schoolNap: boolean): Promise<MoodSpritePlan | null>;
   draw(prompt: string): Promise<GeneratedImage | null>;
   pixelize(png: Buffer): Promise<Buffer | null>;
   complete(id: number, result: { plan: unknown; image: string; reusedFrom?: number }): Promise<void>;
@@ -80,7 +81,7 @@ export const moodSpriteDeps: MoodSpriteDeps = {
     const current = await latestMoodSprite();
     return current ? (current.reused_from ?? current.id) : undefined;
   },
-  pickSleep: (previousId) => pickSleepSprite(Math.random, previousId),
+  pickSleep: (schoolNap, previousId) => pickSleepSprite(schoolNap, Math.random, previousId),
   ollamaReady: () => isOllamaFullyOnGpu(),
   plan: planMoodSprite,
   draw: (prompt) =>
@@ -155,7 +156,7 @@ export async function moodSpriteTick(deps: MoodSpriteDeps = moodSpriteDeps): Pro
 
   // Sleep の手持ちが揃っていれば描かずに使い回す（GPU を使わない）
   if (row.status === "Sleep") {
-    const reuse = await deps.pickSleep(await deps.currentSourceId());
+    const reuse = await deps.pickSleep(row.school_nap, await deps.currentSourceId());
     if (reuse) {
       await deps.complete(row.id, { plan: reuse.plan, image: reuse.image, reusedFrom: reuse.id });
       return;
@@ -174,7 +175,7 @@ export async function moodSpriteTick(deps: MoodSpriteDeps = moodSpriteDeps): Pro
   let plan: MoodSpritePlan | null = null;
   try {
     // 描写は描く前に作る。ComfyUI が VRAM を使っている最中に Ollama を叩かない
-    plan = await deps.plan(row.status, row.mood);
+    plan = await deps.plan(row.status, row.mood, row.school_nap);
     if (!plan) {
       await deps.fail(row.id, "plan_failed");
       return;

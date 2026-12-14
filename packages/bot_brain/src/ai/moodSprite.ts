@@ -65,6 +65,28 @@ export const SLEEP_SPRITE_PLAN: MoodSpritePlan = {
   sleeping: true,
 };
 
+/**
+ * 平日の二度寝（#297）。一度起きて着替えた後なので、ベッドとパジャマではなく教室で寝ている。
+ * 起きた直後も mood を使わない。mood は自宅の寝起きを書くことがあり、パジャマの絵に戻ってしまう。
+ */
+export const SCHOOL_NAP_SPRITE_PLAN: MoodSpritePlan = {
+  action:
+    "She is napping at her classroom desk with both eyes completely shut, slumped forward with her cheek resting on her folded arms on the desktop.",
+  props: ["a wooden school desk", "a school chair she is sitting on"],
+  outfit: "uniform",
+  companions: [],
+  expression: "peaceful sleeping face",
+  sleeping: true,
+};
+
+export const SCHOOL_NAP_WAKE_SPRITE_PLAN: MoodSpritePlan = {
+  action: "She has just woken up from a nap at her classroom desk, sitting up and rubbing one eye with her hand.",
+  props: ["a wooden school desk", "a school chair she is sitting on"],
+  outfit: "uniform",
+  companions: [],
+  expression: "drowsy, just woke up",
+};
+
 const PLAN_SCHEMA = {
   type: "object",
   properties: {
@@ -145,8 +167,13 @@ export function normalizeMoodSpritePlan(raw: unknown): MoodSpritePlan | null {
   return { action, props, outfit, companions, expression: cleanText(value.expression) };
 }
 
-/** mood から描写を起こす。Sleep は固定。gemma が壊れた JSON を返したら null（描かない）。 */
-export async function planMoodSprite(status: string, mood: string): Promise<MoodSpritePlan | null> {
+/** mood から描写を起こす。Sleep と、平日の二度寝（schoolNap）の寝起きは固定。gemma が壊れた JSON を返したら null（描かない）。 */
+export async function planMoodSprite(
+  status: string,
+  mood: string,
+  schoolNap = false,
+): Promise<MoodSpritePlan | null> {
+  if (schoolNap) return status === "Sleep" ? SCHOOL_NAP_SPRITE_PLAN : SCHOOL_NAP_WAKE_SPRITE_PLAN;
   if (status === "Sleep") return SLEEP_SPRITE_PLAN;
   const raw = await ollamaChat(
     "BIORHYTHM_SPRITE_SCENE",
