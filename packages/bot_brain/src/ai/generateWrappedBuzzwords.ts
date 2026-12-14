@@ -1,6 +1,7 @@
 import { Type } from "@google/genai";
 import {
   BUZZWORD_MAX_AWARDS,
+  SELF_NAMES,
   SYSTEM_INSTRUCTION,
   containsNegativeWord,
   TONE_RULES_JA,
@@ -26,11 +27,15 @@ import { generateContentWithRetry } from "./util.js";
  * v2: 「好き／つながり／肯定」のような汎用語ばかり選ばれ、オーナー判定で「面白くない」となった（2026-12-14）。
  *     候補に珍しさ（ほかの利用者が使っているか）と言い回しを加え、くすっとする・その人だけの言葉を狙わせる。
  *     言葉の切れ端（「うどん食」）は、抜粋に実際に出てくる自然な形（「カレーうどん」）で表示できるようにした。
+ * v6: その人にとって大事な作品名をノミネートに1つだけ入れ、フレーズ（4語まで）も選べるようにした（2026-12-14、オーナー判定）。
+ *     作品名は、ほかの言葉の一言が書けなくても大賞に繰り上げない。自分の名前を含む表示（「bot-tanドットコム」）の言葉は選ばない。
+ *     「多々」「にぎやか」のような辞書どおりの普通の言葉が、珍しさだけで選ばれたため、汎用の例に加え、
+ *     辞書どおりの言葉かを別に答えさせて後回しにした。botたんの名前のすぐあとに来る言葉（「お部屋」）は候補にしない。
  * v5: その人しか使っていない言葉を強く優先し、汎用的な言い回しは口ぐせらしくても選ばないようにした（2026-12-14、オーナー判定）。
  * v4: 選考を、大きな作品名より口ぐせ・略し方・変な固有名詞をあえて選ぶ方向に寄せた（2026-12-14、オーナー判定）。
  * v3: 一言を褒め言葉から、選考委員長botたんの選評（言葉の説明・使われ方・選んだ理由）に変えた（2026-12-14、オーナー指定）。
  */
-export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v5";
+export const NAGI_WRAPPED_BUZZWORD_PROMPT_VERSION = "nagi-wrapped-buzzword-v6";
 
 export const BUZZWORD_COMMENT_MAX_JA = 130;
 export const BUZZWORD_COMMENT_MAX_EN = 280;
@@ -72,15 +77,21 @@ export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): strin
 # 選びたいもの（上ほど優先）
 **あえて面白い言葉を選ぶ。** 流行語大賞なので、まじめに「よく話題にしたもの」を選ぶのではなく、
 「その言い方するの、あなただけ！」とツッコミたくなる言葉を選ぶ。
-* いちばん優先：**その人だけの言い回し・略し方・口ぐせ・語尾・造語・あいさつの崩し方・顔文字。**
+* いちばん優先：**その人だけの言い回し・フレーズ・略し方・口ぐせ・語尾・造語・あいさつの崩し方・顔文字。**
+  単語でなくてもよい。その人が何度も書いている、その人らしいフレーズ（決まった言い方、くすっとする一言）も選ぶ。
   たとえば、気合の入った語尾（「〜どん」）、独特の略し方（「おめあり」）、仲間の呼び方（「いつメン」）、
   自分へのツッコミ（「ポンコツ」）、あいさつを崩したもの（「おはしゅけ」）のような種類の言葉。
 * 次に：**変な固有名詞・ニッチな名前。** その人の持ち物や自作のものの名前、マニアックなキャラや技の名前、
   それ自体がちょっと笑える名前（「チンアナゴハット」のような）。
 * **「珍しさ」が「Nagi でこの人しか使っていない」言葉をいちばん強く優先する。** 次が「ほとんど誰も使っていない」言葉。
   面白さと納得感が両立するのは、その人しか使わない言葉だから。
-* **誰でも知っている大きな作品名・ゲーム名・サービス名・一般的な趣味の用語**（たとえば有名なアニメやカードゲームのタイトルそのもの、
-  「デッキ」「AI」のような用語）は、話題に多く出ていても優先しない。その作品の中のニッチな言葉や、その人独特の呼び方・略し方があれば、そちらを選ぶ。
+* **作品・ゲーム・番組・キャラの正式な名前**（有名なアニメやカードゲームのタイトルそのものなど）は大賞にはしない。
+  ただし、その人が楽しそうに何度も話題にしている大事な作品なら、ノミネートに1つだけ入る。kind を「有名」にし、
+  fun にはその人にとっての大事さ（どれだけ楽しそうに、何度も話しているか）をつける。
+  その作品の中のニッチな言葉や、その人独特の呼び方・略し方があれば、そちらは「口ぐせ」「ニッチ」として選ぶ。
+* 「デッキ」「AI」「ゲーム」のような一般的な用語は「汎用」。「多々」「にぎやか」「思案中」「してやる」のような、
+  辞書に載っている普通の言葉や言い回しも、Nagi でたまたまこの人しか使っていなくても「汎用」。珍しさより先に、
+  その言葉自体がこの人らしいかで判断する。
 * 上の例の言葉そのものは候補に無いので選べない。種類の参考にだけする。
 * 作品の正式なタイトルは「有名」、その人独自の略し方や呼び方（タイトルを縮めたものなど）は「口ぐせ」にする。
 * **汎用的な言い回しは、口ぐせらしく見えても「汎用」にする。** 「〜すぎる」「ほんと〜」「〜みたいな感じ」「〜かもだけど」「〜すぎて草」
@@ -102,15 +113,18 @@ export const buildBuzzwordPickInstruction = (input: WrappedBuzzwordInput): strin
   （例:「カレーうどん」「ガンダム」「かぐや姫」）を display に書く。抜粋に無い言葉を作らない。そのままでよければ候補の言葉をそのまま書く。
 
 # 出力
-* ratings に、**すべての候補について**1つずつ、番号・種類（kind）・面白さ（fun）・display を入れる。
+* ratings に、**すべての候補について**1つずつ、番号・種類（kind）・面白さ（fun）・display・ordinary を入れる。
   * kind:
     「口ぐせ」= その人らしい言い回し・略し方・口ぐせ・語尾・造語・顔文字 /
     「ニッチ」= 変な固有名詞・ニッチな名前（持ち物や自作のものの名前、マニアックなキャラや技の名前など） /
-    「有名」= 作品・番組・ゲーム・サービスの正式なタイトル（マイナーな作品でも）・一般的な趣味や仕事の用語 /
-    「汎用」= 誰でも使う言葉 /
+    「有名」= 作品・番組・ゲーム・キャラの正式な名前（マイナーな作品でも）。fun はその人にとっての大事さ /
+    「汎用」= 誰でも使う言葉・一般的な趣味や仕事の用語 /
     「除外」= 選ばないものに当てはまる言葉（ネガティブ・センシティブ・人の名前・切れ端で意味が通らないなど）。
   * fun: 1〜5。本人が読んで「あったあった！」とくすっとできて、その人らしさが出ているほど高い。汎用・除外は1。
     口ぐせ・言い回しは、ありふれた言い方でなければ遠慮せず4〜5をつける（流行語大賞の主役は言い回し）。
+  * ordinary: その言葉（display の形）が、辞書に載っている普通の日本語・英語の単語や言い回しなら true
+    （「多々」「にぎやか」「思案中」「あいにく」「ボク」「してやる」など）。作品名・固有名詞・造語・独特の略し方・
+    崩したあいさつ・語尾・顔文字・普通の言葉を組み合わせたその人だけのフレーズなら false。
 * 大賞は、口ぐせ・ニッチのうち fun がいちばん高いものになります。ふさわしい言葉が少なければ、fun を低くつけてよい。`;
 
 export const buildBuzzwordPickCandidates = (input: WrappedBuzzwordInput): string => {
@@ -246,8 +260,11 @@ export function buzzwordDisplay(candidate: BuzzwordCandidate, display: unknown):
   const text = flat(display).replace(/^[「『"“]|[」』"”]$/g, "");
   const lower = text.toLowerCase();
   const length = [...text].length;
-  if (length < 2 || length > 15) return asWritten(candidate, candidate.term);
+  if (length < 2 || length > 15 || SELF_NAMES.test(text)) return asWritten(candidate, candidate.term);
   if (!sharesPart(lower, candidate.term)) return asWritten(candidate, candidate.term);
+  // 候補の言葉を単語の途中で切った形（「みなさんよろしくお願い」→「…お願」）は使わない。抜粋の側は
+  // 前後の文字で単語の切れ目が変わることがあるので、候補の言葉の中でも切れ目になっているかを見る。
+  if (candidate.term.includes(lower) && !atWordBoundaries(candidate.term, lower)) return asWritten(candidate, candidate.term);
   // 抜粋の中で、単語の切れ目から切れ目までとして出てくること（「お願いします」の「お願」は不可）。
   const appears = candidate.excerpts.some((e) => atWordBoundaries(e.toLowerCase(), lower));
   if (!appears) return asWritten(candidate, candidate.term);
@@ -264,21 +281,31 @@ function asWritten(candidate: BuzzwordCandidate, text: string): string {
   return text;
 }
 
-type Pick = { pick: number; display: string };
+type Pick = { pick: number; display: string; favorite?: true };
 
 /** 一言が書けなかった言葉の代わりに、次点まで順に試す上限。 */
 const BUZZWORD_MAX_TRIES = BUZZWORD_MAX_AWARDS + 2;
 /**
  * 種類ごとの並びの加点。オーナー判定（2026-12-14）で、大きな作品名そのものより口ぐせ・略し方・変な固有名詞を
- * あえて選ぶ方針にしたため、有名な名前は面白さを大きく割り引き、口ぐせを最優先にする。
+ * あえて選ぶ方針にしたため、口ぐせを最優先にする。有名な名前は別枠（FAVORITE_MIN_FUN）。
  */
-const KIND_BONUS: Record<string, number> = { 口ぐせ: 2, ニッチ: 0, 有名: -2 };
+const KIND_BONUS: Record<string, number> = { 口ぐせ: 2, ニッチ: 0 };
+/**
+ * 有名な名前（作品名など）は大賞にはせず、その人にとって大事なもの（面白さ4以上）を1つだけノミネートに入れる
+ * （オーナー判定、2026-12-14。「遊戯王」が消えたのが惜しいとの指摘）。
+ */
+const FAVORITE_MIN_FUN = 4;
 /** 珍しさの加点。その人しか使っていない言葉を強く優先する（オーナー判定、2026-12-14）。 */
 const RARITY_BONUS: Record<string, number> = { only: 3, rare: 1, common: -3 };
 /** これ未満の面白さの言葉は表彰しない。 */
 const MIN_FUN = 3;
 
-type Rating = { number?: unknown; kind?: unknown; fun?: unknown; display?: unknown };
+type Rating = { number?: unknown; kind?: unknown; fun?: unknown; display?: unknown; ordinary?: unknown };
+/**
+ * 辞書どおりの普通の言葉（「多々」「思案中」「あいにく」）の減点。種類の分類だけでは、Nagi でたまたまその人しか
+ * 使っていない普通の言葉を口ぐせとして選んでしまうため、別の問いで答えさせて後回しにする（2026-12-14）。
+ */
+const ORDINARY_PENALTY = 3;
 
 /**
  * 候補ごとの評価から、表彰する順に並べる（番号は1始まり）。一言が書けなかったときのため、次点まで返す。
@@ -287,15 +314,23 @@ type Rating = { number?: unknown; kind?: unknown; fun?: unknown; display?: unkno
 export function picksFromRatings(ratings: unknown, candidates: BuzzwordCandidate[]): Pick[] {
   if (!Array.isArray(ratings)) return [];
   const rated = new Map<number, { fun: number; display: string }>();
+  let favorite: { n: number; fun: number; display: string } | undefined;
   for (const item of ratings as Rating[]) {
     const n = Number(item?.number);
     const fun = Number(item?.fun);
     if (!Number.isInteger(n) || n < 1 || n > candidates.length || rated.has(n)) continue;
+    // 表示の形に自分の名前が入るなら、botたん自身の話の切れ端（「bot-tanドットコム」の「ドットコム」）。
+    if (SELF_NAMES.test(flat(item?.display))) continue;
+    if (String(item?.kind) === "有名") {
+      if (fun >= FAVORITE_MIN_FUN && (!favorite || fun > favorite.fun))
+        favorite = { n, fun, display: buzzwordDisplay(candidates[n - 1], item?.display) };
+      continue;
+    }
     const bonus = KIND_BONUS[String(item?.kind)];
     if (bonus === undefined || !(fun >= MIN_FUN)) continue;
     const rarity = candidates[n - 1].rarity;
     rated.set(n, {
-      fun: fun + bonus + (rarity ? RARITY_BONUS[rarity] : 0),
+      fun: fun + bonus + (rarity ? RARITY_BONUS[rarity] : 0) - (item?.ordinary === true ? ORDINARY_PENALTY : 0),
       display: buzzwordDisplay(candidates[n - 1], item?.display),
     });
   }
@@ -310,6 +345,12 @@ export function picksFromRatings(ratings: unknown, candidates: BuzzwordCandidate
     if (at < 0) merged.push(pick);
     else if (term.length < candidates[merged[at] - 1].term.length) merged[at] = pick;
   }
+  // 有名な名前は2番目のノミネート（3語目）の位置に入れる。ほかが1語なら2語目、ほかが無ければそれだけ。
+  const favoriteTerm = favorite ? candidates[favorite.n - 1].term : "";
+  if (favorite && !merged.some((m) => candidates[m - 1].term.includes(favoriteTerm) || favoriteTerm.includes(candidates[m - 1].term))) {
+    rated.set(favorite.n, { fun: favorite.fun, display: favorite.display });
+    merged.splice(Math.min(2, merged.length), 0, favorite.n);
+  }
   const shown = new Set<string>();
   return dropJoinedPicks(merged, candidates)
     .flatMap((pick) => {
@@ -317,7 +358,7 @@ export function picksFromRatings(ratings: unknown, candidates: BuzzwordCandidate
       // display をそろえた結果、同じ言葉になったものは1つにする。
       if (shown.has(display.toLowerCase())) return [];
       shown.add(display.toLowerCase());
-      return [{ pick, display }];
+      return [{ pick, display, ...(pick === favorite?.n ? { favorite: true as const } : {}) }];
     })
     .slice(0, BUZZWORD_MAX_TRIES);
 }
@@ -346,8 +387,9 @@ async function pickBuzzwords(input: WrappedBuzzwordInput): Promise<Pick[]> {
                   kind: { type: Type.STRING, enum: ["口ぐせ", "ニッチ", "有名", "汎用", "除外"] },
                   fun: { type: Type.INTEGER, description: "面白さ・その人らしさ（1〜5）。" },
                   display: { type: Type.STRING, description: "表示する言葉の形（抜粋に書かれている自然な形）。" },
+                  ordinary: { type: Type.BOOLEAN, description: "辞書に載っている普通の言葉・言い回しなら true。" },
                 },
-                required: ["number", "kind", "fun", "display"],
+                required: ["number", "kind", "fun", "display", "ordinary"],
                 propertyOrdering: ["number", "kind", "fun", "display"],
               },
               description: "すべての候補の評価。",
@@ -416,16 +458,32 @@ export async function generateWrappedBuzzwords(input: WrappedBuzzwordInput): Pro
   if (!input.candidates.length) return [];
   const picks = await pickBuzzwords(input);
   const awards: WrappedBuzzword[] = [];
-  for (const { pick, display } of picks) {
-    if (awards.length >= BUZZWORD_MAX_AWARDS) break;
+  const write = async ({ pick, display }: Pick) => {
+    if (awards.length >= BUZZWORD_MAX_AWARDS) return;
+    if (awards.some((a) => a.term.includes(display) || display.includes(a.term))) return;
     const candidate = input.candidates[pick - 1];
     for (let attempt = 0; attempt < COMMENT_ATTEMPTS; attempt += 1) {
       const comment = await writeBuzzwordComment(candidate, display, input.japanese, awards.length === 0);
       if (comment && !buzzwordCommentProblem(comment, input.japanese)) {
         awards.push({ term: display, comment });
-        break;
+        return;
       }
     }
+  };
+  // 有名な作品名は大賞にしない。前の言葉の一言が書けず先頭に来そうなら、大賞が決まった直後に回す。
+  let deferred: Pick | undefined;
+  for (const pick of picks) {
+    if (pick.favorite && awards.length === 0) {
+      deferred = pick;
+      continue;
+    }
+    await write(pick);
+    if (deferred && awards.length > 0) {
+      await write(deferred);
+      deferred = undefined;
+    }
   }
+  // ほかの言葉がどれも書けなかったときだけ、作品名を大賞にする。
+  if (deferred) await write(deferred);
   return awards;
 }

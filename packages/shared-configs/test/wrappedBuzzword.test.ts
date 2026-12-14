@@ -236,11 +236,13 @@ test("Nagi と botたん自身の名前は候補にしない", () => {
   );
   const terms = pickBuzzwordCandidates({ ...base, posts }).candidates.map((c) => c.term);
   assert.equal(terms.some((t) => /botたん|nagi/.test(t)), false, JSON.stringify(terms));
+  // 名前のすぐあとに来る言葉も、botたん自身の話の切れ端なので候補にしない。
+  assert.equal(terms.includes("お部屋"), false, JSON.stringify(terms));
   assert.equal(terms.includes("ドーナツ"), true);
 });
 
 test("汎用語と強調・決まり文句だけの言い回しは、その人しか書かない形でも候補にしない", () => {
-  for (const term of ["好きすぎる", "ほんとすき", "とてもいい", "すぎて草", "みたいな感じ", "かもだけど", "おもしろい"])
+  for (const term of ["好きすぎる", "ほんとすき", "とてもいい", "すぎて草", "みたいな感じ", "かもだけど", "おもしろい", "してやる", "みなさんよろしくお願い"])
     assert.equal(isGenericExpression(term), true, term);
   for (const term of ["超かぐ", "ぬか床", "プリン会議", "チンアナゴハット", "(*´ω`*)"])
     assert.equal(isGenericExpression(term), false, term);
@@ -253,4 +255,41 @@ test("ほかの人もよく使う単語だけを組み合わせた言い回し�
   const terms = pickBuzzwordCandidates({ ...base, posts, background }).candidates.map((c) => c.term);
   assert.equal(terms.includes("ゲームのアイデア"), false, JSON.stringify(terms));
   assert.equal(terms.some((t) => t.includes("チンアナゴハット")), true, JSON.stringify(terms));
+});
+
+test("ほかの人も使う作品名でも、本人がよく話題にしていれば少しだけ候補に残す", () => {
+  const posts = [
+    ...Array.from({ length: 6 }, (_, i) => post("スターウォーズ観た", 2, `2026-06-0${i + 1}T12:00:00+09:00`)),
+    ...Array.from({ length: 3 }, (_, i) => post("チンアナゴハット", 2, `2026-07-0${i + 1}T12:00:00+09:00`)),
+  ];
+  const others = Array.from({ length: 20 }, (_, i) => ({ did: `did:plc:other${i}`, text: "スターウォーズ観た" }));
+  const background = buildBuzzwordBackground([...others, ...posts.map((p) => ({ did: "did:plc:me", text: p.text }))]);
+  const { candidates } = pickBuzzwordCandidates({ ...base, posts, background });
+  const yugioh = candidates.find((c) => c.term === "スターウォーズ");
+  assert.equal(yugioh?.rarity, "common", JSON.stringify(candidates.map((c) => c.term)));
+  // 本人だけの言葉が先、ほかの人も使う名前は後ろ。
+  assert.ok(candidates.findIndex((c) => c.term.includes("チンアナゴ")) < candidates.indexOf(yugioh!));
+});
+
+test("4語までのフレーズも言い回しとして拾う", () => {
+  assert.equal(extractBuzzwordPhrases("今日もぬいぐるみと一緒に寝る").some((p) => p.includes("一緒に寝る")), true);
+});
+
+test("よく使われる英単語だけの言葉や言い回しは候補にしない", () => {
+  for (const term of ["and not", "again", "so good", "I really like", "Stuff"]) assert.equal(isGenericExpression(term), true, term);
+  for (const term of ["anki", "bluemoji", "star wars"]) assert.equal(isGenericExpression(term), false, term);
+});
+
+test("言葉の途中や、呼び方・形式名詞・形容詞のあとから始まる切れ端は言い回しにしない", () => {
+  assert.equal(extractBuzzwordPhrases("艦これの方はE5まで").some((p) => p.startsWith("方")), false);
+  assert.equal(extractBuzzwordPhrases("ルーチェちゃんがまじ可愛い").some((p) => p.startsWith("ちゃん")), false);
+  assert.equal(extractBuzzwordPhrases("早い時刻の出勤日です").some((p) => p.startsWith("時刻")), false);
+  assert.equal(extractBuzzwordPhrases("早い時刻の出勤日です").includes("出勤"), false);
+  assert.ok(extractBuzzwordPhrases("おやつ会議！").includes("おやつ会議"));
+});
+
+test("続きを伸ばすときに、送りがなの手前で切れる形にはしない", () => {
+  const texts = ["投稿しますのでみなさんよろしくお願いします", "始めますのでみなさんよろしくお願いします🙇"];
+  assert.equal(completeFragment("みなさんよろしく", texts), "みなさんよろしく");
+  assert.equal(completeFragment("超かぐ", ["超かぐや姫を観た", "超かぐや姫を観たい"]), "超かぐや姫");
 });

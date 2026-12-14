@@ -23,6 +23,8 @@ export const BUZZWORD_MIN_TERM_POSTS = 3;
 export const BUZZWORD_MAX_CANDIDATES = 40;
 /** 大賞1語とノミネート2語。 */
 export const BUZZWORD_MAX_AWARDS = 3;
+/** ほかの人も使うが本人がよく話題にする名前（作品名など）を、候補に足す上限。 */
+export const BUZZWORD_MAX_FAVORITES = 5;
 const EXCERPTS_PER_TERM = 3;
 const EXCERPT_RADIUS = 45;
 /** その言葉が出た気分の読める投稿のうち、マイナスの割合がこれ以上なら外す。 */
@@ -63,6 +65,8 @@ const GENERIC_PARTS = [
   "尊い", "いい", "良い", "よい", "ほんとうに", "ほんとに", "本当に", "ほんとう", "本当", "ほんと", "とても", "すごく", "めっちゃ",
   "めちゃくちゃ", "まじで", "まじ", "マジ", "かなり", "すぎる", "すぎて", "すぎ", "過ぎる", "過ぎ", "草", "ｗ", "w",
   "感じ", "みたいな", "みたい", "こんな", "そんな", "あんな", "かも", "だけど", "けど", "だから", "こそ", "かな", "思う", "思",
+  "してやる", "やる", "してる", "している", "しちゃう", "しまう", "して",
+  "みなさん", "皆さん", "よろしく", "お願い", "いたします", "致します", "します",
 ];
 const GENERIC_WORDS_LONGEST_FIRST = (() => {
   const all = new Set<string>();
@@ -73,7 +77,26 @@ const GENERIC_WORDS_LONGEST_FIRST = (() => {
 })();
 
 /** 汎用語・強調・決まり文句と、助詞（ひらがな1〜2文字）を除くと何も残らないか。 */
+/**
+ * よく使われる英単語。英語の投稿では、これらだけでできた単語・言い回し（「and not」「again」「so good」）は
+ * Nagi の利用者が少なく珍しく見えても、その人らしさが無いので汎用とみなす。
+ */
+const COMMON_ENGLISH = new Set(
+  (
+    "a about above after again against all also am an and any are around as at be because been before being below between both but by " +
+    "can could did do does doing down during each even ever every few for from further get gets got had has have having he her here hers " +
+    "him his how i if in into is it its just let like lot lots made make many may me might more most much must my myself never new no nor " +
+    "not now of off often on once one only or other our out over own pretty probably quite rather really said same saw see seem seems " +
+    "she should so some still stuff such than that the their them then there these they thing things think this those through to too " +
+    "under until up us very want was we well were what when where which while who why will with would yes yet you your " +
+    "able back day days time today way year good great nice cool fun funny love lovely happy glad best better awesome amazing cute " +
+    "beautiful wonderful excited exciting especially entire similar enjoy enjoyed thanks thank lol omg yeah okay ok"
+  ).split(" "),
+);
+
 export function isGenericExpression(term: string): boolean {
+  const lower = term.toLowerCase();
+  if (/^[a-z0-9'’ -]+$/.test(lower)) return lower.split(/[\s-]+/).filter(Boolean).every((word) => COMMON_ENGLISH.has(word));
   let rest = term.toLowerCase();
   for (const word of GENERIC_WORDS_LONGEST_FIRST()) rest = rest.split(word).join(" ");
   return rest
@@ -83,7 +106,7 @@ export function isGenericExpression(term: string): boolean {
 }
 
 /** Nagi と botたん自身の名前。botたんが自分やこのサービスの名前を表彰するのは不自然なので外す。 */
-const SELF_NAMES = /botたん|bot-tan|ボットたん|nagi|全肯定/u;
+export const SELF_NAMES = /botたん|bot-tan|ボットたん|nagi|全肯定/iu;
 
 const looksLikeFunctionWord = (unit: string) =>
   FUNCTION_WORDS.has(unit) || /^(という|といった|を|にとって|として|について)/u.test(unit);
@@ -158,7 +181,9 @@ export function extractBuzzwordTerms(text: string): string[] {
 const HIRAGANA = /^[\p{Script=Hiragana}ー]+$/u;
 const LATIN = /^[a-z0-9'’-]+$/;
 const PHRASE_MIN = 3;
-const PHRASE_MAX = 12;
+const PHRASE_MAX = 16;
+/** 言い回しにつなぐ語の数の上限。フレーズ（「〇〇を△△する」）も拾えるよう4語まで。 */
+const PHRASE_WORDS = 4;
 
 type Token = { text: string; word: boolean };
 
@@ -194,9 +219,23 @@ const weakEdge = (token: string) =>
   token === " " || (HIRAGANA.test(token) && ([...token].length === 1 || PARTICLES.has(token)));
 
 /** 言い回しの頭に来ると、その人らしさではなく文の書き出しになる語（「自分はBluesky」「この記事」）。 */
-const PHRASE_STARTERS = new Set(["自分", "この", "その", "あの", "どの", "これ", "それ", "あれ", "私", "わたし", "僕", "俺", "今日", "今回"]);
+const PHRASE_STARTERS = new Set([
+  "自分", "この", "その", "あの", "どの", "これ", "それ", "あれ", "私", "わたし", "僕", "俺", "今日", "今回",
+  // 形式名詞で始まると、前の言葉から切り離された切れ端になる（「艦これの|方はE5」）。
+  "方", "事", "こと", "時", "とき", "ところ", "感じ", "人", "ため", "もの",
+]);
 
 const HIRAGANA_CHAR = /^\p{Script=Hiragana}$/u;
+/** 名前のあとにつく呼び方。言い回しの頭に来ると「ルーチェ|ちゃんがまじ」のような切れ端になる。 */
+const NAME_SUFFIXES = new Set(["ちゃん", "さん", "くん", "君", "様", "さま", "氏", "たち", "達"]);
+const KANJI_CHAR = /^\p{Script=Han}$/u;
+const KATAKANA_CHAR = /^[\p{Script=Katakana}ー]$/u;
+/**
+ * 2つの文字が同じ漢字どうし・カタカナどうしで続いているか。Intl.Segmenter は「頑|張|って|乗り|越|え」「出勤|日」のように
+ * 1語の途中でも切るので、ここで切ると言葉の途中になる。
+ */
+const joinsWord = (before: string | undefined, after: string | undefined) =>
+  !!before && !!after && ((KANJI_CHAR.test(before) && KANJI_CHAR.test(after)) || (KATAKANA_CHAR.test(before) && KATAKANA_CHAR.test(after)));
 const WORD_CHAR = /[\p{L}\p{N}ー]/u;
 
 /**
@@ -242,7 +281,13 @@ function completeRight(term: string, texts: string[]): string {
     tail += next;
   }
   // 続きの最後がひらがな以外になる位置まで（「や姫」は採るが「を」「って」は採らない）。
-  while (tail && HIRAGANA_CHAR.test([...tail].at(-1)!)) tail = tail.slice(0, -1);
+  // 削った先が送りがな（「よろしく|お願|いします」「や姫を|観|たい」）なら言葉の途中なので、その漢字の手前まで戻す。
+  for (;;) {
+    while (tail && HIRAGANA_CHAR.test([...tail].at(-1)!)) tail = tail.slice(0, -1);
+    const after = rests[0][tail.length];
+    if (!tail || !KANJI_CHAR.test([...tail].at(-1)!) || !after || !HIRAGANA_CHAR.test(after) || BREAK_AFTER.has(after)) break;
+    while (tail && KANJI_CHAR.test([...tail].at(-1)!)) tail = tail.slice(0, -1);
+  }
   return tail && [...term + tail].length <= PHRASE_MAX + 3 ? term + tail : term;
 }
 
@@ -254,10 +299,23 @@ const BREAK_AFTER = new Set([..."をがにはでともへやよねなかわぞ�
  */
 const cutsMidWord = (last: string, next: Token | undefined) => {
   if (last.endsWith("っ") || (next?.word && next.text.startsWith("っ"))) return true;
+  if (next?.word && joinsWord([...last].at(-1), [...next.text][0])) return true;
   if (!next?.word || !HIRAGANA.test(next.text)) return false;
   // ひらがなの語のあとにひらがなが続くときは、1文字の助詞だけを切れ目とみなす（「おい|しか|っ|た」）。
   if (HIRAGANA.test(last)) return !(next.text.length === 1 && BREAK_AFTER.has(next.text));
   return !BREAK_AFTER.has(next.text) && !BREAK_AFTER.has(next.text[0]);
+};
+
+/**
+ * 前の語に続けて書かれていて、ここから始めると言葉の途中（「頑|張って」「お|やつ」）や、
+ * 形容詞に修飾された名詞の切れ端（「早い|時刻の出勤日」）になるか。
+ */
+const startsMidWord = (prev: Token | undefined, text: string) => {
+  if (!prev?.word || prev.text === " ") return false;
+  const before = [...prev.text].at(-1)!;
+  if (joinsWord(before, [...text][0])) return true;
+  if (prev.text === "お" || prev.text === "ご") return true;
+  return before === "い" && !HIRAGANA.test(prev.text);
 };
 
 /**
@@ -270,8 +328,10 @@ export function extractBuzzwordPhrases(text: string): string[] {
   for (let i = 0; i < tokens.length; i += 1) {
     let phrase = tokens[i].text;
     let words = 1;
-    if (!tokens[i].word || weakEdge(tokens[i].text) || PHRASE_STARTERS.has(tokens[i].text)) continue;
-    for (let j = i + 1; j < tokens.length && words < 3; j += 1) {
+    const honorific = (tokens[i].text === "お" || tokens[i].text === "ご") && !!tokens[i + 1]?.word;
+    if (!tokens[i].word || (weakEdge(tokens[i].text) && !honorific) || PHRASE_STARTERS.has(tokens[i].text)) continue;
+    if (NAME_SUFFIXES.has(tokens[i].text) || startsMidWord(tokens[i - 1], tokens[i].text)) continue;
+    for (let j = i + 1; j < tokens.length && words < PHRASE_WORDS; j += 1) {
       if (!tokens[j].word) break;
       phrase += tokens[j].text;
       if (tokens[j].text === " ") continue;
@@ -414,6 +474,20 @@ function spread<T>(items: T[], count: number): T[] {
  * 同じものを指す単語と言い回し（「ねこ」と「ねこ好き」）は、出てくる投稿が重なっていれば長いほうだけ残す。
  * ポジティブな投稿が少なすぎれば候補を返さない。
  */
+/**
+ * 多くの投稿で、言葉の直前に Nagi・botたんの名前が付いているか（「botたんの|お部屋」「bot-tan|ドットコム」）。
+ * そのときはbotたん自身の話の切れ端なので、その人の言葉として表彰しない。
+ */
+function followsSelfName(term: string, texts: string[]): boolean {
+  const selfBefore = new RegExp(`(?:${SELF_NAMES.source})の?$`, "iu");
+  let hits = 0;
+  for (const text of texts) {
+    const at = text.toLowerCase().indexOf(term);
+    if (at > 0 && selfBefore.test(text.slice(Math.max(0, at - 12), at))) hits += 1;
+  }
+  return hits * 2 >= texts.length;
+}
+
 export function pickBuzzwordCandidates(input: {
   posts: WrappedPostInput[];
   weeks: WrappedWeek[];
@@ -446,11 +520,12 @@ export function pickBuzzwordCandidates(input: {
   const background =
     input.background && input.background.users >= MIN_BACKGROUND_USERS ? input.background : undefined;
   const candidates: Array<BuzzwordCandidate & { score: number; count: number }> = [];
+  const commons: typeof candidates = [];
   for (const [unit, all] of usages) {
     const good = all.filter((u) => u.positive);
     if (good.length < BUZZWORD_MIN_TERM_POSTS || isNegativeTerm(unit)) continue;
     const term = completeFragment(unit, good.map((u) => u.post.text));
-    if (SELF_NAMES.test(term) || isGenericExpression(term)) continue;
+    if (SELF_NAMES.test(term) || isGenericExpression(term) || followsSelfName(term, good.map((u) => u.post.text))) continue;
     const moody = all.filter((u) => u.post.valence !== null);
     const negative = moody.filter((u) => (u.post.valence ?? 0) < 0).length;
     if (moody.length && negative / moody.length >= NEGATIVE_SHARE) continue;
@@ -479,10 +554,11 @@ export function pickBuzzwordCandidates(input: {
           ? "rare"
           : "common";
     // ほかの利用者もよく使う言葉は、その人らしさが無いので候補にしない（オーナー判定、2026-12-14）。
-    if (rarity === "common") continue;
+    // ただし、その人がよく話題にする作品名などの名前（ひらがなを含まない言葉）は、ノミネート枠のために少しだけ残す（下で投稿の多い順に足す）。
+    if (rarity === "common" && /\p{Script=Hiragana}/u.test(term)) continue;
     // 言い回しは、組み立てている単語がどれもほかの人もよく使うものなら、ありふれた組み合わせとみなす（「ゲームのアイデア」）。
     if (background && isCommonCombination(term, background)) continue;
-    candidates.push({
+    (rarity === "common" ? commons : candidates).push({
       term,
       count: good.length,
       // 珍しさを強く効かせるため idf を二乗する。
@@ -509,6 +585,13 @@ export function pickBuzzwordCandidates(input: {
     );
     if (at < 0) accepted.push(candidate);
     else if ([...candidate.term].length > [...accepted[at].term].length) accepted[at] = candidate;
+  }
+  // よく話題にする作品名などは、ほかの人も使う言葉でも、その人にとって大事なことがある。投稿の多い順に少しだけ
+  // 加え、選考ではノミネート枠にだけ入れる（オーナー判定、2026-12-14）。
+  for (const common of commons.sort((a, b) => b.count - a.count || a.term.localeCompare(b.term))) {
+    if (accepted.filter((a) => a.rarity === "common").length >= BUZZWORD_MAX_FAVORITES) break;
+    if (accepted.some((a) => a.term.includes(common.term) || common.term.includes(a.term))) continue;
+    accepted.push(common);
   }
   return {
     japanese: input.japanese,

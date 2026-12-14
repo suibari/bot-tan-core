@@ -119,7 +119,7 @@ test("評価から、口ぐせ・ニッチな名前を優先し、有名な名�
     ],
     candidates,
   );
-  // 有名な作品名は面白さが高くても、口ぐせ・ニッチな名前より後ろ。
+  // 有名な作品名は大賞にせず、ノミネートの2つ目（3語目）に入る。
   assert.deepEqual(picks.map((p) => p.display), ["好きすぎる", "ドットコム", "遊戯王"]);
   // 一言が書けなかったときの次点まで返す（最大5つ）。
   const many = Array.from({ length: 8 }, (_, i) => ({ term: `作品${"あいうえおかきく"[i]}`, excerpts: [`作品${"あいうえおかきく"[i]}`], months: [1] }));
@@ -167,4 +167,54 @@ test("片方がもう片方を含む言葉は、短いほう（略し方）を1�
     candidates,
   );
   assert.deepEqual(picks.map((p) => p.display), ["超かぐ", "ドットコム"]);
+});
+
+test("大事な作品名は1つだけ、2つ目のノミネートの位置に入れる", () => {
+  const candidates = ["口ぐせA", "ニッチB", "ニッチC", "作品D", "作品E"].map((term) => ({
+    term,
+    excerpts: [`${term}の話`],
+    months: [1],
+    rarity: "only" as const,
+  }));
+  const ratings = [
+    { number: 1, kind: "口ぐせ", fun: 4, display: "口ぐせA" },
+    { number: 2, kind: "ニッチ", fun: 4, display: "ニッチB" },
+    { number: 3, kind: "ニッチ", fun: 4, display: "ニッチC" },
+    { number: 4, kind: "有名", fun: 5, display: "作品D" },
+    { number: 5, kind: "有名", fun: 4, display: "作品E" },
+  ];
+  assert.deepEqual(picksFromRatings(ratings, candidates).map((p) => p.display), ["口ぐせA", "ニッチB", "作品D", "ニッチC"]);
+  assert.deepEqual(picksFromRatings(ratings, candidates).filter((p) => p.favorite).map((p) => p.display), ["作品D"]);
+  // 大事さが足りなければ入れない。
+  const low = ratings.map((r) => (r.kind === "有名" ? { ...r, fun: 3 } : r));
+  assert.deepEqual(picksFromRatings(low, candidates).map((p) => p.display), ["口ぐせA", "ニッチB", "ニッチC"]);
+  // ほかに1語しかなければ2語目。
+  assert.deepEqual(picksFromRatings([ratings[0], ratings[3]], candidates).map((p) => p.display), ["口ぐせA", "作品D"]);
+  // ほかの言葉と片方がもう片方を含むなら入れない（どちら向きでも）。
+  const nested = [...candidates.slice(0, 3), { ...candidates[3], term: "口ぐせA外伝" }];
+  assert.deepEqual(picksFromRatings(ratings.slice(0, 4), nested).map((p) => p.display), ["口ぐせA", "ニッチB", "ニッチC"]);
+});
+
+test("表示の形に自分の名前が入る言葉は、botたん自身の話なので選ばない", () => {
+  const candidates = ["ドットコム", "ぬか床"].map((term) => ({ term, excerpts: [`bot-tan${term}を見た`], months: [1], rarity: "only" as const }));
+  const ratings = [
+    { number: 1, kind: "口ぐせ", fun: 5, display: "bot-tanドットコム" },
+    { number: 2, kind: "ニッチ", fun: 4, display: "ぬか床" },
+  ];
+  assert.deepEqual(picksFromRatings(ratings, candidates).map((p) => p.display), ["ぬか床"]);
+  assert.equal(buzzwordDisplay(candidates[0], "bot-tanドットコム"), "ドットコム");
+});
+
+test("辞書どおりの普通の言葉は、その人しか使っていなくても後回しにする", () => {
+  const candidates = ["多々", "超かぐ"].map((term) => ({ term, excerpts: [`${term}の話`], months: [1], rarity: "only" as const }));
+  const ratings = [
+    { number: 1, kind: "口ぐせ", fun: 5, display: "多々", ordinary: true },
+    { number: 2, kind: "口ぐせ", fun: 4, display: "超かぐ", ordinary: false },
+  ];
+  assert.deepEqual(picksFromRatings(ratings, candidates).map((p) => p.display), ["超かぐ", "多々"]);
+});
+
+test("候補の言葉を途中で切っただけの表示は使わない", () => {
+  const candidate = { term: "ここんとこ最近", excerpts: ["ここんとこ最近ずっと描いてる"], months: [1], rarity: "only" as const };
+  assert.equal(buzzwordDisplay(candidate, "ここんとこ最"), "ここんとこ最近");
 });
