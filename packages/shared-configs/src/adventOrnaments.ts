@@ -13,7 +13,7 @@ export type AdventOrnamentPosition = { x: number; y: number };
 /**
  * 人数によらない固定の枠。日ごとの飾り（木の幅の 5%）・右下の番号札から余白を取り、星（てっぺん）より
  * 下に置く。枠どうしはアバターの丸（幅の 5%）が重ならない間隔（幅の 10% 以上）にしてある。
- * nagi_client の `ADVENT_ORNAMENT_SOCKETS` と同じ値（25日より前の空の枠を描くのに使う）。
+ * nagi_client の `ADVENT_ORNAMENT_SOCKETS` と同じ値（クライアントはアバターと光の点を切り替える人数に使う）。
  */
 export const ADVENT_ORNAMENT_SOCKETS: readonly AdventOrnamentPosition[] = [
   [500, 280],
