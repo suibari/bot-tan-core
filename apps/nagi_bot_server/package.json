@@ -23,6 +23,7 @@
     "news:image:backfill": "tsx --env-file=../../.env scripts/backfillNewsImageUrls.ts",
     "zenkatsu:drain": "tsx --env-file=../../.env scripts/drainZenkatsuComments.mts",
     "advent:simulate": "tsx --env-file=../../.env scripts/simulateAdvent.mts",
+    "advent:present:simulate": "tsx --env-file=../../.env scripts/simulateAdventPresent.mts",
     "radio:now": "tsx --env-file=../../.env scripts/generateNagiRadioNow.ts"
   },
   "dependencies": {
