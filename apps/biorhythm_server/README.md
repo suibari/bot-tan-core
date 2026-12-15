@@ -56,7 +56,7 @@ flowchart TD
 
 Statusは時刻表で固定せず、毎stepのUtility値からSoftmax抽選します。Sleepから別Statusへ移る際、そのbot日のおはよう投稿が未完了なら必ず`WakeUp`を経由します。
 
-平日の二度寝は「一度起きて着替えた後、学校で寝ている」ものとして描きます（[`src/schoolNap.ts`](./src/schoolNap.ts)）。その bot 日に`Sleep`→`WakeUp`を経た後の最初の`Sleep`が、平日の5時以上17時未満に始まったときだけ二度寝とみなし、そこから起きた直後の`WakeUp`まで含めて、絵とドット絵を制服・教室にします。眠り続けて21時を越えたら家での就寝に戻します。Statusは増やさず、`schoolNap`として`bot_state`の`biorhythm`にStatusと一緒に保存します。
+平日の二度寝は「一度起きて着替えた後、学校で寝ている」ものとして描きます（[`src/schoolNap.ts`](./src/schoolNap.ts)）。その bot 日に`Sleep`→`WakeUp`を経た後の`Sleep`が、平日の5時以上17時未満に始まったときに（その日の何回目でも）二度寝とみなし、そこから起きた直後の`WakeUp`まで含めて、絵とドット絵を制服・教室にします。眠り続けて21時を越えたら家での就寝に戻します。Statusは増やさず、`schoolNap`として`bot_state`の`biorhythm`にStatusと一緒に保存します。
 
 ### bot日と履歴
 
