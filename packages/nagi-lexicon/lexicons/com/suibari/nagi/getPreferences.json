@@ -26,6 +26,11 @@
               "type": "boolean",
               "description": "プロフィールに使っているアプリを出すか。未設定は true。"
             },
+            "profileAppChoices": {
+              "type": "array",
+              "items": { "type": "unknown" },
+              "description": "アプリごとの表示の設定（ProfileAppChoice）。直近90日に使っているものと、既定から変えたもの。本人にだけ返す。"
+            },
             "preferredName": {
               "type": "string",
               "maxLength": 120,

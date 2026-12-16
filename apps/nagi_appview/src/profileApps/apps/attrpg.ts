@@ -38,6 +38,11 @@ const resultText = (outcome: "clear" | "gameover", intro: string) => ({
 export const attrpg: PdsAppDefinition = {
   id: "attrpg",
   name: { ja: "あっとTRPG", en: "AtTRPG" },
+  description: {
+    ja: "公開しているキャラと、最近の冒険の結果",
+    en: "Your public character and the result of a recent adventure",
+  },
+  look: "quest",
   url: ORIGIN,
   source: "pds",
   async read({ actor, list, recent }) {

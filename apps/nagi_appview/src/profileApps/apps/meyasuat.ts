@@ -24,6 +24,11 @@ const messageIdOf = (url: unknown): string | undefined => {
 export const meyasuat: PdsAppDefinition = {
   id: "meyasuat",
   name: { ja: "めやすあっと", en: "MeyasuAt" },
+  description: {
+    ja: "公開した最新の回答とその質問、質問箱へのリンク",
+    en: "Your latest public answer with its question, and a link to your question box",
+  },
+  look: "letter",
   url: ORIGIN,
   source: "pds",
   async read({ actor, has, list, get, recent }) {

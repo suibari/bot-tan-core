@@ -63,7 +63,12 @@ import {
   sanitizeStoredNotificationPreferences,
 } from "../services/notificationPreferences.js";
 import { refreshBlueskyPushRecipient } from "../services/blueskyPush.js";
-import { getShowProfileApps, putShowProfileApps } from "../services/profileApps.js";
+import {
+  getProfileAppSettings,
+  isProfileApp,
+  putProfileAppChoice,
+  putShowProfileApps,
+} from "../services/profileApps.js";
 
 const MAX_URI_LENGTH = 2048;
 const MAX_UNICODE_EMOJI_LENGTH = 64;
@@ -407,6 +412,16 @@ export function parseShowProfileApps(input: unknown): boolean | undefined {
   return input as boolean | undefined;
 }
 
+export function parseProfileAppChoice(
+  input: unknown,
+): { id: string; shown: boolean } | undefined {
+  if (input === undefined) return undefined;
+  const { id, shown } = (input ?? {}) as Record<string, unknown>;
+  if (!isProfileApp(id) || typeof shown !== "boolean")
+    return invalid("profileAppChoice");
+  return { id, shown };
+}
+
 function parseReplyFreq(input: unknown): number | undefined {
   if (input === undefined) return undefined;
   if (
@@ -602,15 +617,15 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
 export async function getPreferences(did: string): Promise<PreferencesView> {
   // 年齢確認は専用の lexicon を足さず設定へ相乗りさせる。新しい XRPC を公開すると
   // permission-set の再公開が要り、認可サーバのキャッシュが最大24時間残るため。
-  const [preferences, age, diaryDay, showProfileApps] = await Promise.all([
+  const [preferences, age, diaryDay, profileApps] = await Promise.all([
     selectPreferences(did),
     getAgeAssurance(did),
     getDiaryDayPreferences(did),
-    getShowProfileApps(did),
+    getProfileAppSettings(did),
   ]);
   return {
     ...preferences,
-    showProfileApps,
+    ...profileApps,
     diaryDay,
     ageAssurance: {
       isAdult: age.isAdult,
@@ -654,6 +669,7 @@ export async function putPreferences(
   const replyFreq = parseReplyFreq(input.replyFreq);
   const replyLength = parseReplyLength(input.replyLength);
   const showProfileApps = parseShowProfileApps(input.showProfileApps);
+  const profileAppChoice = parseProfileAppChoice(input.profileAppChoice);
   const hasLanguagePreferences = input.languagePreferences !== undefined;
   const languagePreferences = hasLanguagePreferences
     ? parseLanguagePreferences(input.languagePreferences)
@@ -934,6 +950,7 @@ export async function putPreferences(
 
   if (diaryDay) await putDiaryDayPreferences(did, diaryDay);
   if (showProfileApps !== undefined) await putShowProfileApps(did, showProfileApps);
+  if (profileAppChoice) await putProfileAppChoice(did, profileAppChoice);
 
   // 送った値ではなくマージ後の確定値を返す。負けた端末はこれで自分側を直せる。
   return getPreferences(did);

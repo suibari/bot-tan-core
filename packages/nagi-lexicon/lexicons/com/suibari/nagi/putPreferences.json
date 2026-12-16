@@ -47,6 +47,15 @@
               "type": "boolean",
               "description": "プロフィールに使っているアプリを出すか。送らなければ変更しない。"
             },
+            "profileAppChoice": {
+              "type": "object",
+              "required": ["id", "shown"],
+              "properties": {
+                "id": { "type": "string" },
+                "shown": { "type": "boolean" }
+              },
+              "description": "1アプリだけ出す・止める。ほかのアプリの状態は変えない。登録に無い id は 400。"
+            },
             "preferredName": {
               "type": "string",
               "maxLength": 120,
@@ -168,6 +177,11 @@
             "showProfileApps": {
               "type": "boolean",
               "description": "プロフィールに使っているアプリを出すか。未設定は true。"
+            },
+            "profileAppChoices": {
+              "type": "array",
+              "items": { "type": "unknown" },
+              "description": "アプリごとの表示の設定（ProfileAppChoice）。直近90日に使っているものと、既定から変えたもの。本人にだけ返す。"
             },
             "preferredName": {
               "type": "string",

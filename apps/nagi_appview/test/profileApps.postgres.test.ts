@@ -15,8 +15,13 @@ const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig, PgTable } = await import("drizzle-orm/pg-core");
 const { is } = await import("drizzle-orm");
-const { getActiveApps, getProfileApps, getShowProfileApps, putShowProfileApps } =
-  await import("../src/services/profileApps.js");
+const {
+  getActiveApps,
+  getProfileAppSettings,
+  getProfileApps,
+  putProfileAppChoice,
+  putShowProfileApps,
+} = await import("../src/services/profileApps.js");
 const { actorAppsTick, selectDueActors } = await import(
   "../src/ingest/actorAppsWorker.js"
 );
@@ -51,12 +56,13 @@ before(async () => {
     );
   }
   // この機能の表だけは、移行ファイルそのもので作る。
-  await client.unsafe(
-    await readFile(
-      new URL("../../../packages/database/drizzle/0119_actor_apps.sql", import.meta.url),
-      "utf8",
-    ),
-  );
+  for (const file of ["0119_actor_apps.sql", "0120_actor_apps_choices.sql"])
+    await client.unsafe(
+      await readFile(
+        new URL(`../../../packages/database/drizzle/${file}`, import.meta.url),
+        "utf8",
+      ),
+    );
 });
 after(() => client.end());
 
@@ -92,6 +98,7 @@ test("3行日記は、Nagiに公開した直近90日の最新の日記を返す"
       name: { ja: "3行日記", en: "3 Lines diary" },
       url: "https://trilinesat.suibari.com",
       icon: "/api/app-icon/trilinesat",
+      look: "paper",
       usedAt: daysAgo(3),
       content: {
         href: `https://trilinesat.suibari.com/entry/${ALICE}/new`,
@@ -178,9 +185,9 @@ test("判定の途中で退会した人の行を作り直さない", { skip }, a
 test("表示しない設定にすると、中身もアイコンも返さず判定もしない", { skip }, async () => {
   await diary("new", 1);
   await actorAppsTick(NOW, async () => found({ attrpg: daysAgo(1) }));
-  assert.equal(await getShowProfileApps(ALICE), true);
+  assert.equal((await getProfileAppSettings(ALICE)).showProfileApps, true);
   await putShowProfileApps(ALICE, false);
-  assert.equal(await getShowProfileApps(ALICE), false);
+  assert.equal((await getProfileAppSettings(ALICE)).showProfileApps, false);
   assert.deepEqual(await ids(ALICE, NOW), []);
   assert.deepEqual(await getProfileApps(ALICE, NOW), []);
   const later = new Date(NOW.getTime() + 7 * 60 * 60_000);
@@ -210,9 +217,82 @@ test("getProfileApps は認証なしで呼べて、actor が無ければ 400", {
         name: { ja: "めやすあっと", en: "MeyasuAt" },
         url: "https://meyasuat.suibari.com",
         icon: "/api/app-icon/meyasuat",
+        look: "letter",
       },
     ]);
   } finally {
     server.close();
   }
+});
+
+test("ほかの開発元のアプリは、選ぶまで本人の設定にだけ候補として出す", { skip }, async () => {
+  const optional = async (now = NOW) =>
+    (await getProfileAppSettings(ALICE, now)).profileAppChoices.flatMap(
+      ({ id, optional, shown }) => (optional ? [[id, shown]] : []),
+    );
+  assert.deepEqual(await optional(), []);
+  await actorAppsTick(NOW, async () =>
+    found({ tangled: daysAgo(1), "standard-blog": daysAgo(4), ankiat: daysAgo(2) }),
+  );
+  assert.deepEqual(await ids(ALICE, NOW), ["ankiat"]);
+  assert.deepEqual(await optional(), [["standard-blog", false], ["tangled", false]]);
+
+  // 1つずつ選ぶ。同じ操作を繰り返しても、ほかの選択を消さない。
+  await Promise.all([
+    putProfileAppChoice(ALICE, { id: "tangled", shown: true }),
+    putProfileAppChoice(ALICE, { id: "standard-blog", shown: true }),
+  ]);
+  await putProfileAppChoice(ALICE, { id: "tangled", shown: true });
+  assert.deepEqual(await ids(ALICE, NOW), ["tangled", "ankiat", "standard-blog"]);
+  await putProfileAppChoice(ALICE, { id: "standard-blog", shown: false });
+  assert.deepEqual(await ids(ALICE, NOW), ["tangled", "ankiat"]);
+
+  // 判定し直しても選択は残り、使わなくなったアプリは設定にだけ残る。
+  const later = new Date(NOW.getTime() + 100 * 86_400_000);
+  await actorAppsTick(later, async () => found({}));
+  assert.deepEqual(await ids(ALICE, later), []);
+  assert.deepEqual(await optional(later), [["tangled", true]]);
+});
+
+test("何も判定していない人も選択を保存でき、全体を止めても選択は残る", { skip }, async () => {
+  await putProfileAppChoice(ALICE, { id: "tangled", shown: true });
+  await putShowProfileApps(ALICE, false);
+  const settings = await getProfileAppSettings(ALICE, NOW);
+  assert.equal(settings.showProfileApps, false);
+  assert.deepEqual(settings.profileAppChoices.map(({ id }) => id), ["tangled"]);
+  await client`update nagi.actor_apps set last_used = ${JSON.stringify({ tangled: daysAgo(1) })}::jsonb`;
+  assert.deepEqual(await ids(ALICE, NOW), []);
+  await putShowProfileApps(ALICE, true);
+  assert.deepEqual(await ids(ALICE, NOW), ["tangled"]);
+});
+
+test("姉妹アプリは既定で出し、1つずつ止めて戻せる", { skip }, async () => {
+  const choices = async (now = NOW) =>
+    (await getProfileAppSettings(ALICE, now)).profileAppChoices.map(
+      ({ id, shown }) => [id, shown],
+    );
+  await diary("new", 3);
+  await actorAppsTick(NOW, async () =>
+    found({ meyasuat: daysAgo(1), attrpg: daysAgo(2) }),
+  );
+  // 使っていないアプリは並べない。
+  assert.deepEqual(await choices(), [["trilinesat", true], ["meyasuat", true], ["attrpg", true]]);
+
+  // PDS を読むアプリも、Nagi の DB だけで分かるアプリも止められる。
+  await Promise.all([
+    putProfileAppChoice(ALICE, { id: "meyasuat", shown: false }),
+    putProfileAppChoice(ALICE, { id: "trilinesat", shown: false }),
+  ]);
+  assert.deepEqual(await ids(ALICE, NOW), ["attrpg"]);
+  assert.deepEqual((await getProfileApps(ALICE, NOW)).map(({ id }) => id), ["attrpg"]);
+  assert.deepEqual(await choices(), [["trilinesat", false], ["meyasuat", false], ["attrpg", true]]);
+
+  // 判定し直しても止めたまま。使わなくなっても、止めたものだけは設定に残す。
+  const later = new Date(NOW.getTime() + 100 * 86_400_000);
+  await actorAppsTick(later, async () => found({}));
+  assert.deepEqual(await choices(later), [["trilinesat", false], ["meyasuat", false]]);
+
+  await putProfileAppChoice(ALICE, { id: "trilinesat", shown: true });
+  assert.deepEqual(await ids(ALICE, NOW), ["trilinesat"]);
+  assert.deepEqual(await choices(later), [["meyasuat", false]]);
 });

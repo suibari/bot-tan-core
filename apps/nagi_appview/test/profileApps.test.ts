@@ -65,8 +65,8 @@ const readApp = async (id: string, repos: Record<string, Repo>) => {
 test("定義：id が重ならず、公式サイトの https とアイコンが揃っている", async () => {
   assert.equal(new Set(PROFILE_APPS.map(({ id }) => id)).size, PROFILE_APPS.length);
   for (const { id, url } of PROFILE_APPS) {
-    assert.match(id, /^[a-z0-9]+$/);
-    assert.equal(new URL(url).protocol, "https:");
+    assert.match(id, /^[a-z0-9-]+$/);
+    if (url) assert.equal(new URL(url).protocol, "https:");
     await access(new URL(`../assets/app-icons/${id}.png`, import.meta.url));
   }
 });
