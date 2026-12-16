@@ -1004,7 +1004,7 @@ export const NOTIFICATION_PREFERENCE_CATEGORIES = [
    * （アドベントカレンダー。今後おみくじなども入れる）。
    */
   "seasonal",
-  /** Nagiからのお知らせ（UI-19）。Push だけで、通知欄に行を持たない。list は使わない。 */
+  /** Nagiからのお知らせ（NOTIFY-13）。Push だけで、通知欄に行を持たない。list は使わない。 */
   "announcement",
   ...BLUESKY_PUSH_CATEGORIES,
 ] as const;

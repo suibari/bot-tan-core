@@ -62,7 +62,7 @@ Nagi のお知らせは `apps/nagi_appview/announcements/announcements.json` に
 
 ## 仕組み
 
-- 本文：起動時に1回読む。承認の無いものと形の壊れたものは、それだけを外す。
+- 本文：最初に要るときに1回読み、再起動まで使い回す。承認の無いものと形の壊れたものは、それだけを外す。
 - 閉じた記録：`nagi.announcement_closures`。`getPreferences` / `putPreferences` の `announcementsClosed` で読み書きする。足すだけで、1人200件を超えた古い分は捨てる。
 - リアクション：`getAnnouncementReactions`。リアクション自体は投稿と同じ経路で `nagi.reactions` に入る。対象のレコード（`com.suibari.nagi.announcement`）は botたんの PDS に置くが、索引しない。そのため送り手はだれにも見えず、通知も作られない。
 - レコードの作成：`deploy.sh` が毎回 `pnpm --filter nagi-appview announcement:record` を走らせ、期限内でまだ無いものだけを置く。参照は `id` と `publishedAt` から決まるので、置く前に付いたリアクションもそのまま有効になる。使うのは `.env` の `NAGI_BOT_DID` と `NAGI_BOT_APP_PASSWORD`。

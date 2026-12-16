@@ -12,7 +12,7 @@ const { fetchPushable, pickPushable, selectDevices } = await import(
 );
 const { buildAnnouncementPushPayload } = await import("../src/services/pushPayload.js");
 
-const uri = (rkey: string) => `at://did:plc:operator/com.suibari.nagi.announcement/${rkey}`;
+const uri = (rkey: string) => `at://did:plc:bot/com.suibari.nagi.announcement/${rkey}`;
 
 test("閉じたお知らせは id の形と件数だけを見る", () => {
   assert.deepEqual(parseAnnouncementsClosed(undefined), []);
@@ -27,7 +27,7 @@ test("リアクションを引けるのは、お知らせの URI だけ", () => 
   for (const bad of [
     undefined,
     [],
-    "at://did:plc:operator/com.suibari.nagi.post/a",
+    "at://did:plc:bot/com.suibari.nagi.post/a",
     [uri("a"), "x"],
     { a: uri("a") },
     Array.from({ length: 51 }, (_, i) => uri(`a${i}`)),

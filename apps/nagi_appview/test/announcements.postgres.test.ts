@@ -86,8 +86,8 @@ test("閉じた記録は足すだけで、人ごとに分かれ、古い順に�
   assert.deepEqual(await getAnnouncementsClosed("did:plc:b"), ["one"]);
 });
 
-test("リアクションは自分の分だけ分かり、運営者にも送り手を返さない", { skip }, async () => {
-  const uri = "at://did:plc:operator/com.suibari.nagi.announcement/a";
+test("リアクションは自分の分だけ分かり、レコードを置いた botたんにも送り手を返さない", { skip }, async () => {
+  const uri = "at://did:plc:bot/com.suibari.nagi.announcement/a";
   for (const did of ["did:plc:a", "did:plc:b"])
     await client`insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_key, created_at, indexed_at)
       values (${`at://${did}/com.suibari.nagi.reaction/1`}, 'cid', ${did}, ${uri}, '🎉', '🎉', now(), now())`;
@@ -110,8 +110,8 @@ test("リアクションは自分の分だけ分かり、運営者にも送り�
       { uri: other, reactions: [] },
     ],
   });
-  const operator = await getAnnouncementReactions([uri], "did:plc:operator");
-  assert.deepEqual(operator.items[0]!.reactions, [
+  const owner = await getAnnouncementReactions([uri], "did:plc:bot");
+  assert.deepEqual(owner.items[0]!.reactions, [
     { emoji: "🎉", reactors: [], hasMoreReactors: true },
   ]);
 });
