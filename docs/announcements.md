@@ -10,10 +10,12 @@ Nagiのお知らせは、本文をクライアント（nagi_client）に同梱�
 
 重要なお知らせだけを送れる。送った Push は取り消せない。
 
+**全員へ送るのはオーナーだけ。** エージェントは `--send` を実行しない。文面の承認（クライアントの `docs/announcements.md`、UI-22）と、Push を送る指示は別で、どちらも要る。
+
 1. クライアントのデプロイを確かめる（文面は公開中の `/announcements.json` から読む）。
 2. `pnpm --filter nagi-appview announcement:push <id>` で文面と対象の端末数を見る。何も送らない。
 3. `pnpm --filter nagi-appview announcement:push <id> --only <自分のDID>` で自分の端末に送って確かめる。
-4. `pnpm --filter nagi-appview announcement:push <id> --send` で全員へ送る。
+4. `pnpm --filter nagi-appview announcement:push <id> --send` で全員へ送る。表示された文面を読み、id を打ち込むと送られる。端末が要るので、コンテナの中で動かすときは `docker exec -it` を使う。
 
 - 通知設定の「Nagiからのお知らせ」を切った人には送らない。未設定は送る。
 - 同じ端末を複数のアカウントが購読していても1通だけ送る。

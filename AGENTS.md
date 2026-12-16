@@ -371,3 +371,12 @@ SSH トンネルで入る。開発機（.220）では user サービス `pi-post
 - 気分から曲を探す候補源は iTunes のジャンル別ランキングと実績プール（`bot_known_songs`）。
   実績プールはスクリプトで足す（`pnpm known-songs:tag`、手順は `docs/ai-routes.md`）。
 - ユーザー起点の選曲に YouTube 検索を必須化しない。検索の日次枠は定期ポスト用に残す。
+
+## お知らせの Push
+
+**`announcement:push --send` をエージェントが実行してはいけない。** 全員へ送れるのはオーナーだけで、
+送った Push は取り消せない。文面の確認は、何も送らない既定の実行で行う。
+
+端末の確認（TTY と id の入力）を、疑似端末や `yes` などで回避しない。確認を外す変更もしない。
+お知らせの文面の追加・変更の承認は、クライアント（nagi_client）の `AGENTS.md` に従う。
+手順は [docs/announcements.md](docs/announcements.md)。
