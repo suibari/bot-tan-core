@@ -586,7 +586,36 @@ export type ProfileDetail = ActorView & {
   cardUpdatedAt?: string;
   /** 本人がシェアしている最新のふりかえりの年（SEASON-07）。シェアしていなければ付かない。 */
   sharedWrappedYear?: number;
+  /** 最近使っているアプリ（PROFILE-13）。無い・本人が表示しない設定にしているなら付かない。 */
+  apps?: ProfileAppId[];
 };
+/** 使っているアプリの ID。並びは表示順。 */
+export const PROFILE_APP_IDS = ["trilinesat", "meyasuat", "attrpg"] as const;
+export type ProfileAppId = (typeof PROFILE_APP_IDS)[number];
+/** 3行日記：Nagi に公開した最新の日記。 */
+export type TrilinesAppView = {
+  id: "trilinesat";
+  uri: string;
+  createdAt: string;
+  lines: { text: string; image?: { url: string; alt: string } }[];
+};
+/** めやすあっと：公開済みの最新の回答。質問した人の情報は含めない。 */
+export type MeyasuAppView = {
+  id: "meyasuat";
+  boxUrl: string;
+  url: string;
+  question: string;
+  answer: string;
+  createdAt: string;
+};
+/** あっとTRPG：公開キャラと、そのキャラがいた最近の冒険の結果。 */
+export type AttrpgAppView = {
+  id: "attrpg";
+  character: { name: string; job: string; avatar?: string; url: string };
+  result?: { outcome: "clear" | "gameover"; intro?: string; createdAt: string };
+};
+export type ProfileAppView = TrilinesAppView | MeyasuAppView | AttrpgAppView;
+export type ProfileAppsView = { apps: ProfileAppView[] };
 export type ProfileNewsReactionItem = { kind: "news"; news: NewsView };
 /**
  * こっそり投稿に対するリアクション。作者も本文も辿れないので、リアクションタブでは
@@ -978,6 +1007,8 @@ export type PreferencesView = {
   replyFreq?: number;
   /** Nagi の通常の返事の長さ。旧 AppView は返さない（normal として扱う）。 */
   replyLength?: NagiReplyLength;
+  /** プロフィールに使っているアプリを出すか（PROFILE-15）。旧 AppView は返さない（true として扱う）。 */
+  showProfileApps?: boolean;
   /** botたんに呼んでほしい名前。未設定なら undefined＝表示名で呼ばれる。 */
   preferredName?: string;
   languagePreferences?: SyncedLanguagePreferences;
@@ -1032,6 +1063,8 @@ export type PutPreferencesInput = {
   replyFreq?: number;
   /** Nagi の通常の返事の長さ。送らなければ変更しない。 */
   replyLength?: NagiReplyLength;
+  /** プロフィールに使っているアプリを出すか。送らなければ変更しない。 */
+  showProfileApps?: boolean;
   /**
    * botたんに呼んでほしい名前。空文字を送ると登録を解除して表示名に戻す。
    * 送らなければ変更しない（他の項目と同じく差分更新）。

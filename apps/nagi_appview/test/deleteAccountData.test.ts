@@ -37,6 +37,11 @@ test("退会で botたんの自動リアクション台帳も本人分を消す"
 
   await deleteAccountData(did);
 
+  // 使っているアプリの判定結果と「表示しない」の設定（PROFILE-13・PROFILE-15）。
+  assert.deepEqual(
+    deletes.find(({ table }) => table === "actor_apps")?.params,
+    [did],
+  );
   const index = deletes.findIndex(({ table }) => table === "bot_auto_reactions");
   assert.ok(index >= 0, "bot_auto_reactions が消されていない");
   assert.match(deletes[index].sql, /"bot_auto_reactions"\."subject_did" = \$1/);

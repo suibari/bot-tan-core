@@ -63,6 +63,7 @@ import {
   sanitizeStoredNotificationPreferences,
 } from "../services/notificationPreferences.js";
 import { refreshBlueskyPushRecipient } from "../services/blueskyPush.js";
+import { getShowProfileApps, putShowProfileApps } from "../services/profileApps.js";
 
 const MAX_URI_LENGTH = 2048;
 const MAX_UNICODE_EMOJI_LENGTH = 64;
@@ -401,6 +402,11 @@ export function parseReplyLength(input: unknown): NagiReplyLength | undefined {
   return input as NagiReplyLength;
 }
 
+export function parseShowProfileApps(input: unknown): boolean | undefined {
+  if (input !== undefined && typeof input !== "boolean") invalid("showProfileApps");
+  return input as boolean | undefined;
+}
+
 function parseReplyFreq(input: unknown): number | undefined {
   if (input === undefined) return undefined;
   if (
@@ -596,13 +602,15 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
 export async function getPreferences(did: string): Promise<PreferencesView> {
   // 年齢確認は専用の lexicon を足さず設定へ相乗りさせる。新しい XRPC を公開すると
   // permission-set の再公開が要り、認可サーバのキャッシュが最大24時間残るため。
-  const [preferences, age, diaryDay] = await Promise.all([
+  const [preferences, age, diaryDay, showProfileApps] = await Promise.all([
     selectPreferences(did),
     getAgeAssurance(did),
     getDiaryDayPreferences(did),
+    getShowProfileApps(did),
   ]);
   return {
     ...preferences,
+    showProfileApps,
     diaryDay,
     ageAssurance: {
       isAdult: age.isAdult,
@@ -645,6 +653,7 @@ export async function putPreferences(
   const preferredName = parsePreferredName(input.preferredName);
   const replyFreq = parseReplyFreq(input.replyFreq);
   const replyLength = parseReplyLength(input.replyLength);
+  const showProfileApps = parseShowProfileApps(input.showProfileApps);
   const hasLanguagePreferences = input.languagePreferences !== undefined;
   const languagePreferences = hasLanguagePreferences
     ? parseLanguagePreferences(input.languagePreferences)
@@ -924,6 +933,7 @@ export async function putPreferences(
   }
 
   if (diaryDay) await putDiaryDayPreferences(did, diaryDay);
+  if (showProfileApps !== undefined) await putShowProfileApps(did, showProfileApps);
 
   // 送った値ではなくマージ後の確定値を返す。負けた端末はこれで自分側を直せる。
   return getPreferences(did);

@@ -43,6 +43,7 @@ import {
 import { getApprovedNewsViews, type NewsLang } from "./positiveNews.js";
 import { emojiColumns, emojiView } from "../services/emoji.js";
 import { isBirthdayToday } from "../services/ageAssurance.js";
+import { getActiveApps } from "../services/profileApps.js";
 
 export function profileInterestKeywords(
   rows: readonly { keyword: string }[],
@@ -66,6 +67,7 @@ export async function getActorProfile(
     [ageAssurance],
     zenkatsuChief,
     sharedWrappedYear,
+    apps,
   ] = await Promise.all([
     db.select().from(nagiActors).where(eq(nagiActors.did, did)),
     db.select().from(nagiProfiles).where(eq(nagiProfiles.did, did)),
@@ -102,6 +104,7 @@ export async function getActorProfile(
     // 「今日のナギカツ部長」。
     isZenkatsuChief(did, now),
     getSharedWrappedYear(did),
+    getActiveApps(did, now),
   ]);
   if (!actor && !profile && !stats?.postCount)
     throw new ApiError(404, "not_found", "Actor not found");
@@ -144,6 +147,7 @@ export async function getActorProfile(
     interestKeywords: profileInterestKeywords(interestKeywords),
     cardUpdatedAt: analysis?.updatedAt?.toISOString(),
     ...(sharedWrappedYear !== undefined ? { sharedWrappedYear } : {}),
+    ...(apps.length ? { apps } : {}),
   };
 }
 export async function getReactedFeed(opts: {

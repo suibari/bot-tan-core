@@ -39,6 +39,8 @@ export const NAGI = {
   getProfiles: "com.suibari.nagi.getProfiles",
   /** com.suibari.nagi.profile の website を安全なリンクカードとして返す公開ビュー。 */
   getProfileWebsite: "com.suibari.nagi.getProfileWebsite",
+  /** プロフィールに出す「使っているアプリ」のウィジェットの中身。閲覧者に依らない公開ビュー。 */
+  getProfileApps: "com.suibari.nagi.getProfileApps",
   searchActors: "com.suibari.nagi.searchActors",
   /** 投稿欄の #タグ 入力候補。認証不要の公開クエリ。 */
   searchTags: "com.suibari.nagi.searchTags",

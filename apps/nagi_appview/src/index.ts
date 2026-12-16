@@ -18,6 +18,7 @@ import { startEmojiCaptionWorker } from "./ingest/emojiCaptionWorker.js";
 import { startBlueskyMoodImportWorker } from "./ingest/blueskyMoodImportWorker.js";
 import { syncUnicodeEmojis } from "./services/unicodeEmojiIndex.js";
 import { startActorResolveWorker } from "./ingest/actorResolveWorker.js";
+import { startActorAppsWorker } from "./ingest/actorAppsWorker.js";
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import { privateSpaceTick } from "./privateSpace/sync.js";
 import { emojiGenerationTick } from "./services/emojiGeneration.js";
@@ -159,6 +160,8 @@ const startIndexerWorkers = () => {
   if (blueskyMoodImport) timers.push(blueskyMoodImport);
   // did→handle/pds を解決して nagiActors をインデックス（searchActors とハンドル表示に必要）。
   startActorResolveWorker();
+  // プロフィールに出す「使っているアプリ」の判定。
+  timers.push(startActorAppsWorker());
   startReconcileWorker();
   // botたんの返信が AppView に載り損ねていないかの監視と回収。
   timers.push(startBotReplyIndexWorker());
