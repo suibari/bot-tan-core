@@ -1,0 +1,73 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getAnnouncements",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Nagiの運営からのお知らせを、新しい順に返す。期限が切れたものは過去分として含み、公開前と取り下げたものは含まない。全員に同じ内容を返す。",
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "announcements"
+          ],
+          "properties": {
+            "announcements": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "#announcement" }
+            }
+          }
+        }
+      }
+    },
+    "announcement": {
+      "type": "object",
+      "required": [
+        "id",
+        "importance",
+        "publishedAt",
+        "expiresAt",
+        "title",
+        "body",
+        "links",
+        "subject"
+      ],
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "importance": { "type": "string", "enum": [ "normal", "important" ] },
+        "publishedAt": { "type": "string", "format": "datetime" },
+        "expiresAt": { "type": "string", "format": "datetime" },
+        "title": { "type": "ref", "ref": "#text" },
+        "body": { "type": "ref", "ref": "#text", "description": "太字・リンク・箇条書き・番号付きリスト・段落・罫線だけのMarkdown。" },
+        "links": {
+          "type": "array",
+          "items": { "type": "ref", "ref": "#link" }
+        },
+        "subject": { "type": "ref", "ref": "com.atproto.repo.strongRef", "description": "リアクションの対象（com.suibari.nagi.announcement）。" }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": [
+        "label",
+        "href"
+      ],
+      "properties": {
+        "label": { "type": "ref", "ref": "#text" },
+        "href": { "type": "string", "description": "https のURLか、Nagi内のパス。" }
+      }
+    },
+    "text": {
+      "type": "object",
+      "required": [
+        "ja",
+        "en"
+      ],
+      "properties": {
+        "ja": { "type": "string" },
+        "en": { "type": "string", "description": "自動翻訳。" }
+      }
+    }
+  }
+}

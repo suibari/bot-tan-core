@@ -1,12 +1,12 @@
 /**
- * 重要なお知らせを Push する（NOTIFY-13）。クライアントのデプロイを確かめてから、手で1回だけ実行する。
+ * 重要なお知らせを Push する（NOTIFY-13）。デプロイを確かめてから、手で1回だけ実行する。
  *
  *   pnpm --filter nagi-appview announcement:push <id>                     文面と対象の端末数を見る（送らない）
  *   pnpm --filter nagi-appview announcement:push <id> --only did:plc:xxx  自分の端末で確かめる
  *   pnpm --filter nagi-appview announcement:push <id> --send              全員へ送る（取り消せない）
  *
  * --send は、オーナーが端末で文面を読み、id を打ち込んだときだけ送る。自動処理やエージェントからは送れない。
- * 文面は公開中の https://nagi.suibari.com/announcements.json から読む。--origin で変えられる。
+ * 文面は配信中の https://nagi-api.suibari.com から読む。--origin で変えられる。
  */
 import { initializeDatabases } from "@bsky-affirmative-bot/database";
 import { createInterface } from "node:readline/promises";
@@ -19,7 +19,7 @@ const { values, positionals } = parseArgs({
   options: {
     send: { type: "boolean", default: false },
     only: { type: "string" },
-    origin: { type: "string", default: "https://nagi.suibari.com" },
+    origin: { type: "string", default: "https://nagi-api.suibari.com" },
   },
 });
 const [id] = positionals;

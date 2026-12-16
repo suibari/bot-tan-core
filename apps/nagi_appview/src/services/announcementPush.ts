@@ -1,15 +1,17 @@
 import { db, nagiAnnouncementPushes } from "@bsky-affirmative-bot/database";
 import { eq } from "drizzle-orm";
-import { ANNOUNCEMENT_ID } from "../queries/announcements.js";
+import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
 import { listAllSubscriptions } from "../queries/pushSubscriptions.js";
 import { loadNotificationPreferences, preferenceFor } from "./notificationPreferences.js";
+import { ANNOUNCEMENT_ID } from "./announcementCatalog.js";
+import { plainAnnouncementBody } from "./announcementText.js";
 import { ensurePushConfigured, sendPush } from "./pushDispatch.js";
 import { buildAnnouncementPushPayload } from "./pushPayload.js";
 
 /**
  * 重要なお知らせの Push（クライアント仕様 NOTIFY-13）。
- * 本文の正本はクライアントに同梱したデータで、公開済みの `/announcements.json` から読む。
- * デプロイ前の文面を送る事故を、公開されているものしか読まないことで防ぐ。
+ * 文面は、配信中の `getAnnouncements` から読む。
+ * デプロイ前や承認前の文面を送る事故を、配信されているものしか読まないことで防ぐ。
  */
 
 type LocalizedText = { ja: string; en: string };
@@ -27,14 +29,14 @@ const isText = (value: unknown): value is LocalizedText => {
   return typeof ja === "string" && Boolean(ja) && typeof en === "string" && Boolean(en);
 };
 
-/** 送ってよいお知らせを取り出す。送れないときは理由を投げる。 */
+/** 送ってよいお知らせを、本文の記号を外して取り出す。送れないときは理由を投げる。 */
 export function pickPushable(
   source: unknown,
   id: string,
   now = new Date(),
 ): PushableAnnouncement {
   const items = (source as { announcements?: unknown } | null)?.announcements;
-  if (!Array.isArray(items)) throw new Error("announcements.json の形が不正です");
+  if (!Array.isArray(items)) throw new Error("getAnnouncements の形が不正です");
   const item = items.find((entry) => entry?.id === id) as PushableAnnouncement | undefined;
   if (!item || !ANNOUNCEMENT_ID.test(id))
     throw new Error(`お知らせ ${id} は公開されていません（未デプロイか取り下げ済み）`);
@@ -45,15 +47,18 @@ export function pickPushable(
   // NaN との比較は false になるので、日時が壊れていても送らない。
   if (!(publishedAt <= now.getTime() && now.getTime() < expiresAt))
     throw new Error("公開期間の外です");
-  return item;
+  return {
+    ...item,
+    body: { ja: plainAnnouncementBody(item.body.ja), en: plainAnnouncementBody(item.body.en) },
+  };
 }
 
 export async function fetchPushable(origin: string, id: string): Promise<PushableAnnouncement> {
-  const response = await fetch(new URL("/announcements.json", origin), {
+  const response = await fetch(new URL(`/xrpc/${NAGI.getAnnouncements}`, origin), {
     signal: AbortSignal.timeout(10_000),
     redirect: "error",
   });
-  if (!response.ok) throw new Error(`announcements.json を読めません（${response.status}）`);
+  if (!response.ok) throw new Error(`お知らせを読めません（${response.status}）`);
   return pickPushable(await response.json(), id);
 }
 

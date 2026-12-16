@@ -2,10 +2,9 @@ import { db, nagiAnnouncementClosures } from "@bsky-affirmative-bot/database";
 import { NAGI, type ReactionView } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
+import { ANNOUNCEMENT_ID } from "../services/announcementCatalog.js";
 import { getReactionViews } from "./reactions.js";
 
-/** お知らせの id。クライアントに同梱したデータの id と、運営者の repo の rkey を兼ねる。 */
-export const ANNOUNCEMENT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_CLOSED_INPUT = 50;
 /** 表示中のお知らせは数件なので、古い記録は要らない。でたらめな id で行を増やされないための上限でもある。 */
 const MAX_CLOSED_STORED = 200;
@@ -26,7 +25,7 @@ export async function getAnnouncementsClosed(did: string): Promise<string[]> {
 }
 
 /**
- * お知らせの本文は AppView に無いので、実在するかは確かめず形だけを見る。
+ * 取り下げや、別のプロセスがまだ読んでいないお知らせでも失敗させないため、実在は確かめず形だけを見る。
  */
 export function parseAnnouncementsClosed(input: unknown): string[] {
   if (input === undefined) return [];
@@ -81,7 +80,7 @@ export function parseAnnouncementUris(input: unknown): string[] {
 
 /**
  * お知らせのレコードは索引していないので、リアクションの受け取り手は誰にも解決されない。
- * そのため送り手の一覧は運営者にも返らず、運営者への通知も作られない。
+ * そのため送り手の一覧は運営にも返らず、レコードを置いた botたんへの通知も作られない。
  */
 export async function getAnnouncementReactions(
   uris: string[],

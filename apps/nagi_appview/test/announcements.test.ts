@@ -58,6 +58,14 @@ test("Push できるのは、公開期間中の重要なお知らせだけ", () 
   assert.throws(() => pickPushable("<html>", item.id, now), /形が不正/);
 });
 
+test("Push の本文では記号を外す", () => {
+  const body = { ja: "**大事**\n\n- [設定](/settings)", en: "**Note**" };
+  assert.deepEqual(pickPushable({ announcements: [{ ...item, body }] }, item.id, now).body, {
+    ja: "大事\n\n・設定",
+    en: "Note",
+  });
+});
+
 test("公開中のデータを読めなければ送らない", async (t) => {
   t.mock.method(globalThis, "fetch", async () => new Response("", { status: 404 }));
   await assert.rejects(fetchPushable("https://nagi.example", item.id), /404/);

@@ -121,6 +121,7 @@ import {
 } from "../queries/bookmarks.js";
 import { createReport, getReactionSenders } from "../queries/reports.js";
 import { getAnnouncementReactions, parseAnnouncementUris } from "../queries/announcements.js";
+import { announcementViews, approvedAnnouncements } from "../services/announcementCatalog.js";
 import { getMyNagi } from "../queries/myNagi.js";
 import {
   claimAnniversaryCards,
@@ -372,7 +373,17 @@ xrpc.post(
   },
 );
 
-// お知らせのリアクション。本文はクライアントに同梱しているので、ここでは返さない。
+// 運営からのお知らせ。全員に同じ内容を返し、閉じたかどうかは getPreferences で返す。
+xrpc.get(`/${NAGI.getAnnouncements}`, async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "public, max-age=60").json({
+      announcements: await announcementViews(approvedAnnouncements(), config.botDid),
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+// お知らせのリアクション。
 xrpc.get(
   `/${NAGI.getAnnouncementReactions}`,
   optionalServiceAuth(NAGI.getAnnouncementReactions),

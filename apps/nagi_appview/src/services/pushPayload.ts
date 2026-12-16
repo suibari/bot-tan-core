@@ -344,7 +344,7 @@ function blueskyTitleJa(type: BlueskyPushType, name: string): string {
 }
 
 /**
- * お知らせの Push（クライアント仕様 NOTIFY-13）。文面はクライアントに同梱した題と本文をそのまま使う。
+ * お知らせの Push（クライアント仕様 NOTIFY-13）。本文は記号を外したものを受け取る。
  * 全員に同じ内容なので宛先は付けず、開いてもアカウントを切り替えない。
  */
 export function buildAnnouncementPushPayload(

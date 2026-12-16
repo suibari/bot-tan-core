@@ -1,31 +1,92 @@
 # お知らせ（Nagi）
 
-Nagiのお知らせは、本文をクライアント（nagi_client）に同梱する。書き方と公開の手順はクライアントの `docs/announcements.md`、振る舞いの要件は OpenSpec の UI-19〜21・NOTIFY-13 にある。AppView が持つのは次の3つだけ。
+Nagi のお知らせは `apps/nagi_appview/announcements/announcements.json` に書き、`getAnnouncements` で配信する。管理画面は無い。公開・期限の変更・取り下げは、どれもこのファイルを直してマージする。振る舞いの要件は、クライアント（nagi_client）の OpenSpec の UI-19〜23・NOTIFY-13 にある。
 
+## 承認
+
+**オーナーが文面を読んで明示的に承認したものだけを、専用の PR で加える。** 機能の追加や規約の修正に合わせて、実装者の判断で足さない。何が承認に当たらないかは `AGENTS.md` にある。
+
+1. 実装者が、お知らせの全文（日英の文面、リンク、重要度、公開日時、期限）をチャットで示す。
+2. オーナーが読んで、そのお知らせに OK と答える。直したときは、直した全文にもう一度 OK をもらう。
+3. 実装者が、お知らせだけのブランチを切り、`announcements.json` の先頭に文面を、`approvals.json` に記録を足す。
+
+   ```json
+   {
+     "id": "2026-12-feedback",
+     "approvedAt": "2026-12-16",
+     "basis": "何をもって OK とされたか",
+     "content": "sha256:…"
+   }
+   ```
+
+   `content` は中身すべてのハッシュで、`pnpm --filter nagi-appview announcement:check` が示す。記録するのは、OK をもらった文面と同じことを確かめた後にする。
+4. この2ファイルだけの PR を作り、本文に全文を載せる。
+5. オーナーが読んでマージする。`deploy.sh` が動き、AppView が入れ替わると配信される。リアクション対象のレコードも、このとき botたんの PDS に置かれる。
+
+文面・英文・リンク・重要度・日時・取り下げのどれを変えるときも、同じ手順を踏む。記録と中身が一字でも違うと、CI が失敗し、AppView はそのお知らせだけを配信しない（ログに `[ERROR][announcement]` と出る）。ほかのファイルの変更が混ざると、PR の確認が失敗する。
+
+## 書き方
+
+| 項目 | 内容 |
+| --- | --- |
+| `id` | 英小文字・数字・ハイフンで64文字まで。`2026-12-feedback` のように年月で始める。公開後は変えない |
+| `importance` | `normal` か `important` |
+| `publishedAt` | 公開日時。これより前は配信しない。公開後は変えない（リアクションの参照が変わる） |
+| `expiresAt` | 期限。過ぎると画面から消え、設定の一覧には残る。通常は公開から2週間を目安にする |
+| `withdrawn` | `true` にすると取り下げ。設定の一覧からも消える |
+| `title` | `ja` と `en`。日本語は40文字まで |
+| `body` | `ja` と `en`。日本語は記号を除いて300文字まで。改行は `\n` |
+| `links` | `label`（`ja`・`en`）と `href`（`/` で始まる Nagi 内のパスか `https://`） |
+
+本文で使えるのは次の書き方だけ。ほかの書き方や閉じ忘れがあると配信されない。
+
+- 太字：`**大事なところ**`
+- リンク：`[設定](/settings)`、`[説明](https://example.com)`
+- 箇条書き：行の頭に `- `
+- 番号付きリスト：行の頭に `1. `
+- 段落：空行（`\n\n`）
+- 罫線：`---` だけの行
+
+主な行き先は `links` に置き、本文の中のリンクは補足に使う。Push では記号とリンクの行き先が消えるので、「こちら」ではなく、外しても意味が通じる言葉にリンクを付ける。
+
+- すべてのアップデートをお知らせにしない。対象は、利用者から見てふるまいが変わるものだけ。バックエンドだけの変更と、見た目やふるまいが大きく変わらないクライアントの変更は書かない。
+- 重要度は次で選ぶ。重要はゲストにも出て、Push も送れる。通常はどちらもしない。
+  - 重要：メンテナンス、障害、規約のうち権利・義務・料金・データの扱いに関わる変更
+  - 通常：新機能の紹介、改善の報告、意見の募集、規約の軽微な変更（誤字の修正や表現の整理など、利用者に不利益がないもの）
+  - 規約の変更に両方が含まれるときは、重要にする
+- 同時に出るのは、PC でもスマホでも1件まで。重要が先、同じ重要度では新しい順で、閉じるたびに次が出る。古いものが溜まらないように期限を切る。
+- AppView が止まると新しいお知らせは届かない。停止を伴うメンテナンスは、余裕をもって先に出す。
+- 文章は敬語（です・ます調）で、名義を付けない。botたんの口調にしない。登録を勧める文にしない。
+- 英文は、日本語から自動翻訳したものを入れる。画面には「自動翻訳」と原文の開閉が出る。
+- 詳しい説明が要るときは、ブログの記事へ `links` でつなぐ。
+
+## 仕組み
+
+- 本文：起動時に1回読む。承認の無いものと形の壊れたものは、それだけを外す。
 - 閉じた記録：`nagi.announcement_closures`。`getPreferences` / `putPreferences` の `announcementsClosed` で読み書きする。足すだけで、1人200件を超えた古い分は捨てる。
-- リアクションの取得：`getAnnouncementReactions`。リアクション自体は投稿と同じ経路で `nagi.reactions` に入る。お知らせのレコードは索引しないので、送り手は運営者にも見えず、運営者への通知も作られない。
+- リアクション：`getAnnouncementReactions`。リアクション自体は投稿と同じ経路で `nagi.reactions` に入る。対象のレコード（`com.suibari.nagi.announcement`）は botたんの PDS に置くが、索引しない。そのため送り手はだれにも見えず、通知も作られない。
+- レコードの作成：`deploy.sh` が毎回 `pnpm --filter nagi-appview announcement:record` を走らせ、期限内でまだ無いものだけを置く。参照は `id` と `publishedAt` から決まるので、置く前に付いたリアクションもそのまま有効になる。使うのは `.env` の `NAGI_BOT_DID` と `NAGI_BOT_APP_PASSWORD`。
 - Push：`scripts/pushAnnouncement.ts`。送信済みの印は `nagi.announcement_pushes` に残る。
 
 ## Push の送り方
 
 重要なお知らせだけを送れる。送った Push は取り消せない。
 
-**全員へ送るのはオーナーだけ。** エージェントは `--send` を実行しない。文面の承認（クライアントの `docs/announcements.md`、UI-22）と、Push を送る指示は別で、どちらも要る。
+**全員へ送るのはオーナーだけ。** エージェントは `--send` を実行しない。文面の承認と、Push を送る指示は別で、どちらも要る。
 
-1. クライアントのデプロイを確かめる（文面は公開中の `/announcements.json` から読む）。
+1. デプロイを確かめる（文面は配信中の `getAnnouncements` から読む）。
 2. `pnpm --filter nagi-appview announcement:push <id>` で文面と対象の端末数を見る。何も送らない。
 3. `pnpm --filter nagi-appview announcement:push <id> --only <自分のDID>` で自分の端末に送って確かめる。
 4. `pnpm --filter nagi-appview announcement:push <id> --send` で全員へ送る。表示された文面を読み、id を打ち込むと送られる。端末が要るので、コンテナの中で動かすときは `docker exec -it` を使う。
 
+- 本文の記号は外れる。
 - 通知設定の「Nagiからのお知らせ」を切った人には送らない。未設定は送る。
 - 同じ端末を複数のアカウントが購読していても1通だけ送る。
 - 送信済みの印は送り始める前に付ける。途中で落ちたときに残りへ送り直す手段は無い（二重に送らないことを優先する）。
 - 送信には `NODE_ENV=production`（または `ALLOW_DEV_APPVIEW_NOTIFICATIONS=true`）と VAPID の鍵が要る。
 
-## 反映の順序
+## 初回の反映
 
-1. `packages/database` のスキーマ（`0121_announcements.sql`）と AppView。
-2. lexicon の公開。`announcement`・`getAnnouncementReactions` の追加と、permission-set `appviewAccess` の更新。
-3. クライアント。
+機能の PR をマージすると、`deploy.sh` がスキーマ（`0121_announcements.sql`）、AppView、lexicon の順に反映する。lexicon には permission-set `appviewAccess` の更新も含まれる。その後にクライアントを反映する。
 
-2 が済むまで、ログイン中の人のリアクション取得は公開の取得に落ち、自分の付けたリアクションに印が付かない。
+lexicon の公開が済むまで、ログイン中の人のリアクション取得は公開の取得に落ち、自分の付けたリアクションに印が付かない。

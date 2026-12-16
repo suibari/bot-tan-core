@@ -188,10 +188,12 @@ export const NAGI = {
    */
   cardGet: "com.suibari.nagi.cardGet",
   /**
-   * お知らせの印。本文は持たない（クライアントに同梱する）。運営者の repo に置くのは、
+   * お知らせの印。本文は持たない（getAnnouncements で返す）。botたんの repo に置くのは、
    * リアクションの subject が実在の PDS レコードを要るから。
    */
   announcement: "com.suibari.nagi.announcement",
+  /** 運営からのお知らせ。 */
+  getAnnouncements: "com.suibari.nagi.getAnnouncements",
   /** お知らせに付いたリアクション。 */
   getAnnouncementReactions: "com.suibari.nagi.getAnnouncementReactions",
   /** 全肯定カードのニュース（R以上のドローと、ゼンカツのハイライト）。 */

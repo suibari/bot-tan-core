@@ -28,6 +28,7 @@ RESTART_FEDI=false
 RESTART_SEARXNG=false
 SEARXNG_FAILED=false
 APPVIEW_FAILED=false
+ANNOUNCEMENT_FAILED=false
 PUSH_DB=false
 PUBLISH_LEXICON=false
 
@@ -168,6 +169,12 @@ if [ "$RESTART_FEDI" = true ]; then
     sudo systemctl restart fedi-bot.service
 fi
 
+# お知らせのリアクション対象のレコード。まだ無いものだけを置くので、失敗しても次のデプロイで拾う。
+if ! pnpm --filter nagi-appview announcement:record; then
+    ANNOUNCEMENT_FAILED=true
+    echo "⚠️ お知らせのレコードを置けなかった。他の処理は続行する。" >&2
+fi
+
 if [ "$PUBLISH_LEXICON" = true ]; then
     echo "♻️  Publishing Lexicon..."
     pnpm --filter ./packages/nagi-lexicon lex:publish
@@ -175,6 +182,11 @@ fi
 
 if [ "$APPVIEW_FAILED" = true ]; then
     echo "❌ Nagi AppView の API が再起動後に応答しませんでした。journalctl -u nagi-appview-api-* を確認してください。" >&2
+    exit 1
+fi
+
+if [ "$ANNOUNCEMENT_FAILED" = true ]; then
+    echo "❌ 他の更新は完了しましたが、お知らせのレコードを置けませんでした。pnpm --filter nagi-appview announcement:record で置き直せます。" >&2
     exit 1
 fi
 
