@@ -2402,7 +2402,7 @@ export const nagiSeasonalReadStates = nagiSchema.table(
   (t) => [primaryKey({ columns: [t.did, t.event, t.year] })],
 );
 
-/** 閉じたお知らせ（UI-20）。本文はクライアントに同梱しているので、id だけを持つ。 */
+/** 閉じたお知らせ（UI-20）。本文は AppView の announcements.json にあるので、id だけを持つ。 */
 export const nagiAnnouncementClosures = nagiSchema.table(
   "announcement_closures",
   {
