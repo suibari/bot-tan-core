@@ -1,3 +1,27 @@
 {
-  "announcements": []
+  "announcements": [
+    {
+      "id": "2026-12-feedback",
+      "importance": "normal",
+      "publishedAt": "2026-12-17T00:00:00+09:00",
+      "expiresAt": "2026-12-31T00:00:00+09:00",
+      "title": {
+        "ja": "Nagiでのこまりごとを募集しています",
+        "en": "Tell us what troubles you about Nagi"
+      },
+      "body": {
+        "ja": "お知らせの仕組みを作りました。今後はアップデート情報をこちらでお伝えします。\n\nNagiについて困っている・使いづらい場面があれば、意見を聞かせてください。とくに「**ふだん投稿しづらいことがあるか**」を気にしています。たとえば、\n\n- 見られる相手が気になる\n- 常連の輪に入りづらい\n- 初回投稿が怖かった\n\n機能的な部分でも関係性のことでも、なんでも歓迎です。**匿名で構いません。秘密を厳守します。**\n\n---\n\nあわせて、見れる人を限定した投稿（リスト投稿）を実装予定です。あったら使いたいかどうかも聞かせてください。",
+        "en": "We have created a place for announcements. From now on, we will share updates here.\n\nIf there is anything about Nagi that troubles you or feels hard to use, please let us know. We would especially like to know **whether there are times when you find it hard to post**. For example:\n\n- You worry about who will see it\n- It feels hard to join the circle of regulars\n- Your first post felt scary\n\nAnything is welcome, whether it is about features or about relationships. **You can stay anonymous, and we will keep what you tell us strictly confidential.**\n\n---\n\nWe also plan to add posts that only selected people can see (list posts). Please let us know whether you would want to use them."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "めやすあっとで意見を送る",
+            "en": "Share your thoughts on MeyasuAt"
+          },
+          "href": "https://meyasuat.suibari.com/u/suibari.com"
+        }
+      ]
+    }
+  ]
 }
