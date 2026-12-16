@@ -4,6 +4,11 @@ import {
   putAdventReadState,
 } from "./advent.js";
 import { getSeasonalSeen, parseSeasonalSeen, putSeasonalSeen } from "./seasonalRead.js";
+import {
+  getAnnouncementsClosed,
+  parseAnnouncementsClosed,
+  putAnnouncementsClosed,
+} from "./announcements.js";
 import { getWrappedReadyYear } from "./wrapped.js";
 import {
   putChronicleReadYears,
@@ -450,6 +455,7 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
     chronicleRows,
     adventRead,
     seasonalSeen,
+    announcementsClosed,
     wrappedReadyYear,
   ] = await Promise.all([
     db
@@ -514,6 +520,7 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
     getChronicleReadYears(did),
     getAdventReadState(did),
     getSeasonalSeen(did),
+    getAnnouncementsClosed(did),
     getWrappedReadyYear(did),
   ]);
   const favoritesRow = favorites[0];
@@ -529,6 +536,7 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
     chronicleReadYears: chronicleRows,
     ...(adventRead ? { adventRead } : {}),
     seasonalSeen,
+    announcementsClosed,
     ...(wrappedReadyYear !== undefined ? { wrappedReadyYear } : {}),
     readPositions: positions
       .filter((row) => isSection(row.section))
@@ -644,6 +652,7 @@ export async function putPreferences(
   const chronicleReadYears = parseChronicleReadYears(input.chronicleReadYears);
   const adventRead = parseAdventReadInput(input.adventRead);
   const seasonalSeen = parseSeasonalSeen(input.seasonalSeen);
+  const announcementsClosed = parseAnnouncementsClosed(input.announcementsClosed);
   const hasFavorites = input.emojiFavorites !== undefined;
   const emojiFavorites = hasFavorites
     ? parseEmojiFavorites(input.emojiFavorites)
@@ -730,6 +739,7 @@ export async function putPreferences(
   await putChronicleReadYears(did, chronicleReadYears);
   if (adventRead) await putAdventReadState(did, adventRead);
   await putSeasonalSeen(did, seasonalSeen);
+  await putAnnouncementsClosed(did, announcementsClosed);
 
   if (readPositions.length) {
     await db

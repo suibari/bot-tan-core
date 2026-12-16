@@ -14,6 +14,9 @@
     "moderation:reprocess-invalid": "tsx --env-file=../../.env scripts/reprocessRejectedInput.ts",
     "api-catalog": "tsx scripts/apiCatalog.ts",
     "test:push": "tsx --env-file=../../.env scripts/testPush.ts",
+    "announcement:check": "tsx scripts/checkAnnouncements.ts",
+    "announcement:record": "tsx --env-file=../../.env scripts/placeAnnouncementRecords.ts",
+    "announcement:push": "tsx --env-file=../../.env scripts/pushAnnouncement.ts",
     "trilines:purge-unshared": "tsx --env-file=../../.env scripts/purgeUnsharedTrilines.ts",
     "emoji:restore-moderated": "tsx --env-file=../../.env scripts/restoreModeratedEmojis.ts",
     "moderation:actions": "tsx --env-file=../../.env scripts/operatorActions.ts"

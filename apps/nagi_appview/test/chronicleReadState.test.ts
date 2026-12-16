@@ -55,6 +55,8 @@ before(async () => {
     database.nagiWrappedResults,
     // 使っているアプリの表示の設定（PROFILE-15）は getPreferences が読む。
     database.nagiActorApps,
+    // 閉じたお知らせ（nagi_client UI-20）も getPreferences が読む。
+    database.nagiAnnouncementClosures,
     database.nagiDiaryDayPreferences,
     database.nagiDiaryDaySchedules,
     database.nagiDiaries,

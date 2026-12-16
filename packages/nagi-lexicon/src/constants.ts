@@ -187,6 +187,15 @@ export const NAGI = {
    * リアクションの subject が実在の PDS レコードを要るから。本人の repo なら通知の宛先も本人。
    */
   cardGet: "com.suibari.nagi.cardGet",
+  /**
+   * お知らせの印。本文は持たない（getAnnouncements で返す）。botたんの repo に置くのは、
+   * リアクションの subject が実在の PDS レコードを要るから。
+   */
+  announcement: "com.suibari.nagi.announcement",
+  /** 運営からのお知らせ。 */
+  getAnnouncements: "com.suibari.nagi.getAnnouncements",
+  /** お知らせに付いたリアクション。 */
+  getAnnouncementReactions: "com.suibari.nagi.getAnnouncementReactions",
   /** 全肯定カードのニュース（R以上のドローと、ゼンカツのハイライト）。 */
   getCardNews: "com.suibari.nagi.getCardNews",
   /** マイデッキ。自分が成立させたコンボと、受け取ったトロフィー。要認証。 */

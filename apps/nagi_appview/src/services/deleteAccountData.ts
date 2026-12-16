@@ -28,6 +28,7 @@ import {
   nagiOmikujiDraws,
   nagiWrappedResults,
   nagiSeasonalReadStates,
+  nagiAnnouncementClosures,
   nagiGuestCardDraws,
   nagiCardInstances,
   nagiCardBoardStock,
@@ -347,6 +348,9 @@ async function purgeAccountData(did: string) {
     await tx.delete(nagiOmikujiDraws).where(eq(nagiOmikujiDraws.did, did));
     await tx.delete(nagiWrappedResults).where(eq(nagiWrappedResults.did, did));
     await tx.delete(nagiSeasonalReadStates).where(eq(nagiSeasonalReadStates.did, did));
+    await tx
+      .delete(nagiAnnouncementClosures)
+      .where(eq(nagiAnnouncementClosures.did, did));
     await purgeAdventCards(tx, did, postUri);
 
     await tx.delete(nagiCardDraws).where(eq(nagiCardDraws.did, did));

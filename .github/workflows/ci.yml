@@ -55,6 +55,7 @@ jobs:
           CHRONICLE_TEST_DATABASE_URL chronicle_sync_test
           NAGI_ACTOR_APPS_TEST_DATABASE_URL nagi_actor_apps_test
           NAGI_ADVENT_TEST_DATABASE_URL nagi_advent_test
+          NAGI_ANNOUNCEMENT_TEST_DATABASE_URL nagi_announcement_test
           NAGI_CARD_NEWS_TEST_DATABASE_URL nagi_card_news_test
           NAGI_DRAFT_TEST_DATABASE_URL nagi_draft_test
           NAGI_EMOJI_TEST_DATABASE_URL nagi_emoji_test

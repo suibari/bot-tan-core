@@ -120,6 +120,8 @@ import {
   putBookmarkFolder,
 } from "../queries/bookmarks.js";
 import { createReport, getReactionSenders } from "../queries/reports.js";
+import { getAnnouncementReactions, parseAnnouncementUris } from "../queries/announcements.js";
+import { announcementViews, approvedAnnouncements } from "../services/announcementCatalog.js";
 import { getMyNagi } from "../queries/myNagi.js";
 import {
   claimAnniversaryCards,
@@ -371,6 +373,34 @@ xrpc.post(
   },
 );
 
+// 運営からのお知らせ。全員に同じ内容を返し、閉じたかどうかは getPreferences で返す。
+xrpc.get(`/${NAGI.getAnnouncements}`, async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "public, max-age=60").json({
+      announcements: await announcementViews(approvedAnnouncements(), config.botDid),
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+// お知らせのリアクション。
+xrpc.get(
+  `/${NAGI.getAnnouncementReactions}`,
+  optionalServiceAuth(NAGI.getAnnouncementReactions),
+  async (req, res, next) => {
+    try {
+      const uris = parseAnnouncementUris(req.query.uris);
+      res
+        .set(
+          "Cache-Control",
+          req.viewerDid ? "private, no-store" : "public, max-age=15",
+        )
+        .json(await getAnnouncementReactions(uris, req.viewerDid));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
 // リアクションの通報で選ぶ送り手（所有者だけ）。
 xrpc.get(
   `/${NAGI.getReactionSenders}`,

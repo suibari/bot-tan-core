@@ -139,3 +139,11 @@ test("Bluesky のカテゴリは Nagi の通知欄の絞り込みに入れない
   // 既定が list: false でも、Nagi の通知の行は無いので何も隠さない。
   assert.deepEqual(notificationListFilter({}, BOT), []);
 });
+
+test("お知らせは既定で Push し、通知欄の条件には入れない", () => {
+  assert.equal(preferenceFor({}, "announcement").push, true);
+  const off = parseNotificationPreferences({ announcement: { list: false, push: false } });
+  assert.deepEqual(off, { announcement: { list: false, push: false } });
+  assert.equal(preferenceFor(off, "announcement").push, false);
+  assert.deepEqual(notificationListFilter(off, BOT), []);
+});

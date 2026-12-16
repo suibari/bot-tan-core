@@ -2402,6 +2402,24 @@ export const nagiSeasonalReadStates = nagiSchema.table(
   (t) => [primaryKey({ columns: [t.did, t.event, t.year] })],
 );
 
+/** 閉じたお知らせ（UI-20）。本文は AppView の announcements.json にあるので、id だけを持つ。 */
+export const nagiAnnouncementClosures = nagiSchema.table(
+  "announcement_closures",
+  {
+    did: text("did").notNull(),
+    announcementId: text("announcement_id").notNull(),
+    closedAt: timestamp("closed_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.did, t.announcementId] })],
+);
+
+/** お知らせの Push の台帳（NOTIFY-13）。行があるお知らせは二度と送らない。個人の記録は持たない。 */
+export const nagiAnnouncementPushes = nagiSchema.table("announcement_pushes", {
+  announcementId: text("announcement_id").primaryKey(),
+  startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+});
+
 /**
  * 初凪のおみくじ（SEASON-08〜12）。1人1年1枚。
  *

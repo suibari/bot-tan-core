@@ -35,7 +35,7 @@ export type PushNotificationType =
 export interface PushPayload {
   title: string;
   body: string;
-  type: PushNotificationType | BlueskyPushType;
+  type: PushNotificationType | BlueskyPushType | "announcement";
   /** 通知1件ごとに一意。理由は上のコメントを必ず読むこと。 */
   tag: string;
   /** 通知タップ時に開くパス。 */
@@ -341,4 +341,25 @@ function blueskyTitleJa(type: BlueskyPushType, name: string): string {
             : type === "blueskyRepost"
               ? `${name}さんがBlueskyでリポストしました`
               : `${name}さんにBlueskyでフォローされました`;
+}
+
+/**
+ * お知らせの Push（クライアント仕様 NOTIFY-13）。本文は記号を外したものを受け取る。
+ * 全員に同じ内容なので宛先は付けず、開いてもアカウントを切り替えない。
+ */
+export function buildAnnouncementPushPayload(
+  announcement: {
+    id: string;
+    title: { ja: string; en: string };
+    body: { ja: string; en: string };
+  },
+  locale: PushLocale = "ja",
+): PushPayload {
+  return {
+    title: announcement.title[locale],
+    body: announcement.body[locale],
+    type: "announcement",
+    tag: `announcement-${announcement.id}`,
+    url: `/settings/announcements#${announcement.id}`,
+  };
 }
