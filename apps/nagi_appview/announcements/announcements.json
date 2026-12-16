@@ -1,3 +1,27 @@
 {
-  "announcements": []
+  "announcements": [
+    {
+      "id": "2026-12-feedback",
+      "importance": "normal",
+      "publishedAt": "2026-12-17T00:00:00+09:00",
+      "expiresAt": "2026-12-31T00:00:00+09:00",
+      "title": {
+        "ja": "Nagiでのこまりごとを募集しています",
+        "en": "Tell us what troubles you about Nagi"
+      },
+      "body": {
+        "ja": "「お知らせ」の仕組みを作りました。今後はアップデート情報や利用規約改定をこちらでお伝えさせてください。\n\n**Nagiで困っていることや使いづらい場面など**があれば、ぜひ意見を聞かせてください。匿名で構いません。\n\nまた今後、見れる人を指定した投稿（リスト投稿機能）を検討しています。あったら使いたいかどうかも聞かせてください。",
+        "en": "We have created an \"announcements\" system. From now on, we will share updates and changes to the terms of use here.\n\nIf there is **anything about Nagi that troubles you or feels hard to use**, please let us know. You can stay anonymous.\n\nWe are also considering posts that only selected people can see (list posts). Please let us know whether you would want to use them."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "めやすあっとで意見を送る",
+            "en": "Share your thoughts on MeyasuAt"
+          },
+          "href": "https://meyasuat.suibari.com/u/suibari.com"
+        }
+      ]
+    }
+  ]
 }
