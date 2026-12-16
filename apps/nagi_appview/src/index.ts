@@ -27,6 +27,7 @@ import {
   startReconcileWorker,
   stopReconcileWorker,
 } from "./ingest/reconcileWorker.js";
+import { xrpcRateLimitStats } from "./middleware/rateLimitStats.js";
 import { closeDidLocks } from "./ingest/didLock.js";
 import { closeHttpServer } from "./util/closeHttpServer.js";
 import { settleWithin } from "./util/settleWithin.js";
@@ -107,6 +108,7 @@ const shutdown = async (signal: string) => {
     settleWithin([stream?.close(), blueskyPush?.close()], SHUTDOWN_GRACE_MS),
   ]);
   await settleWithin([closeDidLocks()], 1_000);
+  xrpcRateLimitStats.flush();
   console.log("[INFO][APPVIEW] shutdown complete", {
     signal,
     role: config.role,

@@ -16,6 +16,7 @@ import {
   createRateLimit,
   createXrpcRateLimits,
 } from "./middleware/rateLimit.js";
+import { xrpcRateLimitStats } from "./middleware/rateLimitStats.js";
 import { verifyServiceAuth } from "./auth/serviceAuth.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
 
@@ -39,6 +40,8 @@ export function createPublicApp() {
       // x-viewer-did は開発直fetch用のカスタムヘッダー。許可名を足すだけで無害
       // （実際に信用するのは APPVIEW_DEV_TRUST_VIEWER=true のときだけ）。
       allowedHeaders: ["authorization", "content-type", "x-viewer-did"],
+      // 別オリジンのクライアントが、429 の待つ秒数を読めるようにする。
+      exposedHeaders: ["Retry-After"],
     }),
   );
   app.use(`/xrpc/com.suibari.nagi.putDraft`, express.json({ limit: "128kb" }));
@@ -62,9 +65,11 @@ export function createPublicApp() {
       enabled: config.rateLimitEnabled,
       // `/xrpc` の下では path が `/<nsid>`。PDS は lxm にその NSID を入れて発行する。
       verify: (req) => verifyServiceAuth(req, req.path.slice(1)),
-      limit: perApiInstance(60),
+      limit: perApiInstance(config.xrpcRateLimit),
+      guestLimit: perApiInstance(config.xrpcGuestRateLimit),
       emojiReadLimit: perApiInstance(config.emojiReadRateLimit),
       authFailureLimit: perApiInstance(config.authFailureRateLimit),
+      onLimited: (request) => xrpcRateLimitStats.record(request),
     }),
     xrpc,
   );

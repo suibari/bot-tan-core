@@ -4,9 +4,9 @@ export class ApiError extends Error {
     public status: number,
     public error: string,
     message: string,
-    /** 429 のとき、送り直してよくなるまでの秒数。`Retry-After` ヘッダーで返す。 */
+    /** 429 のとき、送り直してよくなるまでの秒数。`Retry-After` ヘッダーと本文の両方で返す。 */
     public retryAfterSeconds?: number,
-    /** 応答の JSON に足す項目。`error` と `message` は上書きできない。 */
+    /** 応答の JSON に足す項目。`error`・`message`・`retryAfterSeconds` は上書きできない。 */
     public details?: Record<string, unknown>,
   ) {
     super(message);
@@ -20,7 +20,7 @@ export class ApiError extends Error {
 export const retryAfterSeconds = (remainingMs: number): number =>
   Math.max(1, Math.ceil(remainingMs / 1000));
 
-/** 機能側の回数制限で返す 429。express-rate-limit の枠と同じく、待つ秒数を必ず付ける。 */
+/** 429 はすべてこれで返す（機能側の回数制限も middleware/rateLimit.ts の枠も）。待つ秒数を必ず付ける。 */
 export const rateLimitedError = (
   error: string,
   message: string,
@@ -41,5 +41,9 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
       ...(err instanceof ApiError && status !== 500 ? err.details : undefined),
       error,
       message: status === 500 ? "Service temporarily unavailable" : err.message,
+      // PDS の中継など、ヘッダーがブラウザまで届かない経路でも待つ秒数を読めるようにする。
+      ...(err instanceof ApiError && err.retryAfterSeconds !== undefined
+        ? { retryAfterSeconds: err.retryAfterSeconds }
+        : undefined),
     });
 };

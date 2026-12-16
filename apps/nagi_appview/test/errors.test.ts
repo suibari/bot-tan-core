@@ -34,7 +34,11 @@ test("rate limited errors carry Retry-After", async () => {
   const res = await serve(rateLimitedError("rate_limited", "slow down", 12_300));
   assert.equal(res.status, 429);
   assert.equal(res.headers.get("retry-after"), "13");
-  assert.deepEqual(await res.json(), { error: "rate_limited", message: "slow down" });
+  assert.deepEqual(await res.json(), {
+    error: "rate_limited",
+    message: "slow down",
+    retryAfterSeconds: 13,
+  });
 });
 
 test("other errors have no Retry-After", async () => {

@@ -8,8 +8,33 @@ import {
   type Options,
   type Store,
 } from "express-rate-limit";
+import { rateLimitedError } from "./errors.js";
+import type { RateLimitBucket, RateLimitedRequest } from "./rateLimitStats.js";
 
 type LimiterOptions = Partial<Options>;
+
+/**
+ * 枠を超えたときの応答。既定の英文テキストではなく、機能側の 429 と同じ形の JSON にして、
+ * 待つ秒数を本文にも入れる（errorHandler）。
+ *
+ * コードは機能側の `rate_limited` と分ける。クライアントは `rate_limited` を
+ * 「その機能の回数制限」と読んで、専用の文言を出すことがある。
+ */
+const rejectLimited: Options["handler"] = (req, _res, next, used) => {
+  const info = (req as unknown as Record<string, ClientRateLimitInfo | undefined>)[
+    used.requestPropertyName
+  ];
+  const remainingMs = info?.resetTime
+    ? info.resetTime.getTime() - Date.now()
+    : used.windowMs;
+  (next as (error: unknown) => void)(
+    rateLimitedError(
+      "RateLimitExceeded",
+      "Too many requests, please try again later.",
+      remainingMs,
+    ),
+  );
+};
 
 /**
  * AppView のレート制限はすべてここで作る。
@@ -26,6 +51,7 @@ export function createRateLimit(
   return rateLimit({
     standardHeaders: "draft-8",
     legacyHeaders: false,
+    handler: rejectLimited,
     ...rest,
     skip: (req, res) => (!enabled ? true : skip ? skip(req, res) : false),
   });
@@ -114,12 +140,16 @@ export type XrpcRateLimitOptions = {
   enabled: boolean;
   /** Bearer をこのリクエストの lxm で検証し、iss を返す。Bearer が無ければ undefined。 */
   verify: (req: RateLimitRequest) => Promise<string> | undefined;
-  /** API 全体の枠（閲覧者ごと・1分あたり）。 */
+  /** API 全体の枠のうち、検証した DID ごとに数える分（1分あたり）。 */
   limit: number;
+  /** API 全体の枠のうち、IP ごとに数える分（未ログイン、検証を通らない Bearer、did:web）。 */
+  guestLimit: number;
   /** 絵文字の読み取りの枠（isEmojiReadRequest）。 */
   emojiReadLimit: number;
   /** 検証に失敗した Bearer の枠（IP ごと・1分あたり）。超えると検証せずに 429。 */
   authFailureLimit: number;
+  /** 429 を返すたびに呼ぶ（集計用、rateLimitStats.ts）。 */
+  onLimited?: (request: RateLimitedRequest) => void;
 };
 
 /**
@@ -132,12 +162,24 @@ export type XrpcRateLimitOptions = {
  *    戻し、通らなければそのまま失敗として残す。
  *    401 にするかはルートの optional/requiredServiceAuth が決める。検証結果は
  *    verifyServiceAuth がリクエストごとに覚えるので、ルート側で DID 解決をやり直さない。
- * 3. 絵文字の読み取りと API 全体の枠を、2 のキーで数える。
+ * 3. 絵文字の読み取りと API 全体の枠を、2 のキーで数える。API 全体の枠は、DID で
+ *    数えるときと IP で数えるときで上限が違う（limit / guestLimit）。
  */
 export function createXrpcRateLimits(
   options: XrpcRateLimitOptions,
 ): RequestHandler[] {
   const { enabled } = options;
+  const limitedHandler =
+    (bucket: RateLimitBucket): Options["handler"] =>
+    (req, res, next, used) => {
+      options.onLimited?.({
+        bucket,
+        key: viewerKey(req),
+        verified: verifiedKeys.has(req),
+        path: asRequest(req).path,
+      });
+      rejectLimited(req, res, next, used);
+    };
   const failures = new AuthFailureStore();
   const authFailureGate = createRateLimit(enabled, {
     windowMs: 60_000,
@@ -146,6 +188,7 @@ export function createXrpcRateLimits(
     store: failures,
     requestPropertyName: AUTH_FAILURE_INFO,
     skip: (req) => !hasBearer(req),
+    handler: limitedHandler("auth_failure"),
   });
   const identifyViewer: RequestHandler = async (req, _res, next) => {
     // 開発環境では数えないので、検証もルート側に任せる。
@@ -174,12 +217,14 @@ export function createXrpcRateLimits(
       limit: options.emojiReadLimit,
       keyGenerator: viewerKey,
       skip: (req) => !isEmojiReadRequest(req),
+      handler: limitedHandler("emoji_read"),
     }),
     createRateLimit(enabled, {
       windowMs: 60_000,
-      limit: options.limit,
+      limit: (req) => (verifiedKeys.has(req) ? options.limit : options.guestLimit),
       keyGenerator: viewerKey,
       skip: (req) => isEmojiReadRequest(req),
+      handler: limitedHandler("general"),
     }),
   ];
 }
@@ -189,7 +234,7 @@ export function createXrpcRateLimits(
  *
  * クライアントは起動時にお気に入り・使用履歴のカスタム絵文字を1件ずつ getEmoji で
  * 確かめ直し、ピッカーは一覧をスクロールで searchEmojis し続ける。API 全体の
- * 60回/分の枠を共有すると、絵文字が多い人ほど開いた直後にタイムラインごと 429 になる。
+ * 枠を共有すると、絵文字が多い人ほど開いた直後にタイムラインごと 429 になる。
  * 意味検索（semantic=true）は埋め込み生成で Ollama を叩くので、こちらには入れない。
  */
 export function isEmojiReadRequest(request: unknown): boolean {
