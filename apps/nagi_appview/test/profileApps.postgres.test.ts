@@ -55,11 +55,6 @@ before(async () => {
         .join(", ")})`,
     );
   }
-  // なうぷれあっとの表。このリポジトリの管理外なので、読む列だけを本番と同じ型で作る。
-  await client`drop schema if exists nowplayingat cascade`;
-  await client`create schema nowplayingat`;
-  await client`create table nowplayingat.sessions
-    (did text primary key, hide_from_feed boolean not null default false)`;
   // この機能の表だけは、移行ファイルそのもので作る。
   for (const file of ["0119_actor_apps.sql", "0120_actor_apps_choices.sql"])
     await client.unsafe(
@@ -73,7 +68,7 @@ after(() => client.end());
 
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.actors, nagi.registrations, nagi.actor_apps, nagi.posts, nagi.operator_actions, nowplayingat.sessions`;
+  await client`truncate nagi.actors, nagi.registrations, nagi.actor_apps, nagi.posts, nagi.operator_actions`;
   await client`insert into nagi.actors (did, handle, pds_url, status) values (${ALICE}, 'alice.test', 'https://pds.test', 'active')`;
   await client`insert into nagi.registrations (did, registered_at, terms_version) values (${ALICE}, now(), 'test')`;
 });
@@ -300,44 +295,4 @@ test("姉妹アプリは既定で出し、1つずつ止めて戻せる", { skip 
   await putProfileAppChoice(ALICE, { id: "trilinesat", shown: true });
   assert.deepEqual(await ids(ALICE, NOW), ["trilinesat"]);
   assert.deepEqual(await choices(later), [["meyasuat", false]]);
-});
-
-test("なうぷれあっとで再生履歴を表示しない人には、判定が残っていても出さない", { skip }, async () => {
-  const settings = async () =>
-    (await getProfileAppSettings(ALICE, NOW)).profileAppChoices.map(({ id }) => id);
-  const played = found({ nowplayingat: daysAgo(1), attrpg: daysAgo(2) });
-  await actorAppsTick(NOW, async () => played);
-
-  // なうぷれあっとにログインしたことが無い人。
-  assert.deepEqual(await ids(ALICE, NOW), ["attrpg"]);
-
-  await client`insert into nowplayingat.sessions (did, hide_from_feed) values (${ALICE}, false), ('did:plc:other', true)`;
-  assert.deepEqual(await ids(ALICE, NOW), ["nowplayingat", "attrpg"]);
-
-  // 判定し直すのを待たずに、次の表示から消える。
-  await client`update nowplayingat.sessions set hide_from_feed = true where did = ${ALICE}`;
-  assert.deepEqual(await ids(ALICE, NOW), ["attrpg"]);
-  assert.deepEqual((await getProfileApps(ALICE, NOW)).map(({ id }) => id), ["attrpg"]);
-  assert.deepEqual(await settings(), ["attrpg"]);
-
-  // Nagi でスイッチを入れ直しても、なうぷれあっとの設定を上書きしない。
-  await putProfileAppChoice(ALICE, { id: "nowplayingat", shown: true });
-  assert.deepEqual(await ids(ALICE, NOW), ["attrpg"]);
-
-  await client`update nowplayingat.sessions set hide_from_feed = false where did = ${ALICE}`;
-  assert.deepEqual(await ids(ALICE, NOW), ["nowplayingat", "attrpg"]);
-});
-
-test("なうぷれあっとの設定を読めなければ出さず、ほかのアプリは出す", { skip }, async () => {
-  await client`insert into nowplayingat.sessions (did) values (${ALICE})`;
-  await actorAppsTick(NOW, async () =>
-    found({ nowplayingat: daysAgo(1), attrpg: daysAgo(2) }),
-  );
-  assert.deepEqual(await ids(ALICE, NOW), ["nowplayingat", "attrpg"]);
-  await client`alter table nowplayingat.sessions rename to sessions_away`;
-  try {
-    assert.deepEqual(await ids(ALICE, NOW), ["attrpg"]);
-  } finally {
-    await client`alter table nowplayingat.sessions_away rename to sessions`;
-  }
 });

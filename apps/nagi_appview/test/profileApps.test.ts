@@ -290,6 +290,8 @@ test("あっとTRPG：編集が最近なら使っているとみなし、知ら�
 const PLAY = "fm.teal.feed.play";
 const PLAY_ALPHA = "fm.teal.alpha.feed.play";
 const HISTORY = "com.suibari.nowplayingat.history";
+const PLAYER = "com.suibari.nowplayingat.config";
+const visible = { [PLAYER]: [{ rkey: "self", value: { hideFromFeed: false } }] };
 const play = (n: number, age: number, extra: object = {}) => ({
   rkey: `p${n}`,
   value: {
@@ -303,6 +305,7 @@ const play = (n: number, age: number, extra: object = {}) => ({
 test("なうぷれあっと：Blueskyへ投稿していなくても、最後に再生した曲を返す", async () => {
   const records = pds({
     [OWNER]: {
+      ...visible,
       [PLAY]: [play(1, 5), play(2, 2)],
       // 投稿した記録があっても、新しい再生を優先する。
       "com.suibari.nowplayingat.share": [{ rkey: "s", value: { createdAt: daysAgo(5) } }],
@@ -317,7 +320,7 @@ test("なうぷれあっと：Blueskyへ投稿していなくても、最後に�
     title: "曲2",
     note: "歌手A, 歌手B",
   });
-  assert.deepEqual(records.read, [PLAY]);
+  assert.deepEqual(records.read, [PLAYER, PLAY]);
 });
 
 test("なうぷれあっと：改名前の形式と以前の形式も合わせて、最も新しい再生を選ぶ", async () => {
@@ -326,11 +329,11 @@ test("なうぷれあっと：改名前の形式と以前の形式も合わせ�
   ];
   const alpha = [play(2, 2, { artists: undefined, artistNames: ["歌手C"] })];
   const first = await readApp("nowplayingat", {
-    [OWNER]: { [PLAY]: [play(1, 3)], [PLAY_ALPHA]: alpha, [HISTORY]: history(4) },
+    [OWNER]: { ...visible, [PLAY]: [play(1, 3)], [PLAY_ALPHA]: alpha, [HISTORY]: history(4) },
   });
   assert.deepEqual([first?.content?.title, first?.content?.note], ["曲2", "歌手C"]);
   const second = await readApp("nowplayingat", {
-    [OWNER]: { [PLAY]: [play(1, 3)], [HISTORY]: history(1) },
+    [OWNER]: { ...visible, [PLAY]: [play(1, 3)], [HISTORY]: history(1) },
   });
   assert.deepEqual([second?.usedAt, second?.content?.title], [daysAgo(1), "昔の曲"]);
 });
@@ -339,6 +342,7 @@ test("なうぷれあっと：90日より前・未来・曲名の無い再生は
   assert.equal(
     await readApp("nowplayingat", {
       [OWNER]: {
+      ...visible,
         [PLAY]: [play(1, 91), play(2, -2), play(3, 1, { trackName: " " }), play(4, 1, { playedTime: "x" })],
         [HISTORY]: [{ rkey: "h", value: { track: "昔の曲", postedAt: daysAgo(120) } }],
       },
@@ -351,13 +355,35 @@ test("なうぷれあっと：再生した時刻の無い記録は、rkey の時
   const withoutTime = (rkey: string) => ({ ...play(1, 0, { playedTime: undefined }), rkey });
   // 実際の再生記録の rkey と、その記録の playedTime。
   const use = await readApp("nowplayingat", {
-    [OWNER]: { [PLAY]: [withoutTime("3n4pflr27k2oh")] },
+    [OWNER]: { ...visible, [PLAY]: [withoutTime("3n4pflr27k2oh")] },
   });
   assert.deepEqual([use?.usedAt, use?.content?.title], ["2026-12-15T11:59:20.000Z", "曲1"]);
   assert.equal(
-    await readApp("nowplayingat", { [OWNER]: { [PLAY]: [withoutTime("self")] } }),
+    await readApp("nowplayingat", { [OWNER]: { ...visible, [PLAY]: [withoutTime("self")] } }),
     undefined,
   );
+});
+
+test("なうぷれあっと：表示してよいと書いてある人だけを出し、ほかの人の再生は読まない", async () => {
+  const readWith = async (config: object[], broken: string[] = []) => {
+    const records = pds(
+      { [OWNER]: { [PLAYER]: config.map((value, n) => ({ rkey: `c${n}`, value })), [PLAY]: [play(1, 1)] } },
+      broken,
+    );
+    const { lastUsed, failed } = await detectApps(actor, NOW, PROFILE_APPS, contextOf(records));
+    return { used: "nowplayingat" in lastUsed, failed, readPlays: records.read.includes(PLAY) };
+  };
+  const hidden = { used: false, failed: [], readPlays: false };
+  assert.deepEqual(await readWith([{ hideFromFeed: false }]), { ...hidden, used: true, readPlays: true });
+  assert.deepEqual(await readWith([{ hideFromFeed: true }]), hidden);
+  // なうぷれあっとがまだ設定を書き写していない人。非表示にしているかもしれない。
+  assert.deepEqual(await readWith([{ hubRef: "at://hub" }]), hidden);
+  // なうぷれあっとを使わず、teal の別のアプリだけを使っている人。
+  assert.deepEqual(await readWith([]), hidden);
+  assert.deepEqual(await readWith([{ hideFromFeed: "false" }]), hidden);
+  assert.deepEqual(await readWith([{ hideFromFeed: true }, { hideFromFeed: false }]), hidden);
+  // 設定を読めないときは、前の判定も残さない（failed に入れない）。
+  assert.deepEqual(await readWith([{ hideFromFeed: false }], [PLAYER]), hidden);
 });
 
 const DECK = "com.suibari.ankiat.deck";
