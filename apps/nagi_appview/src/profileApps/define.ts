@@ -4,6 +4,7 @@ import type {
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { parseRecordUri } from "../ingest/recordUri.js";
 import { resolvePdsUrl } from "../util/pds.js";
+import { verifyPublication } from "../util/publicationProof.js";
 import {
   publicRecords,
   type PublicRecord,
@@ -13,10 +14,17 @@ import {
 /**
  * プロフィールの「使っているアプリ」の定義（nagi_client PROFILE-13・PROFILE-14）。
  *
- * アプリを足すには、apps/ に定義を1つ書いて registry.ts に並べ、assets/app-icons/<id>.png を置く。
+ * 姉妹アプリを足すには、apps/ に定義を1つ書いて registry.ts に並べ、assets/app-icons/<id>.png を置く。
+ * ほかの開発元のアプリは、審査済みの一覧（reviewed/apps.ts）に足す。
  * 名前・リンク・アイコン・中身はここから返し、クライアントは共通の部品で描く。
  */
-type Common = { id: string; name: LocalizedText; url: string };
+type Common = {
+  id: string;
+  name: LocalizedText;
+  url?: string;
+  /** 本人が選んだときだけ出すアプリ（PROFILE-17）。審査済みの一覧（reviewed/）だけが付ける。 */
+  optional?: { description: LocalizedText };
+};
 /** 読み出し時に、AppView の DB だけで判定できるアプリ。 */
 export type NagiAppDefinition = Common & {
   source: "nagi";
@@ -89,6 +97,8 @@ export type AppContext = {
     collections: readonly string[],
   ): Promise<PublicRecord | undefined>;
   recent(value: unknown): string | undefined;
+  /** 発行物のドメインが、その発行物のレコードを指しているか。 */
+  verifyPublication(publication: URL, uri: string): Promise<boolean>;
 };
 
 export async function createContext(
@@ -96,6 +106,7 @@ export async function createContext(
   now: Date,
   records: PublicRecordReader = publicRecords,
   resolvePds: (did: string) => Promise<URL> = resolvePdsUrl,
+  verify: AppContext["verifyPublication"] = verifyPublication,
 ): Promise<AppContext> {
   const collections = new Set(await records.collections(actor.pdsUrl, actor.did));
   return {
@@ -116,5 +127,6 @@ export async function createContext(
       return records.get(pds, ref.did, ref.collection, ref.rkey);
     },
     recent: (value) => recentTime(value, now),
+    verifyPublication: (publication, uri) => verify(publication, uri),
   };
 }

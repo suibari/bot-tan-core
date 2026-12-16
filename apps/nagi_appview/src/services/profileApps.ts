@@ -1,9 +1,10 @@
 import type {
+  OptionalProfileApp,
   ProfileAppSummary,
   ProfileAppView,
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { db, nagiActorApps, nagiActors } from "@bsky-affirmative-bot/database";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   createContext,
   recentTime,
@@ -25,14 +26,18 @@ import { PROFILE_APPS } from "../profileApps/registry.js";
 const summary = ({ id, name, url }: AppDefinition): ProfileAppSummary => ({
   id,
   name,
-  url,
+  ...(url ? { url } : {}),
   icon: `/api/app-icon/${id}`,
 });
 
 const loadState = async (did: string) =>
   (
     await db
-      .select({ hidden: nagiActorApps.hidden, lastUsed: nagiActorApps.lastUsed })
+      .select({
+        hidden: nagiActorApps.hidden,
+        lastUsed: nagiActorApps.lastUsed,
+        selected: nagiActorApps.selected,
+      })
       .from(nagiActorApps)
       .where(eq(nagiActorApps.did, did))
       .limit(1)
@@ -55,6 +60,7 @@ async function activeApps(
   if (state?.hidden) return [];
   return apps
     .flatMap((app, index) => {
+      if (app.optional && !state?.selected.includes(app.id)) return [];
       const use = uses[index];
       const usedAt =
         app.source === "nagi"
@@ -182,8 +188,48 @@ export async function getProfileApps(
   return active.flatMap(({ app }) => views.find(({ id }) => id === app.id) ?? []);
 }
 
-export async function getShowProfileApps(did: string): Promise<boolean> {
-  return !(await loadState(did))?.hidden;
+export type ProfileAppSettings = {
+  showProfileApps: boolean;
+  optionalProfileApps: OptionalProfileApp[];
+};
+
+/** 本人の設定。候補は選んでいないアプリの利用を含むので、本人以外に返さないこと（PROFILE-17）。 */
+export async function getProfileAppSettings(
+  did: string,
+  now: Date = new Date(),
+  apps: readonly AppDefinition[] = PROFILE_APPS,
+): Promise<ProfileAppSettings> {
+  const state = await loadState(did);
+  return {
+    showProfileApps: !state?.hidden,
+    optionalProfileApps: apps.flatMap((app) => {
+      if (!app.optional) return [];
+      const selected = state?.selected.includes(app.id) ?? false;
+      return selected || recentTime(state?.lastUsed[app.id], now)
+        ? [{ ...summary(app), description: app.optional.description, selected }]
+        : [];
+    }),
+  };
+}
+
+export const isOptionalApp = (id: unknown): id is string =>
+  PROFILE_APPS.some((app) => app.optional && app.id === id);
+
+/** 1アプリずつ書く。別の端末で選んだものを消さないよう、配列ごと置き換えない。 */
+export async function putProfileAppSelection(
+  did: string,
+  { id, selected }: { id: string; selected: boolean },
+) {
+  const without = sql`array_remove(${nagiActorApps.selected}, ${id}::text)`;
+  await db
+    .insert(nagiActorApps)
+    .values({ did, selected: selected ? [id] : [] })
+    .onConflictDoUpdate({
+      target: nagiActorApps.did,
+      set: {
+        selected: selected ? sql`array_append(${without}, ${id}::text)` : without,
+      },
+    });
 }
 
 export async function putShowProfileApps(did: string, show: boolean) {

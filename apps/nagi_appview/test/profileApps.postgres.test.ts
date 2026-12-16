@@ -15,8 +15,13 @@ const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig, PgTable } = await import("drizzle-orm/pg-core");
 const { is } = await import("drizzle-orm");
-const { getActiveApps, getProfileApps, getShowProfileApps, putShowProfileApps } =
-  await import("../src/services/profileApps.js");
+const {
+  getActiveApps,
+  getProfileAppSettings,
+  getProfileApps,
+  putProfileAppSelection,
+  putShowProfileApps,
+} = await import("../src/services/profileApps.js");
 const { actorAppsTick, selectDueActors } = await import(
   "../src/ingest/actorAppsWorker.js"
 );
@@ -51,12 +56,13 @@ before(async () => {
     );
   }
   // この機能の表だけは、移行ファイルそのもので作る。
-  await client.unsafe(
-    await readFile(
-      new URL("../../../packages/database/drizzle/0119_actor_apps.sql", import.meta.url),
-      "utf8",
-    ),
-  );
+  for (const file of ["0119_actor_apps.sql", "0120_actor_apps_selected.sql"])
+    await client.unsafe(
+      await readFile(
+        new URL(`../../../packages/database/drizzle/${file}`, import.meta.url),
+        "utf8",
+      ),
+    );
 });
 after(() => client.end());
 
@@ -178,9 +184,9 @@ test("判定の途中で退会した人の行を作り直さない", { skip }, a
 test("表示しない設定にすると、中身もアイコンも返さず判定もしない", { skip }, async () => {
   await diary("new", 1);
   await actorAppsTick(NOW, async () => found({ attrpg: daysAgo(1) }));
-  assert.equal(await getShowProfileApps(ALICE), true);
+  assert.equal((await getProfileAppSettings(ALICE)).showProfileApps, true);
   await putShowProfileApps(ALICE, false);
-  assert.equal(await getShowProfileApps(ALICE), false);
+  assert.equal((await getProfileAppSettings(ALICE)).showProfileApps, false);
   assert.deepEqual(await ids(ALICE, NOW), []);
   assert.deepEqual(await getProfileApps(ALICE, NOW), []);
   const later = new Date(NOW.getTime() + 7 * 60 * 60_000);
@@ -215,4 +221,45 @@ test("getProfileApps は認証なしで呼べて、actor が無ければ 400", {
   } finally {
     server.close();
   }
+});
+
+test("ほかの開発元のアプリは、選ぶまで本人の設定にだけ候補として出す", { skip }, async () => {
+  const optional = async (now = NOW) =>
+    (await getProfileAppSettings(ALICE, now)).optionalProfileApps.map(
+      ({ id, selected }) => [id, selected],
+    );
+  assert.deepEqual(await optional(), []);
+  await actorAppsTick(NOW, async () =>
+    found({ tangled: daysAgo(1), "standard-blog": daysAgo(4), ankiat: daysAgo(2) }),
+  );
+  assert.deepEqual(await ids(ALICE, NOW), ["ankiat"]);
+  assert.deepEqual(await optional(), [["standard-blog", false], ["tangled", false]]);
+
+  // 1つずつ選ぶ。同じ操作を繰り返しても、ほかの選択を消さない。
+  await Promise.all([
+    putProfileAppSelection(ALICE, { id: "tangled", selected: true }),
+    putProfileAppSelection(ALICE, { id: "standard-blog", selected: true }),
+  ]);
+  await putProfileAppSelection(ALICE, { id: "tangled", selected: true });
+  assert.deepEqual(await ids(ALICE, NOW), ["tangled", "ankiat", "standard-blog"]);
+  await putProfileAppSelection(ALICE, { id: "standard-blog", selected: false });
+  assert.deepEqual(await ids(ALICE, NOW), ["tangled", "ankiat"]);
+
+  // 判定し直しても選択は残り、使わなくなったアプリは設定にだけ残る。
+  const later = new Date(NOW.getTime() + 100 * 86_400_000);
+  await actorAppsTick(later, async () => found({}));
+  assert.deepEqual(await ids(ALICE, later), []);
+  assert.deepEqual(await optional(later), [["tangled", true]]);
+});
+
+test("何も判定していない人も選択を保存でき、全体を止めても選択は残る", { skip }, async () => {
+  await putProfileAppSelection(ALICE, { id: "tangled", selected: true });
+  await putShowProfileApps(ALICE, false);
+  const settings = await getProfileAppSettings(ALICE, NOW);
+  assert.equal(settings.showProfileApps, false);
+  assert.deepEqual(settings.optionalProfileApps.map(({ id }) => id), ["tangled"]);
+  await client`update nagi.actor_apps set last_used = ${JSON.stringify({ tangled: daysAgo(1) })}::jsonb`;
+  assert.deepEqual(await ids(ALICE, NOW), []);
+  await putShowProfileApps(ALICE, true);
+  assert.deepEqual(await ids(ALICE, NOW), ["tangled"]);
 });
