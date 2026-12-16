@@ -154,6 +154,7 @@ import {
   putDraft,
 } from "../queries/drafts.js";
 import { getProfileWebsiteCard } from "../services/profileWebsite.js";
+import { getProfileApps } from "../services/profileApps.js";
 import { config } from "../config.js";
 import {
   getMyNewsSubmissions,
@@ -595,6 +596,19 @@ xrpc.get(`/${NAGI.getProfileWebsite}`, async (req, res, next) => {
     const did = await resolveActorDid(actorParam);
     const card = await getProfileWebsiteCard(did);
     res.set("Cache-Control", "public, max-age=60").json({ card });
+  } catch (e) {
+    next(e);
+  }
+});
+xrpc.get(`/${NAGI.getProfileApps}`, async (req, res, next) => {
+  try {
+    const actorParam = String(req.query.actor ?? "");
+    if (!actorParam)
+      throw new ApiError(400, "invalid_request", "actor is required");
+    const did = await resolveActorDid(actorParam);
+    res
+      .set("Cache-Control", "public, max-age=60")
+      .json({ apps: await getProfileApps(did) });
   } catch (e) {
     next(e);
   }

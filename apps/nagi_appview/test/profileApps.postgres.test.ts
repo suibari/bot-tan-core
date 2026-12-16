@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { after, before, beforeEach, test } from "node:test";
+
+// 使い捨ての専用 DB でだけ走らせる。
+//   NAGI_ACTOR_APPS_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5433/nagi_actor_apps_test
+const testUrl = process.env.NAGI_ACTOR_APPS_TEST_DATABASE_URL;
+if (testUrl) assert.equal(new URL(testUrl).pathname, "/nagi_actor_apps_test");
+process.env.DATABASE_URL =
+  testUrl ?? "postgres://user:pass@localhost:5432/nagi_actor_apps_test";
+process.env.NAGI_BOT_DID = "did:plc:bot";
+
+const database = await import("@bsky-affirmative-bot/database");
+const { client } = database;
+const { getTableConfig, PgTable } = await import("drizzle-orm/pg-core");
+const { is } = await import("drizzle-orm");
+const { getActiveApps, getProfileApps, getShowProfileApps, putShowProfileApps } =
+  await import("../src/services/profileApps.js");
+const { actorAppsTick, selectDueActors } = await import(
+  "../src/ingest/actorAppsWorker.js"
+);
+const { createPublicApp } = await import("../src/app.js");
+
+const skip = testUrl ? false : "NAGI_ACTOR_APPS_TEST_DATABASE_URL が未設定";
+const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
+const ALICE = "did:plc:alice";
+const NOW = new Date("2026-12-16T00:00:00Z");
+const ids = async (did: string, now: Date) =>
+  (await getActiveApps(did, now)).map(({ id }) => id);
+const found = (lastUsed: Record<string, string>, failed: string[] = []) => ({
+  lastUsed,
+  failed,
+});
+const daysAgo = (days: number) =>
+  new Date(NOW.getTime() - days * 86_400_000).toISOString();
+
+before(async () => {
+  if (!testUrl) return;
+  await client`create extension if not exists vector`;
+  for (const table of Object.values(database)) {
+    if (!is(table, PgTable)) continue;
+    const { schema = "public", name, columns } = getTableConfig(table);
+    await client.unsafe(`create schema if not exists ${quote(schema)}`);
+    await client.unsafe(`drop table if exists ${quote(schema)}.${quote(name)} cascade`);
+    if (name === "actor_apps") continue;
+    await client.unsafe(
+      `create table ${quote(schema)}.${quote(name)} (${columns
+        .map((c) => `${quote(c.name)} ${"enum" in c ? "text" : c.getSQLType()}`)
+        .join(", ")})`,
+    );
+  }
+  // この機能の表だけは、移行ファイルそのもので作る。
+  await client.unsafe(
+    await readFile(
+      new URL("../../../packages/database/drizzle/0119_actor_apps.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+});
+after(() => client.end());
+
+beforeEach(async () => {
+  if (!testUrl) return;
+  await client`truncate nagi.actors, nagi.registrations, nagi.actor_apps, nagi.posts, nagi.operator_actions`;
+  await client`insert into nagi.actors (did, handle, pds_url, status) values (${ALICE}, 'alice.test', 'https://pds.test', 'active')`;
+  await client`insert into nagi.registrations (did, registered_at, terms_version) values (${ALICE}, now(), 'test')`;
+});
+
+const diary = async (
+  rkey: string,
+  age: number,
+  opts: { labels?: string[]; deleted?: boolean; unmoderated?: boolean; indexedAge?: number } = {},
+) => {
+  const record = { trilines: { lines: [{ text: `${rkey}の1行目`, imageIndex: 0 }, { text: "2行目" }] } };
+  const images = [{ image: { ref: { $link: "bafyimage" } }, alt: "空" }];
+  await client`insert into nagi.posts
+    (uri, cid, did, text, record_json, embed_images, kossori, record_created_at, indexed_at,
+     moderation_version, moderation_labels, self_labels, deleted_at)
+    values (${`at://${ALICE}/com.suibari.trilinesat.diary/${rkey}`}, 'cid', ${ALICE}, '本文',
+      ${JSON.stringify(record)}::jsonb, ${JSON.stringify(images)}::jsonb, false, ${daysAgo(age)}, ${daysAgo(opts.indexedAge ?? age)},
+      ${opts.unmoderated ? null : "v1"}, ${opts.labels ?? []}, ${[]}, ${opts.deleted ? daysAgo(0) : null})`;
+};
+
+test("3行日記は、Nagiに公開した直近90日の最新の日記を返す", { skip }, async () => {
+  await diary("old", 20);
+  await diary("new", 3);
+  assert.deepEqual(await ids(ALICE, NOW), ["trilinesat"]);
+  assert.deepEqual(await getProfileApps(ALICE, NOW), [
+    {
+      id: "trilinesat",
+      name: { ja: "3行日記", en: "3 Lines diary" },
+      url: "https://trilinesat.suibari.com",
+      icon: "/api/app-icon/trilinesat",
+      usedAt: daysAgo(3),
+      content: {
+        href: `https://trilinesat.suibari.com/entry/${ALICE}/new`,
+        diaryUri: `at://${ALICE}/com.suibari.trilinesat.diary/new`,
+        items: [
+          {
+            label: "1",
+            text: "newの1行目",
+            image: { url: `/api/blob/${encodeURIComponent(ALICE)}/bafyimage`, alt: "空" },
+          },
+          { label: "2", text: "2行目" },
+        ],
+      },
+    },
+  ]);
+});
+
+test("見せられない日記と古い日記は、使っている根拠にしない", { skip }, async () => {
+  await diary("adult", 1, { labels: ["porn"] });
+  await diary("deleted", 1, { deleted: true });
+  await diary("pending", 1, { unmoderated: true });
+  await diary("ancient", 91);
+  await diary("future", -900, { indexedAge: 200 });
+  await diary("hidden", 1);
+  await client`insert into nagi.operator_actions (target_type, target_key, action)
+    values ('post', ${`at://${ALICE}/com.suibari.trilinesat.diary/hidden`}, 'hide')`;
+  assert.deepEqual(await ids(ALICE, NOW), []);
+});
+
+test("判定は登録済みの人だけを対象に保存し、読めなければ前の結果を残す", { skip }, async () => {
+  await client`insert into nagi.actors (did, handle, pds_url, status) values ('did:plc:stranger', 's.test', 'https://pds.test', 'active')`;
+  const seen: string[] = [];
+  const detect = async ({ did }: { did: string }) => {
+    seen.push(did);
+    return found({ meyasuat: daysAgo(10), attrpg: daysAgo(2) });
+  };
+  assert.equal(await actorAppsTick(NOW, detect), 1);
+  assert.deepEqual(seen, [ALICE]);
+  assert.deepEqual(await ids(ALICE, NOW), ["attrpg", "meyasuat"]);
+  // 見直しの間隔が来るまでは選ばない。
+  assert.deepEqual(await selectDueActors(NOW), []);
+
+  const later = new Date(NOW.getTime() + 7 * 60 * 60_000);
+  assert.equal(
+    await actorAppsTick(later, async () => {
+      throw new Error("PDS is down");
+    }),
+    1,
+  );
+  assert.deepEqual(await ids(ALICE, later), ["attrpg", "meyasuat"]);
+  assert.deepEqual(await selectDueActors(later), []);
+
+  // 判定し直さなくても、90日を過ぎたものから消える。
+  const muchLater = new Date(NOW.getTime() + 85 * 86_400_000);
+  assert.deepEqual(await ids(ALICE, muchLater), ["attrpg"]);
+
+  // 読めて何も無ければ消える。
+  await actorAppsTick(muchLater, async () => found({}));
+  assert.deepEqual(await ids(ALICE, NOW), []);
+});
+
+test("読めなかったアプリだけ前の判定を残し、登録に無いアプリは返さない", { skip }, async () => {
+  await actorAppsTick(NOW, async () =>
+    found({ meyasuat: daysAgo(10), attrpg: daysAgo(2), retired: daysAgo(1) }),
+  );
+  const later = new Date(NOW.getTime() + 7 * 60 * 60_000);
+  await actorAppsTick(later, async () => found({ ankiat: daysAgo(1) }, ["meyasuat"]));
+  assert.deepEqual(await ids(ALICE, later), ["ankiat", "meyasuat"]);
+  await actorAppsTick(new Date(later.getTime() + 7 * 60 * 60_000), async () =>
+    found({ retired: daysAgo(1) }),
+  );
+  assert.deepEqual(await ids(ALICE, later), []);
+});
+
+test("判定の途中で退会した人の行を作り直さない", { skip }, async () => {
+  await actorAppsTick(NOW, async () => {
+    await client`delete from nagi.registrations where did = ${ALICE}`;
+    return found({ attrpg: daysAgo(1) });
+  });
+  const rows = await client`select * from nagi.actor_apps`;
+  assert.equal(rows.length, 0);
+});
+
+test("表示しない設定にすると、中身もアイコンも返さず判定もしない", { skip }, async () => {
+  await diary("new", 1);
+  await actorAppsTick(NOW, async () => found({ attrpg: daysAgo(1) }));
+  assert.equal(await getShowProfileApps(ALICE), true);
+  await putShowProfileApps(ALICE, false);
+  assert.equal(await getShowProfileApps(ALICE), false);
+  assert.deepEqual(await ids(ALICE, NOW), []);
+  assert.deepEqual(await getProfileApps(ALICE, NOW), []);
+  const later = new Date(NOW.getTime() + 7 * 60 * 60_000);
+  assert.deepEqual(await selectDueActors(later), []);
+  await putShowProfileApps(ALICE, true);
+  assert.deepEqual(await ids(ALICE, NOW), ["trilinesat", "attrpg"]);
+});
+
+test("getProfileApps は認証なしで呼べて、actor が無ければ 400", { skip }, async () => {
+  const server = createPublicApp().listen(0, "127.0.0.1");
+  try {
+    await new Promise((resolve) => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/xrpc/com.suibari.nagi.getProfileApps`;
+    assert.equal((await fetch(base)).status, 400);
+    const response = await fetch(`${base}?actor=${encodeURIComponent(ALICE)}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { apps: [] });
+    // getProfile も同じ判定を載せる。実時刻で引くので、日付は now() で入れる。
+    await client`insert into nagi.actor_apps (did, last_used) values (${ALICE}, ${JSON.stringify({ meyasuat: new Date().toISOString() })}::jsonb)`;
+    const profile = await fetch(
+      base.replace("getProfileApps", "getProfile") + `?actor=${encodeURIComponent(ALICE)}&limit=1`,
+    );
+    assert.equal(profile.status, 200);
+    assert.deepEqual((await profile.json()).profile.apps, [
+      {
+        id: "meyasuat",
+        name: { ja: "めやすあっと", en: "MeyasuAt" },
+        url: "https://meyasuat.suibari.com",
+        icon: "/api/app-icon/meyasuat",
+      },
+    ]);
+  } finally {
+    server.close();
+  }
+});

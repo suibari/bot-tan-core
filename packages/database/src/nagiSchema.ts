@@ -1844,6 +1844,24 @@ export const nagiPreferredNames = nagiSchema.table("preferred_names", {
     .notNull(),
 });
 
+/**
+ * プロフィールに出す「使っているアプリ」（nagi_client PROFILE-13）。
+ *
+ * last_used は { アプリID: 最後に使った日時（ISO） }。AppView の判定ワーカーが本人の PDS の
+ * 公開レコードを読んで書く。中身そのものは持たない。3行日記は posts に取り込み済みなので入れない。
+ * hidden は本人の「表示しない」の設定で、ワーカーは書き換えない。
+ */
+export const nagiActorApps = nagiSchema.table("actor_apps", {
+  did: text("did").primaryKey(),
+  hidden: boolean("hidden").default(false).notNull(),
+  lastUsed: jsonb("last_used")
+    .$type<Record<string, string>>()
+    .default({})
+    .notNull(),
+  /** 最後に判定を試した時刻。読めなかったときも進める。null はまだ一度も試していない。 */
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+});
+
 export const nagiEmojiFavorites = nagiSchema.table("emoji_favorites", {
   did: text("did").primaryKey(),
   choices: jsonb("choices").notNull(),

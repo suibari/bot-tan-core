@@ -7,6 +7,7 @@ import {
   botReplies,
   followers,
   nagiActors,
+  nagiActorApps,
   nagiAdventCards,
   nagiAdventJobs,
   nagiAdventOrnaments,
@@ -426,6 +427,7 @@ async function purgeAccountData(did: string) {
       .where(eq(nagiBookmarkPreferences.did, did));
     // 呼んでほしい名前。本人が申告した情報なので必ず消す。
     await tx.delete(nagiPreferredNames).where(eq(nagiPreferredNames.did, did));
+    await tx.delete(nagiActorApps).where(eq(nagiActorApps.did, did));
 
     // 重複排除ログ。id は `${did}:${time_us}:...` なので前方一致で引ける。
     await tx

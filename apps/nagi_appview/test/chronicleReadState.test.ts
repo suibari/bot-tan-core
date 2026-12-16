@@ -53,6 +53,8 @@ before(async () => {
     // ふりかえり・初凪の既読と、ふりかえりができている年（getPreferences が読む）。
     database.nagiSeasonalReadStates,
     database.nagiWrappedResults,
+    // 使っているアプリの表示の設定（PROFILE-15）は getPreferences が読む。
+    database.nagiActorApps,
     database.nagiDiaryDayPreferences,
     database.nagiDiaryDaySchedules,
     database.nagiDiaries,

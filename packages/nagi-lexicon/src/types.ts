@@ -586,7 +586,56 @@ export type ProfileDetail = ActorView & {
   cardUpdatedAt?: string;
   /** 本人がシェアしている最新のふりかえりの年（SEASON-07）。シェアしていなければ付かない。 */
   sharedWrappedYear?: number;
+  /** 最近使っているアプリを、最後に使った順に（PROFILE-13）。無い・本人が表示しない設定にしているなら付かない。 */
+  apps?: ProfileAppSummary[];
 };
+/** 表示言語ごとの文言。文字列だけなら、どの言語でも同じものを出す。 */
+export type LocalizedText = string | { ja: string; en: string };
+/** 使っているアプリの名前・リンク・アイコン。 */
+export type ProfileAppSummary = {
+  id: string;
+  name: LocalizedText;
+  url: string;
+  /** AppView の origin からの相対パス。 */
+  icon: string;
+};
+export type ProfileAppItem = {
+  /** 行の頭に小さく添える印（番号・守備位置など）。 */
+  label?: LocalizedText;
+  text: LocalizedText;
+  /** 行の後ろに添える補足（枚数など）。 */
+  note?: LocalizedText;
+  image?: { url: string; alt: string };
+  href?: string;
+};
+/**
+ * ウィジェットの中身。アプリの種類に依らない部品の組み合わせで表し、クライアントは id を見ずに描ける。
+ * 上から avatar / title / note / caption、lead / body、items、link の順に並ぶ。
+ */
+export type ProfileAppContent = {
+  /** 中身全体のリンク先。items が個別の href を持つときは付けない。 */
+  href?: string;
+  /** Nagi の中でも読める3行日記の URI。未ログインの閲覧者はこちらへつなぐ（PROFILE-14）。 */
+  diaryUri?: string;
+  /** url が無ければ、クライアントは持ち主のアバターで補う。 */
+  avatar?: { name: string; url?: string };
+  title?: LocalizedText;
+  note?: LocalizedText;
+  caption?: LocalizedText;
+  /** label は読み上げ用。 */
+  lead?: { label: LocalizedText; text: LocalizedText };
+  body?: { label: LocalizedText; text: LocalizedText };
+  items?: ProfileAppItem[];
+  /** items の並べ方。省略すると縦の一覧。 */
+  layout?: "grid";
+  link?: { text: LocalizedText; url: string };
+};
+export type ProfileAppView = ProfileAppSummary & {
+  usedAt?: string;
+  /** 名前とアイコンだけのアプリと、中身を読めなかったときは付かない。 */
+  content?: ProfileAppContent;
+};
+export type ProfileAppsView = { apps: ProfileAppView[] };
 export type ProfileNewsReactionItem = { kind: "news"; news: NewsView };
 /**
  * こっそり投稿に対するリアクション。作者も本文も辿れないので、リアクションタブでは
@@ -978,6 +1027,8 @@ export type PreferencesView = {
   replyFreq?: number;
   /** Nagi の通常の返事の長さ。旧 AppView は返さない（normal として扱う）。 */
   replyLength?: NagiReplyLength;
+  /** プロフィールに使っているアプリを出すか（PROFILE-15）。旧 AppView は返さない（true として扱う）。 */
+  showProfileApps?: boolean;
   /** botたんに呼んでほしい名前。未設定なら undefined＝表示名で呼ばれる。 */
   preferredName?: string;
   languagePreferences?: SyncedLanguagePreferences;
@@ -1032,6 +1083,8 @@ export type PutPreferencesInput = {
   replyFreq?: number;
   /** Nagi の通常の返事の長さ。送らなければ変更しない。 */
   replyLength?: NagiReplyLength;
+  /** プロフィールに使っているアプリを出すか。送らなければ変更しない。 */
+  showProfileApps?: boolean;
   /**
    * botたんに呼んでほしい名前。空文字を送ると登録を解除して表示名に戻す。
    * 送らなければ変更しない（他の項目と同じく差分更新）。
