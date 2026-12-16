@@ -287,83 +287,103 @@ test("あっとTRPG：編集が最近なら使っているとみなし、知ら�
   assert.equal(game?.content?.note, undefined);
 });
 
-const SHARE = "com.suibari.nowplayingat.share";
 const PLAY = "fm.teal.feed.play";
-const POST = "app.bsky.feed.post";
-const share = (n: number, age: number, extra: object = {}) => ({
-  rkey: `s${n}`,
-  value: {
-    subject: { uri: `at://${OWNER}/${PLAY}/p${n}`, cid: `play-${n}` },
-    postUri: `at://${OWNER}/${POST}/b${n}`,
-    createdAt: daysAgo(age),
-    ...extra,
-  },
-});
-const play = (n: number) => ({
+const PLAY_ALPHA = "fm.teal.alpha.feed.play";
+const HISTORY = "com.suibari.nowplayingat.history";
+const PLAYER = "com.suibari.nowplayingat.config";
+const visible = { [PLAYER]: [{ rkey: "self", value: { hideFromFeed: false } }] };
+const play = (n: number, age: number, extra: object = {}) => ({
   rkey: `p${n}`,
-  cid: `play-${n}`,
   value: {
     trackName: `曲${n}`,
     artists: [{ artistName: "歌手A" }, { artistName: "歌手B" }],
-    playedTime: daysAgo(0),
+    playedTime: daysAgo(age),
+    ...extra,
   },
 });
-const post = (n: number) => ({ rkey: `b${n}`, value: { text: "#なうぷれ" } });
 
-test("なうぷれあっと：本人がBlueskyに投稿した最新の曲だけを返し、その投稿へつなぐ", async () => {
-  assert.deepEqual(
-    await readApp("nowplayingat", {
-      [OWNER]: { [SHARE]: [share(2, 2), share(1, 5)], [PLAY]: [play(1), play(2)], [POST]: [post(1), post(2)] },
-    }),
-    {
-      usedAt: daysAgo(2),
-      content: {
-        href: `https://bsky.app/profile/${OWNER}/post/b2`,
-        title: "曲2",
-        note: "歌手A, 歌手B",
-      },
+test("なうぷれあっと：Blueskyへ投稿していなくても、最後に再生した曲を返す", async () => {
+  const records = pds({
+    [OWNER]: {
+      ...visible,
+      [PLAY]: [play(1, 5), play(2, 2)],
+      // 投稿した記録があっても、新しい再生を優先する。
+      "com.suibari.nowplayingat.share": [{ rkey: "s", value: { createdAt: daysAgo(5) } }],
     },
+  });
+  const app = PROFILE_APPS.find(({ id }) => id === "nowplayingat")!;
+  assert.ok(app.source === "pds");
+  const use = await app.read(await contextOf(records));
+  assert.equal(use?.usedAt, daysAgo(2));
+  assert.deepEqual(await use?.content?.(), {
+    href: `https://nowplayingat.suibari.com/profile/${OWNER}`,
+    title: "曲2",
+    note: "歌手A, 歌手B",
+  });
+  assert.deepEqual(records.read, [PLAYER, PLAY]);
+});
+
+test("なうぷれあっと：改名前の形式と以前の形式も合わせて、最も新しい再生を選ぶ", async () => {
+  const history = (age: number) => [
+    { rkey: "h", value: { track: "昔の曲", artist: "歌手", postedAt: daysAgo(age) } },
+  ];
+  const alpha = [play(2, 2, { artists: undefined, artistNames: ["歌手C"] })];
+  const first = await readApp("nowplayingat", {
+    [OWNER]: { ...visible, [PLAY]: [play(1, 3)], [PLAY_ALPHA]: alpha, [HISTORY]: history(4) },
+  });
+  assert.deepEqual([first?.content?.title, first?.content?.note], ["曲2", "歌手C"]);
+  const second = await readApp("nowplayingat", {
+    [OWNER]: { ...visible, [PLAY]: [play(1, 3)], [HISTORY]: history(1) },
+  });
+  assert.deepEqual([second?.usedAt, second?.content?.title], [daysAgo(1), "昔の曲"]);
+});
+
+test("なうぷれあっと：90日より前・未来・曲名の無い再生は使わない", async () => {
+  assert.equal(
+    await readApp("nowplayingat", {
+      [OWNER]: {
+      ...visible,
+        [PLAY]: [play(1, 91), play(2, -2), play(3, 1, { trackName: " " }), play(4, 1, { playedTime: "x" })],
+        [HISTORY]: [{ rkey: "h", value: { track: "昔の曲", postedAt: daysAgo(120) } }],
+      },
+    }),
+    undefined,
   );
 });
 
-test("なうぷれあっと：再生しただけの曲と、投稿の無い記録は使わない", async () => {
-  // 「再生履歴を表示しない」の人かどうかは分からないので、再生履歴は読みもしない。
-  const records = pds({
-    [OWNER]: { [PLAY]: [play(1)], [SHARE]: [share(1, 1, { postUri: undefined })] },
+test("なうぷれあっと：再生した時刻の無い記録は、rkey の時刻で扱う", async () => {
+  const withoutTime = (rkey: string) => ({ ...play(1, 0, { playedTime: undefined }), rkey });
+  // 実際の再生記録の rkey と、その記録の playedTime。
+  const use = await readApp("nowplayingat", {
+    [OWNER]: { ...visible, [PLAY]: [withoutTime("3n4pflr27k2oh")] },
   });
-  const { lastUsed } = await detectApps(actor, NOW, PROFILE_APPS, contextOf(records));
-  assert.deepEqual(lastUsed, {});
-  assert.ok(!records.read.includes(PLAY));
+  assert.deepEqual([use?.usedAt, use?.content?.title], ["2026-12-15T11:59:20.000Z", "曲1"]);
+  assert.equal(
+    await readApp("nowplayingat", { [OWNER]: { ...visible, [PLAY]: [withoutTime("self")] } }),
+    undefined,
+  );
 });
 
-test("なうぷれあっと：消した投稿・他人の投稿・書き換わった再生・他人の再生を飛ばす", async () => {
-  const use = await readApp("nowplayingat", {
-    [OWNER]: {
-      [SHARE]: [
-        share(1, 1),
-        share(2, 2, { postUri: `at://${ASKER}/${POST}/b2` }),
-        share(3, 3, { subject: { uri: `at://${OWNER}/${PLAY}/p3`, cid: "old" } }),
-        share(4, 4, { subject: { uri: `at://${ASKER}/${PLAY}/p4`, cid: "play-4" } }),
-        share(5, 5),
-      ],
-      [PLAY]: [play(1), play(2), play(3), play(5)],
-      [POST]: [post(3), post(4), post(5)],
-    },
-    [ASKER]: { [POST]: [post(2)], [PLAY]: [play(4)] },
-  });
-  assert.equal(use?.content?.title, "曲5");
-});
-
-test("なうぷれあっと：以前の形式の記録も、投稿があれば使う", async () => {
-  const use = await readApp("nowplayingat", {
-    [OWNER]: {
-      "com.suibari.nowplayingat.history": [
-        { rkey: "h1", value: { track: "昔の曲", artist: "歌手", postUri: `at://${OWNER}/${POST}/b1`, postedAt: daysAgo(3) } },
-      ],
-      [POST]: [post(1)],
-    },
-  });
-  assert.deepEqual([use?.usedAt, use?.content?.title], [daysAgo(3), "昔の曲"]);
+test("なうぷれあっと：表示してよいと書いてある人だけを出し、ほかの人の再生は読まない", async () => {
+  const readWith = async (config: object[], broken: string[] = []) => {
+    const records = pds(
+      { [OWNER]: { [PLAYER]: config.map((value, n) => ({ rkey: `c${n}`, value })), [PLAY]: [play(1, 1)] } },
+      broken,
+    );
+    const { lastUsed, failed } = await detectApps(actor, NOW, PROFILE_APPS, contextOf(records));
+    return { used: "nowplayingat" in lastUsed, failed, readPlays: records.read.includes(PLAY) };
+  };
+  const hidden = { used: false, failed: [], readPlays: false };
+  assert.deepEqual(await readWith([{ hideFromFeed: false }]), { ...hidden, used: true, readPlays: true });
+  assert.deepEqual(await readWith([{ hideFromFeed: true }]), hidden);
+  // なうぷれあっとがまだ設定を書き写していない人。非表示にしているかもしれない。
+  assert.deepEqual(await readWith([{ hubRef: "at://hub" }]), hidden);
+  // なうぷれあっとを使わず、teal の別のアプリだけを使っている人。
+  assert.deepEqual(await readWith([]), hidden);
+  assert.deepEqual(await readWith([{ hideFromFeed: "false" }]), hidden);
+  assert.deepEqual(await readWith([{ hideFromFeed: true }, { hideFromFeed: false }]), hidden);
+  // 設定を読めないときは、前の判定も残さない（failed に入れない）。
+  assert.deepEqual(await readWith([{ hideFromFeed: false }], [PLAYER]), hidden);
 });
 
 const DECK = "com.suibari.ankiat.deck";
