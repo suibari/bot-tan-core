@@ -1,4 +1,5 @@
 import { parseRecordUri } from "../../ingest/recordUri.js";
+import { songJackets } from "../../services/songJacket.js";
 import type { PublicRecord } from "../../util/publicRecords.js";
 import { cleanText, type PdsAppDefinition } from "../define.js";
 
@@ -79,29 +80,40 @@ export const nowplayingat: PdsAppDefinition = {
         usedAt: recent(time),
         track: cleanText(item.trackName),
         artist: artistOf(item),
+        album: cleanText(item.releaseName),
       })),
       ...plays.flat().map((record) => ({
         usedAt: recent(playedTime(record)),
         track: cleanText(record.value.trackName),
         artist: artistOf(record.value),
+        album: cleanText(record.value.releaseName),
       })),
       ...legacy.map(({ value }) => ({
         usedAt: recent(value.postedAt),
         track: cleanText(value.track),
         artist: cleanText(value.artist),
+        album: cleanText(value.album),
       })),
     ]
       .flatMap(({ usedAt, ...song }) => (usedAt && song.track ? [{ usedAt, ...song }] : []))
       .sort((a, b) => b.usedAt.localeCompare(a.usedAt));
-    return (
-      last && {
-        usedAt: last.usedAt,
-        content: () => ({
+    if (!last) return undefined;
+    const { usedAt, track, artist, album } = last;
+    return {
+      usedAt,
+      content: () => {
+        const jacket = songJackets.path(actor.did, {
+          title: track,
+          artist,
+          ...(album ? { album } : {}),
+        });
+        return {
           href: `${ORIGIN}/profile/${actor.did}`,
-          title: last.track,
-          ...(last.artist ? { note: last.artist } : {}),
-        }),
-      }
-    );
+          title: track,
+          ...(artist ? { note: artist } : {}),
+          ...(jacket ? { jacket } : {}),
+        };
+      },
+    };
   },
 };

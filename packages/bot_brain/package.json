@@ -10,6 +10,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./catalog": {
+      "types": "./dist/api/catalog/index.d.ts",
+      "import": "./dist/api/catalog/index.js",
+      "default": "./dist/api/catalog/index.js"
+    },
     "./ollama-chat": {
       "types": "./dist/ollamaChat.d.ts",
       "import": "./dist/ollamaChat.js",

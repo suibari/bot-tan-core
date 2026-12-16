@@ -644,6 +644,8 @@ export type ProfileAppContent = {
   title?: LocalizedText;
   note?: LocalizedText;
   caption?: LocalizedText;
+  /** 曲のジャケット。AppView の origin からの相対パス。レコードの見た目だけが使い、無い曲は 404 を返す。 */
+  jacket?: string;
   /** label は読み上げ用。 */
   lead?: { label: LocalizedText; text: LocalizedText };
   body?: { label: LocalizedText; text: LocalizedText };

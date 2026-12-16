@@ -11,6 +11,7 @@ import { getVideo } from "./routes/video.js";
 import { getEmojiAsset } from "./routes/emojiAsset.js";
 import { getBotSprite } from "./routes/botSprite.js";
 import { getAppIcon } from "./routes/appIcon.js";
+import { getAppJacket } from "./routes/appJacket.js";
 import { emojiAssetNoStoreHeaders } from "./util/emojiAssetHeaders.js";
 import {
   createRateLimit,
@@ -91,6 +92,11 @@ export function createPublicApp() {
   );
   // いまのbotたんのドット絵。全員が同じ1枚を見る。
   app.get("/api/app-icon/:id", limit({ windowMs: 60_000, limit: 300 }), getAppIcon);
+  app.get(
+    "/api/app-jacket/:did/:key",
+    limit({ windowMs: 60_000, limit: 120 }),
+    getAppJacket,
+  );
   app.get("/api/bot-sprite", limit({ windowMs: 60_000, limit: 60 }), getBotSprite);
   app.get(
     "/api/emoji-asset/:did/:rkey/:cid",
