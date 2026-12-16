@@ -31,6 +31,8 @@ before(async () => {
     database.nagiOperatorActions,
     // シェアしているふりかえりの年（SEASON-07）はプロフィールで引く。
     database.nagiWrappedResults,
+    // 使っているアプリ（PROFILE-13）はプロフィールで引く。
+    database.nagiActorApps,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
