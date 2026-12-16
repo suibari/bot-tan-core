@@ -10,6 +10,7 @@ process.env.NAGI_BOT_DID ??= "did:plc:bot";
 const { createContext } = await import("../src/profileApps/define.js");
 const { PROFILE_APPS } = await import("../src/profileApps/registry.js");
 const { detectApps } = await import("../src/services/profileApps.js");
+const { songJackets } = await import("../src/services/songJacket.js");
 const { blueskyNames } = await import("../src/util/blueskyNames.js");
 const { createPublicApp } = await import("../src/app.js");
 const { parseShowProfileApps } = await import("../src/queries/preferences.js");
@@ -319,6 +320,7 @@ test("なうぷれあっと：Blueskyへ投稿していなくても、最後に�
     href: `https://nowplayingat.suibari.com/profile/${OWNER}`,
     title: "曲2",
     note: "歌手A, 歌手B",
+    jacket: songJackets.path(OWNER, { title: "曲2", artist: "歌手A, 歌手B" }),
   });
   assert.deepEqual(records.read, [PLAYER, PLAY]);
 });
@@ -364,6 +366,15 @@ test("なうぷれあっと：再生した時刻の無い記録は、rkey の時
   );
 });
 
+test("なうぷれあっと：ジャケットはアルバムごとに分け、歌手の分からない曲には付けない", async () => {
+  const jacketOf = async (extra: object) =>
+    (await readApp("nowplayingat", { [OWNER]: { ...visible, [PLAY]: [play(1, 1, extra)] } }))?.content?.jacket;
+  const [single, album] = [await jacketOf({}), await jacketOf({ releaseName: "アルバム" })];
+  assert.match(single!, /^\/api\/app-jacket\/did%3Aplc%3Aowner\/[0-9a-f]{32}$/);
+  assert.notEqual(album, single);
+  assert.equal(await jacketOf({ artists: undefined }), undefined);
+});
+
 const STATUS = "fm.teal.actor.status";
 const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000).toISOString();
 const status = (time: number, extra: object = {}) => [
@@ -394,6 +405,7 @@ test("なうぷれあっと：再生中の曲は、再生記録がまだ無く�
         href: `https://nowplayingat.suibari.com/profile/${OWNER}`,
         title: "再生中の曲",
         note: "歌手D",
+        jacket: songJackets.path(OWNER, { title: "再生中の曲", artist: "歌手D" }),
       },
     },
   );
