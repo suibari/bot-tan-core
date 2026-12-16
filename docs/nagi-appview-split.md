@@ -18,6 +18,7 @@
 |---|---|
 | 同一 DID の直列化（`withDidLock`） | プロセス内の列に加えて、Postgres の advisory lock（トランザクション内）でも直列化する。ロック用の接続プールは本体と分ける（最大8） |
 | 照合の優先依頼（`prioritizeReconcile`） | API は `nagi.indexer_requests` に積み、indexer が tick（5秒）ごとに拾う。照合が済んだら消す |
+| 「使っているアプリ」の見直し（`requestAppsCheck`） | API は、開かれたプロフィールの判定が1分より古ければ `nagi.indexer_requests` に積む。indexer が5秒ごとに拾って PDS を読む。依頼が失われても、次に開かれたときか6時間ごとの巡回が拾う |
 | モデレーションの起床（`wakeModerationWorker`） | API は `NOTIFY nagi_moderation_wake`。判定待ちは DB の行そのものなので、合図が落ちても最長5秒のポーリングで拾う |
 | クライアント再ビルドの間引き | indexer だけが持つ。API は `nagi.indexer_requests` に積む |
 | レート制限・生成系の枠・翻訳の同時実行数 | プロセスごとのメモリのまま。API は1本あたり半分（`NAGI_APPVIEW_API_INSTANCES=2`、`perApiInstance`）。429 の集計ログ（`[INFO][RATE_LIMIT]`、`rateLimitStats.ts`）もプロセスごとで、匿名の ID は API の間で一致しない |
