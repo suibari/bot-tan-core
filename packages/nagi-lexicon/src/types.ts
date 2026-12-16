@@ -599,12 +599,25 @@ export type ProfileAppSummary = {
   url?: string;
   /** AppView の origin からの相対パス。 */
   icon: string;
+  /** 省略したものと、クライアントが知らないものは標準の見た目で描く（PROFILE-19）。 */
+  look?: ProfileAppLook;
 };
-/** ほかの開発元のアプリの候補（PROFILE-17）。本人にだけ返す。 */
-export type OptionalProfileApp = ProfileAppSummary & {
-  /** 選ぶと何が出るか。 */
+/** アプリごとの雰囲気の名前。 */
+export type ProfileAppLook =
+  | "paper"
+  | "letter"
+  | "quest"
+  | "record"
+  | "cards"
+  | "scoreboard"
+  | "stickers";
+/** アプリごとの表示の設定（PROFILE-15・PROFILE-17）。本人にだけ返す。 */
+export type ProfileAppChoice = ProfileAppSummary & {
+  /** プロフィールに何が出るか。 */
   description: LocalizedText;
-  selected: boolean;
+  shown: boolean;
+  /** ほかの開発元のアプリ。既定では出さない。 */
+  optional?: true;
 };
 export type ProfileAppItem = {
   /** 行の頭に小さく添える印（番号・守備位置など）。 */
@@ -1038,8 +1051,8 @@ export type PreferencesView = {
   replyLength?: NagiReplyLength;
   /** プロフィールに使っているアプリを出すか（PROFILE-15）。旧 AppView は返さない（true として扱う）。 */
   showProfileApps?: boolean;
-  /** ほかの開発元のアプリの候補と選択（PROFILE-17）。旧 AppView は返さない。 */
-  optionalProfileApps?: OptionalProfileApp[];
+  /** アプリごとの表示の設定（API-28）。旧 AppView は返さない。 */
+  profileAppChoices?: ProfileAppChoice[];
   /** botたんに呼んでほしい名前。未設定なら undefined＝表示名で呼ばれる。 */
   preferredName?: string;
   languagePreferences?: SyncedLanguagePreferences;
@@ -1096,8 +1109,8 @@ export type PutPreferencesInput = {
   replyLength?: NagiReplyLength;
   /** プロフィールに使っているアプリを出すか。送らなければ変更しない。 */
   showProfileApps?: boolean;
-  /** ほかの開発元のアプリを1つ選ぶ・外す。ほかのアプリの選択は変えない。 */
-  profileAppSelection?: { id: string; selected: boolean };
+  /** 1アプリだけ出す・止める。ほかのアプリの状態は変えない。 */
+  profileAppChoice?: { id: string; shown: boolean };
   /**
    * botたんに呼んでほしい名前。空文字を送ると登録を解除して表示名に戻す。
    * 送らなければ変更しない（他の項目と同じく差分更新）。

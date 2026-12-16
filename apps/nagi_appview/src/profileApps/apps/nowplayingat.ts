@@ -11,12 +11,17 @@ const CANDIDATES = 5;
  * 本人が Bluesky に投稿した曲のうち、最新のもの。
  *
  * 「再生履歴をフィード・ライブに表示しない」の設定はなうぷれあっとの DB にだけあり、公開の API からも
- * 分からない（/api/timeline は設定を反映していない。2026-12-16 確認）。そのため再生履歴は使わず、
+ * 分からない（bsky_NowPlayingAt#48）。そのため再生履歴は使わず、
  * 本人の Bluesky 投稿が今も残っている曲だけを使う。リンク先も再生履歴でなくその投稿にする。
  */
 export const nowplayingat: PdsAppDefinition = {
   id: "nowplayingat",
   name: { ja: "なうぷれあっと", en: "NowPlayingAt" },
+  description: {
+    ja: "Blueskyに投稿した最新の曲",
+    en: "The latest song you posted to Bluesky",
+  },
+  look: "record",
   url: "https://nowplayingat.suibari.com",
   source: "pds",
   async read({ actor, list, get, recent }) {

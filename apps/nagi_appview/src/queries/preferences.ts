@@ -65,8 +65,8 @@ import {
 import { refreshBlueskyPushRecipient } from "../services/blueskyPush.js";
 import {
   getProfileAppSettings,
-  isOptionalApp,
-  putProfileAppSelection,
+  isProfileApp,
+  putProfileAppChoice,
   putShowProfileApps,
 } from "../services/profileApps.js";
 
@@ -412,14 +412,14 @@ export function parseShowProfileApps(input: unknown): boolean | undefined {
   return input as boolean | undefined;
 }
 
-export function parseProfileAppSelection(
+export function parseProfileAppChoice(
   input: unknown,
-): { id: string; selected: boolean } | undefined {
+): { id: string; shown: boolean } | undefined {
   if (input === undefined) return undefined;
-  const { id, selected } = (input ?? {}) as Record<string, unknown>;
-  if (!isOptionalApp(id) || typeof selected !== "boolean")
-    return invalid("profileAppSelection");
-  return { id, selected };
+  const { id, shown } = (input ?? {}) as Record<string, unknown>;
+  if (!isProfileApp(id) || typeof shown !== "boolean")
+    return invalid("profileAppChoice");
+  return { id, shown };
 }
 
 function parseReplyFreq(input: unknown): number | undefined {
@@ -669,7 +669,7 @@ export async function putPreferences(
   const replyFreq = parseReplyFreq(input.replyFreq);
   const replyLength = parseReplyLength(input.replyLength);
   const showProfileApps = parseShowProfileApps(input.showProfileApps);
-  const profileAppSelection = parseProfileAppSelection(input.profileAppSelection);
+  const profileAppChoice = parseProfileAppChoice(input.profileAppChoice);
   const hasLanguagePreferences = input.languagePreferences !== undefined;
   const languagePreferences = hasLanguagePreferences
     ? parseLanguagePreferences(input.languagePreferences)
@@ -950,7 +950,7 @@ export async function putPreferences(
 
   if (diaryDay) await putDiaryDayPreferences(did, diaryDay);
   if (showProfileApps !== undefined) await putShowProfileApps(did, showProfileApps);
-  if (profileAppSelection) await putProfileAppSelection(did, profileAppSelection);
+  if (profileAppChoice) await putProfileAppChoice(did, profileAppChoice);
 
   // 送った値ではなくマージ後の確定値を返す。負けた端末はこれで自分側を直せる。
   return getPreferences(did);

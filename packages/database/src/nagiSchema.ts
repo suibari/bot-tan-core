@@ -1858,8 +1858,11 @@ export const nagiActorApps = nagiSchema.table("actor_apps", {
     .$type<Record<string, string>>()
     .default({})
     .notNull(),
-  /** ほかの開発元のアプリのうち、本人が出すと選んだもの。ワーカーは書き換えない。 */
-  selected: text("selected").array().default([]).notNull(),
+  /** 本人が選んだ、アプリごとの表示の有無。無いアプリは既定に従う。ワーカーは書き換えない。 */
+  choices: jsonb("choices")
+    .$type<Record<string, boolean>>()
+    .default({})
+    .notNull(),
   /** 最後に判定を試した時刻。読めなかったときも進める。null はまだ一度も試していない。 */
   checkedAt: timestamp("checked_at", { withTimezone: true }),
 });

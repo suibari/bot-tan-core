@@ -19,7 +19,7 @@ const {
   getActiveApps,
   getProfileAppSettings,
   getProfileApps,
-  putProfileAppSelection,
+  putProfileAppChoice,
   putShowProfileApps,
 } = await import("../src/services/profileApps.js");
 const { actorAppsTick, selectDueActors } = await import(
@@ -56,7 +56,7 @@ before(async () => {
     );
   }
   // この機能の表だけは、移行ファイルそのもので作る。
-  for (const file of ["0119_actor_apps.sql", "0120_actor_apps_selected.sql"])
+  for (const file of ["0119_actor_apps.sql", "0120_actor_apps_choices.sql"])
     await client.unsafe(
       await readFile(
         new URL(`../../../packages/database/drizzle/${file}`, import.meta.url),
@@ -98,6 +98,7 @@ test("3行日記は、Nagiに公開した直近90日の最新の日記を返す"
       name: { ja: "3行日記", en: "3 Lines diary" },
       url: "https://trilinesat.suibari.com",
       icon: "/api/app-icon/trilinesat",
+      look: "paper",
       usedAt: daysAgo(3),
       content: {
         href: `https://trilinesat.suibari.com/entry/${ALICE}/new`,
@@ -216,6 +217,7 @@ test("getProfileApps は認証なしで呼べて、actor が無ければ 400", {
         name: { ja: "めやすあっと", en: "MeyasuAt" },
         url: "https://meyasuat.suibari.com",
         icon: "/api/app-icon/meyasuat",
+        look: "letter",
       },
     ]);
   } finally {
@@ -225,8 +227,8 @@ test("getProfileApps は認証なしで呼べて、actor が無ければ 400", {
 
 test("ほかの開発元のアプリは、選ぶまで本人の設定にだけ候補として出す", { skip }, async () => {
   const optional = async (now = NOW) =>
-    (await getProfileAppSettings(ALICE, now)).optionalProfileApps.map(
-      ({ id, selected }) => [id, selected],
+    (await getProfileAppSettings(ALICE, now)).profileAppChoices.flatMap(
+      ({ id, optional, shown }) => (optional ? [[id, shown]] : []),
     );
   assert.deepEqual(await optional(), []);
   await actorAppsTick(NOW, async () =>
@@ -237,12 +239,12 @@ test("ほかの開発元のアプリは、選ぶまで本人の設定にだけ�
 
   // 1つずつ選ぶ。同じ操作を繰り返しても、ほかの選択を消さない。
   await Promise.all([
-    putProfileAppSelection(ALICE, { id: "tangled", selected: true }),
-    putProfileAppSelection(ALICE, { id: "standard-blog", selected: true }),
+    putProfileAppChoice(ALICE, { id: "tangled", shown: true }),
+    putProfileAppChoice(ALICE, { id: "standard-blog", shown: true }),
   ]);
-  await putProfileAppSelection(ALICE, { id: "tangled", selected: true });
+  await putProfileAppChoice(ALICE, { id: "tangled", shown: true });
   assert.deepEqual(await ids(ALICE, NOW), ["tangled", "ankiat", "standard-blog"]);
-  await putProfileAppSelection(ALICE, { id: "standard-blog", selected: false });
+  await putProfileAppChoice(ALICE, { id: "standard-blog", shown: false });
   assert.deepEqual(await ids(ALICE, NOW), ["tangled", "ankiat"]);
 
   // 判定し直しても選択は残り、使わなくなったアプリは設定にだけ残る。
@@ -253,13 +255,44 @@ test("ほかの開発元のアプリは、選ぶまで本人の設定にだけ�
 });
 
 test("何も判定していない人も選択を保存でき、全体を止めても選択は残る", { skip }, async () => {
-  await putProfileAppSelection(ALICE, { id: "tangled", selected: true });
+  await putProfileAppChoice(ALICE, { id: "tangled", shown: true });
   await putShowProfileApps(ALICE, false);
   const settings = await getProfileAppSettings(ALICE, NOW);
   assert.equal(settings.showProfileApps, false);
-  assert.deepEqual(settings.optionalProfileApps.map(({ id }) => id), ["tangled"]);
+  assert.deepEqual(settings.profileAppChoices.map(({ id }) => id), ["tangled"]);
   await client`update nagi.actor_apps set last_used = ${JSON.stringify({ tangled: daysAgo(1) })}::jsonb`;
   assert.deepEqual(await ids(ALICE, NOW), []);
   await putShowProfileApps(ALICE, true);
   assert.deepEqual(await ids(ALICE, NOW), ["tangled"]);
+});
+
+test("姉妹アプリは既定で出し、1つずつ止めて戻せる", { skip }, async () => {
+  const choices = async (now = NOW) =>
+    (await getProfileAppSettings(ALICE, now)).profileAppChoices.map(
+      ({ id, shown }) => [id, shown],
+    );
+  await diary("new", 3);
+  await actorAppsTick(NOW, async () =>
+    found({ meyasuat: daysAgo(1), attrpg: daysAgo(2) }),
+  );
+  // 使っていないアプリは並べない。
+  assert.deepEqual(await choices(), [["trilinesat", true], ["meyasuat", true], ["attrpg", true]]);
+
+  // PDS を読むアプリも、Nagi の DB だけで分かるアプリも止められる。
+  await Promise.all([
+    putProfileAppChoice(ALICE, { id: "meyasuat", shown: false }),
+    putProfileAppChoice(ALICE, { id: "trilinesat", shown: false }),
+  ]);
+  assert.deepEqual(await ids(ALICE, NOW), ["attrpg"]);
+  assert.deepEqual((await getProfileApps(ALICE, NOW)).map(({ id }) => id), ["attrpg"]);
+  assert.deepEqual(await choices(), [["trilinesat", false], ["meyasuat", false], ["attrpg", true]]);
+
+  // 判定し直しても止めたまま。使わなくなっても、止めたものだけは設定に残す。
+  const later = new Date(NOW.getTime() + 100 * 86_400_000);
+  await actorAppsTick(later, async () => found({}));
+  assert.deepEqual(await choices(later), [["trilinesat", false], ["meyasuat", false]]);
+
+  await putProfileAppChoice(ALICE, { id: "trilinesat", shown: true });
+  assert.deepEqual(await ids(ALICE, NOW), ["trilinesat"]);
+  assert.deepEqual(await choices(later), [["meyasuat", false]]);
 });

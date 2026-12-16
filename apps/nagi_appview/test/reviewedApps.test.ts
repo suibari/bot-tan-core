@@ -11,7 +11,7 @@ const { reviewedContext, toDefinition } = await import("../src/profileApps/revie
 const { REVIEWED_APPS } = await import("../src/profileApps/reviewed/apps.js");
 const { RESOLVERS, documentUrl } = await import("../src/profileApps/reviewed/resolvers.js");
 const { verifyPublication } = await import("../src/util/publicationProof.js");
-const { parseProfileAppSelection } = await import("../src/queries/preferences.js");
+const { parseProfileAppChoice } = await import("../src/queries/preferences.js");
 
 const NOW = new Date("2026-12-16T00:00:00Z");
 const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString();
@@ -273,20 +273,21 @@ test("Tangled：読めないリポジトリは飛ばし、全部読めなけれ�
   await assert.rejects(read("tangled", repos, { broken: [repoDid(0), repoDid(1)] }), /down/);
 });
 
-test("選択は、審査済みのアプリと真偽値だけを受け付ける", () => {
-  assert.equal(parseProfileAppSelection(undefined), undefined);
-  assert.deepEqual(parseProfileAppSelection({ id: "tangled", selected: true }), {
-    id: "tangled",
-    selected: true,
-  });
+test("アプリごとの設定は、登録済みのアプリと真偽値だけを受け付ける", () => {
+  assert.equal(parseProfileAppChoice(undefined), undefined);
+  for (const input of [
+    { id: "tangled", shown: true },
+    { id: "meyasuat", shown: false },
+  ])
+    assert.deepEqual(parseProfileAppChoice(input), input);
   for (const input of [
     null,
     {},
     "tangled",
     { id: "tangled" },
-    { id: "unknown", selected: true },
-    // 姉妹アプリは選択制ではない。
-    { id: "meyasuat", selected: false },
+    { id: "unknown", shown: true },
+    { id: "constructor", shown: true },
+    { id: "meyasuat", shown: "false" },
   ])
-    assert.throws(() => parseProfileAppSelection(input), /profileAppSelection/);
+    assert.throws(() => parseProfileAppChoice(input), /profileAppChoice/);
 });

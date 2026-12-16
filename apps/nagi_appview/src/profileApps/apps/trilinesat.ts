@@ -14,6 +14,11 @@ const ORIGIN = "https://trilinesat.suibari.com";
 export const trilinesat: NagiAppDefinition = {
   id: "trilinesat",
   name: { ja: "3行日記", en: "3 Lines diary" },
+  description: {
+    ja: "Nagiに公開した最新の日記",
+    en: "Your latest diary shared to Nagi",
+  },
+  look: "paper",
   url: ORIGIN,
   source: "nagi",
   async read(did, now) {

@@ -20,6 +20,11 @@ const isDid = (value: unknown): value is string =>
 export const dasenat: PdsAppDefinition = {
   id: "dasenat",
   name: { ja: "だせんあっと", en: "DasenAt" },
+  description: {
+    ja: "チーム名と打線",
+    en: "Your team name and lineup",
+  },
+  look: "scoreboard",
   url: ORIGIN,
   source: "pds",
   async read({ actor, list, recent }) {

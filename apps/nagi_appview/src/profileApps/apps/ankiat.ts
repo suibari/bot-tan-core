@@ -12,6 +12,11 @@ const MAX_DECKS = 3;
 export const ankiat: PdsAppDefinition = {
   id: "ankiat",
   name: "AnkiAt",
+  description: {
+    ja: "作ったデッキの名前と枚数",
+    en: "Names and sizes of decks you made",
+  },
+  look: "cards",
   url: ORIGIN,
   source: "pds",
   async read({ actor, list, recent }) {

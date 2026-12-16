@@ -1,6 +1,7 @@
 import type {
   LocalizedText,
   ProfileAppContent,
+  ProfileAppLook,
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { parseRecordUri } from "../ingest/recordUri.js";
 import { resolvePdsUrl } from "../util/pds.js";
@@ -22,8 +23,12 @@ type Common = {
   id: string;
   name: LocalizedText;
   url?: string;
+  /** 設定のスイッチに添える、出る内容の説明。 */
+  description: LocalizedText;
+  /** クライアントの見た目の名前（PROFILE-19）。省略すると標準の見た目。 */
+  look?: ProfileAppLook;
   /** 本人が選んだときだけ出すアプリ（PROFILE-17）。審査済みの一覧（reviewed/）だけが付ける。 */
-  optional?: { description: LocalizedText };
+  optional?: true;
 };
 /** 読み出し時に、AppView の DB だけで判定できるアプリ。 */
 export type NagiAppDefinition = Common & {

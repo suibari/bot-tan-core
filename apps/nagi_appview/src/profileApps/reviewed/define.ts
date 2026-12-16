@@ -13,7 +13,7 @@ type Fields = {
 export type ReviewedApp = {
   id: string;
   name: LocalizedText;
-  /** 設定の候補に添える、出る内容の説明。 */
+  /** 設定のスイッチに添える、出る内容の説明。 */
   description: LocalizedText;
   /** 公式サイト。特定のサービスに限らないものは省く。 */
   url?: string;
@@ -84,8 +84,9 @@ export const toDefinition = (
 ): PdsAppDefinition => ({
   id,
   name,
+  description,
   ...(url ? { url } : {}),
   source: "pds",
-  optional: { description },
+  optional: true,
   read: (context) => resolve(reviewedContext(context, records)),
 });

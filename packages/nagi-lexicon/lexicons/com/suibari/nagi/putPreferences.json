@@ -47,14 +47,14 @@
               "type": "boolean",
               "description": "プロフィールに使っているアプリを出すか。送らなければ変更しない。"
             },
-            "profileAppSelection": {
+            "profileAppChoice": {
               "type": "object",
-              "required": ["id", "selected"],
+              "required": ["id", "shown"],
               "properties": {
                 "id": { "type": "string" },
-                "selected": { "type": "boolean" }
+                "shown": { "type": "boolean" }
               },
-              "description": "ほかの開発元のアプリを1つ選ぶ・外す。ほかのアプリの選択は変えない。審査済みの一覧に無い id は 400。"
+              "description": "1アプリだけ出す・止める。ほかのアプリの状態は変えない。登録に無い id は 400。"
             },
             "preferredName": {
               "type": "string",
@@ -178,10 +178,10 @@
               "type": "boolean",
               "description": "プロフィールに使っているアプリを出すか。未設定は true。"
             },
-            "optionalProfileApps": {
+            "profileAppChoices": {
               "type": "array",
               "items": { "type": "unknown" },
-              "description": "ほかの開発元のアプリの候補と選択（OptionalProfileApp）。直近90日に使っているものと選択済みのもの。本人にだけ返す。"
+              "description": "アプリごとの表示の設定（ProfileAppChoice）。直近90日に使っているものと、既定から変えたもの。本人にだけ返す。"
             },
             "preferredName": {
               "type": "string",

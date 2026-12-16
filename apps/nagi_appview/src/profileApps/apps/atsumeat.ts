@@ -10,6 +10,11 @@ const TRANSACTION = "com.suibari.atsumeat.transaction";
 export const atsumeat: PdsAppDefinition = {
   id: "atsumeat",
   name: { ja: "あつめあっと", en: "AtsumeAt" },
+  description: {
+    ja: "アプリの名前だけ（シールは表示しません）",
+    en: "The app name only (stickers are not shown)",
+  },
+  look: "stickers",
   url: "https://atsumeat.suibari.com",
   source: "pds",
   async read({ list, recent }) {

@@ -1,5 +1,5 @@
 import type {
-  OptionalProfileApp,
+  ProfileAppChoice,
   ProfileAppSummary,
   ProfileAppView,
 } from "@bsky-affirmative-bot/nagi-lexicon";
@@ -17,17 +17,18 @@ import {
 import { PROFILE_APPS } from "../profileApps/registry.js";
 
 /**
- * プロフィールの「使っているアプリ」（nagi_client PROFILE-13〜15）。アプリごとの違いは
+ * プロフィールの「使っているアプリ」（nagi_client PROFILE-13〜19）。アプリごとの違いは
  * profileApps/ の定義にあり、ここはどのアプリにも共通の判定・保存・取得だけを持つ。
  *
  * 判定ワーカー（ingest/actorAppsWorker.ts）と中身を返す getProfileApps は、同じ read を使う。
  * 「使っている」と「見せられる中身がある」を別々に決めると、アイコンだけ出て開くと空になる。
  */
-const summary = ({ id, name, url }: AppDefinition): ProfileAppSummary => ({
+const summary = ({ id, name, url, look }: AppDefinition): ProfileAppSummary => ({
   id,
   name,
   ...(url ? { url } : {}),
   icon: `/api/app-icon/${id}`,
+  ...(look ? { look } : {}),
 });
 
 const loadState = async (did: string) =>
@@ -36,38 +37,66 @@ const loadState = async (did: string) =>
       .select({
         hidden: nagiActorApps.hidden,
         lastUsed: nagiActorApps.lastUsed,
-        selected: nagiActorApps.selected,
+        choices: nagiActorApps.choices,
       })
       .from(nagiActorApps)
       .where(eq(nagiActorApps.did, did))
       .limit(1)
   )[0];
 
+/** 姉妹アプリは既定で出し、ほかの開発元のアプリは選ぶまで出さない。 */
+const shownByDefault = (app: AppDefinition) => !app.optional;
+
+type AppState = { app: AppDefinition; shown: boolean; usedAt?: string; use?: AppUse };
+
+/** PDS は読まず、保存済みの判定と AppView の DB だけで決める。 */
+async function appStates(
+  did: string,
+  now: Date,
+  apps: readonly AppDefinition[],
+): Promise<{ hidden: boolean; states: AppState[] }> {
+  const [state, uses] = await Promise.all([
+    loadState(did),
+    Promise.all(
+      apps.map((app) =>
+        app.source === "nagi"
+          ? // 1つのアプリを読めないだけで、プロフィールや本人の設定を失敗させない。
+            app.read(did, now).catch((error) => {
+              console.error(`[profileApps] failed to read ${app.id}`, error);
+              return undefined;
+            })
+          : undefined,
+      ),
+    ),
+  ]);
+  return {
+    hidden: state?.hidden ?? false,
+    states: apps.map((app, index) => ({
+      app,
+      shown: state?.choices[app.id] ?? shownByDefault(app),
+      usedAt:
+        app.source === "nagi"
+          ? uses[index]?.usedAt
+          : recentTime(state?.lastUsed[app.id], now),
+      use: uses[index],
+    })),
+  };
+}
+
 type ActiveApp = { app: AppDefinition; usedAt: string; use?: AppUse };
 
-/** PDS は読まず、保存済みの判定と AppView の DB だけで決める。最後に使った順。 */
+/** プロフィールに出すアプリを、最後に使った順に。 */
 async function activeApps(
   did: string,
   now: Date,
   apps: readonly AppDefinition[],
 ): Promise<ActiveApp[]> {
-  const [state, uses] = await Promise.all([
-    loadState(did),
-    Promise.all(
-      apps.map((app) => (app.source === "nagi" ? app.read(did, now) : undefined)),
-    ),
-  ]);
-  if (state?.hidden) return [];
-  return apps
-    .flatMap((app, index) => {
-      if (app.optional && !state?.selected.includes(app.id)) return [];
-      const use = uses[index];
-      const usedAt =
-        app.source === "nagi"
-          ? use?.usedAt
-          : recentTime(state?.lastUsed?.[app.id], now);
-      return usedAt ? [{ app, usedAt, use }] : [];
-    })
+  const { hidden, states } = await appStates(did, now, apps);
+  if (hidden) return [];
+  return states
+    .flatMap(({ app, shown, usedAt, use }) =>
+      shown && usedAt ? [{ app, usedAt, use }] : [],
+    )
     .sort((a, b) => b.usedAt.localeCompare(a.usedAt));
 }
 
@@ -190,44 +219,48 @@ export async function getProfileApps(
 
 export type ProfileAppSettings = {
   showProfileApps: boolean;
-  optionalProfileApps: OptionalProfileApp[];
+  profileAppChoices: ProfileAppChoice[];
 };
 
-/** 本人の設定。候補は選んでいないアプリの利用を含むので、本人以外に返さないこと（PROFILE-17）。 */
+/** 本人の設定。出していないアプリの利用を含むので、本人以外に返さないこと（API-28）。 */
 export async function getProfileAppSettings(
   did: string,
   now: Date = new Date(),
   apps: readonly AppDefinition[] = PROFILE_APPS,
 ): Promise<ProfileAppSettings> {
-  const state = await loadState(did);
+  const { hidden, states } = await appStates(did, now, apps);
   return {
-    showProfileApps: !state?.hidden,
-    optionalProfileApps: apps.flatMap((app) => {
-      if (!app.optional) return [];
-      const selected = state?.selected.includes(app.id) ?? false;
-      return selected || recentTime(state?.lastUsed[app.id], now)
-        ? [{ ...summary(app), description: app.optional.description, selected }]
-        : [];
-    }),
+    showProfileApps: !hidden,
+    profileAppChoices: states.flatMap(({ app, shown, usedAt }) =>
+      usedAt || shown !== shownByDefault(app)
+        ? [
+            {
+              ...summary(app),
+              description: app.description,
+              shown,
+              ...(app.optional ? { optional: true as const } : {}),
+            },
+          ]
+        : [],
+    ),
   };
 }
 
-export const isOptionalApp = (id: unknown): id is string =>
-  PROFILE_APPS.some((app) => app.optional && app.id === id);
+export const isProfileApp = (id: unknown): id is string =>
+  PROFILE_APPS.some((app) => app.id === id);
 
-/** 1アプリずつ書く。別の端末で選んだものを消さないよう、配列ごと置き換えない。 */
-export async function putProfileAppSelection(
+/** 1アプリずつ足し込む。別の端末で変えたものを消さないよう、全体を置き換えない。 */
+export async function putProfileAppChoice(
   did: string,
-  { id, selected }: { id: string; selected: boolean },
+  { id, shown }: { id: string; shown: boolean },
 ) {
-  const without = sql`array_remove(${nagiActorApps.selected}, ${id}::text)`;
   await db
     .insert(nagiActorApps)
-    .values({ did, selected: selected ? [id] : [] })
+    .values({ did, choices: { [id]: shown } })
     .onConflictDoUpdate({
       target: nagiActorApps.did,
       set: {
-        selected: selected ? sql`array_append(${without}, ${id}::text)` : without,
+        choices: sql`${nagiActorApps.choices} || jsonb_build_object(${id}::text, ${shown}::boolean)`,
       },
     });
 }
