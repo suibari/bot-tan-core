@@ -9,6 +9,7 @@ import {
   isEmojiReadRequest,
   type XrpcRateLimitOptions,
 } from "../src/middleware/rateLimit.js";
+import { errorHandler } from "../src/middleware/errors.js";
 import type { RateLimitedRequest } from "../src/middleware/rateLimitStats.js";
 
 async function withServer(
@@ -91,6 +92,7 @@ function xrpcApp(
     }),
     (_req, res) => res.send("ok"),
   );
+  app.use(errorHandler);
   return { app, verified };
 }
 
@@ -237,7 +239,14 @@ test("signed-in viewers get a larger general limit than guests on the same IP", 
     );
     const response = await fetch(url);
     assert.equal(response.status, 429);
-    assert.ok(Number(response.headers.get("retry-after")) >= 1);
+    const seconds = Number(response.headers.get("retry-after"));
+    assert.ok(seconds >= 1 && seconds <= 60);
+    // ヘッダーを読めない経路のために、同じ秒数を本文にも入れる。
+    assert.deepEqual(await response.json(), {
+      error: "RateLimitExceeded",
+      message: "Too many requests, please try again later.",
+      retryAfterSeconds: seconds,
+    });
     assert.deepEqual(
       limited.map(({ bucket, verified, path }) => ({ bucket, verified, path })),
       [true, false, false].map((verified) => ({
@@ -260,7 +269,12 @@ test("429s from the emoji and auth failure buckets are reported as such", async 
   await withServer(app, async (base) => {
     await statuses(`${base}/xrpc/${NAGI.getEmoji}`, 2);
     await call(`${base}/xrpc/${NAGI.getProfile}`, "did:plc:fake0");
-    await call(`${base}/xrpc/${NAGI.getProfile}`, "did:plc:fake1");
+    const rejected = await fetch(`${base}/xrpc/${NAGI.getProfile}`, {
+      headers: { authorization: bearerFor("did:plc:fake1") },
+    });
+    const { retryAfterSeconds } = await rejected.json() as { retryAfterSeconds: number };
+    assert.ok(retryAfterSeconds >= 1 && retryAfterSeconds <= 60);
+    assert.equal(rejected.headers.get("retry-after"), String(retryAfterSeconds));
     assert.deepEqual(limited.map(({ bucket }) => bucket), ["emoji_read", "auth_failure"]);
   });
 });
@@ -317,4 +331,23 @@ test("the route's service auth reuses the rate limiter's verification", async ()
   assert.notEqual(other, first);
   await assert.rejects(other!);
   assert.equal(verifyServiceAuth({ header: () => undefined }, NAGI.getProfile), undefined);
+});
+
+test("the public app lets browsers on the client origin read Retry-After on a 429", async () => {
+  process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/test";
+  process.env.NAGI_BOT_DID ??= "did:plc:bot";
+  const { config, perApiInstance } = await import("../src/config.js");
+  const { createPublicApp } = await import("../src/app.js");
+  await withServer(createPublicApp(), async (base) => {
+    const origin = config.clientOrigins[0]!;
+    // 未知の id は DB に触れず 404 になる。1分300回の枠を使い切って 429 を出す。
+    const get = () => fetch(`${base}/api/app-icon/unknown`, { headers: { origin } });
+    for (let i = 0; i < perApiInstance(300); i++) await (await get()).arrayBuffer();
+    const limited = await get();
+    assert.equal(limited.status, 429);
+    assert.equal(limited.headers.get("access-control-allow-origin"), origin);
+    assert.equal(limited.headers.get("access-control-expose-headers"), "Retry-After");
+    const body = await limited.json() as { retryAfterSeconds: number };
+    assert.equal(limited.headers.get("retry-after"), String(body.retryAfterSeconds));
+  });
 });

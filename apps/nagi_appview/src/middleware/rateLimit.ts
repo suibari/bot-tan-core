@@ -8,9 +8,33 @@ import {
   type Options,
   type Store,
 } from "express-rate-limit";
+import { rateLimitedError } from "./errors.js";
 import type { RateLimitBucket, RateLimitedRequest } from "./rateLimitStats.js";
 
 type LimiterOptions = Partial<Options>;
+
+/**
+ * 枠を超えたときの応答。既定の英文テキストではなく、機能側の 429 と同じ形の JSON にして、
+ * 待つ秒数を本文にも入れる（errorHandler）。
+ *
+ * コードは機能側の `rate_limited` と分ける。クライアントは `rate_limited` を
+ * 「その機能の回数制限」と読んで、専用の文言を出すことがある。
+ */
+const rejectLimited: Options["handler"] = (req, _res, next, used) => {
+  const info = (req as unknown as Record<string, ClientRateLimitInfo | undefined>)[
+    used.requestPropertyName
+  ];
+  const remainingMs = info?.resetTime
+    ? info.resetTime.getTime() - Date.now()
+    : used.windowMs;
+  (next as (error: unknown) => void)(
+    rateLimitedError(
+      "RateLimitExceeded",
+      "Too many requests, please try again later.",
+      remainingMs,
+    ),
+  );
+};
 
 /**
  * AppView のレート制限はすべてここで作る。
@@ -27,6 +51,7 @@ export function createRateLimit(
   return rateLimit({
     standardHeaders: "draft-8",
     legacyHeaders: false,
+    handler: rejectLimited,
     ...rest,
     skip: (req, res) => (!enabled ? true : skip ? skip(req, res) : false),
   });
@@ -144,20 +169,16 @@ export function createXrpcRateLimits(
   options: XrpcRateLimitOptions,
 ): RequestHandler[] {
   const { enabled } = options;
-  // 429 の応答は express-rate-limit の既定と同じ。返す前に集計へ渡すだけ。
   const limitedHandler =
     (bucket: RateLimitBucket): Options["handler"] =>
-    (req, res, _next, used) => {
+    (req, res, next, used) => {
       options.onLimited?.({
         bucket,
         key: viewerKey(req),
         verified: verifiedKeys.has(req),
         path: asRequest(req).path,
       });
-      const response = res as unknown as {
-        status(code: number): { send(body: unknown): void };
-      };
-      response.status(used.statusCode).send(used.message);
+      rejectLimited(req, res, next, used);
     };
   const failures = new AuthFailureStore();
   const authFailureGate = createRateLimit(enabled, {

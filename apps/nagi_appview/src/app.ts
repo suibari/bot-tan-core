@@ -40,6 +40,8 @@ export function createPublicApp() {
       // x-viewer-did は開発直fetch用のカスタムヘッダー。許可名を足すだけで無害
       // （実際に信用するのは APPVIEW_DEV_TRUST_VIEWER=true のときだけ）。
       allowedHeaders: ["authorization", "content-type", "x-viewer-did"],
+      // 別オリジンのクライアントが、429 の待つ秒数を読めるようにする。
+      exposedHeaders: ["Retry-After"],
     }),
   );
   app.use(`/xrpc/com.suibari.nagi.putDraft`, express.json({ limit: "128kb" }));
