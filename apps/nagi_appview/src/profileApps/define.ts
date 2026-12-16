@@ -38,6 +38,11 @@ export type NagiAppDefinition = Common & {
 /** 本人の公開 PDS を読むアプリ。判定はワーカーが定期的に行う。 */
 export type PdsAppDefinition = Common & {
   source: "pds";
+  /**
+   * アプリ側の設定で、本人が見せてよいとしているか。判定の保存を待たずに効くよう、プロフィールを
+   * 返すたびに呼ぶ。PDS は読まないこと。確かめられなければ投げる（そのアプリを出さない）。
+   */
+  allowed?(did: string): Promise<boolean>;
   read(context: AppContext): Promise<AppUse | undefined>;
 };
 export type AppDefinition = NagiAppDefinition | PdsAppDefinition;

@@ -49,37 +49,35 @@ const shownByDefault = (app: AppDefinition) => !app.optional;
 
 type AppState = { app: AppDefinition; shown: boolean; usedAt?: string; use?: AppUse };
 
+/** 1つのアプリを読めないだけで、プロフィールや本人の設定を失敗させない。 */
+const orNothing = <T>(app: AppDefinition, read: Promise<T>) =>
+  read.catch((error) => {
+    console.error(`[profileApps] failed to read ${app.id}`, error);
+    return undefined;
+  });
+
 /** PDS は読まず、保存済みの判定と AppView の DB だけで決める。 */
 async function appStates(
   did: string,
   now: Date,
   apps: readonly AppDefinition[],
 ): Promise<{ hidden: boolean; states: AppState[] }> {
-  const [state, uses] = await Promise.all([
-    loadState(did),
-    Promise.all(
-      apps.map((app) =>
-        app.source === "nagi"
-          ? // 1つのアプリを読めないだけで、プロフィールや本人の設定を失敗させない。
-            app.read(did, now).catch((error) => {
-              console.error(`[profileApps] failed to read ${app.id}`, error);
-              return undefined;
-            })
-          : undefined,
-      ),
-    ),
-  ]);
+  const state = await loadState(did);
   return {
     hidden: state?.hidden ?? false,
-    states: apps.map((app, index) => ({
-      app,
-      shown: state?.choices[app.id] ?? shownByDefault(app),
-      usedAt:
-        app.source === "nagi"
-          ? uses[index]?.usedAt
-          : recentTime(state?.lastUsed[app.id], now),
-      use: uses[index],
-    })),
+    states: await Promise.all(
+      apps.map(async (app): Promise<AppState> => {
+        const shown = state?.choices[app.id] ?? shownByDefault(app);
+        if (app.source === "nagi") {
+          const use = await orNothing(app, app.read(did, now));
+          return { app, shown, usedAt: use?.usedAt, use };
+        }
+        const usedAt = recentTime(state?.lastUsed[app.id], now);
+        if (usedAt && app.allowed && !(await orNothing(app, app.allowed(did))))
+          return { app, shown };
+        return { app, shown, usedAt };
+      }),
+    ),
   };
 }
 
