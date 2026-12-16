@@ -22,9 +22,8 @@ const {
   putProfileAppChoice,
   putShowProfileApps,
 } = await import("../src/services/profileApps.js");
-const { actorAppsTick, selectDueActors } = await import(
-  "../src/ingest/actorAppsWorker.js"
-);
+const { actorAppsTick, requestAppsCheck, requestedAppsTick, selectDueActors } =
+  await import("../src/ingest/actorAppsWorker.js");
 const { createPublicApp } = await import("../src/app.js");
 
 const skip = testUrl ? false : "NAGI_ACTOR_APPS_TEST_DATABASE_URL が未設定";
@@ -55,6 +54,7 @@ before(async () => {
         .join(", ")})`,
     );
   }
+  await client`create unique index on nagi.indexer_requests (kind, subject)`;
   // この機能の表だけは、移行ファイルそのもので作る。
   for (const file of ["0119_actor_apps.sql", "0120_actor_apps_choices.sql"])
     await client.unsafe(
@@ -68,7 +68,7 @@ after(() => client.end());
 
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.actors, nagi.registrations, nagi.actor_apps, nagi.posts, nagi.operator_actions`;
+  await client`truncate nagi.actors, nagi.registrations, nagi.actor_apps, nagi.indexer_requests, nagi.posts, nagi.operator_actions`;
   await client`insert into nagi.actors (did, handle, pds_url, status) values (${ALICE}, 'alice.test', 'https://pds.test', 'active')`;
   await client`insert into nagi.registrations (did, registered_at, terms_version) values (${ALICE}, now(), 'test')`;
 });
@@ -180,6 +180,90 @@ test("判定の途中で退会した人の行を作り直さない", { skip }, a
   });
   const rows = await client`select * from nagi.actor_apps`;
   assert.equal(rows.length, 0);
+});
+
+const requested = async () =>
+  (await client`select subject from nagi.indexer_requests where kind = 'actor_apps' order by subject`).map(
+    ({ subject }) => subject,
+  );
+const secondsLater = (seconds: number) => new Date(NOW.getTime() + seconds * 1_000);
+
+test("開かれた人の判定が1分より古ければ依頼を積み、定期の巡回を待たずにやり直す", { skip }, async () => {
+  await requestAppsCheck(ALICE, NOW);
+  await requestAppsCheck(ALICE, NOW);
+  assert.deepEqual(await requested(), [ALICE]);
+  // 依頼の無い人は、未判定でもここでは見ない。
+  await client`insert into nagi.actors (did, handle, pds_url, status) values ('did:plc:bob', 'bob.test', 'https://pds.test', 'active')`;
+  await client`insert into nagi.registrations (did, registered_at, terms_version) values ('did:plc:bob', now(), 'test')`;
+  assert.equal(await requestedAppsTick(() => NOW, async () => found({ ankiat: daysAgo(2) })), 1);
+  assert.deepEqual(await requested(), []);
+  assert.deepEqual(await ids(ALICE, NOW), ["ankiat"]);
+
+  await requestAppsCheck(ALICE, secondsLater(59));
+  assert.deepEqual(await requested(), []);
+  await requestAppsCheck(ALICE, secondsLater(61));
+  assert.equal(
+    await requestedAppsTick(() => secondsLater(61), async () =>
+      found({ ankiat: daysAgo(2), nowplayingat: daysAgo(0) }),
+    ),
+    1,
+  );
+  assert.deepEqual(await ids(ALICE, secondsLater(61)), ["nowplayingat", "ankiat"]);
+});
+
+test("判定済みになった依頼は読み直さず、何人分あっても1回で片付ける", { skip }, async () => {
+  await requestAppsCheck(ALICE, NOW);
+  await actorAppsTick(NOW, async () => found({}));
+  assert.equal(await requestedAppsTick(() => secondsLater(1), async () => assert.fail("読み直した")), 0);
+  assert.deepEqual(await requested(), []);
+
+  const others = Array.from({ length: 12 }, (_, n) => `did:plc:other${String(n).padStart(2, "0")}`);
+  for (const did of others) {
+    await client`insert into nagi.actors (did, handle, pds_url, status) values (${did}, ${did}, 'https://pds.test', 'active')`;
+    await client`insert into nagi.registrations (did, registered_at, terms_version) values (${did}, now(), 'test')`;
+    await requestAppsCheck(did, NOW);
+  }
+  assert.equal(await requestedAppsTick(() => NOW, async () => found({})), 12);
+});
+
+test("登録の無い人と、表示しない設定の人は、開かれても依頼を積まない", { skip }, async () => {
+  await client`insert into nagi.actors (did, handle, pds_url, status) values ('did:plc:stranger', 's.test', 'https://pds.test', 'active')`;
+  await requestAppsCheck("did:plc:stranger", NOW);
+  await putShowProfileApps(ALICE, false);
+  await requestAppsCheck(ALICE, NOW);
+  assert.deepEqual(await requested(), []);
+});
+
+test("重なった判定では、後から始めたほうの結果を残す", { skip }, async () => {
+  await actorAppsTick(NOW, async () => {
+    await actorAppsTick(secondsLater(5), async () => found({ nowplayingat: daysAgo(0) }));
+    return found({ ankiat: daysAgo(2) });
+  });
+  assert.deepEqual(await ids(ALICE, secondsLater(5)), ["nowplayingat"]);
+});
+
+test("getProfile は保存済みの判定で返してから依頼を積み、続きの読み込みでは積まない", { skip }, async () => {
+  const server = createPublicApp().listen(0, "127.0.0.1");
+  try {
+    await new Promise((resolve) => server.once("listening", resolve));
+    const open = async (query: string) => {
+      const response = await fetch(
+        `http://127.0.0.1:${(server.address() as AddressInfo).port}/xrpc/com.suibari.nagi.getProfile?actor=${encodeURIComponent(ALICE)}${query}`,
+      );
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const cursor = Buffer.from(JSON.stringify([NOW.toISOString(), "at://x"])).toString("base64url");
+    await open(`&cursor=${cursor}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.deepEqual(await requested(), []);
+    assert.equal((await open("")).profile.apps, undefined);
+    for (let tries = 0; tries < 40 && !(await requested()).length; tries++)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(await requested(), [ALICE]);
+  } finally {
+    server.close();
+  }
 });
 
 test("表示しない設定にすると、中身もアイコンも返さず判定もしない", { skip }, async () => {

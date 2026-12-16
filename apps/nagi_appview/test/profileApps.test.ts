@@ -364,14 +364,74 @@ test("なうぷれあっと：再生した時刻の無い記録は、rkey の時
   );
 });
 
+const STATUS = "fm.teal.actor.status";
+const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000).toISOString();
+const status = (time: number, extra: object = {}) => [
+  {
+    rkey: "self",
+    value: {
+      time: minutes(time),
+      expiry: minutes(time + 10),
+      item: { trackName: "再生中の曲", artists: [{ artistName: "歌手D" }] },
+      ...extra,
+    },
+  },
+];
+
+test("なうぷれあっと：再生中の曲は、再生記録がまだ無くても出す", async () => {
+  const records = pds({ [OWNER]: { ...visible, [STATUS]: status(-1) } });
+  assert.deepEqual(await detectApps(actor, NOW, PROFILE_APPS, contextOf(records)), {
+    lastUsed: { nowplayingat: minutes(-1) },
+    failed: [],
+  });
+  assert.deepEqual(
+    await readApp("nowplayingat", {
+      [OWNER]: { ...visible, [STATUS]: status(-1), [PLAY]: [play(1, 1)] },
+    }),
+    {
+      usedAt: minutes(-1),
+      content: {
+        href: `https://nowplayingat.suibari.com/profile/${OWNER}`,
+        title: "再生中の曲",
+        note: "歌手D",
+      },
+    },
+  );
+});
+
+test("なうぷれあっと：期限の切れた・壊れた再生中は使わず、最後に再生した曲に戻る", async () => {
+  const titleWith = async (records: ReturnType<typeof status>, playedAt = minutes(-30)) =>
+    (
+      await readApp("nowplayingat", {
+        [OWNER]: { ...visible, [STATUS]: records, [PLAY]: [play(1, 0, { playedTime: playedAt })] },
+      })
+    )?.content?.title;
+  assert.equal(await titleWith(status(-11)), "曲1");
+  // expiry が無ければ、始めてから10分を期限とする。
+  assert.equal(await titleWith(status(-9, { expiry: undefined })), "再生中の曲");
+  assert.equal(await titleWith(status(-11, { expiry: undefined })), "曲1");
+  for (const extra of [{ expiry: "x" }, { time: "x" }, { item: undefined }, { item: "x" }, { item: { trackName: " " } }])
+    assert.equal(await titleWith(status(-1, extra)), "曲1", JSON.stringify(extra));
+  // 再生中より新しい再生記録があれば、そちらを出す。
+  assert.equal(await titleWith(status(-5), minutes(-2)), "曲1");
+});
+
+test("なうぷれあっと：再生中だけを読めなくても、最後に再生した曲を使う", async () => {
+  const records = pds({ [OWNER]: { ...visible, [STATUS]: status(-1), [PLAY]: [play(1, 2)] } }, [STATUS]);
+  assert.deepEqual(await detectApps(actor, NOW, PROFILE_APPS, contextOf(records)), {
+    lastUsed: { nowplayingat: daysAgo(2) },
+    failed: [],
+  });
+});
+
 test("なうぷれあっと：表示してよいと書いてある人だけを出し、ほかの人の再生は読まない", async () => {
   const readWith = async (config: object[], broken: string[] = []) => {
     const records = pds(
-      { [OWNER]: { [PLAYER]: config.map((value, n) => ({ rkey: `c${n}`, value })), [PLAY]: [play(1, 1)] } },
+      { [OWNER]: { [PLAYER]: config.map((value, n) => ({ rkey: `c${n}`, value })), [PLAY]: [play(1, 1)], [STATUS]: status(-1) } },
       broken,
     );
     const { lastUsed, failed } = await detectApps(actor, NOW, PROFILE_APPS, contextOf(records));
-    return { used: "nowplayingat" in lastUsed, failed, readPlays: records.read.includes(PLAY) };
+    return { used: "nowplayingat" in lastUsed, failed, readPlays: records.read.includes(PLAY) || records.read.includes(STATUS) };
   };
   const hidden = { used: false, failed: [], readPlays: false };
   assert.deepEqual(await readWith([{ hideFromFeed: false }]), { ...hidden, used: true, readPlays: true });

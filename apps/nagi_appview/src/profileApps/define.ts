@@ -35,7 +35,7 @@ export type NagiAppDefinition = Common & {
   source: "nagi";
   read(did: string, now: Date): Promise<AppUse | undefined>;
 };
-/** 本人の公開 PDS を読むアプリ。判定はワーカーが定期的に行う。 */
+/** 本人の公開 PDS を読むアプリ。判定はワーカーが、定期的と、プロフィールが開かれたときに行う。 */
 export type PdsAppDefinition = Common & {
   source: "pds";
   read(context: AppContext): Promise<AppUse | undefined>;

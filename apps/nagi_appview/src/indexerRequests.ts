@@ -12,7 +12,7 @@ import { and, eq, lte } from "drizzle-orm";
  * 起床の合図（NOTIFY）は届かなくてもよい。indexer は短い間隔で表も見に行くので、
  * 合図が落ちても数秒遅れるだけで、依頼そのものは失われない。
  */
-export type IndexerRequestKind = "reconcile" | "client_rebuild";
+export type IndexerRequestKind = "reconcile" | "client_rebuild" | "actor_apps";
 
 /** モデレーションの判定待ちが増えたことを indexer に知らせる NOTIFY のチャンネル。 */
 export const MODERATION_WAKE_CHANNEL = "nagi_moderation_wake";

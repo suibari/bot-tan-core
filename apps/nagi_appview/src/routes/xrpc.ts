@@ -166,6 +166,7 @@ import {
   isReconcilableCollection,
 } from "../ingest/reconcileRepo.js";
 import { prioritizeReconcile } from "../ingest/reconcileWorker.js";
+import { requestAppsCheck } from "../ingest/actorAppsWorker.js";
 import { parseRecordUri } from "../ingest/recordUri.js";
 import {
   createGuestAffirmation,
@@ -564,6 +565,11 @@ xrpc.get(
           req.viewerDid ? "private, no-store" : "public, max-age=15",
         )
         .json({ profile, feed });
+      // 応答は保存済みの判定で返し、古ければ裏で見直す。続きの読み込みは開いたうちに入れない。
+      if (!cursor)
+        void requestAppsCheck(actor).catch((error) =>
+          console.error("[ERROR][ACTOR_APPS] failed to request a check", error),
+        );
     } catch (e) {
       next(e);
     }
