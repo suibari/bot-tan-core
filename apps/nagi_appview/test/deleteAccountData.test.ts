@@ -42,6 +42,11 @@ test("退会で botたんの自動リアクション台帳も本人分を消す"
     deletes.find(({ table }) => table === "actor_apps")?.params,
     [did],
   );
+  // 閉じたお知らせ（UI-20）。
+  assert.deepEqual(
+    deletes.find(({ table }) => table === "announcement_closures")?.params,
+    [did],
+  );
   const index = deletes.findIndex(({ table }) => table === "bot_auto_reactions");
   assert.ok(index >= 0, "bot_auto_reactions が消されていない");
   assert.match(deletes[index].sql, /"bot_auto_reactions"\."subject_did" = \$1/);

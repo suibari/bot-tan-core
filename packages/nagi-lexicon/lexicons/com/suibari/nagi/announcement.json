@@ -1,0 +1,19 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.announcement",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "Nagiのお知らせの印。本文はクライアントに同梱し、このレコードには入れない。リアクションの subject が実在の PDS レコードを要求するため、運営者の repo にお知らせごとに1つ置く。rkey は id と同じ。AppView は索引しない。",
+      "record": {
+        "type": "object",
+        "required": ["id", "createdAt"],
+        "properties": {
+          "id": { "type": "string", "maxLength": 64 },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

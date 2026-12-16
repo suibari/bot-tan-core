@@ -308,3 +308,19 @@ export async function listSubscriptions(did: string) {
       rows.map((row) => ({ ...row, locale: normalizePushLocale(row.locale) })),
     );
 }
+
+/** 有効な購読のすべて。全員へ送るお知らせの Push だけが使う。 */
+export async function listAllSubscriptions() {
+  const rows = await db
+    .select({
+      recipientDid: nagiPushSubscriptions.recipientDid,
+      endpoint: nagiPushSubscriptions.endpoint,
+      p256dh: nagiPushSubscriptions.p256dh,
+      auth: nagiPushSubscriptions.auth,
+      locale: nagiPushSubscriptions.locale,
+    })
+    .from(nagiPushSubscriptions)
+    .where(isNull(nagiPushSubscriptions.invalidatedAt))
+    .orderBy(nagiPushSubscriptions.endpoint, nagiPushSubscriptions.recipientDid);
+  return rows.map((row) => ({ ...row, locale: normalizePushLocale(row.locale) }));
+}

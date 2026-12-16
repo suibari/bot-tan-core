@@ -1004,6 +1004,8 @@ export const NOTIFICATION_PREFERENCE_CATEGORIES = [
    * （アドベントカレンダー。今後おみくじなども入れる）。
    */
   "seasonal",
+  /** Nagiからのお知らせ（UI-19）。Push だけで、通知欄に行を持たない。list は使わない。 */
+  "announcement",
   ...BLUESKY_PUSH_CATEGORIES,
 ] as const;
 
@@ -1034,6 +1036,8 @@ export type PreferencesView = {
   adventRead?: AdventReadState;
   /** ふりかえり・初凪の既読（見た年）。旧 AppView は返さない。 */
   seasonalSeen?: SeasonalSeen[];
+  /** 閉じたお知らせの id。旧 AppView は返さない。 */
+  announcementsClosed?: string[];
   /** 本人のふりかえりの結果ができている年。まだ無ければ付かない（未読の点はこれがあるときだけ出す）。 */
   wrappedReadyYear?: number;
   readPositions: ReadPosition[];
@@ -1095,6 +1099,8 @@ export type PutPreferencesInput = {
   adventRead?: PutAdventReadInput;
   /** 見た季節イベント。送ったものを既読に足すだけで、未読へは戻せない。 */
   seasonalSeen?: SeasonalSeen[];
+  /** 閉じたお知らせの id。足すだけで、開いた状態へは戻せない。 */
+  announcementsClosed?: string[];
   readPositions?: ReadPosition[];
   emojiFavorites?: EmojiFavorite[];
   /** emojiFavorites を送るときは必須。保存済みより古ければ書き込まない。 */

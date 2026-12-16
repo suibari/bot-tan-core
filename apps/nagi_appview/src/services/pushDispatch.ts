@@ -25,7 +25,7 @@ import {
 let configured = false;
 let warnedMissingConfig = false;
 /** VAPID 未設定ならプッシュ配信を無効化（通知の挿入自体は従来どおり続く）。 */
-function ensureConfigured(): boolean {
+export function ensurePushConfigured(): boolean {
   if (!config.vapid) {
     if (!warnedMissingConfig) {
       console.warn("[push] delivery disabled: VAPID keys are not configured");
@@ -94,7 +94,7 @@ async function recipientHandle(did: string): Promise<string | undefined> {
  * (404/410) は掃除する。送らずに終わる場合（ミュート・購読ゼロ）も必ず理由をログに残す。
  */
 export async function dispatchPush(job: PushJob): Promise<void> {
-  if (!ensureConfigured()) return;
+  if (!ensurePushConfigured()) return;
   // 通知一覧に出ないものはプッシュも送らない。ingest のトランザクション外なので、
   // ここでミュートを引いてもホットパスは重くならない。
   const [mutes, preferences] = await Promise.all([
@@ -147,7 +147,7 @@ export async function deliverPush(
   type: string,
   build: (locale: PushLocale) => Promise<PushPayload>,
 ): Promise<void> {
-  if (!ensureConfigured()) return;
+  if (!ensurePushConfigured()) return;
   const subs = await listSubscriptions(recipientDid);
   if (!subs.length) {
     console.info(`[push] no subscriptions type=${type} recipient=${recipientDid}`);
@@ -174,41 +174,10 @@ export async function deliverPush(
   let failed = 0;
   await Promise.all(
     subs.map(async (sub) => {
-      try {
-        await webpush.sendNotification(
-          {
-            endpoint: sub.endpoint,
-            keys: { p256dh: sub.p256dh, auth: sub.auth },
-          },
-          await payloadFor(sub.locale ?? "ja"),
-          {
-            // web-push の既定は4週間。端末が長く落ちていた場合に、もう意味のない
-            // 通知が後からまとめて溢れるのを避ける。
-            TTL: 86400,
-            // Apple Push は urgency が低いと配信を遅延・集約する。対話的な通知なので high。
-            urgency: "high",
-          },
-        );
-        accepted += 1;
-        await markSubscriptionSuccess(sub.endpoint, recipientDid).catch(
-          () => {},
-        );
-      } catch (e: any) {
-        const status = e?.statusCode;
-        if (status === 404 || status === 410) {
-          await invalidateSubscription(
-            sub.endpoint,
-            status === 404 ? "push_service_404" : "push_service_410",
-          ).catch(() => {});
-          expired += 1;
-        } else {
-          failed += 1;
-          console.error(
-            `[push] send failed type=${type} status=${status} service=${endpointService(sub.endpoint)}`,
-            e?.body ?? e?.message,
-          );
-        }
-      }
+      const result = await sendPush(sub, recipientDid, type, () => payloadFor(sub.locale ?? "ja"));
+      if (result === "accepted") accepted += 1;
+      else if (result === "expired") expired += 1;
+      else failed += 1;
     }),
   );
   // accepted は「プッシュサービスが受理した数」であって「端末に表示された数」ではない。
@@ -220,6 +189,47 @@ export async function deliverPush(
       `subscriptions=${subs.length} accepted=${accepted} expired=${expired} failed=${failed} ` +
       `services=${services.join(",")}`,
   );
+}
+
+/** 購読1件へ送る。失効した購読（404/410）は止め、送信の失敗は投げずに結果で返す。 */
+export async function sendPush(
+  sub: { endpoint: string; p256dh: string; auth: string },
+  recipientDid: string,
+  type: string,
+  payload: () => string | Promise<string>,
+): Promise<"accepted" | "expired" | "failed"> {
+  try {
+    await webpush.sendNotification(
+      {
+        endpoint: sub.endpoint,
+        keys: { p256dh: sub.p256dh, auth: sub.auth },
+      },
+      await payload(),
+      {
+        // web-push の既定は4週間。端末が長く落ちていた場合に、もう意味のない
+        // 通知が後からまとめて溢れるのを避ける。
+        TTL: 86400,
+        // Apple Push は urgency が低いと配信を遅延・集約する。対話的な通知なので high。
+        urgency: "high",
+      },
+    );
+    await markSubscriptionSuccess(sub.endpoint, recipientDid).catch(() => {});
+    return "accepted";
+  } catch (e: any) {
+    const status = e?.statusCode;
+    if (status === 404 || status === 410) {
+      await invalidateSubscription(
+        sub.endpoint,
+        status === 404 ? "push_service_404" : "push_service_410",
+      ).catch(() => {});
+      return "expired";
+    }
+    console.error(
+      `[push] send failed type=${type} status=${status} service=${endpointService(sub.endpoint)}`,
+      e?.body ?? e?.message,
+    );
+    return "failed";
+  }
 }
 
 /** ログ用にエンドポイントのホスト名だけ取り出す（どの端末種別かの切り分けに使う）。 */
