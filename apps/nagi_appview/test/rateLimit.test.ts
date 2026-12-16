@@ -9,6 +9,7 @@ import {
   isEmojiReadRequest,
   type XrpcRateLimitOptions,
 } from "../src/middleware/rateLimit.js";
+import type { RateLimitedRequest } from "../src/middleware/rateLimitStats.js";
 
 async function withServer(
   app: express.Express,
@@ -73,6 +74,8 @@ function xrpcApp(
     ...createXrpcRateLimits({
       enabled: true,
       limit: 100,
+      // 分けて確かめるテスト以外は、DID と IP の枠を同じ大きさにする。
+      guestLimit: options.limit ?? 100,
       emojiReadLimit: 100,
       authFailureLimit: 100,
       verify: (req) => {
@@ -210,6 +213,55 @@ test("verified viewers are counted per DID even from one IP (shared PDS)", async
     // 認証済みの数え方は IP のバケットにも影響しない。
     assert.deepEqual([await call(url), await call(url)], [200, 200]);
     assert.equal(await call(url), 429);
+  });
+});
+
+test("signed-in viewers get a larger general limit than guests on the same IP", async () => {
+  const alice = "did:plc:alice";
+  const limited: RateLimitedRequest[] = [];
+  const { app } = xrpcApp({
+    limit: 4,
+    guestLimit: 2,
+    trusted: [alice, "did:web:a.example"],
+    onLimited: (request) => limited.push(request),
+  });
+  await withServer(app, async (base) => {
+    const url = `${base}/xrpc/${NAGI.getTimeline}`;
+    const signedIn: number[] = [];
+    for (let i = 0; i < 5; i++) signedIn.push(await call(url, alice));
+    assert.deepEqual(signedIn, [200, 200, 200, 200, 429]);
+    // 検証を通らない Bearer と did:web は、未ログインと同じ IP の枠で数える。
+    assert.deepEqual(
+      [await call(url), await call(url, "did:plc:fake"), await call(url, "did:web:a.example")],
+      [200, 200, 429],
+    );
+    const response = await fetch(url);
+    assert.equal(response.status, 429);
+    assert.ok(Number(response.headers.get("retry-after")) >= 1);
+    assert.deepEqual(
+      limited.map(({ bucket, verified, path }) => ({ bucket, verified, path })),
+      [true, false, false].map((verified) => ({
+        bucket: "general",
+        verified,
+        path: `/${NAGI.getTimeline}`,
+      })),
+    );
+    assert.equal(limited[0]!.key, alice);
+  });
+});
+
+test("429s from the emoji and auth failure buckets are reported as such", async () => {
+  const limited: RateLimitedRequest[] = [];
+  const { app } = xrpcApp({
+    emojiReadLimit: 1,
+    authFailureLimit: 1,
+    onLimited: (request) => limited.push(request),
+  });
+  await withServer(app, async (base) => {
+    await statuses(`${base}/xrpc/${NAGI.getEmoji}`, 2);
+    await call(`${base}/xrpc/${NAGI.getProfile}`, "did:plc:fake0");
+    await call(`${base}/xrpc/${NAGI.getProfile}`, "did:plc:fake1");
+    assert.deepEqual(limited.map(({ bucket }) => bucket), ["emoji_read", "auth_failure"]);
   });
 });
 

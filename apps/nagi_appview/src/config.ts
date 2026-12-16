@@ -271,9 +271,14 @@ export const config = {
   // カスタム絵文字一覧は60件単位で画像を取得し、スクロールで続けて読み込む。
   // API全体の小さいIPバケットを流用せず、公開画像配信として独立して調整可能にする。
   emojiAssetRateLimit: integer("NAGI_EMOJI_ASSET_RATE_LIMIT", 1_200, 1, 100_000),
+  // API 全体の枠。1分あたり。ログイン済みは検証した DID ごと、未ログインは IP ごとに数える。
+  // 画面の移動やタブの切り替えを続けただけで当たらないよう、ログイン済みを大きくする（#314）。
+  // 未ログインを分けるのは、登録なしで誰でも叩ける経路までは緩めないため。
+  xrpcRateLimit: integer("NAGI_XRPC_RATE_LIMIT", 120, 1, 100_000),
+  xrpcGuestRateLimit: integer("NAGI_XRPC_GUEST_RATE_LIMIT", 60, 1, 100_000),
   // getEmoji と（意味検索でない）searchEmojis の枠。閲覧者（DID か IP）ごと・1分あたり。
   // クライアントは起動時にお気に入りと使用履歴の絵文字を1件ずつ確かめ直すので、
-  // API 全体の60回/分とは分けて持つ。
+  // API 全体の枠（xrpcRateLimit）とは分けて持つ。
   emojiReadRateLimit: integer("NAGI_EMOJI_READ_RATE_LIMIT", 600, 1, 100_000),
   // `/xrpc` で検証に失敗した Bearer の枠。IP ごと・1分あたり。超えた IP の Bearer は
   // 検証せずに 429 にする（偽 JWT の iss を変えて DID 解決を外へ撒かせないため）。

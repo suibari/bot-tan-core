@@ -16,6 +16,7 @@ import {
   createRateLimit,
   createXrpcRateLimits,
 } from "./middleware/rateLimit.js";
+import { xrpcRateLimitStats } from "./middleware/rateLimitStats.js";
 import { verifyServiceAuth } from "./auth/serviceAuth.js";
 import { errorHandler, notFound } from "./middleware/errors.js";
 
@@ -62,9 +63,11 @@ export function createPublicApp() {
       enabled: config.rateLimitEnabled,
       // `/xrpc` の下では path が `/<nsid>`。PDS は lxm にその NSID を入れて発行する。
       verify: (req) => verifyServiceAuth(req, req.path.slice(1)),
-      limit: perApiInstance(60),
+      limit: perApiInstance(config.xrpcRateLimit),
+      guestLimit: perApiInstance(config.xrpcGuestRateLimit),
       emojiReadLimit: perApiInstance(config.emojiReadRateLimit),
       authFailureLimit: perApiInstance(config.authFailureRateLimit),
+      onLimited: (request) => xrpcRateLimitStats.record(request),
     }),
     xrpc,
   );

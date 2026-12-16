@@ -20,7 +20,7 @@
 | 照合の優先依頼（`prioritizeReconcile`） | API は `nagi.indexer_requests` に積み、indexer が tick（5秒）ごとに拾う。照合が済んだら消す |
 | モデレーションの起床（`wakeModerationWorker`） | API は `NOTIFY nagi_moderation_wake`。判定待ちは DB の行そのものなので、合図が落ちても最長5秒のポーリングで拾う |
 | クライアント再ビルドの間引き | indexer だけが持つ。API は `nagi.indexer_requests` に積む |
-| レート制限・生成系の枠・翻訳の同時実行数 | プロセスごとのメモリのまま。API は1本あたり半分（`NAGI_APPVIEW_API_INSTANCES=2`、`perApiInstance`） |
+| レート制限・生成系の枠・翻訳の同時実行数 | プロセスごとのメモリのまま。API は1本あたり半分（`NAGI_APPVIEW_API_INSTANCES=2`、`perApiInstance`）。429 の集計ログ（`[INFO][RATE_LIMIT]`、`rateLimitStats.ts`）もプロセスごとで、匿名の ID は API の間で一致しない |
 | 非公開 space の credential | 受け渡しを受けた API プロセスのメモリ。外れたら次の受け渡しで取り直す。回収の定期処理は API 側で回す |
 | botたんの書き込みの目印（`botWriteWatch`） | 内部 API と Jetstream が同じ indexer にあるので変わらない |
 
