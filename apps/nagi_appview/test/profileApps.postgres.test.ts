@@ -26,6 +26,12 @@ const skip = testUrl ? false : "NAGI_ACTOR_APPS_TEST_DATABASE_URL が未設定";
 const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
 const ALICE = "did:plc:alice";
 const NOW = new Date("2026-12-16T00:00:00Z");
+const ids = async (did: string, now: Date) =>
+  (await getActiveApps(did, now)).map(({ id }) => id);
+const found = (lastUsed: Record<string, string>, failed: string[] = []) => ({
+  lastUsed,
+  failed,
+});
 const daysAgo = (days: number) =>
   new Date(NOW.getTime() - days * 86_400_000).toISOString();
 
@@ -79,16 +85,26 @@ const diary = async (
 test("3行日記は、Nagiに公開した直近90日の最新の日記を返す", { skip }, async () => {
   await diary("old", 20);
   await diary("new", 3);
-  assert.deepEqual(await getActiveApps(ALICE, NOW), ["trilinesat"]);
+  assert.deepEqual(await ids(ALICE, NOW), ["trilinesat"]);
   assert.deepEqual(await getProfileApps(ALICE, NOW), [
     {
       id: "trilinesat",
-      uri: `at://${ALICE}/com.suibari.trilinesat.diary/new`,
-      createdAt: daysAgo(3),
-      lines: [
-        { text: "newの1行目", image: { url: `/api/blob/${encodeURIComponent(ALICE)}/bafyimage`, alt: "空" } },
-        { text: "2行目" },
-      ],
+      name: { ja: "3行日記", en: "3 Lines diary" },
+      url: "https://trilinesat.suibari.com",
+      icon: "/api/app-icon/trilinesat",
+      usedAt: daysAgo(3),
+      content: {
+        href: `https://trilinesat.suibari.com/entry/${ALICE}/new`,
+        diaryUri: `at://${ALICE}/com.suibari.trilinesat.diary/new`,
+        items: [
+          {
+            label: "1",
+            text: "newの1行目",
+            image: { url: `/api/blob/${encodeURIComponent(ALICE)}/bafyimage`, alt: "空" },
+          },
+          { label: "2", text: "2行目" },
+        ],
+      },
     },
   ]);
 });
@@ -102,19 +118,19 @@ test("見せられない日記と古い日記は、使っている根拠にし�
   await diary("hidden", 1);
   await client`insert into nagi.operator_actions (target_type, target_key, action)
     values ('post', ${`at://${ALICE}/com.suibari.trilinesat.diary/hidden`}, 'hide')`;
-  assert.deepEqual(await getActiveApps(ALICE, NOW), []);
+  assert.deepEqual(await ids(ALICE, NOW), []);
 });
 
 test("判定は登録済みの人だけを対象に保存し、読めなければ前の結果を残す", { skip }, async () => {
   await client`insert into nagi.actors (did, handle, pds_url, status) values ('did:plc:stranger', 's.test', 'https://pds.test', 'active')`;
   const seen: string[] = [];
-  const found = async ({ did }: { did: string }) => {
+  const detect = async ({ did }: { did: string }) => {
     seen.push(did);
-    return { meyasuat: daysAgo(10), attrpg: daysAgo(2) };
+    return found({ meyasuat: daysAgo(10), attrpg: daysAgo(2) });
   };
-  assert.equal(await actorAppsTick(NOW, found), 1);
+  assert.equal(await actorAppsTick(NOW, detect), 1);
   assert.deepEqual(seen, [ALICE]);
-  assert.deepEqual(await getActiveApps(ALICE, NOW), ["meyasuat", "attrpg"]);
+  assert.deepEqual(await ids(ALICE, NOW), ["attrpg", "meyasuat"]);
   // 見直しの間隔が来るまでは選ばない。
   assert.deepEqual(await selectDueActors(NOW), []);
 
@@ -125,22 +141,35 @@ test("判定は登録済みの人だけを対象に保存し、読めなけれ�
     }),
     1,
   );
-  assert.deepEqual(await getActiveApps(ALICE, later), ["meyasuat", "attrpg"]);
+  assert.deepEqual(await ids(ALICE, later), ["attrpg", "meyasuat"]);
   assert.deepEqual(await selectDueActors(later), []);
 
   // 判定し直さなくても、90日を過ぎたものから消える。
   const muchLater = new Date(NOW.getTime() + 85 * 86_400_000);
-  assert.deepEqual(await getActiveApps(ALICE, muchLater), ["attrpg"]);
+  assert.deepEqual(await ids(ALICE, muchLater), ["attrpg"]);
 
   // 読めて何も無ければ消える。
-  await actorAppsTick(muchLater, async () => ({}));
-  assert.deepEqual(await getActiveApps(ALICE, NOW), []);
+  await actorAppsTick(muchLater, async () => found({}));
+  assert.deepEqual(await ids(ALICE, NOW), []);
+});
+
+test("読めなかったアプリだけ前の判定を残し、登録に無いアプリは返さない", { skip }, async () => {
+  await actorAppsTick(NOW, async () =>
+    found({ meyasuat: daysAgo(10), attrpg: daysAgo(2), retired: daysAgo(1) }),
+  );
+  const later = new Date(NOW.getTime() + 7 * 60 * 60_000);
+  await actorAppsTick(later, async () => found({ ankiat: daysAgo(1) }, ["meyasuat"]));
+  assert.deepEqual(await ids(ALICE, later), ["ankiat", "meyasuat"]);
+  await actorAppsTick(new Date(later.getTime() + 7 * 60 * 60_000), async () =>
+    found({ retired: daysAgo(1) }),
+  );
+  assert.deepEqual(await ids(ALICE, later), []);
 });
 
 test("判定の途中で退会した人の行を作り直さない", { skip }, async () => {
   await actorAppsTick(NOW, async () => {
     await client`delete from nagi.registrations where did = ${ALICE}`;
-    return { attrpg: daysAgo(1) };
+    return found({ attrpg: daysAgo(1) });
   });
   const rows = await client`select * from nagi.actor_apps`;
   assert.equal(rows.length, 0);
@@ -148,16 +177,16 @@ test("判定の途中で退会した人の行を作り直さない", { skip }, a
 
 test("表示しない設定にすると、中身もアイコンも返さず判定もしない", { skip }, async () => {
   await diary("new", 1);
-  await actorAppsTick(NOW, async () => ({ attrpg: daysAgo(1) }));
+  await actorAppsTick(NOW, async () => found({ attrpg: daysAgo(1) }));
   assert.equal(await getShowProfileApps(ALICE), true);
   await putShowProfileApps(ALICE, false);
   assert.equal(await getShowProfileApps(ALICE), false);
-  assert.deepEqual(await getActiveApps(ALICE, NOW), []);
+  assert.deepEqual(await ids(ALICE, NOW), []);
   assert.deepEqual(await getProfileApps(ALICE, NOW), []);
   const later = new Date(NOW.getTime() + 7 * 60 * 60_000);
   assert.deepEqual(await selectDueActors(later), []);
   await putShowProfileApps(ALICE, true);
-  assert.deepEqual(await getActiveApps(ALICE, NOW), ["trilinesat", "attrpg"]);
+  assert.deepEqual(await ids(ALICE, NOW), ["trilinesat", "attrpg"]);
 });
 
 test("getProfileApps は認証なしで呼べて、actor が無ければ 400", { skip }, async () => {
@@ -175,7 +204,14 @@ test("getProfileApps は認証なしで呼べて、actor が無ければ 400", {
       base.replace("getProfileApps", "getProfile") + `?actor=${encodeURIComponent(ALICE)}&limit=1`,
     );
     assert.equal(profile.status, 200);
-    assert.deepEqual((await profile.json()).profile.apps, ["meyasuat"]);
+    assert.deepEqual((await profile.json()).profile.apps, [
+      {
+        id: "meyasuat",
+        name: { ja: "めやすあっと", en: "MeyasuAt" },
+        url: "https://meyasuat.suibari.com",
+        icon: "/api/app-icon/meyasuat",
+      },
+    ]);
   } finally {
     server.close();
   }

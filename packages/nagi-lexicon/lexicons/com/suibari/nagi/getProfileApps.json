@@ -20,9 +20,8 @@
           "properties": {
             "apps": {
               "type": "array",
-              "maxLength": 3,
               "items": { "type": "unknown" },
-              "description": "表示順。要素は id（trilinesat / meyasuat / attrpg）で見分ける。"
+              "description": "最後に使った順。要素は ProfileAppView で、名前・リンク・アイコンと、アプリの種類に依らない部品で表した中身を持つ。"
             }
           }
         }

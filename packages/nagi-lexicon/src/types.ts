@@ -586,35 +586,55 @@ export type ProfileDetail = ActorView & {
   cardUpdatedAt?: string;
   /** 本人がシェアしている最新のふりかえりの年（SEASON-07）。シェアしていなければ付かない。 */
   sharedWrappedYear?: number;
-  /** 最近使っているアプリ（PROFILE-13）。無い・本人が表示しない設定にしているなら付かない。 */
-  apps?: ProfileAppId[];
+  /** 最近使っているアプリを、最後に使った順に（PROFILE-13）。無い・本人が表示しない設定にしているなら付かない。 */
+  apps?: ProfileAppSummary[];
 };
-/** 使っているアプリの ID。並びは表示順。 */
-export const PROFILE_APP_IDS = ["trilinesat", "meyasuat", "attrpg"] as const;
-export type ProfileAppId = (typeof PROFILE_APP_IDS)[number];
-/** 3行日記：Nagi に公開した最新の日記。 */
-export type TrilinesAppView = {
-  id: "trilinesat";
-  uri: string;
-  createdAt: string;
-  lines: { text: string; image?: { url: string; alt: string } }[];
-};
-/** めやすあっと：公開済みの最新の回答。質問した人の情報は含めない。 */
-export type MeyasuAppView = {
-  id: "meyasuat";
-  boxUrl: string;
+/** 表示言語ごとの文言。文字列だけなら、どの言語でも同じものを出す。 */
+export type LocalizedText = string | { ja: string; en: string };
+/** 使っているアプリの名前・リンク・アイコン。 */
+export type ProfileAppSummary = {
+  id: string;
+  name: LocalizedText;
   url: string;
-  question: string;
-  answer: string;
-  createdAt: string;
+  /** AppView の origin からの相対パス。 */
+  icon: string;
 };
-/** あっとTRPG：公開キャラと、そのキャラがいた最近の冒険の結果。 */
-export type AttrpgAppView = {
-  id: "attrpg";
-  character: { name: string; job: string; avatar?: string; url: string };
-  result?: { outcome: "clear" | "gameover"; intro?: string; createdAt: string };
+export type ProfileAppItem = {
+  /** 行の頭に小さく添える印（番号・守備位置など）。 */
+  label?: LocalizedText;
+  text: LocalizedText;
+  /** 行の後ろに添える補足（枚数など）。 */
+  note?: LocalizedText;
+  image?: { url: string; alt: string };
+  href?: string;
 };
-export type ProfileAppView = TrilinesAppView | MeyasuAppView | AttrpgAppView;
+/**
+ * ウィジェットの中身。アプリの種類に依らない部品の組み合わせで表し、クライアントは id を見ずに描ける。
+ * 上から avatar / title / note / caption、lead / body、items、link の順に並ぶ。
+ */
+export type ProfileAppContent = {
+  /** 中身全体のリンク先。items が個別の href を持つときは付けない。 */
+  href?: string;
+  /** Nagi の中でも読める3行日記の URI。未ログインの閲覧者はこちらへつなぐ（PROFILE-14）。 */
+  diaryUri?: string;
+  /** url が無ければ、クライアントは持ち主のアバターで補う。 */
+  avatar?: { name: string; url?: string };
+  title?: LocalizedText;
+  note?: LocalizedText;
+  caption?: LocalizedText;
+  /** label は読み上げ用。 */
+  lead?: { label: LocalizedText; text: LocalizedText };
+  body?: { label: LocalizedText; text: LocalizedText };
+  items?: ProfileAppItem[];
+  /** items の並べ方。省略すると縦の一覧。 */
+  layout?: "grid";
+  link?: { text: LocalizedText; url: string };
+};
+export type ProfileAppView = ProfileAppSummary & {
+  usedAt?: string;
+  /** 名前とアイコンだけのアプリと、中身を読めなかったときは付かない。 */
+  content?: ProfileAppContent;
+};
 export type ProfileAppsView = { apps: ProfileAppView[] };
 export type ProfileNewsReactionItem = { kind: "news"; news: NewsView };
 /**
