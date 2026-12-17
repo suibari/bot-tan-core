@@ -1,6 +1,36 @@
 {
   "announcements": [
     {
+      "id": "2026-12-terms",
+      "importance": "normal",
+      "publishedAt": "2026-12-18T00:00:00+09:00",
+      "expiresAt": "2027-01-18T00:00:00+09:00",
+      "title": {
+        "ja": "利用規約とプライバシーポリシーを改定しました",
+        "en": "We have revised our Terms of Use and Privacy Policy"
+      },
+      "body": {
+        "ja": "Nagiのサーバー(以下、Nagi PDS)でアカウントを作れるようにする準備として、利用規約とプライバシーポリシーを改定しました。\n\nこれまで「パスワードもメールアドレスも受け取りません」としていましたが、Nagi PDSに登録した方については、登録とログインのためにメールアドレスなどをサーバーでお預かりします。\nBluesky公式PDSなど、ほかの事業者のアカウントでログインしている方の扱いは、これまでと変わりません。\n\n詳しくは利用規約とプライバシーポリシーをご覧ください。",
+        "en": "As we prepare to let you create an account on Nagi's server (the Nagi PDS), we have revised our Terms of Use and Privacy Policy.\n\nUntil now, we said that we receive neither your password nor your email address. If you sign up on the Nagi PDS, however, that server will store your email address and other information needed for sign-up and login.\nNothing changes for those who log in with an account from another provider, such as the official Bluesky PDS.\n\nPlease see the Terms of Use and Privacy Policy for details."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "利用規約",
+            "en": "Terms of Use"
+          },
+          "href": "/terms"
+        },
+        {
+          "label": {
+            "ja": "プライバシーポリシー",
+            "en": "Privacy Policy"
+          },
+          "href": "/privacy"
+        }
+      ]
+    },
+    {
       "id": "2026-12-feedback",
       "importance": "normal",
       "publishedAt": "2026-12-17T00:00:00+09:00",
