@@ -1,0 +1,10 @@
+[Unit]
+Description=Run nagi-pds-signup-watch every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*:0/10
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

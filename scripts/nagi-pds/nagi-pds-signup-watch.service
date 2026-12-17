@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch new signups on Nagi PDS
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/nagi-pds-watch/env
+ExecStart=/usr/bin/python3 /usr/local/bin/nagi-pds-signup-watch.py
+StateDirectory=nagi-pds-watch
+TimeoutStartSec=3min
+Nice=10

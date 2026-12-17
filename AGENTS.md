@@ -358,6 +358,16 @@ SSH トンネルで入る。開発機（.220）では user サービス `pi-post
 本番機のバックアップは `scripts/backup/`（restic → NAS が正本、Google Drive が副）。手順と鍵の置き場所は
 `scripts/backup/README.md`。本番機へは `sudo scripts/backup/install.sh` で配置する。
 
+## Nagi PDS（Tranquil）の更新と開放
+
+手順は `scripts/nagi-pds/README.md`。PDS を止めると botたんの書き込みも止まる。
+
+- **復元した Nagi PDS の DB を、外へつながる環境で起動しないこと。** 本番の署名鍵が入っていて、v0.10.0 以降は
+  起動しただけで本物の plc.directory に botたんの鍵を書き込む。試すときは `scripts/nagi-pds/rehearsal/run.py` を使う。
+- Tranquil を上げる前に、PLC を書き換える変更と DB の移行が無いかを毎回確かめ、PLC を書き換えるなら
+  更新前にオーナーの了承を取る。
+- 新規登録の開放と招待制への切り替えは `scripts/nagi-pds/registration.sh` で行う。
+
 ## 曲リンクの使い分け
 
 - 気まぐれ定期ポストは YouTube リンク（`MoodSongResolver` の既定経路）。
