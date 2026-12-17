@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（104件）
+## エンドポイント（105件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -93,6 +93,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `markRadioSeen` | POST | 必須 | ○ | 本人が画面へ表示した最新のラジオ枠をAppViewで既読にする。 |
 | `putBookmark` | POST | 必須 | ○ |  |
 | `putBookmarkFolder` | POST | 必須 | ○ |  |
+| `putCardWant` | POST | 必須 | ○ | まだ持っていないカードに「ほしい」を付ける、または外す。 |
 | `putDraft` | POST | 必須 | ○ |  |
 | `putPreferences` | POST | 必須 | ○ | 同期対象の本人設定を書き込む。 |
 | `putWrappedShare` | POST | 必須 | ○ | 自分のふりかえりをシェアする・取り消す。 |

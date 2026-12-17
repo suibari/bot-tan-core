@@ -54,6 +54,10 @@
               "type": "array",
               "items": { "type": "unknown" },
               "description": "source=anniversary のみ。同日に複数の記念日が重なることがあるので今回受け取ったぶんを全部返す。card はこの先頭と同じ。"
+            },
+            "autoDonated": {
+              "type": "unknown",
+              "description": "引いて所持が4枚以上になり、引いた1枚をおすそわけボードへ置いたときだけ { zenny, balance }。同じ日の冪等応答では返さない。"
             }
           }
         }
