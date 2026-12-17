@@ -10,8 +10,8 @@
         "en": "We have revised our Terms of Use and Privacy Policy"
       },
       "body": {
-        "ja": "Nagiのサーバー(以下、Nagi PDS)でアカウントを作れるようにする準備として、利用規約とプライバシーポリシーを改定しました。\n\nこれまで「パスワードもメールアドレスも受け取りません」としていましたが、Nagi PDSに登録した方については、登録とログインのためにメールアドレスなどをサーバーでお預かりします。\nBluesky公式PDSなど、ほかの事業者のアカウントでログインしている方の扱いは、これまでと変わりません。\n\n詳しくは利用規約とプライバシーポリシーをご覧ください。",
-        "en": "As we prepare to let you create an account on Nagi's server (the Nagi PDS), we have revised our Terms of Use and Privacy Policy.\n\nUntil now, we said that we receive neither your password nor your email address. If you sign up on the Nagi PDS, however, that server will store your email address and other information needed for sign-up and login.\nNothing changes for those who log in with an account from another provider, such as the official Bluesky PDS.\n\nPlease see the Terms of Use and Privacy Policy for details."
+        "ja": "Nagiのサーバー（以下、Nagi PDS）でアカウントを作れるようになりました。これに伴い、利用規約とプライバシーポリシーを改定しました。\n\nこれまで「パスワードもメールアドレスも受け取りません」としていましたが、Nagi PDSに登録した方については、登録とログインのためにメールアドレスなどをサーバーでお預かりします。\nBluesky公式PDSなど、ほかの事業者のアカウントでログインしている方の扱いは、これまでと変わりません。\n\n詳しくは利用規約とプライバシーポリシーをご覧ください。",
+        "en": "You can now create an account on Nagi's server (the Nagi PDS). Along with this, we have revised our Terms of Use and Privacy Policy.\n\nUntil now, we said that we receive neither your password nor your email address. If you sign up on the Nagi PDS, however, that server will store your email address and other information needed for sign-up and login.\nNothing changes for those who log in with an account from another provider, such as the official Bluesky PDS.\n\nPlease see the Terms of Use and Privacy Policy for details."
       },
       "links": [
         {
