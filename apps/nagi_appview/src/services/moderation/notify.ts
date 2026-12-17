@@ -1,5 +1,6 @@
 import { config } from "../../config.js";
 import type { ModerationDecision } from "./rules.js";
+import { nagiRecordUrl } from "../nagiLinks.js";
 
 /**
  * 運用者向けの Discord 通知。
@@ -207,13 +208,7 @@ const HEADLINE: Record<ModerationDecision, string> = {
 /** 判定結果の通知。allow は通知しない。 */
 export async function notifyDecision(notice: ModerationNotice): Promise<void> {
   if (notice.decision === "allow") return;
-  const rkey = notice.uri.slice(notice.uri.lastIndexOf("/") + 1);
-  const link =
-    notice.collection === "com.suibari.nagi.post"
-      ? `https://nagi.suibari.com/thread/${notice.did}/${rkey}`
-      : notice.collection === "com.suibari.nagi.news"
-        ? `https://nagi.suibari.com/news/${rkey}`
-        : "";
+  const link = nagiRecordUrl(notice.uri) ?? "";
   const lines = [
     HEADLINE[notice.decision],
     `collection: \`${notice.collection}\` (${notice.update ? "update" : "create"})`,
