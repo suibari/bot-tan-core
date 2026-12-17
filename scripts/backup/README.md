@@ -118,13 +118,17 @@ Drive API を有効にし、同意画面を「本番環境」（「テスト」�
 4. `label.db` を `apps/labeler_server/` へ置く
 5. リポジトリを clone してビルドし、systemd のサービスと cloudflared を起動する
 6. Nagi PDS：`~/nagi-pds/` に `.env`・`compose.yml`・`config.toml` を戻し、
-   arm64 の Tranquil イメージ（`tranquil-pds:1271f0a2-arm64`、本家 main の 1271f0a2 をクロスビルド）を用意する。
+   `compose.yml` に書かれた Tranquil のイメージを用意する（v0.10.0 以降は公式の
+   `registry.cove.town/tranquil.farm/tranquil-pds:<版>` を pull、それより前の `1271f0a2-arm64` は本家 main のクロスビルド）。
    `docker compose up -d db` の後に `pg_restore -U tranquil -d pds --no-owner /backup/staging/nagi_pds.dump`、
    blob を volume `nagi-pds_blobs` へ戻してから `docker compose up -d app`。
    botたんの DID は PLC でこの PDS（`https://pds.nagi.nexus`）を指しているので、cloudflared が戻れば元どおりになる
 
 `restore-drill.sh` は Nagi PDS も確かめる。postgres:18 の一時コンテナへ DB を戻して行数を突き合わせ、
 botたんのアカウントとレコード数、DB にある blob が全件ファイルとして戻っているか、`.env` の鍵を見る。
-手元に Tranquil のイメージ（`TRANQUIL_IMAGE`、既定 `tranquil-pds:1271f0a2`）があれば、戻したデータで
-起動して `getLatestCommit` と `getBlob` が返るかまで見る（crawlers は空、localhost だけで待ち受ける）。
+手元に Tranquil のイメージ（`TRANQUIL_IMAGE`、既定は公式の `v0.10.0`）があれば、戻したデータで
+起動して `getLatestCommit` と `getBlob` が返るかまで見る。DB と PDS は実行ごとに作る隔離ネットワークで通信し、
+ポートは公開しない。**隔離を外さないこと。** 復元した DB には本番の署名鍵が入っていて、v0.10.0 以降は外へ
+つながると、起動しただけで本物の plc.directory に botたんの鍵を書き込む。Tranquil の更新は
+[`scripts/nagi-pds/README.md`](../nagi-pds/README.md)。
 
