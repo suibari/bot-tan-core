@@ -52,7 +52,14 @@ import { crosspostView } from "./crosspost.js";
 import { isQuotablePostUri, trilinesView } from "./trilines.js";
 import { getTrilinesLikedMap } from "../services/trilinesLikes.js";
 import { getRadioQuoteViews } from "./radioShares.js";
-import { ADULT_LABELS_ARRAY, adultContentVisibility, operatorVisibility, searchPostVisibility } from "./postVisibility.js";
+import {
+  ADULT_LABELS_ARRAY,
+  activeAuthorVisibility,
+  adultContentVisibility,
+  inactiveAccountStatus,
+  operatorVisibility,
+  searchPostVisibility,
+} from "./postVisibility.js";
 export { ADULT_LABELS_ARRAY, adultContentVisibility, searchPostVisibility } from "./postVisibility.js";
 export const encodeCursor = (date: Date, uri: string) =>
   Buffer.from(JSON.stringify([date.toISOString(), uri])).toString("base64url");
@@ -264,7 +271,11 @@ export async function hydratePostViews(
     // API-19: 運営が全体非表示にした投稿は、作者本人以外には表示対象外の印として返す。
     const operatorAction = operatorPosts.get(post.uri);
     const operatorHidden = operatorAction === "hide";
-    const hiddenFromViewer = operatorHidden && post.did !== viewerDid;
+    // 投稿者のアカウントが停止・凍結中（#330）。本人を含め、誰にも中身を見せない。
+    const accountStatus =
+      post.did === config.botDid ? undefined : inactiveAccountStatus(actor);
+    const hiddenFromViewer =
+      (operatorHidden && post.did !== viewerDid) || Boolean(accountStatus);
     const deleted = Boolean(post.deletedAt) || hiddenFromViewer;
     const recordReply = (post.recordJson as any)?.reply;
     const record = post.recordJson as any;
@@ -331,15 +342,19 @@ export async function hydratePostViews(
       author: {
         did: post.did,
         handle: actor?.handle ?? post.did,
-        displayName: profile?.displayName ?? undefined,
-        description: profile?.description ?? undefined,
-        avatar: profile?.avatarCid
-          ? `/api/blob/${encodeURIComponent(post.did)}/${profile.avatarCid}`
-          : undefined,
+        ...(accountStatus
+          ? { accountStatus }
+          : {
+              displayName: profile?.displayName ?? undefined,
+              description: profile?.description ?? undefined,
+              avatar: profile?.avatarCid
+                ? `/api/blob/${encodeURIComponent(post.did)}/${profile.avatarCid}`
+                : undefined,
+              superPositiveLevel: levels.get(post.did),
+              currentTitle: titles.get(post.did),
+              ...(chiefs.has(post.did) ? { zenkatsuChief: true } : {}),
+            }),
         isBot: post.did === config.botDid,
-        superPositiveLevel: levels.get(post.did),
-        currentTitle: titles.get(post.did),
-        ...(chiefs.has(post.did) ? { zenkatsuChief: true } : {}),
       },
       text: deleted ? "" : post.text,
       facets: deleted ? undefined : ((post.facets as PostView["facets"]) ?? undefined),
@@ -393,7 +408,9 @@ export async function hydratePostViews(
       kossori: post.kossori || undefined,
       threadKossori: threadKossori || undefined,
       deleted: deleted || undefined,
-      ...(hiddenFromViewer
+      ...(accountStatus
+        ? { unavailableReason: "account-inactive" as const }
+        : hiddenFromViewer
         ? { unavailableReason: "operator-hidden" as const }
         : deleted && rejectionReasons.has(post.uri)
           ? { unavailableReason: rejectionReasons.get(post.uri)! }
@@ -828,6 +845,8 @@ export function timelineVisibilityFilters(
   filters.push(
     operatorVisibility(opts.actorDid && opts.actorDid === opts.viewerDid ? opts.viewerDid : undefined),
   );
+  // 停止・凍結中のアカウントの投稿は一覧に出さない（#330）。
+  filters.push(activeAuthorVisibility());
   // ミュート（投稿者・スレッドルート著者・タグ）。条件の組み立ては検索と共通。
   filters.push(
     ...muteVisibility(ctx.mutes, {
@@ -1051,6 +1070,7 @@ export function latestThreadActivity(
           and sib.deleted_at is null
           and (sib.did <> ${config.botDid} or sib.reply_parent_uri is null)${sibMuteFilter}
           ${homeSibling}
+          and ${activeAuthorVisibility(sql`sib.did`)}
           and (
             sib.indexed_at > ${nagiPosts.indexedAt}
             or (sib.indexed_at = ${nagiPosts.indexedAt} and sib.uri > ${nagiPosts.uri})

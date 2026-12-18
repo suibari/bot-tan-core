@@ -35,8 +35,16 @@ const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
 // 従来の handle/displayName prefix 挙動をそのまま維持する）。
 const MIN_SEMANTIC_LEN = 3;
 
-/** getProfile の actor は AT Protocol の慣例どおり DID と handle の両方を受け付ける。 */
-export async function resolveActorDid(rawActor: string): Promise<string> {
+/**
+ * getProfile の actor は AT Protocol の慣例どおり DID と handle の両方を受け付ける。
+ *
+ * `includeInactive` は停止・凍結中（#330）の人も handle で引く。プロフィールを 404 にせず
+ * 「停止中のアカウント」と出すため、getProfile だけが使う。
+ */
+export async function resolveActorDid(
+  rawActor: string,
+  { includeInactive = false }: { includeInactive?: boolean } = {},
+): Promise<string> {
   const actor = rawActor.trim().replace(/^@/, "");
   if (actor.startsWith("did:")) return actor;
   const [row] = await db
@@ -44,10 +52,12 @@ export async function resolveActorDid(rawActor: string): Promise<string> {
     .from(nagiActors)
     .where(
       and(
-        eq(nagiActors.status, "active"),
+        includeInactive ? undefined : eq(nagiActors.status, "active"),
         eq(sql<string>`lower(${nagiActors.handle})`, actor.toLowerCase()),
       ),
     )
+    // 同じ handle の行が残っていたら（停止した人の handle を別の人が取った場合など）、利用中の人を優先する。
+    .orderBy(sql`${nagiActors.status} = 'active' desc`)
     .limit(1);
   if (!row) throw new ApiError(404, "not_found", "Actor not found");
   return row.did;

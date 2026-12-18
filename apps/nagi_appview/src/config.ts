@@ -220,6 +220,11 @@ export const config = {
     360,
   ),
   reconcileConcurrency: integer("NAGI_RECONCILE_CONCURRENCY", 2, 1, 8),
+  // 定期の確認（actorResolveWorker）で「削除済み」と裏が取れたアカウントのデータを消すか（#330）。
+  // 既定は off。導入前から消えていたアカウントは、棚卸し（scripts/auditAccountStatus.ts）の一覧を
+  // オーナーが確認してから消す約束なので、デプロイしただけで消し始めないようにしている。
+  // Jetstream の #account で届いた削除は、この設定に関係なく即座に消す。
+  accountSweepDelete: process.env.NAGI_ACCOUNT_SWEEP_DELETE === "true",
   appviewDid: did("NAGI_APPVIEW_DID", "did:web:nagi-api.suibari.com"),
   appviewServiceId: "nagi_appview",
   botDid: did("NAGI_BOT_DID"),

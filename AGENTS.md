@@ -314,6 +314,26 @@ PDS のレコードは誰でも直接書ける。2026-12-01 には Nagi を使�
 - 導入時の既存利用者の移行は `prepareDrizzlePush.mjs` が表を作るときに一度だけ行う。
   毎回移すと、退会した人や profile を直接書いただけの人まで登録し直してしまう。
 
+## アカウントの削除・停止・凍結（#330）
+
+**アカウントの状態は、いま DID ドキュメントが指している PDS の `com.atproto.sync.getRepoStatus` で
+確かめてから反映する**（`apps/nagi_appview/src/ingest/accountStatus.ts`）。Jetstream の `#account` は
+きっかけに使うだけで、イベントの中身を信じない。PDS を移した人の旧 PDS は deactivated や deleted を
+出すし、リレー（Bluesky）だけの凍結は Nagi では隠さない（2026-12-18 オーナー決定）。
+
+- deleted（または did:plc の tombstone）：退会と同じ `deleteAccountData` で即座に消す。猶予は置かない。
+  エラー名の無い 404・5xx・未知の状態は unknown として何もしない。削除の根拠を広げないこと。
+- deactivated / takendown / suspended：`nagi.actors.status` に入れて表示を止める。行は消さない。
+- botたん（`NAGI_BOT_DID`）は対象外。
+- 定期の確認（`actorResolveWorker`）での削除は `NAGI_ACCOUNT_SWEEP_DELETE=true` のときだけ。
+  導入前から消えていたアカウントは、棚卸し（`account-status:audit`、既定は表示だけ）の一覧を
+  オーナーが確認してから消す。本番 DB で `--apply` をエージェントが勝手に実行しないこと。
+
+投稿を一覧で返す新しい経路を足すときは `activeAuthorVisibility()`（`queries/postVisibility.ts`）を
+条件に入れること。スレッドの中は `hydratePostViews` が `unavailableReason: "account-inactive"` の印にする。
+会話の代表選出（`latestThreadActivity`）の兄弟にも同じ条件を入れてあり、外すと停止した人が最後に
+返信したスレッドがタイムラインから丸ごと消える。
+
 ## Nagi のリアクション通知
 
 **リアクションの通知行は `insertReactionNotification`（`apps/nagi_appview/src/ingest/reactionNotice.ts`）

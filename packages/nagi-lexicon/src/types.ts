@@ -450,7 +450,15 @@ export type ActorView = {
    * プロフィールとフィードなどの投稿者情報に埋める。
    */
   zenkatsuChief?: boolean;
+  /**
+   * アカウントが停止（deactivated）・凍結（takendown / suspended）中（#330）。
+   * 付いているときは表示名・自己紹介・アバターを返さないので、表示側は「停止中のアカウント」と出す。
+   * 判定はそのアカウントの PDS の com.atproto.sync.getRepoStatus で、リレーだけの凍結では付かない。
+   */
+  accountStatus?: AccountInactiveStatus;
 };
+/** 表示を止めるアカウントの状態。削除（deleted）はデータごと消すので、ここには来ない。 */
+export type AccountInactiveStatus = "deactivated" | "takendown" | "suspended";
 export type ReactionView = {
   emoji: string;
   bluemoji?: EmojiView;
@@ -526,7 +534,12 @@ export type PostView = {
   deleted?: boolean;
   /** 投稿者による削除と AppView の保存拒否を表示側で区別する。 */
   /** operator-hidden は運営の全体非表示（API-19）。作者本人には付かず、operatorHidden が付く。 */
-  unavailableReason?: "moderation-policy" | "processing-failed" | "operator-hidden";
+  /** account-inactive は投稿者のアカウントが停止・凍結中（#330）。本文・画像は返さない。 */
+  unavailableReason?:
+    | "moderation-policy"
+    | "processing-failed"
+    | "operator-hidden"
+    | "account-inactive";
   /** 作者本人の投稿が、運営の判断で他の人に表示されていない（API-19）。 */
   operatorHidden?: boolean;
 };

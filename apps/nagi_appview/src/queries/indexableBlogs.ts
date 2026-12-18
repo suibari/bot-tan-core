@@ -2,6 +2,7 @@ import { db, nagiActors, nagiPosts, nagiProfiles } from "@bsky-affirmative-bot/d
 import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { ADULT_LABELS } from "../services/moderation/index.js";
 import { loadMutes, muteVisibility, operatorVisibility, type MuteSet } from "./mutes.js";
+import { activeAuthorVisibility } from "./postVisibility.js";
 import { getReactionViews } from "./reactions.js";
 import { decodeCursor, encodeCursor } from "./timeline.js";
 
@@ -22,6 +23,7 @@ export function indexableBlogConditions(mutes: MuteSet, cursor?: [Date, string])
     sql`not (${nagiPosts.selfLabels} && ${adultLabels})`,
     ...muteVisibility(mutes, { actors: true, tags: true }),
     operatorVisibility(),
+    activeAuthorVisibility(),
     cursor ? or(lt(nagiPosts.indexedAt, cursor[0]), and(eq(nagiPosts.indexedAt, cursor[0]), lt(nagiPosts.uri, cursor[1]))) : undefined,
   );
 }
