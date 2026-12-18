@@ -8,10 +8,14 @@
  * 使い方:
  *   pnpm imagegen:inspect-probe                 # 直近16枚
  *   pnpm imagegen:inspect-probe -- --limit=40 --save
- *   pnpm imagegen:inspect-probe -- --cases=cases.json   # 書かせた文字の検査（#327）
+ *   pnpm imagegen:inspect-probe -- --cases=cases.json                 # 書かせた文字の検査（#327）
+ *   pnpm imagegen:inspect-probe -- --cases=cases.json --check=stray   # 謎の文字の検査（#327）
  *
  * --cases の JSON は `[{ "file": "img/000.jpg", "words": "〜さんへ", "label": "ok" | "broken" }]`。
+ * --check=stray では label を "clean"（謎の文字なし）/ "stray"（あり）にし、words は空でもよい。
  * file は JSON からの相対パス。label（目視の正解）があれば誤検出・見逃しを数える。
+ * 投稿済みの絵には署名が入っている。本番は署名の前に検査するので、謎の文字を測るときは
+ * 署名の範囲を塗ってから流すこと（署名を謎の文字と数えさせないため）。
  * 過去の投稿には書かせた言葉が残っていないので、言葉は本番ログの `[INFO][IMGGEN] ... prompt=` の
  * 引用符の中から拾う。利用者の名前が入るので、cases の JSON はリポジトリに置かないこと。
  *
@@ -20,7 +24,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { inspectGeneratedImage, inspectImageText } from "../packages/bot_brain/src/ai/inspectImage.js";
+import {
+  inspectGeneratedImage,
+  inspectImageText,
+  inspectStrayText,
+} from "../packages/bot_brain/src/ai/inspectImage.js";
 
 function argValue(name: string): string | undefined {
   return process.argv
@@ -64,10 +72,13 @@ async function recentImages(pds: string): Promise<Target[]> {
   return targets.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
 }
 
-type TextCase = { file: string; words: string; label?: "ok" | "broken" };
+type TextCase = { file: string; words: string; label?: "ok" | "broken" | "clean" | "stray" };
 
-/** 書かせた文字の検査だけを流す。腕の検査は既存の経路で測ってあるので混ぜない。 */
-async function probeTextCases(casesPath: string): Promise<void> {
+/**
+ * 書かせた文字（既定）か謎の文字（stray）の検査だけを流す。腕の検査は既存の経路で測ってあるので混ぜない。
+ * 誤検出は正解が ok / clean の絵を落とした数、見逃しは broken / stray の絵を通した数。
+ */
+async function probeTextCases(casesPath: string, stray: boolean): Promise<void> {
   const cases = JSON.parse(await readFile(casesPath, "utf8")) as TextCase[];
   const base = path.dirname(path.resolve(casesPath));
   const tally = { pass: 0, fail: 0, falseReject: 0, miss: 0, errors: 0 };
@@ -75,14 +86,15 @@ async function probeTextCases(casesPath: string): Promise<void> {
   for (const [index, item] of cases.entries()) {
     const data = await readFile(path.resolve(base, item.file));
     const started = Date.now();
-    const result = await inspectImageText({ data, mimeType: "image/jpeg", width: 0, height: 0 }, item.words);
+    const image = { data, mimeType: "image/jpeg", width: 0, height: 0 };
+    const result = stray ? await inspectStrayText(image, item.words || undefined) : await inspectImageText(image, item.words);
     const elapsed = Date.now() - started;
     times.push(elapsed);
     if (result.ok) tally.pass++;
     else tally.fail++;
     if (!result.ok && result.inspectionFailed) tally.errors++;
-    if (item.label === "ok" && !result.ok) tally.falseReject++;
-    if (item.label === "broken" && result.ok) tally.miss++;
+    if ((item.label === "ok" || item.label === "clean") && !result.ok) tally.falseReject++;
+    if ((item.label === "broken" || item.label === "stray") && result.ok) tally.miss++;
     const detail = result.ok
       ? `PASS ${JSON.stringify(result.texts ?? [])}`
       : `FAIL ${result.reasons.join(" / ")}`;
@@ -92,7 +104,7 @@ async function probeTextCases(casesPath: string): Promise<void> {
   const labeled = cases.filter((item) => item.label);
   console.log(`\n合格 ${tally.pass} / 不合格 ${tally.fail}（検査の失敗 ${tally.errors}）/ 全 ${cases.length}`);
   if (labeled.length) {
-    const ok = labeled.filter((item) => item.label === "ok").length;
+    const ok = labeled.filter((item) => item.label === "ok" || item.label === "clean").length;
     console.log(`誤検出（正しい絵を落とした）${tally.falseReject}/${ok}、見逃し（崩れた絵を通した）${tally.miss}/${labeled.length - ok}`);
   }
   const mean = times.reduce((sum, value) => sum + value, 0) / Math.max(times.length, 1);
@@ -101,7 +113,7 @@ async function probeTextCases(casesPath: string): Promise<void> {
 
 const casesPath = argValue("cases");
 if (casesPath) {
-  await probeTextCases(casesPath);
+  await probeTextCases(casesPath, argValue("check") === "stray");
   process.exit(0);
 }
 

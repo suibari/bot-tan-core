@@ -3,9 +3,12 @@ import test, { type TestContext } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import {
   inspectGeneratedImage,
+  isRequestedWriting,
   judgeImageInspection,
+  judgeStrayText,
   judgeTextInspection,
   normalizeWrittenText,
+  strayCharacters,
 } from "../src/ai/inspectImage.js";
 import { generateImage } from "../src/ai/generateImage.js";
 
@@ -81,12 +84,65 @@ test("形の壊れた校正結果は不合格に倒す", () => {
   }
 });
 
+// --- 謎の文字の検査（#327） ---
+
+const noStrayWithPhrase = { phrase_on: "card", other_writings: [] };
+const noStray = { where: "none", has_writing: false };
+const writing = (...texts: string[]) => ({
+  phrase_on: "card",
+  other_writings: texts.map((text) => ({ text, on: "poster" })),
+});
+
+test("宛名の無い絵: 文字が無いと答えれば合格、あると答えれば不合格", () => {
+  assert.deepEqual(judgeStrayText(noStray), { ok: true });
+  const stray = judgeStrayText({ where: "speech bubble", has_writing: true });
+  assert.equal(stray.ok, false);
+  assert.match(!stray.ok ? stray.reasons[0] : "", /stray text on speech bubble/);
+  for (const parsed of [null, {}, { where: "none" }, { has_writing: "no" }]) {
+    assert.equal(judgeStrayText(parsed).ok, false);
+  }
+});
+
+test("宛名のある絵: 宛名以外の文字があれば不合格。読めない字（???）も文字として数える", () => {
+  assert.deepEqual(judgeStrayText(noStrayWithPhrase, "テストさんへ"), { ok: true });
+  // 謎の文字の多くは gemma に読めず「???」と写される。数えないと見逃しの大半がこれになる。
+  const unreadable = judgeStrayText(writing("???"), "テストさんへ");
+  assert.equal(unreadable.ok, false);
+  assert.match(!unreadable.ok ? unreadable.reasons[0] : "", /stray text: "\?\?\?" on poster/);
+  assert.equal(judgeStrayText(writing("No.66"), "テストさんへ").ok, false);
+  assert.equal(judgeStrayText(writing("と265!"), "テストさんへ").ok, false);
+});
+
+test("宛名のある絵: 宛名そのもの（崩れて写ったもの・切れ端）は謎の文字として数えない", () => {
+  for (const text of ["テストさんへ", "テスト\nさんへ", "テストさん", "テ?トさんへ", "ﾃｽﾄさんへ", "♡", "★"]) {
+    assert.equal(judgeStrayText(writing(text), "テストさんへ").ok, true, text);
+  }
+  // 宛名より長いもの・字の重ならないものは数える。
+  assert.equal(judgeStrayText(writing("テストさんへの手紙をどうぞ"), "テストさんへ").ok, false);
+  assert.equal(judgeStrayText(writing("SONY"), "テストさんへ").ok, false);
+});
+
+test("宛名のある絵: 形の壊れた結果は不合格に倒す", () => {
+  for (const parsed of [null, {}, { phrase_on: "card" }, { other_writings: "none" }]) {
+    assert.equal(judgeStrayText(parsed, "テストさんへ").ok, false);
+  }
+});
+
+test("謎の文字の揃え方は ? を残し、ほかの記号と空白を除く", () => {
+  assert.equal(strayCharacters(" ? ? ♡ ★ "), "??");
+  assert.equal(strayCharacters("Ｎｏ．６６"), "no66");
+  assert.equal(isRequestedWriting("???", "テストさんへ"), false);
+  assert.equal(isRequestedWriting("さんへ", "テストさんへ"), true);
+  assert.equal(isRequestedWriting("", "テストさんへ"), false);
+});
+
 const ENV_KEYS = [
   "OLLAMA_BASE_URL",
   "OLLAMA_MODEL",
   "IMAGEGEN_BASE_URL",
   "IMAGEGEN_INSPECT",
   "IMAGEGEN_INSPECT_TEXT",
+  "IMAGEGEN_INSPECT_STRAY",
   "IMAGEGEN_INSPECT_REDRAWS",
   "IMAGEGEN_ENGINE",
   "AI_IMAGE_TILES",
@@ -110,23 +166,36 @@ const image = { data: png, mimeType: "image/png", width: 64, height: 64 };
 const ollamaReply = (content: unknown) =>
   new Response(JSON.stringify({ message: { content: JSON.stringify(content) } }));
 
+const system = (body: any) => String(body.messages[0].content);
+const isArmsRequest = (body: any) => system(body).includes("arms attached to the wrong side");
+const isTextRequest = (body: any) => system(body).includes("You proofread the writing");
+const isStrayRequest = (body: any) => system(body).includes("You look for unwanted writing");
+/** 謎の文字の検査に「無い」と答える。宛名のある絵とない絵で形が違う。 */
+const noStrayReply = (body: any) => (system(body).includes("phrase_on") ? noStrayWithPhrase : noStray);
+const ollamaEnv = { OLLAMA_BASE_URL: "http://ollama.test:11434/v1", OLLAMA_MODEL: "test-model" };
+
 test("検査は整形した画像を送り、num_ctx を送らず temperature を載せる。失敗は不合格", async (t) => {
-  withEnv(t, { OLLAMA_BASE_URL: "http://ollama.test:11434/v1", OLLAMA_MODEL: "test-model" });
-  let body: any;
+  withEnv(t, ollamaEnv);
+  const bodies: any[] = [];
   let fail = false;
   t.mock.method(globalThis, "fetch", async (_url: any, init: any) => {
-    body = JSON.parse(init.body);
+    const body = JSON.parse(init.body);
+    bodies.push(body);
     if (fail) throw new Error("ollama down");
-    return ollamaReply(clean);
+    return ollamaReply(isStrayRequest(body) ? noStrayReply(body) : clean);
   });
 
   assert.deepEqual(await inspectGeneratedImage(image), { ok: true });
   // 腕の繋がりは全体を見ないと分からないので、タイルは送らず全体像1枚だけ。
-  assert.equal(body.messages[1].images.length, 1);
-  assert.notEqual(body.messages[1].images[0], png.toString("base64"));
-  assert.equal("num_ctx" in body.options, false);
-  assert.equal(typeof body.options.temperature, "number");
-  assert.equal(typeof body.options.num_predict, "number");
+  const arms = bodies[0];
+  assert.equal(isArmsRequest(arms), true);
+  assert.equal(arms.messages[1].images.length, 1);
+  assert.notEqual(arms.messages[1].images[0], png.toString("base64"));
+  for (const body of bodies) {
+    assert.equal("num_ctx" in body.options, false);
+    assert.equal(typeof body.options.temperature, "number");
+    assert.equal(typeof body.options.num_predict, "number");
+  }
 
   fail = true;
   const failed = await inspectGeneratedImage(image);
@@ -135,7 +204,7 @@ test("検査は整形した画像を送り、num_ctx を送らず temperature �
 });
 
 test("IMAGEGEN_INSPECT=0 なら検査しない", async (t) => {
-  withEnv(t, { OLLAMA_BASE_URL: "http://ollama.test:11434/v1", OLLAMA_MODEL: "test-model", IMAGEGEN_INSPECT: "0" });
+  withEnv(t, { ...ollamaEnv, IMAGEGEN_INSPECT: "0" });
   const fetchMock = t.mock.method(globalThis, "fetch", async () => {
     throw new Error("should not be called");
   });
@@ -143,23 +212,22 @@ test("IMAGEGEN_INSPECT=0 なら検査しない", async (t) => {
   assert.equal(fetchMock.mock.callCount(), 0);
 });
 
-const isArmsRequest = (body: any) => String(body.messages[0].content).includes("arms attached to the wrong side");
-const isTextRequest = (body: any) => String(body.messages[0].content).includes("You proofread the writing");
-
 /** 文字が読める大きさの絵。タイルに割られる（832x1216 は本番の縦長と同じ）。 */
 const tall = { data: createCanvas(832, 1216).toBuffer("image/png"), mimeType: "image/png", width: 832, height: 1216 };
 
-test("書かせた言葉があれば、腕の後に文字も見る。言葉を渡し、全体＋タイルを送り、num_ctx を送らない", async (t) => {
-  withEnv(t, { OLLAMA_BASE_URL: "http://ollama.test:11434/v1", OLLAMA_MODEL: "test-model" });
+test("書かせた言葉があれば、腕 → 宛名 → 謎の文字の順に別々に見る。全体＋タイルを送り、num_ctx を送らない", async (t) => {
+  withEnv(t, ollamaEnv);
   const bodies: any[] = [];
   t.mock.method(globalThis, "fetch", async (_url: any, init: any) => {
     const body = JSON.parse(init.body);
     bodies.push(body);
-    return ollamaReply(isTextRequest(body) ? read("テストさんへ") : clean);
+    if (isTextRequest(body)) return ollamaReply(read("テストさんへ"));
+    if (isStrayRequest(body)) return ollamaReply(noStrayReply(body));
+    return ollamaReply(clean);
   });
 
   assert.deepEqual(await inspectGeneratedImage(tall, { words: "テストさんへ" }), { ok: true, texts: ["テストさんへ"] });
-  assert.equal(bodies.length, 2);
+  assert.equal(bodies.length, 3);
   assert.equal(isArmsRequest(bodies[0]), true);
   assert.equal(bodies[0].messages[1].images.length, 1);
 
@@ -172,28 +240,75 @@ test("書かせた言葉があれば、腕の後に文字も見る。言葉を�
   assert.equal(text.options.temperature, 0);
   assert.equal(typeof text.options.num_predict, "number");
   assert.deepEqual(text.format.required, ["seen", "verdict"]);
+
+  // 謎の文字は宛名とは別の呼び出しで、頼んだ言葉を伝えて数えさせない。
+  const stray = bodies[2];
+  assert.equal(isStrayRequest(stray), true);
+  assert.match(system(stray), /the phrase "テストさんへ"/);
+  assert.deepEqual(stray.format.required, ["phrase_on", "other_writings"]);
+  assert.ok(stray.messages[1].images.length > 1);
+  assert.equal("num_ctx" in stray.options, false);
+  assert.equal(stray.options.temperature, 0);
 });
 
-test("書かせた言葉が無い絵は、従来どおり腕だけを見る", async (t) => {
-  withEnv(t, { OLLAMA_BASE_URL: "http://ollama.test:11434/v1", OLLAMA_MODEL: "test-model" });
-  const fetchMock = t.mock.method(globalThis, "fetch", async () => ollamaReply(clean));
+test("書かせた言葉が無い絵でも、腕の後に謎の文字を見る", async (t) => {
+  withEnv(t, ollamaEnv);
+  const bodies: any[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: any, init: any) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    return ollamaReply(isStrayRequest(body) ? noStrayReply(body) : clean);
+  });
   assert.deepEqual(await inspectGeneratedImage(tall), { ok: true });
   assert.deepEqual(await inspectGeneratedImage(tall, { words: "" }), { ok: true });
-  assert.equal(fetchMock.mock.callCount(), 2);
+  assert.equal(bodies.length, 4);
+  assert.deepEqual(bodies.map((body) => (isArmsRequest(body) ? "arms" : isStrayRequest(body) ? "stray" : "?")), [
+    "arms",
+    "stray",
+    "arms",
+    "stray",
+  ]);
+  assert.doesNotMatch(system(bodies[1]), /phrase/);
+  assert.deepEqual(bodies[1].format.required, ["where", "has_writing"]);
+});
+
+test("謎の文字があれば不合格。検査が落ちたら inspectionFailed", async (t) => {
+  withEnv(t, ollamaEnv);
+  let strayReply: unknown = { where: "poster", has_writing: true };
+  t.mock.method(globalThis, "fetch", async (_url: any, init: any) => {
+    if (!isStrayRequest(JSON.parse(init.body))) return ollamaReply(clean);
+    if (strayReply instanceof Error) throw strayReply;
+    return ollamaReply(strayReply);
+  });
+
+  const stray = await inspectGeneratedImage(tall);
+  assert.equal(stray.ok, false);
+  assert.equal(!stray.ok && stray.inspectionFailed, undefined);
+
+  strayReply = new Error("ollama down");
+  const failed = await inspectGeneratedImage(tall);
+  assert.equal(failed.ok, false);
+  assert.equal(!failed.ok && failed.inspectionFailed, true);
 });
 
 test("腕で落ちた絵は、文字を見ずに不合格", async (t) => {
-  withEnv(t, { OLLAMA_BASE_URL: "http://ollama.test:11434/v1", OLLAMA_MODEL: "test-model" });
+  withEnv(t, ollamaEnv);
   const fetchMock = t.mock.method(globalThis, "fetch", async () => ollamaReply(swapped));
   assert.equal((await inspectGeneratedImage(tall, { words: "テストさんへ" })).ok, false);
   assert.equal(fetchMock.mock.callCount(), 1);
 });
 
-test("文字が崩れていれば不合格。文字の検査が落ちたら inspectionFailed", async (t) => {
-  withEnv(t, { OLLAMA_BASE_URL: "http://ollama.test:11434/v1", OLLAMA_MODEL: "test-model" });
+test("宛名が崩れていれば謎の文字は見ずに不合格。宛名の検査が落ちたら inspectionFailed", async (t) => {
+  withEnv(t, ollamaEnv);
   let textReply: unknown = read("テストさん", "different");
+  let strayCalls = 0;
   t.mock.method(globalThis, "fetch", async (_url: any, init: any) => {
-    if (!isTextRequest(JSON.parse(init.body))) return ollamaReply(clean);
+    const body = JSON.parse(init.body);
+    if (isStrayRequest(body)) {
+      strayCalls++;
+      return ollamaReply(noStrayReply(body));
+    }
+    if (!isTextRequest(body)) return ollamaReply(clean);
     if (textReply instanceof Error) throw textReply;
     return ollamaReply(textReply);
   });
@@ -201,6 +316,7 @@ test("文字が崩れていれば不合格。文字の検査が落ちたら insp
   const broken = await inspectGeneratedImage(tall, { words: "テストさんへ" });
   assert.equal(broken.ok, false);
   assert.equal(!broken.ok && broken.inspectionFailed, undefined);
+  assert.equal(strayCalls, 0);
 
   textReply = new Error("ollama down");
   const failed = await inspectGeneratedImage(tall, { words: "テストさんへ" });
@@ -208,21 +324,30 @@ test("文字が崩れていれば不合格。文字の検査が落ちたら insp
   assert.equal(!failed.ok && failed.inspectionFailed, true);
 });
 
-test("IMAGEGEN_INSPECT_TEXT=0 なら文字の検査だけ止まり、腕は見る", async (t) => {
-  withEnv(t, { OLLAMA_BASE_URL: "http://ollama.test:11434/v1", OLLAMA_MODEL: "test-model", IMAGEGEN_INSPECT_TEXT: "0" });
+test("IMAGEGEN_INSPECT_TEXT=0 / IMAGEGEN_INSPECT_STRAY=0 で、それぞれの検査だけ止まる", async (t) => {
   const bodies: any[] = [];
   t.mock.method(globalThis, "fetch", async (_url: any, init: any) => {
-    bodies.push(JSON.parse(init.body));
-    return ollamaReply(clean);
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    if (isTextRequest(body)) return ollamaReply(read("テストさんへ"));
+    return ollamaReply(isStrayRequest(body) ? noStrayReply(body) : clean);
   });
+  const kinds = () =>
+    bodies.splice(0).map((body) => (isArmsRequest(body) ? "arms" : isTextRequest(body) ? "text" : "stray"));
+
+  withEnv(t, { ...ollamaEnv, IMAGEGEN_INSPECT_TEXT: "0" });
   assert.deepEqual(await inspectGeneratedImage(tall, { words: "テストさんへ" }), { ok: true });
-  assert.equal(bodies.length, 1);
-  assert.equal(isArmsRequest(bodies[0]), true);
+  assert.deepEqual(kinds(), ["arms", "stray"]);
+
+  process.env.IMAGEGEN_INSPECT_TEXT = "1";
+  process.env.IMAGEGEN_INSPECT_STRAY = "0";
+  assert.deepEqual(await inspectGeneratedImage(tall, { words: "テストさんへ" }), { ok: true, texts: ["テストさんへ"] });
+  assert.deepEqual(kinds(), ["arms", "text"]);
 });
 
-/** シーン変換・生成サイドカー・検査を URL と system プロンプトで振り分ける。 */
-function mockPipeline(t: TestContext, inspections: unknown[], texts: unknown[] = []) {
-  const counts = { generate: 0, inspect: 0, text: 0 };
+/** シーン変換・生成サイドカー・検査を URL と system プロンプトで振り分ける。謎の文字は既定で「無い」と答える。 */
+function mockPipeline(t: TestContext, inspections: unknown[], texts: unknown[] = [], strays: unknown[] = []) {
+  const counts = { generate: 0, inspect: 0, text: 0, stray: 0 };
   t.mock.method(globalThis, "fetch", async (url: any, init: any) => {
     if (String(url).endsWith("/generate")) {
       counts.generate++;
@@ -236,6 +361,11 @@ function mockPipeline(t: TestContext, inspections: unknown[], texts: unknown[] =
     }
     if (isTextRequest(body)) {
       const result = texts[counts.text++];
+      if (result instanceof Error) throw result;
+      return ollamaReply(result);
+    }
+    if (isStrayRequest(body)) {
+      const result = strays[counts.stray++] ?? noStrayReply(body);
       if (result instanceof Error) throw result;
       return ollamaReply(result);
     }
@@ -254,8 +384,7 @@ function mockPipeline(t: TestContext, inspections: unknown[], texts: unknown[] =
 }
 
 const pipelineEnv = {
-  OLLAMA_BASE_URL: "http://ollama.test:11434/v1",
-  OLLAMA_MODEL: "test-model",
+  ...ollamaEnv,
   IMAGEGEN_BASE_URL: "http://imagegen.test:7998",
 };
 
@@ -263,14 +392,28 @@ test("不合格なら描き直し、通った絵を返す", async (t) => {
   withEnv(t, pipelineEnv);
   const counts = mockPipeline(t, [swapped, clean]);
   assert.ok(await generateImage("今日は本を読んだよ"));
-  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0 });
+  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0, stray: 1 });
 });
 
 test("描き直しても通らなければ絵を添えない", async (t) => {
   withEnv(t, pipelineEnv);
   const counts = mockPipeline(t, [swapped, swapped]);
   assert.equal(await generateImage("今日は本を読んだよ"), null);
-  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0 });
+  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0, stray: 0 });
+});
+
+test("謎の文字があれば描き直し、無い絵を返す。描き直しても出れば絵を添えない", async (t) => {
+  withEnv(t, pipelineEnv);
+  const counts = mockPipeline(t, [clean, clean, clean, clean], [], [
+    { where: "poster", has_writing: true },
+    noStray,
+    { where: "sign", has_writing: true },
+    { where: "speech bubble", has_writing: true },
+  ]);
+  assert.ok(await generateImage("今日は本を読んだよ"));
+  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0, stray: 2 });
+  assert.equal(await generateImage("今日は本を読んだよ"), null);
+  assert.deepEqual(counts, { generate: 4, inspect: 4, text: 0, stray: 4 });
 });
 
 const gift = {
@@ -282,19 +425,29 @@ test("書かせた言葉が崩れていれば描き直し、読めた絵を返�
   withEnv(t, pipelineEnv);
   const counts = mockPipeline(t, [clean, clean], [read("テストさん", "different"), read("テストさんへ")]);
   assert.ok(await generateImage("今日は本を読んだよ", undefined, { purpose: "picture", writing: gift }));
-  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 2 });
+  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 2, stray: 1 });
+});
+
+test("宛名は正しくても謎の文字があれば描き直す。宛名は謎の文字として数えない", async (t) => {
+  withEnv(t, pipelineEnv);
+  const counts = mockPipeline(t, [clean, clean], [read("テストさんへ"), read("テストさんへ")], [
+    writing("テストさんへ", "???"),
+    writing("テストさんへ"),
+  ]);
+  assert.ok(await generateImage("今日は本を読んだよ", undefined, { purpose: "picture", writing: gift }));
+  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 2, stray: 2 });
 });
 
 test("描き直しても文字が崩れていれば、絵を添えない", async (t) => {
   withEnv(t, pipelineEnv);
   const counts = mockPipeline(t, [clean, clean], [read("いかてんさんへ", "different"), read("テスト", "different")]);
   assert.equal(await generateImage("今日は本を読んだよ", undefined, { purpose: "picture", writing: gift }), null);
-  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 2 });
+  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 2, stray: 0 });
 });
 
 test("検査そのものが落ちたら描き直さず、絵も添えない", async (t) => {
   withEnv(t, pipelineEnv);
   const counts = mockPipeline(t, [new Error("ollama down")]);
   assert.equal(await generateImage("今日は本を読んだよ"), null);
-  assert.deepEqual(counts, { generate: 1, inspect: 1, text: 0 });
+  assert.deepEqual(counts, { generate: 1, inspect: 1, text: 0, stray: 0 });
 });

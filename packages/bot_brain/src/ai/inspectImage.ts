@@ -28,6 +28,7 @@ import type { GeneratedImage } from "./imageGenClient.js";
  * 取り消せないが、描かなかった絵は「描けなかった」で済む（judgeDrawing.ts と同じ方針）。
  *
  * 書かせる言葉がある絵では、腕の後に文字も見る（inspectImageText、下の「書かせた文字の検査」）。
+ * そのあと、頼んでいない文字（謎の文字）が無いかを全部の絵で見る（inspectStrayText、下の「謎の文字の検査」）。
  */
 
 export type ImageInspection =
@@ -109,16 +110,28 @@ export function imageInspectionRedraws(): number {
 }
 
 /**
- * @param options.words 絵に書かせた言葉（buildMossImagePrompt の words）。あれば腕の検査の後に
- *                      文字の検査もする（inspectImageText）。
+ * 腕 → 書かせた言葉（あれば）→ 謎の文字、の順に見る。前で落ちたら後ろは呼ばない。
+ * 3つは別々の呼び出しにする（設問を混ぜると精度が落ちる。下の「書かせた文字の検査」）。
+ *
+ * @param options.words 絵に書かせた言葉（buildMossImagePrompt の words）。あれば言葉が正しく読めるかを
+ *                      見て（inspectImageText）、謎の文字の検査ではその言葉を数えない。
  */
 export async function inspectGeneratedImage(
   image: GeneratedImage,
   options: { words?: string } = {},
 ): Promise<ImageInspection> {
   const arms = await inspectImageArms(image);
-  if (!arms.ok || arms.skipped || !options.words || !isTextInspectionEnabled()) return arms;
-  return inspectImageText(image, options.words);
+  if (!arms.ok || arms.skipped) return arms;
+  let texts: string[] | undefined;
+  if (options.words && isTextInspectionEnabled()) {
+    const written = await inspectImageText(image, options.words);
+    if (!written.ok) return written;
+    texts = written.texts;
+  }
+  if (!isStrayTextInspectionEnabled()) return texts ? { ok: true, texts } : { ok: true };
+  const stray = await inspectStrayText(image, options.words);
+  if (!stray.ok) return stray;
+  return texts ? { ok: true, texts } : { ok: true };
 }
 
 async function inspectImageArms(image: GeneratedImage): Promise<ImageInspection> {
@@ -270,5 +283,179 @@ export async function inspectImageText(image: GeneratedImage, words: string): Pr
   } catch (error) {
     console.warn("[WARN][IMGGEN_INSPECT] 文字の検査に失敗した。不合格として扱う:", error);
     return { ok: false, reasons: ["text inspection failed"], inspectionFailed: true };
+  }
+}
+
+/*
+ * ## 謎の文字の検査（#327）
+ *
+ * ### 経緯
+ * 頼んでいない文字（背景の看板・吹き出し・小物に出る謎の文字）も、宛名の崩れと同じく嫌われる
+ * （2026-12-18 オーナー決定: 安全側に倒し、あれば描き直す）。MOSS は言葉の決まっていない文字を
+ * 謎の文字で埋める（buildImagePrompt.ts の MOSS_TEXT_NEGATIVE）。ネガティブは少し効くだけで、
+ * 出たものを止めはしない。
+ *
+ * ### 何を聞くか（2026-12-18 実測、gemma-4-12B、10/01〜12/17 に投稿した絵 162 枚）
+ * 宛名入りの贈り物 124 枚と、宛名の無い絵 38 枚（ひとコマ・お絵描きなど）。投稿済みの絵には署名が
+ * 入っているので、本番（署名の前に検査する）に合わせて署名の範囲を塗ってから流した。
+ * 目視の正解は、謎の文字あり 50 枚・なし 100 枚・判別しにくい 12 枚（数えない）。
+ * 宛名の無い絵の約半数、宛名入りの絵の約3割に、謎の文字が実際に出ていた。
+ *
+ * 宛名の検査と同じ呼び出しで聞くと宛名の精度が落ちたので、別の呼び出しにしている。
+ * 全体＋タイルを送る（全体1枚では、宛名入りで誤検出 30.5%・見逃し 8.8%、宛名なしで誤検出 16.7% に悪化）。
+ *
+ * | 設問 | 誤検出（無い絵を落とす） | 見逃し（ある絵を通す） |
+ * |---|---|---|
+ * | 宛名なし: 文字があるか（はい/いいえ） | 2/18 | 0/16 |
+ * | 宛名あり: はい/いいえ（宛名は数えないと指示） | 82/82 | 0/34 |
+ * | 宛名あり: 宛名以外を列挙、「???」は数えない | 7/82 | 7/34 |
+ * | 宛名あり: 宛名以外を列挙、「???」も数える | 26/82 | 0/34 |
+ * | 宛名あり: 宛名の位置を答えさせてから、それ以外を列挙（採用） | 20/82 | 1/34 |
+ * | 宛名あり: 宛名の位置を答えさせて塗りつぶし、はい/いいえ | 17/82 | 6/34 |
+ *
+ * - はい/いいえで聞くと、宛名を数えないよう指示しても宛名で「ある」と答える。宛名のある絵だけ列挙させる。
+ * - 謎の文字の多くは gemma に読めず「???」と写される。数えないと見逃しの大半がこれになる。
+ *   数えると、文字の無いカードの山・マグの顔・ゲーム機などを「???」と読んで落とす。安全側を採った。
+ * - 宛名の位置を先に答えさせると、宛名を「???」と写して自分で数える誤りが減る。
+ * - 写された宛名（崩れて写ったものを含む）は isRequestedWriting で除く。宛名の正しさは inspectImageText が見る。
+ *
+ * 実コードで流し直した値（採用の形）: 宛名あり 誤検出 20/82（24.4%）・見逃し 1/34、合格 65/124、平均 2.0 秒。
+ * 宛名なし 誤検出 2/18（11.1%）・見逃し 0/16、合格 17/38、平均 1.7 秒。検査の失敗 0。
+ * 誤検出の中身は、文字の無いカードの山・マグの顔・ゲーム機・壁の絵を「???」と読むもの（原寸で見直して確認）。
+ * 見逃しの1枚は、宛名の上に書かれた別の言葉を宛名の一部と見なしたもの。
+ *
+ * 成功率（試算、腕の1回あたりの合格率 0.935 を掛けた独立の近似）: 描き直し1回込みで絵が添えられる割合は
+ * 宛名あり 98.0% → 70.0%（腕・宛名・謎の文字をすべて通るのは 124 枚中 60 枚）、
+ * 宛名なし 99.6% → 66.1%。描き直しを2回にすると 83.6% / 80.3%。1回目で落ちる描画は 55〜58%。
+ * 宛名なしで落ちる絵の大半は本当に謎の文字があるもの（目視で約半数にあった）。
+ */
+
+/** `IMAGEGEN_INSPECT_STRAY=0` で謎の文字の検査だけを止める。`IMAGEGEN_INSPECT=0` なら全部止まる。 */
+export function isStrayTextInspectionEnabled(): boolean {
+  return process.env.IMAGEGEN_INSPECT_STRAY?.trim() !== "0";
+}
+
+/** 文言は実測した形のまま。変えたら scripts/probeImageInspection.mts の --check=stray で流し直すこと。 */
+const STRAY_SYSTEM = `You look for unwanted writing in AI-generated anime illustrations. Image generators often scribble fake letters on signs, posters, screens, books, cards, mugs, banners, speech bubbles or in the air.
+The first image is the whole illustration; any following images are enlarged crops of it.
+Decide whether the picture contains any writing: letters, words, numbers, or marks that clearly look like characters of any language (including gibberish).
+Decorative symbols such as hearts, stars, music notes and sparkles, wavy lines that only stand for text, and pictures without characters do not count.
+Report:
+- where: what the writing is on, or "none"
+- has_writing: true if there is any such writing`;
+
+const STRAY_SCHEMA = {
+  type: "object",
+  properties: {
+    where: { type: "string", maxLength: 60 },
+    has_writing: { type: "boolean" },
+  },
+  required: ["where", "has_writing"],
+};
+
+/** 文言は実測した形のまま。words は writableWords を通った20字以内で、引用符を含まない。 */
+const strayWithPhraseSystem = (words: string) =>
+  `You look for unwanted writing in AI-generated anime illustrations. Image generators often scribble fake letters on signs, posters, screens, books, cards, mugs, banners, speech bubbles or in the air.
+The first image is the whole illustration; any following images are enlarged crops of it.
+The illustration was asked to contain exactly one piece of writing: the phrase "${words}". It may be drawn imperfectly; it still counts as that phrase.
+First, report phrase_on: the object the phrase "${words}" is written on, or "none".
+Then list in other_writings every OTHER piece of writing, on any object or place: letters, words, numbers, or marks that clearly look like characters of any language (including gibberish). Do not include the phrase itself, decorative symbols such as hearts, stars, music notes and sparkles, wavy lines that only stand for text, or pictures without characters.
+For each piece report text (the characters as drawn, "?" for unreadable ones) and on (what it is written on). If there is no other writing, return an empty list.`;
+
+/** maxItems / maxLength は、謎の文字を延々と写して JSON が切れるのを防ぐ。 */
+const STRAY_WITH_PHRASE_SCHEMA = {
+  type: "object",
+  properties: {
+    phrase_on: { type: "string", maxLength: 40 },
+    other_writings: {
+      type: "array",
+      maxItems: 6,
+      items: {
+        type: "object",
+        properties: {
+          text: { type: "string", maxLength: 30 },
+          on: { type: "string", maxLength: 30 },
+        },
+        required: ["text", "on"],
+      },
+    },
+  },
+  required: ["phrase_on", "other_writings"],
+};
+
+/**
+ * 謎の文字として数える字だけを残す。NFKC・小文字にし、空白と記号を除く。
+ * ただし「?」（gemma が読めなかった字）は残す。謎の文字の多くは「???」と写される。
+ */
+export function strayCharacters(text: string): string {
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]/gu, (ch) => (ch === "?" ? ch : ""));
+}
+
+/**
+ * 写された文字が、頼んだ言葉そのもの（崩れて写ったもの・その切れ端を含む）か。
+ * 宛名の正しさは inspectImageText が見るので、ここでは数えないだけ。
+ */
+export function isRequestedWriting(text: string, words: string): boolean {
+  const seen = strayCharacters(text);
+  const wanted = strayCharacters(words);
+  if (!seen || !wanted) return false;
+  if (seen.length > wanted.length + 2) return false;
+  if (seen.includes(wanted)) return true;
+  if (!seen.includes("?") && wanted.includes(seen)) return true;
+  const shared = [...seen].filter((ch) => ch !== "?" && wanted.includes(ch)).length;
+  return shared / wanted.length >= 0.5;
+}
+
+/** 謎の文字の検査の結果を合否にする。Ollama を起こさずにテストするため切り出してある。判定できない形は不合格。 */
+export function judgeStrayText(parsed: unknown, words?: string): ImageInspection {
+  if (words) {
+    const items = (parsed as { other_writings?: unknown } | null)?.other_writings;
+    if (!Array.isArray(items)) return { ok: false, reasons: ["stray text result was malformed"] };
+    const stray = items
+      .map((item) => ({
+        text: typeof item?.text === "string" ? item.text : "",
+        on: typeof item?.on === "string" ? item.on : "?",
+      }))
+      .filter((item) => strayCharacters(item.text) && !isRequestedWriting(item.text, words));
+    if (!stray.length) return { ok: true };
+    return { ok: false, reasons: [`stray text: ${stray.map((item) => `"${item.text}" on ${item.on}`).join(", ")}`] };
+  }
+  const value = parsed as { has_writing?: unknown; where?: unknown } | null;
+  if (value?.has_writing === false) return { ok: true };
+  if (value?.has_writing !== true) return { ok: false, reasons: ["stray text result was malformed"] };
+  return { ok: false, reasons: [`stray text on ${typeof value.where === "string" ? value.where : "?"}`] };
+}
+
+/** 頼んでいない文字が無いかを見る。宛名の検査とは別の呼び出し。 */
+export async function inspectStrayText(image: GeneratedImage, words?: string): Promise<ImageInspection> {
+  if (!isImageInspectionEnabled() || !isStrayTextInspectionEnabled()) return { ok: true, skipped: true };
+  if (!isOllamaConfigured()) {
+    console.warn("[WARN][IMGGEN_INSPECT] Ollama が未設定なので謎の文字の検査をしない。");
+    return { ok: true, skipped: true };
+  }
+  try {
+    // 全体 → タイルの順のまま送る。小さい謎の文字はタイルでしか見つからない。
+    const prepared = await prepareModelImages(image.data, image.mimeType, { strict: true });
+    if (!prepared.length) return { ok: false, reasons: ["image could not be decoded"], inspectionFailed: true };
+    const raw = await ollamaChat(
+      "BSKY_IMAGE_INSPECT",
+      [
+        { role: "system", content: words ? strayWithPhraseSystem(words) : STRAY_SYSTEM },
+        { role: "user", content: "Check this illustration.", images: prepared.map((item) => item.data) },
+      ],
+      {
+        maxTokens: 400,
+        temperature: 0,
+        timeoutMs: 120_000,
+        format: words ? STRAY_WITH_PHRASE_SCHEMA : STRAY_SCHEMA,
+      },
+    );
+    return judgeStrayText(JSON.parse(raw || "null"), words);
+  } catch (error) {
+    console.warn("[WARN][IMGGEN_INSPECT] 謎の文字の検査に失敗した。不合格として扱う:", error);
+    return { ok: false, reasons: ["stray text inspection failed"], inspectionFailed: true };
   }
 }
