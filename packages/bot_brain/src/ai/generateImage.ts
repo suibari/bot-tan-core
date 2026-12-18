@@ -4,6 +4,7 @@ import {
   buildMossImagePrompt,
   planImageScene,
   schoolNapScene,
+  type BuiltMossPrompt,
   type ImageScenePurpose,
   type ImageStyle,
   type ImageWriting,
@@ -37,7 +38,8 @@ export function isImageGenerationAvailable(): boolean {
  *  2. タグにキャラ固定部を **TypeScript 側の定数として** 連結する。外見を LLM に
  *     書かせないのは、揺れると同一性が壊れるため。2キャラなら領域プロンプトを組む。
  *  3. GPU 機のサイドカーへ HTTP。
- *  4. 出てきた絵の人体破綻（腕の左右逆・本数違いなど）を gemma で検査する（inspectImage.ts）。
+ *  4. 出てきた絵の人体破綻（腕の左右逆・本数違いなど）と、書かせた言葉の崩れを gemma で検査する
+ *     （inspectImage.ts）。
  *     不合格なら同じプロンプトで描き直し、それでも駄目なら絵を添えない。
  *
  * ## 失敗しても throw しない
@@ -136,8 +138,15 @@ export async function generateImage(
       if (!generated) return null;
 
       // 署名を入れる前に見る。署名の文字を破綻と取り違えさせないため。
-      const inspection = await inspectGeneratedImage(generated);
-      if (inspection.ok) return await applyBotSignature(generated, maxBytes);
+      // 書かせた言葉があれば、その文字が正しく読めるかも見る（#327）。
+      const words = moss ? (built as BuiltMossPrompt).words : undefined;
+      const inspection = await inspectGeneratedImage(generated, { words });
+      if (inspection.ok) {
+        if (words && inspection.texts) {
+          console.log(`[INFO][IMGGEN_INSPECT] 文字を確認した: expected="${words}" saw=${JSON.stringify(inspection.texts)}`);
+        }
+        return await applyBotSignature(generated, maxBytes);
+      }
 
       console.warn(
         `[WARN][IMGGEN_INSPECT] 絵を不合格にした (${attempt + 1}/${redraws + 1}): ${inspection.reasons.join(" / ")}`,

@@ -8,13 +8,19 @@
  * 使い方:
  *   pnpm imagegen:inspect-probe                 # 直近16枚
  *   pnpm imagegen:inspect-probe -- --limit=40 --save
+ *   pnpm imagegen:inspect-probe -- --cases=cases.json   # 書かせた文字の検査（#327）
+ *
+ * --cases の JSON は `[{ "file": "img/000.jpg", "words": "〜さんへ", "label": "ok" | "broken" }]`。
+ * file は JSON からの相対パス。label（目視の正解）があれば誤検出・見逃しを数える。
+ * 過去の投稿には書かせた言葉が残っていないので、言葉は本番ログの `[INFO][IMGGEN] ... prompt=` の
+ * 引用符の中から拾う。利用者の名前が入るので、cases の JSON はリポジトリに置かないこと。
  *
  * 【前提】OLLAMA_BASE_URL / OLLAMA_MODEL が .env にあること。PDS は公開APIで読むので認証不要。
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { inspectGeneratedImage } from "../packages/bot_brain/src/ai/inspectImage.js";
+import { inspectGeneratedImage, inspectImageText } from "../packages/bot_brain/src/ai/inspectImage.js";
 
 function argValue(name: string): string | undefined {
   return process.argv
@@ -56,6 +62,47 @@ async function recentImages(pds: string): Promise<Target[]> {
     }
   }
   return targets.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
+}
+
+type TextCase = { file: string; words: string; label?: "ok" | "broken" };
+
+/** 書かせた文字の検査だけを流す。腕の検査は既存の経路で測ってあるので混ぜない。 */
+async function probeTextCases(casesPath: string): Promise<void> {
+  const cases = JSON.parse(await readFile(casesPath, "utf8")) as TextCase[];
+  const base = path.dirname(path.resolve(casesPath));
+  const tally = { pass: 0, fail: 0, falseReject: 0, miss: 0, errors: 0 };
+  const times: number[] = [];
+  for (const [index, item] of cases.entries()) {
+    const data = await readFile(path.resolve(base, item.file));
+    const started = Date.now();
+    const result = await inspectImageText({ data, mimeType: "image/jpeg", width: 0, height: 0 }, item.words);
+    const elapsed = Date.now() - started;
+    times.push(elapsed);
+    if (result.ok) tally.pass++;
+    else tally.fail++;
+    if (!result.ok && result.inspectionFailed) tally.errors++;
+    if (item.label === "ok" && !result.ok) tally.falseReject++;
+    if (item.label === "broken" && result.ok) tally.miss++;
+    const detail = result.ok
+      ? `PASS ${JSON.stringify(result.texts ?? [])}`
+      : `FAIL ${result.reasons.join(" / ")}`;
+    console.log(`${String(index).padStart(3, "0")}\t${item.label ?? "-"}\t${detail}\t${elapsed}ms\t${item.file}`);
+  }
+  times.sort((a, b) => a - b);
+  const labeled = cases.filter((item) => item.label);
+  console.log(`\n合格 ${tally.pass} / 不合格 ${tally.fail}（検査の失敗 ${tally.errors}）/ 全 ${cases.length}`);
+  if (labeled.length) {
+    const ok = labeled.filter((item) => item.label === "ok").length;
+    console.log(`誤検出（正しい絵を落とした）${tally.falseReject}/${ok}、見逃し（崩れた絵を通した）${tally.miss}/${labeled.length - ok}`);
+  }
+  const mean = times.reduce((sum, value) => sum + value, 0) / Math.max(times.length, 1);
+  console.log(`時間: 平均 ${Math.round(mean)}ms、中央値 ${times[Math.floor(times.length / 2)] ?? 0}ms、最大 ${times.at(-1) ?? 0}ms`);
+}
+
+const casesPath = argValue("cases");
+if (casesPath) {
+  await probeTextCases(casesPath);
+  process.exit(0);
 }
 
 const pds = await pdsEndpoint(BOT_DID);

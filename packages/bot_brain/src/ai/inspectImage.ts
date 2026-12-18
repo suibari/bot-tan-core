@@ -26,10 +26,13 @@ import type { GeneratedImage } from "./imageGenClient.js";
  * ## 迷ったら落とす
  * 検査が失敗した（Ollama が落ちた・JSON が壊れた）ときも不合格に倒す。見逃した絵は
  * 取り消せないが、描かなかった絵は「描けなかった」で済む（judgeDrawing.ts と同じ方針）。
+ *
+ * 書かせる言葉がある絵では、腕の後に文字も見る（inspectImageText、下の「書かせた文字の検査」）。
  */
 
 export type ImageInspection =
-  | { ok: true; skipped?: true }
+  /** texts: 文字の検査で gemma が写した言葉。書かせる言葉が無い絵では入らない。 */
+  | { ok: true; skipped?: true; texts?: string[] }
   /** inspectionFailed: 絵ではなく検査が駄目だった。描き直しても同じなので描き直さない。 */
   | { ok: false; reasons: string[]; inspectionFailed?: true };
 
@@ -105,7 +108,20 @@ export function imageInspectionRedraws(): number {
   return Math.min(Math.floor(value), 2);
 }
 
-export async function inspectGeneratedImage(image: GeneratedImage): Promise<ImageInspection> {
+/**
+ * @param options.words 絵に書かせた言葉（buildMossImagePrompt の words）。あれば腕の検査の後に
+ *                      文字の検査もする（inspectImageText）。
+ */
+export async function inspectGeneratedImage(
+  image: GeneratedImage,
+  options: { words?: string } = {},
+): Promise<ImageInspection> {
+  const arms = await inspectImageArms(image);
+  if (!arms.ok || arms.skipped || !options.words || !isTextInspectionEnabled()) return arms;
+  return inspectImageText(image, options.words);
+}
+
+async function inspectImageArms(image: GeneratedImage): Promise<ImageInspection> {
   if (!isImageInspectionEnabled()) return { ok: true, skipped: true };
   if (!isOllamaConfigured()) {
     console.warn("[WARN][IMGGEN_INSPECT] Ollama が未設定なので絵の検査をしない。");
@@ -131,5 +147,128 @@ export async function inspectGeneratedImage(image: GeneratedImage): Promise<Imag
   } catch (error) {
     console.warn("[WARN][IMGGEN_INSPECT] 絵の検査に失敗した。不合格として扱う:", error);
     return { ok: false, reasons: ["inspection failed"], inspectionFailed: true };
+  }
+}
+
+/*
+ * ## 書かせた文字の検査（#327）
+ *
+ * ### 経緯
+ * 2026-12-17 の Nagi の贈り物で、ケーキのプレートに書かせた「〜ちゃんへ」の名前が崩れたまま投稿され、
+ * 通報で非表示にした。文字まわりは生成前の予防（writableWords の20文字制限、引用符・絵文字を外す、
+ * 書かせる言葉以外の引用を落とす）しかなく、崩れた文字は腕の検査を素通りしていた。
+ *
+ * ### 何を聞くか（2026-12-18 実測、gemma-4-12B、10/01〜12/17 に投稿した宛名入りの贈り物 124 枚）
+ * 目視の正解: 言葉が正しい 117 枚、崩れ 5 枚（濁点・半濁点の付け違い3・紙吹雪で字が欠け1・本件1）、
+ * 判別不能 2 枚（半濁点がかすれていて「ひ」か「ぴ」か読めない。数えない）。
+ *
+ * 最初は**期待する言葉を見せずに書き写させた**（期待に引っ張られて「読める」と答えるのを避けるため）。
+ * 正しい 117 枚のうち 51 枚を落とした（43.6%）。ば→ぱ、ぃ の脱落、ベ→ペ、「へ」の脱落を毎回起こし、
+ * 謎の文字を延々と書き写して JSON が途中で切れた。しかも半濁点の欠けた「〜ハパさんへ」を「〜パパさんへ」と
+ * 直して通した。見せなくても、ありそうな言葉へ寄せて読む。
+ *
+ * 言葉を見せて「その言葉が描いてあるとおりに写せ、違う字は ? にせよ」と校正させる形に変えると
+ * （合否は下の「合否」のとおり、写した文字との照合）:
+ *
+ * | 送る画像 | 誤検出（正しい絵を落とす） | 見逃し（崩れを通す） | 1枚 |
+ * |---|---|---|---|
+ * | 全体＋タイル（採用） | 7/117（6.0%） | 2/5 | 平均 1.9 秒、最大 3.2 秒 |
+ * | 全体1枚 | 10/117（8.5%） | 1/5 | 中央値 1.1 秒 |
+ *
+ * 本件の絵はどちらでも不合格（名前の前半を別の字に読む）。
+ * 見逃しは濁点・半濁点の違い（すいばり→すいぱり、パパ→ハパ）で、gemma はこの字形の ば と ぱ を
+ * 読み分けられない（書き写しでは正しい「すいばり」8枚すべてを「すいぱり」と読んだ）。
+ * 誤検出も同じ種類の読み違い（ベ→ペ、ぴ→び、「へ」の脱落、兎→兔）と、小さい文字の見落とし。
+ * temperature 0 でも流すたびに1〜2枚入れ替わる（誤検出の枚数は2回とも7）。
+ * タイルを採ったのは誤検出が少ないため。全体1枚は小さい文字（コントローラーや名札）を見つけられない。
+ *
+ * 成功率への影響（試算）: 本番の腕の検査は1回目を 10/153 落としている。1回あたりの合格率は
+ * 腕 0.935 × 文字 0.919（124 枚中 114 枚合格）＝ 0.86 になり、描き直し1回込みで絵が添えられる割合は
+ * 99.6% → 98.0%。描き直しは 6.5% → 14% の描画で起き、そのぶん GPU と Ollama を使う。
+ * 崩れた宛名が投稿される割合は 5/122 → 2/122 程度になる。
+ *
+ * ### 全体＋タイルを送る
+ * 小さい文字の読み取りが戻るのはタイルを足したときだけ（AGENTS.md「画像の実効解像度」）。
+ * 腕の検査は局所に引っ張られるので全体像だけのまま。
+ *
+ * ### 合否
+ * gemma が写した文字（seen）を NFKC で揃え、空白・記号を除いたものに、同じく揃えた言葉が丸ごと
+ * 含まれていれば合格。1文字違いも不合格（2026-12-18 オーナー決定）。verdict はログに残すだけで
+ * 合否には使わない（写した文字が言葉どおりなのに "different" と付けることがある）。
+ * 言葉以外の文字（吹き出し、背景の謎の文字）では落とさない（2026-12-18 オーナー決定）。
+ *
+ * 言葉以外の文字があるかも同じ呼び出しで聞いてみた（other_writing）が、それだけで紙吹雪に欠けた宛名を
+ * 通すようになり（見逃し 3/5、誤検出 8/117）、24 枚に「ある」と答えた。校正の精度を下げるので聞かない。
+ */
+
+/** `IMAGEGEN_INSPECT_TEXT=0` で文字の検査だけを止める。`IMAGEGEN_INSPECT=0` なら腕ごと止まる。 */
+export function isTextInspectionEnabled(): boolean {
+  return process.env.IMAGEGEN_INSPECT_TEXT?.trim() !== "0";
+}
+
+/** maxLength は謎の文字を写し続けて JSON が切れるのを防ぐ（書き写し版の実測で 124 枚中 5 枚切れた）。 */
+const TEXT_SCHEMA = {
+  type: "object",
+  properties: {
+    seen: { type: "string", maxLength: 60 },
+    verdict: { type: "string", enum: ["exact", "different", "not_found"] },
+  },
+  required: ["seen", "verdict"],
+};
+
+/** 文言は実測した形のまま。変えたら scripts/probeImageInspection.mts の --cases で流し直すこと。 */
+const TEXT_SYSTEM = `You proofread the writing in AI-generated anime illustrations. The illustration was supposed to contain an exact phrase, but image generators often draw characters wrong: a missing or extra dakuten/handakuten (ば/ぱ, べ/ぺ), a missing small kana (ぃ, ゃ), a character replaced with a similar-looking one, characters hidden behind objects, or scribbles that only look like letters.
+The first image is the whole illustration; any following images are enlarged crops of it.
+Find where the phrase is written and compare it with the intended phrase one character at a time.
+Report:
+- seen: the phrase exactly as it is drawn, character by character. Write "?" for any character that is malformed, hidden or unreadable. Do not copy the intended phrase; copy what is drawn.
+- verdict: "exact" if every character is drawn correctly and fully visible, "different" if any character differs, is missing, hidden or unreadable, "not_found" if the phrase is not written anywhere.`;
+
+/** 照合用に揃える。NFKC、小文字、空白・記号（約物・絵文字・ハートなど）を除く。 */
+export function normalizeWrittenText(text: string): string {
+  return text.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
+}
+
+/**
+ * 校正の結果を合否にする。Ollama を起こさずにテストするため切り出してある。
+ * 判定できない形は不合格に倒す。
+ */
+export function judgeTextInspection(parsed: unknown, words: string): ImageInspection {
+  const value = parsed as { seen?: unknown; verdict?: unknown } | null;
+  if (typeof value?.seen !== "string") return { ok: false, reasons: ["text inspection result was malformed"] };
+  const seen = value.seen.trim();
+  const verdict = typeof value.verdict === "string" ? value.verdict : "?";
+  const expected = normalizeWrittenText(words);
+  if (!expected || normalizeWrittenText(seen).includes(expected)) return { ok: true, texts: [seen] };
+  return { ok: false, reasons: [`text: expected "${words}", saw "${seen}" (${verdict})`] };
+}
+
+/** 書かせた言葉が正しく読めるかを見る。腕の検査とは別の呼び出し（設問を混ぜると腕の実測が崩れる）。 */
+export async function inspectImageText(image: GeneratedImage, words: string): Promise<ImageInspection> {
+  if (!isImageInspectionEnabled() || !isTextInspectionEnabled()) return { ok: true, skipped: true };
+  if (!isOllamaConfigured()) {
+    console.warn("[WARN][IMGGEN_INSPECT] Ollama が未設定なので文字の検査をしない。");
+    return { ok: true, skipped: true };
+  }
+  try {
+    // 全体 → タイルの順のまま送る（prepareModelImages の並び）。
+    const prepared = await prepareModelImages(image.data, image.mimeType, { strict: true });
+    if (!prepared.length) return { ok: false, reasons: ["image could not be decoded"], inspectionFailed: true };
+    const raw = await ollamaChat(
+      "BSKY_IMAGE_INSPECT",
+      [
+        { role: "system", content: TEXT_SYSTEM },
+        {
+          role: "user",
+          content: `Intended phrase: "${words}"\nProofread the phrase in this illustration.`,
+          images: prepared.map((item) => item.data),
+        },
+      ],
+      { maxTokens: 200, temperature: 0, timeoutMs: 120_000, format: TEXT_SCHEMA },
+    );
+    return judgeTextInspection(JSON.parse(raw || "null"), words);
+  } catch (error) {
+    console.warn("[WARN][IMGGEN_INSPECT] 文字の検査に失敗した。不合格として扱う:", error);
+    return { ok: false, reasons: ["text inspection failed"], inspectionFailed: true };
   }
 }
