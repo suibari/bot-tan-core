@@ -1573,7 +1573,7 @@ export const nagiCardInstances = nagiSchema.table(
     commentEn: text("comment_en"),
     commentModel: text("comment_model"),
     commentPromptVersion: text("comment_prompt_version"),
-    /** 所持枚数（初回=1）。ゼンカツの在庫で、2枚目からおすそわけボードに置ける。 */
+    /** 所持枚数（初回=1）。ゼンカツの在庫で、4枚目以降はおすそわけボードに置ける。 */
     duplicateCount: integer("duplicate_count").default(1).notNull(),
     /**
      * 累計枚数（docs/zenkatsu.md 13.11）。2026-12 の導入後に自分で引いた枚数と、ボードで初めて

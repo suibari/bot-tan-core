@@ -97,38 +97,39 @@ test("以前からの余りには手を付けず、引いた1枚だけを置く"
   assert.deepEqual(await holding(ALICE, N), { duplicate_count: 6, drawn_total: 1 });
 });
 
-test("1枚ずつは2枚目から置け、まとめてはローテーションの3枚を残す", { skip }, async () => {
+test("1枚ずつでもまとめてでも手元に3枚を残し、4枚目から置ける", { skip }, async () => {
   await client`insert into nagi.card_instances
     (card_volume, card_number, owner_did, first_owner_did, duplicate_count)
-    values (${N.volume}, ${N.id}, ${ALICE}, ${ALICE}, 2),
+    values (${N.volume}, ${N.id}, ${ALICE}, ${ALICE}, 3),
            (${SR.volume}, ${SR.id}, ${ALICE}, ${ALICE}, 5)`;
   const board = await getCardBoard(ALICE);
-  assert.equal(entryOf(board, N).donatable, 1);
-  assert.equal(entryOf(board, N).bulkDonatable, 0);
-  assert.equal(entryOf(board, SR).donatable, 4);
-  assert.equal(entryOf(board, SR).bulkDonatable, 2);
+  assert.equal(entryOf(board, N).donatable, 0);
+  assert.equal(entryOf(board, SR).donatable, 2);
 
-  const bulk = await donateCards(ALICE, { mode: "all" });
-  assert.deepEqual(
-    bulk.donated.map((d) => [d.id, d.quantity]),
-    [[SR.id, 2]],
-  );
-  assert.equal((await holding(ALICE, SR))?.duplicate_count, 3);
-
-  await donateCards(ALICE, { mode: "single", card: { volume: N.volume, id: N.id } });
-  assert.equal((await holding(ALICE, N))?.duplicate_count, 1);
-  // 最後の1枚は置けない。
+  // 3枚しか持っていないカードは、1枚ずつでも置けない。
   await assert.rejects(
     donateCards(ALICE, { mode: "single", card: { volume: N.volume, id: N.id } }),
     { error: "not_donatable" },
   );
+
+  await donateCards(ALICE, { mode: "single", card: { volume: SR.volume, id: SR.id } });
+  assert.equal((await holding(ALICE, SR))?.duplicate_count, 4);
+
+  const bulk = await donateCards(ALICE, { mode: "all" });
+  assert.deepEqual(
+    bulk.donated.map((d) => [d.id, d.quantity]),
+    [[SR.id, 1]],
+  );
+  assert.equal((await holding(ALICE, SR))?.duplicate_count, 3);
+  assert.equal((await holding(ALICE, N))?.duplicate_count, 3);
 });
 
 test("置いても累計は減らない", { skip }, async () => {
-  await drawFixed(ALICE, SR);
-  await drawFixed(ALICE, SR);
+  await client`insert into nagi.card_instances
+    (card_volume, card_number, owner_did, first_owner_did, duplicate_count, drawn_total)
+    values (${SR.volume}, ${SR.id}, ${ALICE}, ${ALICE}, 4, 2)`;
   await donateCards(ALICE, { mode: "single", card: { volume: SR.volume, id: SR.id } });
-  assert.deepEqual(await holding(ALICE, SR), { duplicate_count: 1, drawn_total: 2 });
+  assert.deepEqual(await holding(ALICE, SR), { duplicate_count: 3, drawn_total: 2 });
   const own = await getCards(ALICE, ALICE);
   assert.equal(own.cards.find((c) => c.id === SR.id)?.drawnTotal, 2);
 });
@@ -142,8 +143,9 @@ test("累計は本人にだけ返す", { skip }, async () => {
 });
 
 test("ほしい宣言は真偽値だけ伝わり、手に入れたら消える", { skip }, async () => {
-  await drawFixed(ALICE, N);
-  await drawFixed(ALICE, N);
+  await client`insert into nagi.card_instances
+    (card_volume, card_number, owner_did, first_owner_did, duplicate_count)
+    values (${N.volume}, ${N.id}, ${ALICE}, ${ALICE}, 4)`;
 
   assert.deepEqual(
     await putCardWant(BOB, { card: { volume: N.volume, id: N.id }, wanted: true }),
@@ -198,8 +200,9 @@ test("ほしい宣言を外せる", { skip }, async () => {
 });
 
 test("持っているカードは受け取れない", { skip }, async () => {
-  await drawFixed(ALICE, N);
-  await drawFixed(ALICE, N);
+  await client`insert into nagi.card_instances
+    (card_volume, card_number, owner_did, first_owner_did, duplicate_count)
+    values (${N.volume}, ${N.id}, ${ALICE}, ${ALICE}, 4)`;
   await donateCards(ALICE, { mode: "single", card: { volume: N.volume, id: N.id } });
   await drawFixed(BOB, N);
   await getCardBoard(BOB);

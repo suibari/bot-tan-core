@@ -2,37 +2,30 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CARD_BOARD_KEEP,
-  CARD_ROTATION_KEEP,
   CARD_SHELF_AAR_PRICE,
   ZENNY_PER_CARD,
   autoDonateCount,
   donatableCount,
 } from "../src/cardBoard.js";
 
-test("1枚ずつなら手元に1枚を残して2枚目から置ける", () => {
-  assert.equal(CARD_BOARD_KEEP, 1);
-  assert.equal(donatableCount({ stock: 1 }, { available: 1 }), 0);
-  assert.equal(donatableCount({ stock: 2 }, { available: 2 }), 1);
-  assert.equal(donatableCount({ stock: 10 }, { available: 10 }), 9);
-});
-
-test("まとめて置くときはローテーションの3枚を残す", () => {
-  assert.equal(CARD_ROTATION_KEEP, 3);
-  const all = (stock: number, available = stock) =>
-    donatableCount({ stock }, { available }, CARD_ROTATION_KEEP);
-  assert.equal(all(3), 0);
-  assert.equal(all(4), 1);
-  assert.equal(all(10), 7);
+test("手元に3枚を残して4枚目から置ける", () => {
+  assert.equal(CARD_BOARD_KEEP, 3);
+  const donatable = (stock: number, available = stock) =>
+    donatableCount({ stock }, { available });
+  assert.equal(donatable(1), 0);
+  assert.equal(donatable(2), 0);
+  assert.equal(donatable(3), 0);
+  assert.equal(donatable(4), 1);
+  assert.equal(donatable(10), 7);
 });
 
 test("お休み中の在庫は置けない", () => {
-  // 3枚のうち2枚がお休み中なら、置けるのは1枚（お休み中でない1枚も最後の1枚にはならない）。
-  assert.equal(donatableCount({ stock: 3 }, { available: 1 }), 1);
-  // 2枚ともお休み中なら置けない。
-  assert.equal(donatableCount({ stock: 2 }, { available: 0 }), 0);
-  // まとめてでも、お休みが3枚を超えればその分を残す。
-  assert.equal(donatableCount({ stock: 5 }, { available: 1 }, CARD_ROTATION_KEEP), 1);
-  assert.equal(donatableCount({ stock: 5 }, { available: 3 }, CARD_ROTATION_KEEP), 2);
+  // 5枚のうち4枚がお休み中なら、置けるのは1枚。
+  assert.equal(donatableCount({ stock: 5 }, { available: 1 }), 1);
+  // お休みが3枚以下なら、3枚を残した残りを置ける。
+  assert.equal(donatableCount({ stock: 5 }, { available: 3 }), 2);
+  // お休みが3枚を超えれば、その分を残す。
+  assert.equal(donatableCount({ stock: 4 }, { available: 0 }), 0);
 });
 
 test("所持が無ければ0", () => {

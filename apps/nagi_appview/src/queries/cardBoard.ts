@@ -10,7 +10,6 @@ import {
 } from "@bsky-affirmative-bot/database";
 import {
   CARD_DEFS,
-  CARD_ROTATION_KEEP,
   CARD_SHELF_AAR_PRICE,
   cardDrawDate,
   cardKey,
@@ -68,7 +67,7 @@ function boardCardDef(ref: CardRef): CardDefinition {
 }
 
 /**
- * 図鑑のカードごとの所持と、今置ける枚数（1枚ずつは1枚を残し、まとめてはローテーションの3枚を残す）。
+ * 図鑑のカードごとの所持と、今置ける枚数（手元に3枚を残す）。
  * lock を立てると所持の行を押さえる（置く処理で、同時に2回置かれて減らしすぎないため）。
  */
 async function loadDonatable(handle: DbLike, did: string, lock = false) {
@@ -102,15 +101,10 @@ async function loadDonatable(handle: DbLike, did: string, lock = false) {
   const plays = await loadRecentPlays(did, today, handle);
   const availability = zenkatsuAvailability(holdings, plays, today);
   const donatable = new Map<string, number>();
-  const bulk = new Map<string, number>();
-  holdings.forEach((holding, i) => {
-    donatable.set(cardKey(holding), donatableCount(holding, availability[i]));
-    bulk.set(
-      cardKey(holding),
-      donatableCount(holding, availability[i], CARD_ROTATION_KEEP),
-    );
-  });
-  return { owned: new Set(holdings.map((h) => cardKey(h))), donatable, bulk };
+  holdings.forEach((holding, i) =>
+    donatable.set(cardKey(holding), donatableCount(holding, availability[i])),
+  );
+  return { owned: new Set(holdings.map((h) => cardKey(h))), donatable };
 }
 
 /** ボードに1枚以上あるカード。枚数は見せないので、ここでもキーだけ返す。 */
@@ -185,7 +179,6 @@ export async function getCardBoard(viewerDid: string): Promise<CardBoardView> {
       price,
       zenny: ZENNY_PER_CARD[def.rarity],
       donatable,
-      bulkDonatable: mine.bulk.get(key) ?? 0,
       canTake: !owned && available && balance >= price,
       // 付けた後に手に入れていても、表示は所持を優先する（引いた時点で消しているが念のため）。
       wanted: !owned && wants.mine.has(key),
@@ -238,7 +231,7 @@ export async function donateCards(
   const request = parseDonateInput(input);
 
   return db.transaction(async (tx) => {
-    const { donatable, bulk } = await loadDonatable(tx, viewerDid, true);
+    const { donatable } = await loadDonatable(tx, viewerDid, true);
 
     let targets: { ref: CardRef; quantity: number }[];
     if (request.mode === "single") {
@@ -252,9 +245,8 @@ export async function donateCards(
       targets = [{ ref: request.card, quantity: request.quantity }];
     } else {
       // 図鑑の順に並べる。クライアントの吸い込み演出はこの順で流す。
-      // まとめて置くときはローテーションの3枚を残す。以前からの余りを片付ける入口になる。
       targets = CARD_DEFS.flatMap((def) => {
-        const quantity = bulk.get(cardKey(def)) ?? 0;
+        const quantity = donatable.get(cardKey(def)) ?? 0;
         return quantity > 0
           ? [{ ref: { volume: def.volume, id: def.id }, quantity }]
           : [];
