@@ -1,4 +1,5 @@
 import {
+  CARD_DEFS,
   CARD_RARITIES,
   dayIndexOfDateKey,
   type CardRarity,
@@ -48,6 +49,8 @@ export interface ZenkatsuHolding {
   rarity: CardRarity;
   /** 所持枚数（card_instances.duplicate_count）。同じ札を引き直すと増える。 */
   stock: number;
+  /** おためしカード（所持していない、期間中だけ借りている1枚）。 */
+  trial?: boolean;
 }
 
 /** 過去の提出で出した札1枚。 */
@@ -66,6 +69,8 @@ export interface ZenkatsuAvailability {
   available: number;
   /** available が 0 のとき、いちばん早く戻る1枚があと何日でおきるか。 */
   restingDays?: number;
+  /** おためしカード。 */
+  trial?: true;
 }
 
 const cardKeyOf = (c: { volume: number; id: number }) => `${c.volume}:${c.id}`;
@@ -108,8 +113,9 @@ export function zenkatsuAvailability(
         playedIndex <= todayIndex && todayIndex - playedIndex <= rest,
     );
     const available = Math.max(0, holding.stock - resting.length);
+    const trial = holding.trial ? { trial: true as const } : {};
     if (available > 0)
-      return { volume: holding.volume, id: holding.id, available };
+      return { volume: holding.volume, id: holding.id, available, ...trial };
     // いちばん古い（＝いちばん早く明ける）1枚を見る。
     const earliest = Math.min(...resting);
     return {
@@ -117,8 +123,54 @@ export function zenkatsuAvailability(
       id: holding.id,
       available: 0,
       restingDays: earliest + rest + 1 - todayIndex,
+      ...trial,
     };
   });
+}
+
+/**
+ * おためし手札（クライアント仕様 CARD-11）の日数。最初にカードを引いた日が1日目。
+ * 経緯は docs/zenkatsu.md の16章。
+ */
+export const ZENKATSU_TRIAL_DAYS = 9;
+
+/** おためしカードの構成。vol.1 の N と R、各1枚。vol.2 は対象に入れない。 */
+export const ZENKATSU_TRIAL_CARDS: readonly ZenkatsuHolding[] = CARD_DEFS.filter(
+  (card) => card.volume === 1 && (card.rarity === "N" || card.rarity === "R"),
+).map((card) => ({
+  volume: card.volume,
+  id: card.id,
+  rarity: card.rarity,
+  stock: 1,
+  trial: true,
+}));
+
+/**
+ * 今日がおためし手札の期間か。
+ *
+ * @param firstDrawDate 最初にカードを引いた日の日付キー。一度も引いていなければ undefined
+ * @param today 今日の日付キー（cardDrawDate と同じ JST 4:00 境界）
+ */
+export function isZenkatsuTrialActive(
+  firstDrawDate: string | undefined,
+  today: string,
+): boolean {
+  if (!firstDrawDate) return false;
+  const elapsed = dayIndexOfDateKey(today) - dayIndexOfDateKey(firstDrawDate);
+  return elapsed >= 0 && elapsed < ZENKATSU_TRIAL_DAYS;
+}
+
+/** 持っていない種類にだけ、おためしカードを足す。持っている種類は自分のカードを使う。 */
+export function withZenkatsuTrialCards(
+  holdings: readonly ZenkatsuHolding[],
+): ZenkatsuHolding[] {
+  const owned = new Set(holdings.map(cardKeyOf));
+  return [
+    ...holdings,
+    ...ZENKATSU_TRIAL_CARDS.filter((card) => !owned.has(cardKeyOf(card))).map(
+      (card) => ({ ...card }),
+    ),
+  ];
 }
 
 /** 遡って引くべき最古の日付キー。クールダウン判定で使う範囲の下限。 */

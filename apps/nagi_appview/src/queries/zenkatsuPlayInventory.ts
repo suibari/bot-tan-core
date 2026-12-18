@@ -1,15 +1,27 @@
-import { CARD_DEFS, type ZenkatsuHolding } from "@bsky-affirmative-bot/shared-configs";
+import {
+  CARD_DEFS,
+  withZenkatsuTrialCards,
+  type ZenkatsuHolding,
+} from "@bsky-affirmative-bot/shared-configs";
 
 type Play = { volume: number; id: number; themeDate: string };
 
-/** 開発プレイでは図鑑の全札を借りる。実際の所持・ドロー記録には書き込まない。 */
+/**
+ * ゼンカツで今日使える在庫。手札の一覧と提出の照合の両方がここを通る。
+ *
+ * - trial: おためし手札の期間中。持っていない vol.1 の N・R を1枚ずつ借りる。
+ * - dev: 開発プレイでは図鑑の全札を借り、クールダウンも外す。
+ *
+ * どちらも実際の所持・ドロー記録には書き込まない。
+ */
 export function zenkatsuPlayInventory(
   holdings: ZenkatsuHolding[],
   plays: Play[],
-  dev: boolean,
+  options: { dev: boolean; trial?: boolean },
 ): { holdings: ZenkatsuHolding[]; plays: Play[] } {
-  if (!dev) return { holdings, plays };
-  const all = new Map(holdings.map((card) => [`${card.volume}:${card.id}`, card]));
+  const withTrial = options.trial ? withZenkatsuTrialCards(holdings) : holdings;
+  if (!options.dev) return { holdings: withTrial, plays };
+  const all = new Map(withTrial.map((card) => [`${card.volume}:${card.id}`, card]));
   for (const card of CARD_DEFS) {
     const key = `${card.volume}:${card.id}`;
     if (!all.has(key)) all.set(key, {

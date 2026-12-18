@@ -1464,7 +1464,7 @@ export type ZenkatsuSubmissionCombo = {
   descJa: string;
   descEn: string;
 };
-/** 今日出せる札1種。所持している札だけが並ぶ。 */
+/** 今日出せる札1種。所持している札と、期間中のおためしカードが並ぶ。 */
 export type ZenkatsuPlayableCard = {
   volume: number;
   id: number;
@@ -1472,13 +1472,15 @@ export type ZenkatsuPlayableCard = {
   available: number;
   /** available が 0 のとき、いちばん早く戻る1枚があと何日でおきるか。 */
   restingDays?: number;
+  /** おためしカード（所持していない、おためし手札の期間だけ使える1枚）。 */
+  trial?: true;
 };
 /** 認証した本人にだけ返す状態。 */
 export type ZenkatsuViewerState = {
   /** 今日すでに提出したか。提出は1日1回・確定。 */
   submitted: boolean;
   submissionUri?: string;
-  /** 所持している札の、今日の可否。クールダウン中のものも残り日数付きで含む。 */
+  /** 所持している札（とおためしカード）の、今日の可否。クールダウン中のものも残り日数付きで含む。 */
   playable: ZenkatsuPlayableCard[];
   /** 1回に出せる最大枚数。手持ちが少ないうちは少なく出してよい。 */
   maxCards: number;

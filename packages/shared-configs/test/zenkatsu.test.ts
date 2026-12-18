@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ZENKATSU_TRIAL_CARDS,
+  ZENKATSU_TRIAL_DAYS,
+  isZenkatsuTrialActive,
+  withZenkatsuTrialCards,
   ZENKATSU_MAX_CARDS,
   ZENKATSU_MAX_REST_DAYS,
   ZENKATSU_REST_DAYS,
@@ -114,4 +118,49 @@ test("選択の形: 1〜3枚、重複なし", () => {
   );
   assert.equal(isValidZenkatsuSelection([{ volume: 1, id: 0 }]), false);
   assert.equal(isValidZenkatsuSelection([{ volume: -1, id: 1 }]), false);
+});
+
+test("おためし手札は vol.1 の N と R の全21種、各1枚", () => {
+  assert.equal(ZENKATSU_TRIAL_CARDS.length, 21);
+  assert.ok(
+    ZENKATSU_TRIAL_CARDS.every(
+      (c) => c.volume === 1 && (c.rarity === "N" || c.rarity === "R") && c.stock === 1 && c.trial,
+    ),
+  );
+});
+
+test("おためし手札は最初にカードを引いた日から9日間", () => {
+  assert.equal(ZENKATSU_TRIAL_DAYS, 9);
+  assert.equal(isZenkatsuTrialActive(undefined, "2026-12-17"), false);
+  assert.equal(isZenkatsuTrialActive("2026-12-17", "2026-12-17"), true);
+  assert.equal(isZenkatsuTrialActive("2026-12-17", "2026-12-25"), true); // 9日目
+  assert.equal(isZenkatsuTrialActive("2026-12-17", "2026-12-26"), false); // 10日目
+  // 時計のずれで未来の日付が入っても、期間にしない。
+  assert.equal(isZenkatsuTrialActive("2026-12-18", "2026-12-17"), false);
+});
+
+test("持っている種類にはおためしを足さず、自分の在庫を使う", () => {
+  const owned: ZenkatsuHolding = { volume: 1, id: 1, rarity: "N", stock: 2 };
+  const hand = withZenkatsuTrialCards([owned, AAR]);
+  assert.equal(hand.length, 2 + 20);
+  const first = hand.filter((c) => c.volume === 1 && c.id === 1);
+  assert.deepEqual(first, [owned]);
+  assert.ok(hand.filter((c) => c.trial).every((c) => c.rarity === "N" || c.rarity === "R"));
+});
+
+test("おためしの印は空き状況に引き継がれ、クールダウンは自分の札と同じに数える", () => {
+  const [trial] = withZenkatsuTrialCards([]);
+  const today = "2026-09-19";
+  const [fresh] = zenkatsuAvailability([trial], [], today);
+  assert.deepEqual(fresh, { volume: trial.volume, id: trial.id, available: 1, trial: true });
+  const [resting] = zenkatsuAvailability(
+    [trial],
+    [{ volume: trial.volume, id: trial.id, themeDate: "2026-09-18" }],
+    today,
+  );
+  assert.equal(resting.available, 0);
+  assert.equal(resting.trial, true);
+  assert.ok((resting.restingDays ?? 0) > 0);
+  const [mine] = zenkatsuAvailability([N], [], today);
+  assert.equal("trial" in mine, false);
 });
