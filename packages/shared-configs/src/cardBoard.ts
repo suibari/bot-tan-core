@@ -19,7 +19,7 @@ export const ZENNY_PER_CARD: Record<CardRarity, number> = {
 };
 
 /**
- * 手元に残す枚数。これを超えた分だけ置ける。
+ * 手元に残す枚数。これを超えた分（4枚目から）だけ置ける。1枚ずつ・まとめて・引いたときの自動で共通。
  * N はお休み2日なので3枚あれば毎日ゼンカツに出せる。
  */
 export const CARD_BOARD_KEEP = 3;
@@ -46,4 +46,12 @@ export function donatableCount(
 ): number {
   const resting = Math.max(0, holding.stock - availability.available);
   return Math.max(0, holding.stock - Math.max(CARD_BOARD_KEEP, resting));
+}
+
+/**
+ * 引いた直後の所持枚数から、自動でボードへ置く枚数を出す。
+ * 手元に残す枚数を超えたとき（4枚目）だけ、引いた1枚を置く。以前からの余りには手を付けない。
+ */
+export function autoDonateCount(stockAfterDraw: number): number {
+  return stockAfterDraw > CARD_BOARD_KEEP ? 1 : 0;
 }

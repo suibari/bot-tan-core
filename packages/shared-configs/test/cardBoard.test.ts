@@ -4,27 +4,40 @@ import {
   CARD_BOARD_KEEP,
   CARD_SHELF_AAR_PRICE,
   ZENNY_PER_CARD,
+  autoDonateCount,
   donatableCount,
 } from "../src/cardBoard.js";
 
-test("手元に3枚を残した残りだけ置ける", () => {
+test("手元に3枚を残して4枚目から置ける", () => {
   assert.equal(CARD_BOARD_KEEP, 3);
-  assert.equal(donatableCount({ stock: 3 }, { available: 3 }), 0);
-  assert.equal(donatableCount({ stock: 4 }, { available: 4 }), 1);
-  assert.equal(donatableCount({ stock: 10 }, { available: 10 }), 7);
+  const donatable = (stock: number, available = stock) =>
+    donatableCount({ stock }, { available });
+  assert.equal(donatable(1), 0);
+  assert.equal(donatable(2), 0);
+  assert.equal(donatable(3), 0);
+  assert.equal(donatable(4), 1);
+  assert.equal(donatable(10), 7);
 });
 
 test("お休み中の在庫は置けない", () => {
   // 5枚のうち4枚がお休み中なら、置けるのは1枚。
   assert.equal(donatableCount({ stock: 5 }, { available: 1 }), 1);
-  // お休みが3枚以下なら、残す3枚の中に収まる。
+  // お休みが3枚以下なら、3枚を残した残りを置ける。
   assert.equal(donatableCount({ stock: 5 }, { available: 3 }), 2);
+  // お休みが3枚を超えれば、その分を残す。
   assert.equal(donatableCount({ stock: 4 }, { available: 0 }), 0);
 });
 
-test("所持が少なければ0", () => {
-  assert.equal(donatableCount({ stock: 1 }, { available: 1 }), 0);
+test("所持が無ければ0", () => {
   assert.equal(donatableCount({ stock: 0 }, { available: 0 }), 0);
+});
+
+test("引いて4枚以上になったときだけ、引いた1枚を自動で置く", () => {
+  assert.equal(autoDonateCount(1), 0);
+  assert.equal(autoDonateCount(3), 0);
+  assert.equal(autoDonateCount(4), 1);
+  // 以前からの余りがあっても、置くのは引いた1枚だけ。
+  assert.equal(autoDonateCount(11), 1);
 });
 
 test("botたんの AAR は供給1枚/日に合わせた300Ƶで、置かれた AAR より高い", () => {

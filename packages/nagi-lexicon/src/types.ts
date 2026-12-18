@@ -1212,6 +1212,11 @@ export type CardView = {
   commentEn?: string;
   /** 同じカードを引いた回数（初回=1）。 */
   duplicateCount?: number;
+  /**
+   * 累計枚数（docs/zenkatsu.md 13.11）。導入後に自分で引いた枚数と、ボードで初めて受け取った1枚。
+   * 置いても減らない。本人の図鑑・引いた結果・受け取った結果にだけ入り、他人には返さない。
+   */
+  drawnTotal?: number;
   acquiredAt?: string;
   /** この行を最初に得た人の DID。受け渡しでは行を作り直すので、常に所有者と同じ。 */
   firstOwnerDid?: string;
@@ -1311,6 +1316,18 @@ export type DrawCardResult = {
    * ぶんを全部返す。card にはこの先頭が入る（1枚しか読まない旧クライアント互換）。
    */
   cards?: CardView[];
+  /**
+   * 引いて所持が4枚以上になり、引いた1枚をおすそわけボードへ置いたとき（13.11）。
+   * 同じ日の冪等応答では返さない。
+   */
+  autoDonated?: AutoDonatedCard;
+};
+/** 引いたときに自動で置いた1枚。 */
+export type AutoDonatedCard = {
+  /** 受け取った Ƶ。 */
+  zenny: number;
+  /** 受け取った後の残高。 */
+  balance: number;
 };
 /**
  * 「〜からもらった」の相手。kind=bot は botたんの分（ボードに無い AAR）、anonymous は提供者が退会済み。
@@ -1326,7 +1343,7 @@ export type CardBoardEntry = {
   card: CardView;
   /** ボードに1枚以上ある。AAR は botたんの分があるので常に true。 */
   available: boolean;
-  /** 受け取るのに払う Ƶ。ボードに無い AAR は botたんの額（600）。 */
+  /** 受け取るのに払う Ƶ。ボードに無い AAR は botたんの額（300）。 */
   price: number;
   /** 置いたときにもらえる Ƶ（1枚あたり）。 */
   zenny: number;
@@ -1334,6 +1351,10 @@ export type CardBoardEntry = {
   donatable: number;
   /** 未所持で在庫があり、残高が足りる。 */
   canTake: boolean;
+  /** 自分がほしい宣言をしている（未所持のカードだけ）。 */
+  wanted: boolean;
+  /** 自分以外にほしい人がいる。持っているカードにだけ返し、人数と提供者は返さない。 */
+  wantedByOthers: boolean;
 };
 export type CardBoardView = {
   balance: number;
@@ -1367,6 +1388,12 @@ export type TakeBoardCardResult = {
   paid: number;
   balance: number;
 };
+export type PutCardWantInput = {
+  card: { volume: number; id: number };
+  /** true で付け、false で外す。 */
+  wanted: boolean;
+};
+export type PutCardWantResult = { wanted: boolean };
 
 /** 未サインイン端末の当日カード。所持化前なので card.owned は false。 */
 export type GuestCardDrawResult = DrawCardResult & {
@@ -1464,7 +1491,7 @@ export type ZenkatsuSubmissionCombo = {
   descJa: string;
   descEn: string;
 };
-/** 今日出せる札1種。所持している札だけが並ぶ。 */
+/** 今日出せる札1種。所持している札と、期間中のおためしカードが並ぶ。 */
 export type ZenkatsuPlayableCard = {
   volume: number;
   id: number;
@@ -1472,13 +1499,15 @@ export type ZenkatsuPlayableCard = {
   available: number;
   /** available が 0 のとき、いちばん早く戻る1枚があと何日でおきるか。 */
   restingDays?: number;
+  /** おためしカード（所持していない、おためし手札の期間だけ使える1枚）。 */
+  trial?: true;
 };
 /** 認証した本人にだけ返す状態。 */
 export type ZenkatsuViewerState = {
   /** 今日すでに提出したか。提出は1日1回・確定。 */
   submitted: boolean;
   submissionUri?: string;
-  /** 所持している札の、今日の可否。クールダウン中のものも残り日数付きで含む。 */
+  /** 所持している札（とおためしカード）の、今日の可否。クールダウン中のものも残り日数付きで含む。 */
   playable: ZenkatsuPlayableCard[];
   /** 1回に出せる最大枚数。手持ちが少ないうちは少なく出してよい。 */
   maxCards: number;

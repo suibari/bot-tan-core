@@ -138,6 +138,7 @@ import { getCardNews } from "../queries/cardNews.js";
 import {
   donateCards,
   getCardBoard,
+  putCardWant,
   takeBoardCard,
 } from "../queries/cardBoard.js";
 import { getNewsQuotes } from "../queries/newsQuotes.js";
@@ -1836,6 +1837,19 @@ xrpc.post(
       res
         .set("Cache-Control", "private, no-store")
         .json(await takeBoardCard(req.viewerDid!, req.body));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.putCardWant}`,
+  requiredServiceAuth(NAGI.putCardWant),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await putCardWant(req.viewerDid!, req.body));
     } catch (e) {
       next(e);
     }

@@ -78,6 +78,7 @@
             "com.suibari.nagi.getCardBoard",
             "com.suibari.nagi.donateCards",
             "com.suibari.nagi.takeBoardCard",
+            "com.suibari.nagi.putCardWant",
             "com.suibari.nagi.createEmojiGeneration",
             "com.suibari.nagi.getEmojiGenerations",
             "com.suibari.nagi.createSsoTicket",
