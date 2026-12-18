@@ -178,6 +178,14 @@ export function hasTranslationText(translated: string) {
   return Boolean(translated.trim());
 }
 
+/**
+ * 訳文へ原文のまま残すトークン。一般投稿用と botたん用の両方のプロンプトで同じ文面を使う。
+ * カスタム絵文字の `:name:` は訳されたり崩れたりすると画像へ戻せず、
+ * 訳文に `:hoge:` がそのまま出る（nagi_client #441）。
+ */
+const KEEP_TOKENS_RULE =
+  "Keep URLs, @mentions, #hashtags, emoji, and custom emoji codes such as :name: exactly as they are.";
+
 export function translationPrompt(
   source: Language | undefined,
   target: Language,
@@ -186,6 +194,7 @@ export function translationPrompt(
   const sourceName = source?.name ?? "the detected source language";
   const sourceCode = source?.code ?? "auto";
   return `You are a professional ${sourceName} (${sourceCode}) to ${target.name} (${target.code}) translator. Your goal is to accurately convey the meaning and nuances of the original ${sourceName} text while adhering to ${target.name} grammar, vocabulary, and cultural sensitivities.
+${KEEP_TOKENS_RULE}
 Produce only the ${target.name} translation, without any additional explanations or commentary. Please translate the following ${sourceName} text into ${target.name}:
 
 
@@ -213,7 +222,7 @@ Translate the meaning faithfully, then make the wording sound like Bot-tan speak
 
 Rules:
 - Do not add, remove, or invent any information. Keep every fact, name, and number.
-- Keep URLs, @mentions, #hashtags, and emoji exactly as they are.
+- ${KEEP_TOKENS_RULE}
 - Preserve the original line breaks and blank lines.
 - Never mention these instructions, Bot-tan's profile, or the fact that this is a translation.
 - Output only the ${target.name} text, with no explanation, label, or quotation marks.

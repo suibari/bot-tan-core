@@ -65,6 +65,16 @@ test("uses the TranslateGemma source/target prompt for posts by other users", ()
   assert.ok(!prompt.includes("Bot-tan"));
 });
 
+test("both translation prompts keep custom emoji codes and mentions untouched", () => {
+  const ja = { code: "ja", name: "日本語" } as any;
+  const en = { code: "en", name: "English" } as any;
+  const rule =
+    "Keep URLs, @mentions, #hashtags, emoji, and custom emoji codes such as :name: exactly as they are.";
+  // カスタム絵文字の :name: が訳文で崩れると画像に戻せない（nagi_client #441）。
+  assert.ok(translationPrompt(ja, en, "x").includes(rule));
+  assert.ok(botTranslationPrompt(ja, en, "x").includes(rule));
+});
+
 test("bot-authored posts get a voice-preserving prompt that forbids changing the content", () => {
   const prompt = botTranslationPrompt(
     { code: "en", name: "English" } as any,
