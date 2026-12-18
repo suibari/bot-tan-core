@@ -21,13 +21,13 @@ const MODEL_ENV_VARS = [
   "MODEL_GEMINI_FLASH",
   "MODEL_GEMINI_35_LITE",
   "MODEL_GEMINI_36_FLASH",
-  "MODEL_GEMINI_IMAGE",
   "OLLAMA_MODEL",
   "OLLAMA_EMBED_MODEL",
   "OLLAMA_TRANSLATION_MODEL",
   "OLLAMA_BOT_TRANSLATION_MODEL",
   "AI_TEXT_PROVIDER",
   "AI_GROUNDING_PROVIDER",
+  "AI_ROUTE_BSKY_IMAGE",
   "NODE_ENV",
 ];
 
@@ -381,25 +381,29 @@ test("画像ルートはテキスト表に混ざっていない", () => {
   });
 });
 
-test("画像生成の既定はローカル。Gemini へは自動で戻らない", () => {
+test("画像生成の既定はローカル", () => {
   withCleanEnv(() => {
     const resolved = resolveAiImageRoute("BSKY_IMAGE");
     assert.equal(resolved.route, "image-local");
     assert.equal(resolved.provider, "local");
     assert.equal(resolved.source, "default");
-    // ローカルは実モデル名をサイドカーが持つので、ここには載らない。
-    assert.equal(resolved.model, undefined);
   });
 });
 
-test("AI_ROUTE_BSKY_IMAGE=image-gemini を明示したときだけ Gemini へ戻る", () => {
+test("画像生成に Gemini の経路は無い。image-gemini を書いてもローカルで描く（#334）", () => {
   withCleanEnv(() => {
+    // nano banana は費用が高すぎるので経路ごと削除した。env の1行で課金経路へ戻せてはいけない。
+    assert.deepEqual(Object.keys(AI_IMAGE_ROUTES), ["image-local"]);
+    for (const spec of Object.values(AI_IMAGE_ROUTES)) {
+      assert.equal(spec.provider, "local");
+    }
     process.env.AI_ROUTE_BSKY_IMAGE = "image-gemini";
     resetAiRouteCache();
+    assert.equal(isAiImageRouteName("image-gemini"), false);
     const resolved = resolveAiImageRoute("BSKY_IMAGE");
-    assert.equal(resolved.provider, "gemini");
-    assert.equal(resolved.source, "env");
-    assert.equal(resolved.model, "gemini-2.5-flash-image-preview");
+    assert.equal(resolved.route, "image-local");
+    assert.equal(resolved.provider, "local");
+    assert.equal(resolved.source, "env-invalid");
   });
 });
 

@@ -1,6 +1,6 @@
 import { PartListUnion, Type } from '@google/genai';
 import { SYSTEM_INSTRUCTION, POST_TEXT_LIMIT, safeFetch, resolveAiRoute, formatJstActivityTime, energyLabel, OLLAMA_LONG_OUTPUT_TOKENS } from '@bsky-affirmative-bot/shared-configs';
-import type { AiFeatureKey } from '@bsky-affirmative-bot/shared-configs';
+import type { AiFeatureKey, AiProvider } from '@bsky-affirmative-bot/shared-configs';
 import { UserInfoGemini, GeminiScore, BotContext, BotOwnPostKind, LanguageName } from '@bsky-affirmative-bot/shared-configs';
 import { buildAffirmativeImageParts, unavailableImageInstruction } from './affirmativeImages.js';
 import { prepareModelImages } from './imagePreprocess.js';
@@ -38,7 +38,45 @@ export type GeminiRequestOptions = {
   onUsage?: (usage: GeminiUsage) => void;
   /** providerへの生成呼び出し開始。通信失敗でusageが返らない試行も数える。 */
   onRequest?: () => void;
+  /**
+   * 機能のルートより優先して、この provider で生成する（Gemini ハイブリッド #334）。
+   *
+   * 明示したときは provider に関係なく、事実の材料を**自前の Grounding**（prepareOllamaGrounding：
+   * その場調べ・貼られたリンクの本文）で用意し、Google Search / URL Context のツールは送らない。
+   * 材料は指示側へ入れるので「ユーザ投稿をいちばん後ろ」の並びも変わらない。
+   * Gemini のときは失敗しても内部で再試行しない（呼び出し側がローカルで作り直す）。
+   * model もこの provider のモデルを渡すこと。
+   */
+  provider?: AiProvider;
+  /** Gemini 1回の待ち時間の上限（ミリ秒）。provider を明示したときだけ使う。 */
+  timeoutMs?: number;
 };
+
+/** provider を明示した Gemini 呼び出し（ハイブリッド）。再試行も Google のツールも使わない。 */
+export function isExplicitGeminiRequest(requestOptions: GeminiRequestOptions): boolean {
+  return requestOptions.provider === 'gemini';
+}
+
+/**
+ * 自前の Grounding を通したあとの Gemini 向けの仕上げ。prepareOllamaGrounding は Ollama 向けに
+ * serviceTier と thinkingConfig を落とすので、Gemini で使う値を戻し、待ち時間の上限を付ける。
+ */
+export function finishExplicitGeminiConfig(
+  params: any,
+  options: { serviceTier?: unknown; thinkingConfig?: unknown; timeoutMs?: number },
+): any {
+  return {
+    ...params,
+    config: {
+      ...params.config,
+      ...(options.serviceTier ? { serviceTier: options.serviceTier } : {}),
+      ...(options.thinkingConfig ? { thinkingConfig: options.thinkingConfig } : {}),
+      ...(options.timeoutMs
+        ? { httpOptions: { ...params.config?.httpOptions, timeout: options.timeoutMs } }
+        : {}),
+    },
+  };
+}
 
 export type GeminiUsage = {
   model: string;
@@ -360,7 +398,11 @@ export async function generateContentWithRetry(
   const { feature, maxTextLength, groundingAnchor, ...rest } = params;
   const textLimit = resolveTextLimit(maxTextLength);
   const routed = feature ? resolveAiRoute(feature) : undefined;
-  const provider = routed?.provider ?? 'gemini';
+  // 明示 provider（ハイブリッド）> 機能のルート。
+  const provider = requestOptions.provider ?? routed?.provider ?? 'gemini';
+  const explicitGemini = isExplicitGeminiRequest(requestOptions);
+  // ハイブリッドの Gemini は失敗も文字数超過も再試行しない（1呼び出し = 1回の課金）。
+  if (explicitGemini) retryCount = 0;
   // 優先順位: 明示 requestOptions（Nagi の再試行ラダー） > feature のルート > params の生 model
   const serviceTier = toServiceTier(requestOptions.serviceTier ?? routed?.serviceTier);
   params = {
@@ -384,14 +426,23 @@ export async function generateContentWithRetry(
     },
   };
 
-  if (provider === 'ollama') {
+  if (provider === 'ollama' || explicitGemini) {
     // 事前に調べてある事実（bot memory の web_research）と、貼られたリンクを渡す。
     // リンクはこの中で同期的に読まれる（Gemini の URL Context の置き換え）。
+    // ハイブリッドで Gemini へ回すときも同じ材料を同じ位置（指示側）に入れる。
+    const { serviceTier: requestedTier, thinkingConfig } = params.config ?? {};
     params = await prepareOllamaGrounding(feature, params, {}, {
       researchMemory: userinfo?.researchMemory,
       urls: collectsUnknownTerms(feature) ? sharedLinkUrls(userinfo) : [],
       ...(groundingAnchor ? { anchor: groundingAnchor } : {}),
     });
+    if (explicitGemini) {
+      params = finishExplicitGeminiConfig(params, {
+        serviceTier: requestedTier,
+        thinkingConfig,
+        timeoutMs: requestOptions.timeoutMs,
+      });
+    }
   }
 
   if (userinfo?.botContext) {
@@ -645,7 +696,9 @@ export async function generateSingleResponseWithScore(
   try {
     response = await request(tools);
   } catch (error) {
-    if (!useUrlContext) throw error;
+    // ハイブリッドの Gemini は再試行しない（呼び出し側がローカルで作り直す）。
+    // ツールは自前の Grounding で外してあるので、ツールを減らしても結果は変わらない。
+    if (!useUrlContext || isExplicitGeminiRequest(requestOptions)) throw error;
     console.warn('[WARN][GEMINI] URL Context request failed; retrying with card metadata only', error);
     response = await request([{ googleSearch: {} }]);
   }
