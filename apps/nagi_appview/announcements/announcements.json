@@ -1,6 +1,21 @@
 {
   "announcements": [
     {
+      "id": "2026-12-image-check",
+      "importance": "normal",
+      "publishedAt": "2026-12-18T00:00:00+09:00",
+      "expiresAt": "2027-01-01T00:00:00+09:00",
+      "title": {
+        "ja": "botたんの絵のチェックを強化しました",
+        "en": "We have strengthened the checks on Bot-tan’s pictures"
+      },
+      "body": {
+        "ja": "botたんの絵に入る名前や文字が崩れることがありました。\nチェック処理を強化したので、いったん様子見させてください（AI生成なので確実な抑制は難しいです）。\nご報告ありがとうございました。また何かあればお気軽にご報告ください。",
+        "en": "The names and text in Bot-tan’s pictures sometimes came out garbled.\nWe have strengthened the checking process, so please let us see how it goes for a while (since the pictures are AI-generated, reliably preventing this is difficult).\nThank you for the report. If you notice anything else, please feel free to let us know."
+      },
+      "links": []
+    },
+    {
       "id": "2026-12-zenkatsu-update",
       "importance": "normal",
       "publishedAt": "2026-12-18T00:00:00+09:00",
