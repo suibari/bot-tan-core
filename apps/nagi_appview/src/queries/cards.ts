@@ -12,6 +12,7 @@ import {
 } from "@bsky-affirmative-bot/database";
 import {
   anniversaryCardNumber,
+  autoDonateCount,
   buildAnniversaryCardDef,
   CARD_DEFS,
   CARD_VOLUME_ANNIVERSARY,
@@ -42,6 +43,7 @@ import { and, eq, gt, inArray, isNull, lt, sql } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
 import { jstCalendarDate } from "../services/ageAssurance.js";
+import { addBalance, clearWant, placeOnBoard } from "./boardLedger.js";
 import { listUnmirroredDraws } from "./cardNews.js";
 
 /**
@@ -58,6 +60,8 @@ export type InstanceRow = {
   commentJa: string | null;
   commentEn: string | null;
   duplicateCount: number;
+  /** 累計枚数。本人向けの応答にだけ載せる（13.11）。 */
+  drawnTotal?: number;
   acquiredAt: Date;
   firstOwnerDid: string;
   anniversaryLabel: string | null;
@@ -68,11 +72,14 @@ export type InstanceRow = {
  * 定義 + 所持情報の合成。未所持でも定義部分は返す（コレクションの空き枠を描くため）。
  * カード定義はリポジトリに入っている静的データで秘密ではないので、伏せるのは UI の演出だけ。
  * export しているのはテストから直接叩くため。
+ *
+ * 累計枚数は self のときだけ載せる。他人の図鑑・ニュース・ゼンカツで比べられないようにするため。
  */
 export const cardView = (
   def: CardDefinition & { anniversary?: boolean; year?: number },
   row?: InstanceRow,
   receivedFrom?: CardReceivedFrom,
+  options: { self?: boolean } = {},
 ): CardView => ({
   ...def,
   owned: !!row,
@@ -82,6 +89,9 @@ export const cardView = (
         ...(row.commentJa ? { commentJa: row.commentJa } : {}),
         ...(row.commentEn ? { commentEn: row.commentEn } : {}),
         duplicateCount: row.duplicateCount,
+        ...(options.self && row.drawnTotal !== undefined
+          ? { drawnTotal: row.drawnTotal }
+          : {}),
         acquiredAt: row.acquiredAt.toISOString(),
         firstOwnerDid: row.firstOwnerDid,
         ...(receivedFrom ? { receivedFrom } : {}),
@@ -96,6 +106,7 @@ export const INSTANCE_COLUMNS = {
   commentJa: nagiCardInstances.commentJa,
   commentEn: nagiCardInstances.commentEn,
   duplicateCount: nagiCardInstances.duplicateCount,
+  drawnTotal: nagiCardInstances.drawnTotal,
   acquiredAt: nagiCardInstances.acquiredAt,
   firstOwnerDid: nagiCardInstances.firstOwnerDid,
   anniversaryLabel: nagiCardInstances.anniversaryLabel,
@@ -379,6 +390,7 @@ export async function getCards(
       def,
       row,
       row?.receivedFromDid ? receivedFrom.get(row.receivedFromDid) : undefined,
+      { self: isSelf },
     );
   });
   const anniversaryCards = anniversaryViews(owned.anniversary);
@@ -594,6 +606,7 @@ export async function drawCard(
         cardNumber: rolled.id,
         ownerDid: viewerDid,
         firstOwnerDid: viewerDid,
+        drawnTotal: 1,
       })
       .onConflictDoUpdate({
         target: [
@@ -603,6 +616,8 @@ export async function drawCard(
         ],
         set: {
           duplicateCount: sql`${nagiCardInstances.duplicateCount} + 1`,
+          // 置いても減らさない累計（13.11）。
+          drawnTotal: sql`${nagiCardInstances.drawnTotal} + 1`,
           acquiredAt: new Date(),
           commentJa: null,
           commentEn: null,
@@ -650,11 +665,25 @@ export async function drawCard(
         .set({ claimedByDid: viewerDid, claimedAt: now })
         .where(eq(nagiGuestCardDraws.id, guestDrawId));
 
+    // 5) 手に入れたのでほしい宣言を消し、ローテーションの3枚を超えたら引いた1枚をボードへ置く（13.11）。
+    //    instance の行は上の upsert で押さえているので、同時の手動の置き方と二重に減らさない。
+    await clearWant(tx, viewerDid, rolled);
+    let autoDonated: DrawCardResult["autoDonated"];
+    const auto = autoDonateCount(instance.duplicateCount);
+    if (auto > 0) {
+      const placed = await placeOnBoard(tx, viewerDid, rolled, auto);
+      autoDonated = {
+        zenny: placed.zenny,
+        balance: await addBalance(tx, viewerDid, placed.zenny),
+      };
+    }
+
     return {
       card: { volume: rolled.volume, id: rolled.id },
       source,
       alreadyDrawn: false,
       isNew: instance.duplicateCount === 1,
+      ...(autoDonated ? { autoDonated } : {}),
     };
   });
 
@@ -673,10 +702,13 @@ export async function drawCard(
   const row = owned.regular.get(cardKey(result.card));
 
   return {
-    card: cardView(def, row),
+    card: cardView(def, row, undefined, { self: true }),
     source: result.source,
     alreadyDrawn: result.alreadyDrawn,
     isNew: result.isNew,
+    ...("autoDonated" in result && result.autoDonated
+      ? { autoDonated: result.autoDonated }
+      : {}),
     commentPending: !row?.commentJa,
     drawStatus: drawStatusOf(todayDraws, now),
     // クライアントが PDS へ控えを書くときの rkey を組み立てるのに要る。
