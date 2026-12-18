@@ -32,6 +32,7 @@ import {
   nagiGuestCardDraws,
   nagiCardInstances,
   nagiCardBoardStock,
+  nagiCardWants,
   nagiZennyBalances,
   nagiZennyLedger,
   RECEIVED_FROM_ANONYMOUS,
@@ -391,6 +392,7 @@ async function purgeAccountData(did: string) {
       .update(nagiZennyLedger)
       .set({ counterpartyDid: RECEIVED_FROM_ANONYMOUS })
       .where(eq(nagiZennyLedger.counterpartyDid, did));
+    await tx.delete(nagiCardWants).where(eq(nagiCardWants.did, did));
     await tx.delete(nagiZennyLedger).where(eq(nagiZennyLedger.did, did));
     await tx.delete(nagiZennyBalances).where(eq(nagiZennyBalances.did, did));
 

@@ -162,6 +162,8 @@ export const NAGI = {
   getCardBoard: "com.suibari.nagi.getCardBoard",
   donateCards: "com.suibari.nagi.donateCards",
   takeBoardCard: "com.suibari.nagi.takeBoardCard",
+  /** ほしい宣言の付け外し。未所持のカードにだけ付き、手に入れたら消える。 */
+  putCardWant: "com.suibari.nagi.putCardWant",
   /**
    * 絵文字の生成（docs/emoji-generation.md）。GPU 機の imggen で候補を描き、AppView の DB に
    * 下書きとして1日置く。登録は本人がいつものカスタム絵文字の登録で行う。要認証。

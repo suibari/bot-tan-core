@@ -1576,6 +1576,11 @@ export const nagiCardInstances = nagiSchema.table(
     /** 所持枚数（初回=1）。ゼンカツの在庫で、4枚目以降はおすそわけボードに置ける。 */
     duplicateCount: integer("duplicate_count").default(1).notNull(),
     /**
+     * 累計枚数（docs/zenkatsu.md 13.11）。2026-12 の導入後に自分で引いた枚数と、ボードで初めて
+     * 受け取った1枚を数える。置いても減らさない。導入前の所持は埋め戻さず 0 から始める。
+     */
+    drawnTotal: integer("drawn_total").default(0).notNull(),
+    /**
      * 記念日カード（card_volume = 0）のうち、ユーザーが自分で登録した記念日の名前。
      * 受け取った時点の名前を焼き付けるので、あとで本人が改名しても過去のカードは変わらない。
      * プリセット祝日と Nagi 登録記念日は NULL で、名前は card_number の slot から引く。
@@ -1626,6 +1631,26 @@ export const nagiCardBoardStock = nagiSchema.table(
     // 受け取り時にカードごとの在庫行をまとめてロックする。
     index("nagi_card_board_stock_card_idx").on(t.cardVolume, t.cardNumber),
     check("nagi_card_board_stock_count_check", sql`${t.count} >= 0`),
+  ],
+);
+
+/**
+ * ほしい宣言（docs/zenkatsu.md 13.12）。未所持のカードにだけ付き、引くか受け取ったら消す。
+ * ボードには「自分以外に付けた人がいるか」の真偽値だけを返し、人数と DID は出さない。
+ */
+export const nagiCardWants = nagiSchema.table(
+  "card_wants",
+  {
+    did: text("did").notNull(),
+    cardVolume: integer("card_volume").notNull(),
+    cardNumber: integer("card_number").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.did, t.cardVolume, t.cardNumber] }),
+    index("nagi_card_wants_card_idx").on(t.cardVolume, t.cardNumber),
   ],
 );
 

@@ -933,7 +933,12 @@ function mossCharacter(character: ResolvedCharacter): string {
   return `${name}${series}${looks}`;
 }
 
-export type BuiltMossPrompt = BuiltImagePrompt & { engine: "moss"; checkpoint: string };
+export type BuiltMossPrompt = BuiltImagePrompt & {
+  engine: "moss";
+  checkpoint: string;
+  /** 絵に書かせた言葉。描けた絵の文字の検査（inspectImage.ts の inspectImageText）が照合に使う。 */
+  words?: string;
+};
 
 /**
  * シーン計画を MOSS-Image 用の自然文プロンプトにする。
@@ -1035,6 +1040,7 @@ export function buildMossImagePrompt(
     loras: spec.loras,
     engine: "moss",
     checkpoint: spec.checkpoint,
+    ...(words ? { words } : {}),
   };
 }
 
