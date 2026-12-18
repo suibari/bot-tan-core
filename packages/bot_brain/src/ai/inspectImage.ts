@@ -102,10 +102,18 @@ export function isImageInspectionEnabled(): boolean {
   return process.env.IMAGEGEN_INSPECT?.trim() !== "0";
 }
 
-/** 不合格のとき描き直す回数。既定1。GPU を占有するので最大2に抑える。 */
+/**
+ * 不合格のとき描き直す回数。腕・宛名・謎の文字で共通。GPU を占有するので最大2に抑える。
+ * 既定2（#327 のオーナー決定）。謎の文字の検査を足すと1回目の描画の 55〜58% が落ちるため、
+ * 1回では絵が添えられる割合が 66〜70% まで下がる（下の「謎の文字の検査」の試算）。
+ */
+export const DEFAULT_IMAGE_INSPECTION_REDRAWS = 2;
+
 export function imageInspectionRedraws(): number {
-  const value = Number(process.env.IMAGEGEN_INSPECT_REDRAWS?.trim() || 1);
-  if (!Number.isFinite(value) || value < 0) return 1;
+  const raw = process.env.IMAGEGEN_INSPECT_REDRAWS?.trim();
+  if (!raw) return DEFAULT_IMAGE_INSPECTION_REDRAWS;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return DEFAULT_IMAGE_INSPECTION_REDRAWS;
   return Math.min(Math.floor(value), 2);
 }
 
@@ -328,6 +336,7 @@ export async function inspectImageText(image: GeneratedImage, words: string): Pr
  * 宛名あり 98.0% → 70.0%（腕・宛名・謎の文字をすべて通るのは 124 枚中 60 枚）、
  * 宛名なし 99.6% → 66.1%。描き直しを2回にすると 83.6% / 80.3%。1回目で落ちる描画は 55〜58%。
  * 宛名なしで落ちる絵の大半は本当に謎の文字があるもの（目視で約半数にあった）。
+ * オーナー判断（2026-12-18）: 基準は緩めず、描き直しの既定を2回にして入れる（imageInspectionRedraws）。
  */
 
 /** `IMAGEGEN_INSPECT_STRAY=0` で謎の文字の検査だけを止める。`IMAGEGEN_INSPECT=0` なら全部止まる。 */

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import {
+  imageInspectionRedraws,
   inspectGeneratedImage,
   isRequestedWriting,
   judgeImageInspection,
@@ -397,23 +398,25 @@ test("不合格なら描き直し、通った絵を返す", async (t) => {
 
 test("描き直しても通らなければ絵を添えない", async (t) => {
   withEnv(t, pipelineEnv);
-  const counts = mockPipeline(t, [swapped, swapped]);
+  const counts = mockPipeline(t, [swapped, swapped, swapped]);
   assert.equal(await generateImage("今日は本を読んだよ"), null);
-  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0, stray: 0 });
+  // 既定は描き直し2回なので、3枚描いて3枚とも落ちたら諦める。
+  assert.deepEqual(counts, { generate: 3, inspect: 3, text: 0, stray: 0 });
 });
 
 test("謎の文字があれば描き直し、無い絵を返す。描き直しても出れば絵を添えない", async (t) => {
   withEnv(t, pipelineEnv);
-  const counts = mockPipeline(t, [clean, clean, clean, clean], [], [
+  const counts = mockPipeline(t, [clean, clean, clean, clean, clean], [], [
     { where: "poster", has_writing: true },
     noStray,
     { where: "sign", has_writing: true },
     { where: "speech bubble", has_writing: true },
+    { where: "book cover", has_writing: true },
   ]);
   assert.ok(await generateImage("今日は本を読んだよ"));
   assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0, stray: 2 });
   assert.equal(await generateImage("今日は本を読んだよ"), null);
-  assert.deepEqual(counts, { generate: 4, inspect: 4, text: 0, stray: 4 });
+  assert.deepEqual(counts, { generate: 5, inspect: 5, text: 0, stray: 5 });
 });
 
 const gift = {
@@ -440,9 +443,29 @@ test("宛名は正しくても謎の文字があれば描き直す。宛名は�
 
 test("描き直しても文字が崩れていれば、絵を添えない", async (t) => {
   withEnv(t, pipelineEnv);
-  const counts = mockPipeline(t, [clean, clean], [read("いかてんさんへ", "different"), read("テスト", "different")]);
+  const counts = mockPipeline(t, [clean, clean, clean], [
+    read("いかてんさんへ", "different"),
+    read("テスト", "different"),
+    read("テストさへ", "different"),
+  ]);
   assert.equal(await generateImage("今日は本を読んだよ", undefined, { purpose: "picture", writing: gift }), null);
-  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 2, stray: 0 });
+  assert.deepEqual(counts, { generate: 3, inspect: 3, text: 3, stray: 0 });
+});
+
+test("描き直しは腕・宛名・謎の文字で共通の1本の回数で、既定2回。0〜2に収める", async (t) => {
+  withEnv(t, {});
+  assert.equal(imageInspectionRedraws(), 2);
+  for (const [raw, expected] of [["0", 0], ["1", 1], ["2", 2], ["5", 2], ["-1", 2], ["abc", 2], [" ", 2]] as const) {
+    process.env.IMAGEGEN_INSPECT_REDRAWS = raw;
+    assert.equal(imageInspectionRedraws(), expected, raw);
+  }
+});
+
+test("描き直しを1回に戻せば、2枚で諦める", async (t) => {
+  withEnv(t, { ...pipelineEnv, IMAGEGEN_INSPECT_REDRAWS: "1" });
+  const counts = mockPipeline(t, [swapped, swapped, swapped]);
+  assert.equal(await generateImage("今日は本を読んだよ"), null);
+  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0, stray: 0 });
 });
 
 test("検査そのものが落ちたら描き直さず、絵も添えない", async (t) => {
