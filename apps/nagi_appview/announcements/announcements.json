@@ -1,6 +1,29 @@
 {
   "announcements": [
     {
+      "id": "2026-12-zenkatsu-update",
+      "importance": "normal",
+      "publishedAt": "2026-12-18T00:00:00+09:00",
+      "expiresAt": "2027-01-08T00:00:00+09:00",
+      "title": {
+        "ja": "ゼンカツをアップデートしました",
+        "en": "Zenkatsu has been updated"
+      },
+      "body": {
+        "ja": "- カードの見た目が3Dになりました\n- 同じカードを引けば引くほど、見た目が進化するようになりました\n- 同じカードが4枚目になったら、自動でおすそわけ屋さんに並ぶようになりました\n- おすそわけ屋さんで、まだ持っていないカードに「ほしい」を付けてほかの人に伝えられるようになりました",
+        "en": "- Cards now have a 3D look\n- The more copies of the same card you draw, the more its look evolves\n- When you get a fourth copy of the same card, it is now automatically placed in the sharing shop\n- In the sharing shop, you can now mark cards you do not have yet as \"want\" to let other people know"
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "カードページ",
+            "en": "Cards page"
+          },
+          "href": "/cards"
+        }
+      ]
+    },
+    {
       "id": "2026-12-emoji-size",
       "importance": "normal",
       "publishedAt": "2026-12-17T22:15:00+09:00",
