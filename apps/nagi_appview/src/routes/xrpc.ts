@@ -562,7 +562,7 @@ xrpc.get(
       const actorParam = String(req.query.actor ?? "");
       if (!actorParam)
         throw new ApiError(400, "invalid_request", "actor is required");
-      const actor = await resolveActorDid(actorParam);
+      const actor = await resolveActorDid(actorParam, { includeInactive: true });
       const filter = String(req.query.filter ?? "posts");
       if (!["posts", "replies", "media", "reactions"].includes(filter))
         throw new ApiError(400, "invalid_request", "Invalid filter");

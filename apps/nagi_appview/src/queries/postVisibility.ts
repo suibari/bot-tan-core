@@ -1,5 +1,6 @@
 import { nagiPosts } from "@bsky-affirmative-bot/database";
-import { sql, type SQL } from "drizzle-orm";
+import type { AccountInactiveStatus } from "@bsky-affirmative-bot/nagi-lexicon";
+import { sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { ADULT_LABELS } from "../services/moderation/index.js";
 
 /** 投稿の本文を個別に返す経路用。本人のこっそりを含めるが、ルート未解決の返信は隠す。 */
@@ -56,4 +57,30 @@ export function operatorVisibility(viewerDid?: string): SQL {
       and operator_action.action = 'hide'
       and operator_action.target_key = ${nagiPosts.uri}
   ))`;
+}
+
+/**
+ * 停止・凍結中のアカウント（nagi.actors.status が active 以外、#330）の投稿を一覧から除く。
+ * actors の行がまだ無い（handle 未解決の）人は出す。本人にも例外を作らない（停止中は Nagi を
+ * 使えないので、本人向けの見え方を分ける意味がない）。
+ *
+ * botたんは status を変えないので（accountStatus.ts）、ここで特別扱いしなくてよい。
+ * スレッドの中では一覧と違って穴をあけず、hydratePostViews が「表示できません」の印にする。
+ */
+export function activeAuthorVisibility(didColumn: AnyColumn | SQL = nagiPosts.did): SQL {
+  return sql`not exists (
+    select 1 from nagi.actors as author_account
+    where author_account.did = ${didColumn}
+      and author_account.status <> 'active'
+  )`;
+}
+
+/** actors の行から、表示を止める状態を返す。active・行なしは undefined。 */
+export function inactiveAccountStatus(
+  actor: { status: string } | null | undefined,
+): AccountInactiveStatus | undefined {
+  const status = actor?.status;
+  return status === "deactivated" || status === "takendown" || status === "suspended"
+    ? status
+    : undefined;
 }

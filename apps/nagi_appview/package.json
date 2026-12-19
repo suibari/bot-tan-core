@@ -19,7 +19,8 @@
     "announcement:push": "tsx --env-file=../../.env scripts/pushAnnouncement.ts",
     "trilines:purge-unshared": "tsx --env-file=../../.env scripts/purgeUnsharedTrilines.ts",
     "emoji:restore-moderated": "tsx --env-file=../../.env scripts/restoreModeratedEmojis.ts",
-    "moderation:actions": "tsx --env-file=../../.env scripts/operatorActions.ts"
+    "moderation:actions": "tsx --env-file=../../.env scripts/operatorActions.ts",
+    "account-status:audit": "tsx --env-file=../../.env scripts/auditAccountStatus.ts"
   },
   "dependencies": {
     "@atproto/common": "^0.7.2",

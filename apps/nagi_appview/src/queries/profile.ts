@@ -44,6 +44,7 @@ import { getApprovedNewsViews, type NewsLang } from "./positiveNews.js";
 import { emojiColumns, emojiView } from "../services/emoji.js";
 import { isBirthdayToday } from "../services/ageAssurance.js";
 import { getActiveApps } from "../services/profileApps.js";
+import { inactiveAccountStatus } from "./postVisibility.js";
 
 export function profileInterestKeywords(
   rows: readonly { keyword: string }[],
@@ -108,6 +109,18 @@ export async function getActorProfile(
   ]);
   if (!actor && !profile && !stats?.postCount)
     throw new ApiError(404, "not_found", "Actor not found");
+  // 停止・凍結中（#330）は 404 にせず、「停止中のアカウント」と出せる最小限だけ返す。
+  // 表示名・自己紹介・アバター・分析・称号などは返さない。
+  const accountStatus =
+    did === config.botDid ? undefined : inactiveAccountStatus(actor);
+  if (accountStatus)
+    return {
+      did,
+      handle: actor?.handle ?? did,
+      accountStatus,
+      isBot: false,
+      postCount: 0,
+    };
   const firstPostAt = stats?.firstPostAt
     ? new Date(stats.firstPostAt).toISOString()
     : undefined;
