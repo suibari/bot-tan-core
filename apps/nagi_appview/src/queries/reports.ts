@@ -19,6 +19,7 @@ import {
   sendReport,
   type ReportNotice,
   type ReportReason,
+  type ReportRelatedPost,
 } from "../services/reports/notify.js";
 
 /**
@@ -158,7 +159,13 @@ export function resetReportRateLimit() {
  */
 async function visiblePost(uri: string, viewerDid: string) {
   const [post] = await db
-    .select({ uri: nagiPosts.uri, did: nagiPosts.did, text: nagiPosts.text })
+    .select({
+      uri: nagiPosts.uri,
+      did: nagiPosts.did,
+      text: nagiPosts.text,
+      replyParentUri: nagiPosts.replyParentUri,
+      replyRootUri: nagiPosts.replyRootUri,
+    })
     .from(nagiPosts)
     .where(and(
       eq(nagiPosts.uri, uri),
@@ -223,6 +230,9 @@ export async function createReport(
       content: post.text,
       action: { t: "post", u: post.uri },
     };
+    const parentUri = post.replyParentUri ?? undefined;
+    const rootUri = post.replyRootUri && post.replyRootUri !== parentUri ? post.replyRootUri : undefined;
+    return deliver(viewerDid, notice, [parentUri, rootUri]);
   } else {
     // 送り手の存在も、投稿の所有者にだけ明かす。照合や送信の前に拒否する。
     if (post.did !== viewerDid)
@@ -256,6 +266,7 @@ export async function createReport(
       authorIsBot: input.reactorDid === config.botDid,
       content: reactions.map((reaction) => reaction.emoji).join(" "),
       contextText: post.text,
+      contextUri: post.uri,
       ...(emojiAuthorDids.length ? { emojiAuthorDids } : {}),
       action: {
         t: "reaction",
@@ -268,9 +279,72 @@ export async function createReport(
   return deliver(viewerDid, notice);
 }
 
+const RELATED_TEXT_MAX = 300;
+
+/**
+ * 運営が通知から辿れるよう、作者・通報者のハンドルと元ポスト（返信先・ルート）を添える。
+ * 通知は運営チャンネルにしか出ないので、こっそり投稿も通報者からの見え方で伏せない。
+ * 引けなくても通報そのものは送る（DID と URI は元から入っている）。
+ */
+export async function withReportContext(
+  notice: ReportNotice,
+  [parentUri, rootUri]: [string | undefined, string | undefined] = [undefined, undefined],
+): Promise<ReportNotice> {
+  try {
+    const postUris = [parentUri, rootUri].filter((uri): uri is string => !!uri);
+    const posts = postUris.length
+      ? await db
+          .select({ uri: nagiPosts.uri, text: nagiPosts.text, deletedAt: nagiPosts.deletedAt })
+          .from(nagiPosts)
+          .where(inArray(nagiPosts.uri, postUris))
+      : [];
+    const postByUri = new Map(posts.map((post) => [post.uri, post]));
+    const authorOf = (uri: string) => uri.split("/")[2];
+    const dids = [
+      ...new Set([notice.authorDid, notice.reporterDid, ...postUris.map(authorOf)].filter(Boolean)),
+    ];
+    const actors = await db
+      .select({ did: nagiActors.did, handle: nagiActors.handle })
+      .from(nagiActors)
+      .where(inArray(nagiActors.did, dids));
+    const handles = new Map(actors.map((actor) => [actor.did, actor.handle]));
+    const related = (uri: string | undefined): ReportRelatedPost | undefined => {
+      if (!uri) return undefined;
+      const post = postByUri.get(uri);
+      const authorHandle = handles.get(authorOf(uri));
+      return {
+        uri,
+        ...(authorHandle ? { authorHandle } : {}),
+        ...(post && !post.deletedAt
+          ? { text: post.text.slice(0, RELATED_TEXT_MAX + 1) }
+          : { missing: true }),
+      };
+    };
+    const parent = related(parentUri);
+    const root = related(rootUri);
+    const authorHandle = handles.get(notice.authorDid);
+    const reporterHandle = handles.get(notice.reporterDid);
+    return {
+      ...notice,
+      ...(authorHandle ? { authorHandle } : {}),
+      ...(reporterHandle ? { reporterHandle } : {}),
+      ...(parent ? { parent } : {}),
+      ...(root ? { root } : {}),
+    };
+  } catch (error) {
+    console.warn(`[report] could not look up the report context: ${String(error)}`);
+    return {
+      ...notice,
+      ...(parentUri ? { parent: { uri: parentUri } } : {}),
+      ...(rootUri ? { root: { uri: rootUri } } : {}),
+    };
+  }
+}
+
 async function deliver(
   viewerDid: string,
   notice: ReportNotice,
+  related?: [string | undefined, string | undefined],
 ): Promise<Record<string, never>> {
   if (!takeReportSlot(viewerDid))
     throw rateLimitedError(
@@ -279,7 +353,7 @@ async function deliver(
       reportRetryAfterMs(viewerDid),
     );
   try {
-    await sendReport(notice);
+    await sendReport(await withReportContext(notice, related));
   } catch (error) {
     console.error("[ERROR][report] failed to deliver report:", error);
     throw new ApiError(502, "upstream_unavailable", "Could not deliver the report");
