@@ -7,13 +7,35 @@
       "parameters": {
         "type": "params",
         "properties": {
-          "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 },
-          "cursor": { "type": "string" }
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "位置トークン。base64url(JSON [indexedAt, uri]) の形（cursor と同じ）。指定すると、この位置より新しいカードを古い順に items へ返し、位置以前のカードを trailing に添える。cursor とは同時に指定できない。"
+          },
+          "trailing": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20,
+            "default": 0,
+            "description": "since の指定時だけ有効。位置以前（位置ちょうどを含む）のカードを新しい順に何枚添えるか。"
+          }
         }
       },
       "output": {
         "encoding": "application/json",
-        "schema": { "type": "ref", "ref": "com.suibari.nagi.getTimeline#output" }
+        "schema": {
+          "type": "ref",
+          "ref": "com.suibari.nagi.getTimeline#output"
+        }
       }
     }
   }
