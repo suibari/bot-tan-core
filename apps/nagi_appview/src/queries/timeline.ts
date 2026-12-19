@@ -17,12 +17,16 @@ import {
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import {
   and,
+  asc,
   desc,
   eq,
+  gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
   lt,
+  lte,
   ne,
   notInArray,
   or,
@@ -898,7 +902,7 @@ export type TimelineFilterOptions = {
   homeDid?: string;
 };
 
-export async function getTimeline(opts: {
+export type GetTimelineOptions = {
   limit: number;
   cursor?: string;
   viewerDid?: string;
@@ -921,7 +925,13 @@ export async function getTimeline(opts: {
   homeDid?: string;
   /** 呼び出し側が既に引いている場合に渡す。省略時は viewerDid から自分で引く。 */
   mutes?: MuteSet;
-}) {
+};
+
+/**
+ * getTimeline と getTimelineSince が共有する、可視性の条件とハイドレートの準備。
+ * 位置の条件と並び順だけが呼び出し側で違う。除外の条件を2箇所に持たないためにまとめてある。
+ */
+async function timelineQuery(opts: Omit<GetTimelineOptions, "limit" | "cursor">) {
   const mutes = opts.mutes ?? (await loadMutes(opts.viewerDid));
   const homeActors = opts.homeDid
     ? [
@@ -940,7 +950,6 @@ export async function getTimeline(opts: {
     actors: muteActors ? mutes.actors : [],
     tags: muteTags ? mutes.tags : [],
   };
-  const point = decodeCursor(opts.cursor);
   const filters = timelineVisibilityFilters(opts, {
     mutes,
     muteActors,
@@ -948,49 +957,150 @@ export async function getTimeline(opts: {
     isAdult: await viewerIsAdult(opts.viewerDid),
     homeActors,
   });
-  if (point)
-    filters.push(
-      or(
-        lt(nagiPosts.indexedAt, point[0]),
-        and(eq(nagiPosts.indexedAt, point[0]), lt(nagiPosts.uri, point[1])),
-      ),
-    );
-  const rows = await db
-    .select(postSelection)
-    .from(nagiPosts)
-    .leftJoin(nagiActors, eq(nagiActors.did, nagiPosts.did))
-    .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiPosts.did))
-    .leftJoin(nagiPostScores, eq(nagiPostScores.postUri, nagiPosts.uri))
-    .where(and(...filters))
-    .orderBy(desc(nagiPosts.indexedAt), desc(nagiPosts.uri))
-    .limit(opts.limit + 1);
-  const selectedPage = rows.slice(0, opts.limit);
-  const page = opts.group
-    ? orderThreadRepresentatives(selectedPage)
-    : selectedPage;
-  const [items, botActor] = await Promise.all([
-    opts.group
-      ? buildConversationItems(page, opts.viewerDid, appliedMutes)
-      : opts.searchResults
-        ? buildSearchFeedItems(page, opts.viewerDid, appliedMutes)
-        : buildFeedItems(
-            page,
-            opts.viewerDid,
-            true,
-            opts.filter === "replies",
-            appliedMutes,
+  const select = (where: any[], order: SQL[], limit: number) =>
+    db
+      .select(postSelection)
+      .from(nagiPosts)
+      .leftJoin(nagiActors, eq(nagiActors.did, nagiPosts.did))
+      .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiPosts.did))
+      .leftJoin(nagiPostScores, eq(nagiPostScores.postUri, nagiPosts.uri))
+      .where(and(...filters, ...where))
+      .orderBy(...order)
+      .limit(limit);
+  /** 新しい順に並んだ行を、代表の整列（group）をかけてから FeedItem にする。 */
+  const render = (rows: PostRow[]) => {
+    const page = opts.group ? orderThreadRepresentatives(rows) : rows;
+    return {
+      page,
+      items: opts.group
+        ? buildConversationItems(page, opts.viewerDid, appliedMutes)
+        : opts.searchResults
+          ? buildSearchFeedItems(page, opts.viewerDid, appliedMutes)
+          : buildFeedItems(
+              page,
+              opts.viewerDid,
+              true,
+              opts.filter === "replies",
+              appliedMutes,
+            ),
+    };
+  };
+  return { select, render };
+}
+
+export async function getTimeline(opts: GetTimelineOptions) {
+  const query = await timelineQuery(opts);
+  const point = decodeCursor(opts.cursor);
+  const rows = await query.select(
+    point
+      ? [
+          or(
+            lt(nagiPosts.indexedAt, point[0]),
+            and(eq(nagiPosts.indexedAt, point[0]), lt(nagiPosts.uri, point[1])),
           ),
-    getBotActor(),
-  ]);
+        ]
+      : [],
+    [desc(nagiPosts.indexedAt), desc(nagiPosts.uri)],
+    opts.limit + 1,
+  );
+  const { page, items } = query.render(rows.slice(0, opts.limit));
+  const [built, botActor] = await Promise.all([items, getBotActor()]);
   const last = page.at(-1)?.post;
   return {
-    items,
+    items: built,
     botActor,
     cursor:
       rows.length > opts.limit && last
         ? encodeCursor(last.indexedAt, last.uri)
         : undefined,
     hasMore: rows.length > opts.limit,
+  };
+}
+
+/** 位置トークン（`since`）の上限。cursor と同じ形なので長さはここまでで足りる。 */
+const MAX_POSITION_TOKEN_LENGTH = 1024;
+/** `trailing`（位置以前に添えるカード）の上限。 */
+export const MAX_SINCE_TRAILING = 20;
+
+/**
+ * 位置トークンを厳密に読む。cursor と同じ base64url(JSON [indexedAt, uri]) の形。
+ * 読めなければ undefined（呼び出し側で 400 にする。既存の cursor のように黙って無視しない）。
+ */
+export function parseFeedPosition(raw: unknown): [Date, string] | undefined {
+  if (typeof raw !== "string" || !raw || raw.length > MAX_POSITION_TOKEN_LENGTH)
+    return undefined;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString());
+    if (!Array.isArray(parsed) || parsed.length !== 2) return undefined;
+    const [indexedAt, uri] = parsed;
+    if (typeof indexedAt !== "string" || typeof uri !== "string") return undefined;
+    const date = new Date(indexedAt);
+    if (Number.isNaN(date.getTime()) || !uri.startsWith("at://")) return undefined;
+    return [date, uri];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 位置の比較はミリ秒単位で行う。indexed_at はマイクロ秒まで持つが、利用者に返す
+ * indexedAt（＝クライアントが保存する位置）はミリ秒の ISO 文字列なので、
+ * 同じミリ秒の行を「位置と同じ時刻」として uri で比べないと、保存した行そのものが
+ * 「より新しい」側へ漏れる。範囲の条件にして (indexed_at, uri) の索引を使えるようにする。
+ */
+function positionConditions([at, uri]: [Date, string]) {
+  const start = new Date(at.getTime());
+  const end = new Date(at.getTime() + 1);
+  const sameMillisecond = and(gte(nagiPosts.indexedAt, start), lt(nagiPosts.indexedAt, end));
+  return {
+    newer: or(gte(nagiPosts.indexedAt, end), and(sameMillisecond, gt(nagiPosts.uri, uri))),
+    atOrBefore: or(lt(nagiPosts.indexedAt, start), and(sameMillisecond, lte(nagiPosts.uri, uri))),
+  };
+}
+
+/**
+ * 位置（since）より新しいカードを、古い順に limit 件返す（FEED-14 の「前回の続きへ」）。
+ * 距離によらず1往復で位置の直上に届く。可視性・ミュート・こっそり・会話の代表の選び方は
+ * getTimeline と同じ条件（timelineQuery）を使う。
+ *
+ * - items: 位置より新しいカード。古い順。
+ * - newerCursor / hasNewer: さらに新しいカードがあるとき、続きを取る位置トークン（since に渡す）。
+ * - trailing: 位置以前（位置ちょうどを含む）のカード。新しい順。境目の下の文脈に使う。
+ * - cursor / hasMore: trailing より古い続き。通常の cursor としてそのまま使える。
+ */
+export async function getTimelineSince(
+  opts: Omit<GetTimelineOptions, "cursor"> & { since: [Date, string]; trailing: number },
+) {
+  const query = await timelineQuery(opts);
+  const { newer, atOrBefore } = positionConditions(opts.since);
+  const [newerRows, olderRows] = await Promise.all([
+    query.select([newer], [asc(nagiPosts.indexedAt), asc(nagiPosts.uri)], opts.limit + 1),
+    query.select([atOrBefore], [desc(nagiPosts.indexedAt), desc(nagiPosts.uri)], opts.trailing + 1),
+  ]);
+  // 代表の整列（orderThreadRepresentatives）は新しい順を返すので、古い順へ戻す。
+  const ascending = query.render(newerRows.slice(0, opts.limit).reverse());
+  const trailing = query.render(olderRows.slice(0, opts.trailing));
+  const [newerItems, trailingItems, botActor] = await Promise.all([
+    ascending.items,
+    trailing.items,
+    getBotActor(),
+  ]);
+  const newest = ascending.page[0]?.post;
+  const oldest = trailing.page.at(-1)?.post;
+  const hasNewer = newerRows.length > opts.limit;
+  const hasMore = olderRows.length > opts.trailing;
+  return {
+    items: newerItems.reverse(),
+    newerCursor: hasNewer && newest ? encodeCursor(newest.indexedAt, newest.uri) : undefined,
+    hasNewer,
+    trailing: trailingItems,
+    cursor: hasMore
+      ? oldest
+        ? encodeCursor(oldest.indexedAt, oldest.uri)
+        : encodeCursor(opts.since[0], opts.since[1])
+      : undefined,
+    hasMore,
+    botActor,
   };
 }
 

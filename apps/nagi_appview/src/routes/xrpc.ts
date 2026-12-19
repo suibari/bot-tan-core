@@ -10,7 +10,13 @@ import {
   isAllowedAudience,
   ssoTicketEnabled,
 } from "../services/ssoTicket.js";
-import { getTimeline } from "../queries/timeline.js";
+import {
+  MAX_SINCE_TRAILING,
+  getTimeline,
+  getTimelineSince,
+  parseFeedPosition,
+  type GetTimelineOptions,
+} from "../queries/timeline.js";
 import { searchPostsByText, type SearchMode } from "../queries/search.js";
 import { normalizeTag } from "../queries/tags.js";
 import { getActorProfile, getReactedFeed } from "../queries/profile.js";
@@ -265,6 +271,38 @@ xrpc.post(`/${NAGI.deleteGuestAffirmation}`, async (req, res, next) => {
  * 検索の 🔍一致 / botたんの気まぐれ の出し分け。未知の値は 400 にせず従来の hybrid に倒す
  * （古いクライアントや手打ちの URL を壊さない）。
  */
+/**
+ * 時系列の一覧を、通常（cursor で新しい順）か、位置（since）から古い順かで引く。
+ * since は「前回の続きへ」で保存位置へ直接移るためのもの（docs/nagi-api.md）。
+ * 除外の条件は両方とも timelineQuery で同じものを使う。
+ */
+async function timelineOrSince(
+  query: Record<string, unknown>,
+  opts: Omit<GetTimelineOptions, "limit" | "cursor">,
+) {
+  const base = { ...opts, limit: limit(query.limit) };
+  if (query.since === undefined) {
+    if (query.trailing !== undefined)
+      throw new ApiError(400, "invalid_request", "trailing requires since");
+    return getTimeline({ ...base, cursor: String(query.cursor ?? "") || undefined });
+  }
+  if (query.cursor !== undefined && query.cursor !== "")
+    throw new ApiError(400, "invalid_request", "since cannot be combined with cursor");
+  const since = parseFeedPosition(query.since);
+  if (!since) throw new ApiError(400, "invalid_request", "since is not a valid position");
+  const trailingRaw = query.trailing ?? "0";
+  const trailing = typeof trailingRaw === "string" && /^\d{1,3}$/.test(trailingRaw)
+    ? Number(trailingRaw)
+    : NaN;
+  if (!(trailing >= 0 && trailing <= MAX_SINCE_TRAILING))
+    throw new ApiError(
+      400,
+      "invalid_request",
+      `trailing must be an integer from 0 to ${MAX_SINCE_TRAILING}`,
+    );
+  return getTimelineSince({ ...base, since, trailing });
+}
+
 const searchMode = (value: unknown): SearchMode => {
   const raw = String(value ?? "");
   return raw === "exact" || raw === "semantic" ? raw : "hybrid";
@@ -328,9 +366,7 @@ xrpc.get(
   requiredServiceAuth(NAGI.getHomeTimeline),
   async (req, res, next) => {
     try {
-      const data = await getTimeline({
-        limit: limit(req.query.limit),
-        cursor: String(req.query.cursor ?? "") || undefined,
+      const data = await timelineOrSince(req.query, {
         viewerDid: req.viewerDid!,
         homeDid: req.viewerDid!,
         group: true,
@@ -480,9 +516,7 @@ for (const [nsid, affirmation] of [
 ] as const)
   xrpc.get(`/${nsid}`, optionalServiceAuth(nsid), async (req, res, next) => {
     try {
-      const data = await getTimeline({
-        limit: limit(req.query.limit),
-        cursor: String(req.query.cursor ?? "") || undefined,
+      const data = await timelineOrSince(req.query, {
         viewerDid: req.viewerDid,
         affirmation,
         // 会話グループ化はメイン共有TLのみ。全肯定TLは Phase 2 まで従来表示。
@@ -667,6 +701,9 @@ xrpc.get(
         ? "private, no-store"
         : "public, max-age=15";
       if (q) {
+        // 検索の結果は時系列で並ばないので、位置からは引けない。
+        if (req.query.since !== undefined)
+          throw new ApiError(400, "invalid_request", "since requires tag, not q");
         res.set("Cache-Control", cacheControl).json(
           await searchPostsByText({
             q,
@@ -679,10 +716,8 @@ xrpc.get(
         return;
       }
       res.set("Cache-Control", cacheControl).json(
-        await getTimeline({
+        await timelineOrSince(req.query, {
           tag,
-          limit: limit(req.query.limit),
-          cursor: String(req.query.cursor ?? "") || undefined,
           viewerDid: req.viewerDid,
           searchResults: true,
         }),
