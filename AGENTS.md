@@ -190,6 +190,27 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 - `createUrlAllowance` の材料にモデル自身の出力（2段生成の1段目など）を入れない。
   捏造した URL が出典扱いになる。
 
+## Gemini の使いどころ（ハイブリッド #334）
+
+**画像生成はローカルだけ。Gemini はテキスト生成にしか使わない。** Gemini の画像生成
+（nano banana、`image-gemini`）は費用が高すぎるので経路ごと削除した。画像の経路に Gemini を
+足し直さないこと。環境変数1行で課金経路へ戻せる口も作らない。
+
+テキストも、ほぼすべてローカルで生成する。Gemini へ回すのは、Nagi の返信キューが超混雑した
+ときのその1件だけ（`apps/nagi_bot_server/src/nagiAiHybrid.ts`、設定は
+`packages/shared-configs/src/config/aiHybrid.ts`、手順は `docs/ai-routes.md`）。
+
+- **規約の改定前に外部送信を有効にしない。** `AI_HYBRID_REQUIRED_TERMS_VERSION` が `null` の間は
+  `AI_HYBRID=auto|on` でも observe で動く。この定数は、Gemini への送信を書いた規約の版を
+  `NAGI_TERMS_VERSION` に入れる PR でだけ書き換える。確認を通すために書き換えないこと。
+- 18歳未満・年齢未確認・非公開投稿は常にローカル（`loadNagiHybridBlockers`）。緩めるときは
+  規約とオーナーの判断が先。
+- 画像生成のためのテキスト処理（文字検査・画像プロンプト・お絵描きの判定・ドット絵の場面・
+  絵文字の読み取り）はハイブリッドの対象にしない（`AI_HYBRID_FORBIDDEN_FEATURES`）。
+- Gemini へ回すときも Grounding は自前（Google Search / URL Context のツールを送らない）。
+  `provider: "gemini"` を明示した生成は、その場調べの材料を指示側へ入れ、ユーザ投稿を後ろに残す。
+- Gemini が失敗したら再試行せず、その呼び出しをローカルで作り直す。上限・失敗時に定型文へ落とさない。
+
 ## 定期ワーカーの回し方
 
 **`setInterval` で tick を直に回してはいけない。**

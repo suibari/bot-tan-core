@@ -93,6 +93,48 @@ function logReplyUsage(
   );
 }
 
+/** ハイブリッドで Gemini へ回すときだけ、provider と待ち時間の上限を生成へ渡す。 */
+function routeProviderOptions(aiRoute: NagiAiRouteDetails) {
+  return {
+    ...(aiRoute.provider ? { provider: aiRoute.provider } : {}),
+    ...(aiRoute.timeoutMs ? { timeoutMs: aiRoute.timeoutMs } : {}),
+  };
+}
+
+/**
+ * Gemini ハイブリッド（nagiAiHybrid.ts）で、この返信を Gemini で書くときに渡す。
+ * Gemini が失敗したら再試行せず、fallback（ローカルのルート）ですぐ作り直す。
+ */
+export type NagiHybridGeneration = {
+  fallback: NagiAiRouteDetails;
+  onSuccess: () => void;
+  onFailure: (error: unknown) => Promise<void>;
+};
+
+/**
+ * aiRoute が Gemini（ハイブリッド）なら Gemini で書き、失敗したら再試行せず、
+ * すぐ fallback（ローカル）で作り直す。それ以外は aiRoute で1回書くだけ。
+ * ローカルでの作り直しが落ちたら、そのまま投げる（従来どおりジョブの再試行へ回る）。
+ */
+export async function generateWithHybridFallback<T>(
+  aiRoute: NagiAiRouteDetails,
+  hybrid: NagiHybridGeneration | undefined,
+  generate: (route: NagiAiRouteDetails) => Promise<T>,
+  label = "",
+): Promise<T> {
+  if (aiRoute.provider !== "gemini" || !hybrid) return generate(aiRoute);
+  let generated: T;
+  try {
+    generated = await generate(aiRoute);
+  } catch (error) {
+    console.warn(`[WARN][NAGI][AI_HYBRID] Gemini で書けなかったのでローカルで作り直す: ${label}`);
+    await hybrid.onFailure(error);
+    return generate(hybrid.fallback);
+  }
+  hybrid.onSuccess();
+  return generated;
+}
+
 function replyLanguage(langs: unknown) {
   const value = Array.isArray(langs) ? String(langs[0] ?? "") : "";
   const code = value.split("-")[0]?.toLowerCase();
@@ -148,6 +190,7 @@ async function generateConversationReply(
       beforeRequest,
       model: aiRoute.model,
       serviceTier: aiRoute.serviceTier,
+      ...routeProviderOptions(aiRoute),
       onUsage: (usage) => {
         truncated = usage.truncated === true;
         logReplyUsage(did, "conversation", usage, { historyTurns: history.length });
@@ -228,6 +271,8 @@ export async function createNagiReply(
      * 省けばここで組み立てる。mode が "ai" のときしか使わない。
      */
     context?: Promise<NagiReplyContext>;
+    /** aiRoute が Gemini（ハイブリッド）のときのローカルへの戻し方。 */
+    hybrid?: NagiHybridGeneration;
   },
 ) {
   const record: any = job.recordJson;
@@ -269,62 +314,68 @@ export async function createNagiReply(
     const diaryLines = trilinesDiaryLines(job.sourceUri, record);
     // 日記の返事は各行に触れる形が決まっているので、長さの設定を効かせない（PROFILE-02）。
     const replyLength = diaryLines ? undefined : await loadNagiReplyLength(job.authorDid);
-    let affirmativeTruncated = false;
     console.log("[INFO][NAGI] Gemini reply context:", {
       ...context.diagnostics,
       mode: conversationMode ? "conversation" : "affirmative",
     });
-    generated = conversationMode
-      ? await generateConversationReply(
+    const generateWith = async (
+      route: NagiAiRouteDetails,
+    ): Promise<{ comment: string; score?: number }> => {
+      if (conversationMode) {
+        return generateConversationReply(
           job,
           context,
           language.name,
           options.beforeGeminiRequest,
-          aiRoute,
+          route,
           replyLength ?? "normal",
-        )
-      : await generateAffirmativeWord(
-          {
-            follower: context.follower,
-            preferredName: context.preferredName,
-            posts: context.posts,
-            image: context.image,
-            embed: context.embed,
-            receivedNagiReaction: context.receivedNagiReaction,
-            followersFriend: context.followersFriend,
-            isSubscriber: context.isSubscriber,
-            urlContextEnabled: context.urlContextEnabled,
-            researchMemory: context.researchMemory,
-            researchCards: context.researchCards,
-            persistLiveResearch: context.persistLiveResearch,
-            // 触れてよいかは検索側が判断済み。無ければプロンプトに節ごと出ない。
-            notableMemory: context.notableMemory,
-            followUp: context.followUp,
-            // 3行日記なら、日記を書いたこと自体と各行の両方を肯定させる。
-            trilinesDiary: diaryLines,
-            replyLength,
-            botContext: await getBotContext(),
-            langStr: language.name,
-          } as any,
-          {
-            beforeRequest: options.beforeGeminiRequest,
-            model: aiRoute.model,
-            serviceTier: aiRoute.serviceTier,
-            onUsage: (usage) => {
-              affirmativeTruncated = usage.truncated === true;
-              logReplyUsage(job.authorDid, "affirmative", usage);
-            },
-          },
         );
-
-    if (!conversationMode) {
+      }
+      let affirmativeTruncated = false;
+      const affirmative = await generateAffirmativeWord(
+        {
+          follower: context.follower,
+          preferredName: context.preferredName,
+          posts: context.posts,
+          image: context.image,
+          embed: context.embed,
+          receivedNagiReaction: context.receivedNagiReaction,
+          followersFriend: context.followersFriend,
+          isSubscriber: context.isSubscriber,
+          urlContextEnabled: context.urlContextEnabled,
+          researchMemory: context.researchMemory,
+          researchCards: context.researchCards,
+          persistLiveResearch: context.persistLiveResearch,
+          // 触れてよいかは検索側が判断済み。無ければプロンプトに節ごと出ない。
+          notableMemory: context.notableMemory,
+          followUp: context.followUp,
+          // 3行日記なら、日記を書いたこと自体と各行の両方を肯定させる。
+          trilinesDiary: diaryLines,
+          replyLength,
+          botContext: await getBotContext(),
+          langStr: language.name,
+        } as any,
+        {
+          beforeRequest: options.beforeGeminiRequest,
+          model: route.model,
+          serviceTier: route.serviceTier,
+          ...routeProviderOptions(route),
+          onUsage: (usage) => {
+            affirmativeTruncated = usage.truncated === true;
+            logReplyUsage(job.authorDid, "affirmative", usage);
+          },
+        },
+      );
+      // 検査も生成の一部として扱う。Gemini の出力が使えなければ、ローカルで作り直す側へ回る。
       assertUsableReply(
-        generated.comment,
+        affirmative.comment,
         context.preferredName || context.follower.displayName,
         { truncated: affirmativeTruncated },
       );
-      generated = { ...generated, comment: limitReplyLength(generated.comment, replyLength) };
-    }
+      return { ...affirmative, comment: limitReplyLength(affirmative.comment, replyLength) };
+    };
+
+    generated = await generateWithHybridFallback(aiRoute, options.hybrid, generateWith, job.sourceUri);
   }
 
   // 生成文の検査（assertUsableReply）は済ませてから足す。会話履歴には足す前の本文が残る。

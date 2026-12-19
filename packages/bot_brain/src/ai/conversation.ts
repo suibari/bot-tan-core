@@ -12,7 +12,13 @@ import {
   resolveAiRoute,
 } from '@bsky-affirmative-bot/shared-configs';
 import { UserInfoGemini, GeminiScore } from '@bsky-affirmative-bot/shared-configs';
-import { formatBotContext, memoryAgeLabel, ollamaUsageFields } from './util.js';
+import {
+  finishExplicitGeminiConfig,
+  formatBotContext,
+  isExplicitGeminiRequest,
+  memoryAgeLabel,
+  ollamaUsageFields,
+} from './util.js';
 import { assertSourcedUrls, createUrlAllowance } from './urlGuard.js';
 import { conversationLengthRule } from './replyLength.js';
 import type { GeminiRequestOptions } from './util.js';
@@ -58,6 +64,12 @@ export async function conversation(
   // 優先順位は他と同じく「明示 requestOptions（Nagi の再試行ラダー） > BSKY_CONVERSATION のルート」。
   const route = resolveAiRoute('BSKY_CONVERSATION');
   const serviceTier = toServiceTier(requestOptions.serviceTier ?? route.serviceTier);
+  // 明示 provider（Gemini ハイブリッド #334）> BSKY_CONVERSATION のルート。
+  const provider = requestOptions.provider ?? route.provider;
+  const explicitGemini = isExplicitGeminiRequest(requestOptions);
+  // 事実の材料を自前で用意するか。ローカルと、ハイブリッドで Gemini へ回したとき。
+  // AI_TEXT_PROVIDER=gemini の切り戻しだけは従来どおり Google のツールに任せる。
+  const selfHostedGrounding = provider === 'ollama' || explicitGemini;
 
   // message作成。
   // 旧実装は chat.sendMessage({ message }) で SDK が PartListUnion を正規化していたが、
@@ -96,7 +108,8 @@ export async function conversation(
   // 会話は同期パスで検索しない代わりに、生成と同じ1回のリクエストで「知らなかった語」を
   // 申告させ、非同期で調べる。Gemini へ切り戻したときは構造化出力を使わない
   // （Google Search と responseSchema を併用できないため）。
-  const collectsTerms = route.provider === 'ollama';
+  // ハイブリッドの Gemini は Google のツールを外すので、構造化出力と併用できる。
+  const collectsTerms = selfHostedGrounding;
   let request: any = {
     model: requestOptions.model ?? route.model,
     contents: [...historyForGemini, { role: 'user', parts: message }],
@@ -107,23 +120,34 @@ export async function conversation(
       ...(collectsTerms
         ? {
             responseMimeType: 'application/json',
-            responseSchema: replyWithUnknownTermsSchema(),
+            // 同じ JSON Schema を、Ollama は format として、Gemini は responseJsonSchema として読む。
+            // Gemini の responseSchema は型名が大文字の独自形式なので、小文字の JSON Schema を渡せない。
+            ...(provider === 'ollama'
+              ? { responseSchema: replyWithUnknownTermsSchema() }
+              : { responseJsonSchema: replyWithUnknownTermsSchema() }),
           }
         : {}),
       ...(serviceTier ? { serviceTier } : {}),
       tools: [{ googleSearch: {} }, { urlContext: {} }],
     },
   };
-  if (route.provider === 'ollama') {
+  if (selfHostedGrounding) {
     request = await prepareOllamaGrounding('BSKY_CONVERSATION', request, {}, {
       researchMemory: userinfo?.researchMemory,
       urls: sharedLinkUrls(userinfo),
     });
-  } else {
+    if (explicitGemini) {
+      request = finishExplicitGeminiConfig(request, {
+        serviceTier,
+        timeoutMs: requestOptions.timeoutMs,
+      });
+    }
+  }
+  if (provider !== 'ollama') {
     await requestOptions.beforeRequest?.();
   }
   const startedAt = Date.now();
-  const response = await generateContentForProvider(route.provider, request);
+  const response = await generateContentForProvider(provider, request);
   let text_bot = response.text;
   if (collectsTerms) {
     const unwrapped = unwrapReplyWithTerms(text_bot || '');
@@ -142,7 +166,7 @@ export async function conversation(
     model: request.model,
     // 実際にリクエストへ積んだ tier を報告する。優先順位は上の serviceTier 計算と同じ。
     // Ollama では prepareOllamaGrounding が config.serviceTier を落とすので報告もしない。
-    ...(route.provider === 'gemini'
+    ...(provider === 'gemini'
       ? requestOptions.serviceTier
         ? { serviceTier: requestOptions.serviceTier }
         : route.serviceTier === 'flex' || route.serviceTier === 'standard'

@@ -3,6 +3,7 @@ import {
   formatAiError,
   resolveAiRoute,
   type AiErrorCategory,
+  type AiProvider,
   type AiRouteName,
 } from "@bsky-affirmative-bot/shared-configs";
 
@@ -21,6 +22,13 @@ export type NagiAiRouteDetails = {
   model: string;
   /** undefined = serviceTier を送らない（"-auto" 系ルートを割り当てた場合） */
   serviceTier?: "flex" | "standard";
+  /**
+   * Gemini ハイブリッド（nagiAiHybrid.ts）で回すときだけ入る。入っていれば機能のルートより
+   * 優先して、この provider で生成する。ラダーの段（nagiAiRouteForAttempt）は持たない。
+   */
+  provider?: AiProvider;
+  /** provider を明示したときの1回の待ち時間の上限（ミリ秒）。 */
+  timeoutMs?: number;
 };
 
 const DAY_MS = 24 * 60 * 60_000;

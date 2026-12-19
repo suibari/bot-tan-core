@@ -1028,6 +1028,46 @@ export const nagiBotAutoReactions = nagiSchema.table(
   ],
 );
 /**
+ * Gemini ハイブリッド（#334）の判定の記録。混雑していたときだけ1行入る（平常時は入らない）。
+ *
+ * - observe：送るはずだった件数と理由（キュー・待ち）、送れない理由（年齢・非公開など）を残す。
+ *   外へは何も送っていない。
+ * - auto / on：outcome='gemini' の行が1日の上限（AI_HYBRID_DAILY_LIMIT）の台帳を兼ねる。
+ *   送る直前に advisory lock の中で数えて入れるので、プロセスをまたいでも上限を超えない。
+ *
+ * 本文・DID は持たない。どの返信かを後から突き合わせるために投稿の URI だけを持つ。
+ * 30日より古い行は書き込みのついでに消す。
+ */
+export const nagiAiHybridEvents = nagiSchema.table(
+  "ai_hybrid_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    /** 対象（AI_HYBRID_FEATURES の名前）。いまは NAGI_REPLY だけ。 */
+    target: text("target").notNull(),
+    /** 判定したときの実効モード（observe / auto / on）。 */
+    mode: text("mode").notNull(),
+    /** observed / local_ineligible / local_circuit_open / local_daily_limit / gemini / gemini_failed */
+    outcome: text("outcome").notNull(),
+    /** 混雑の理由（queue / wait / forced）。 */
+    reasons: text("reasons").array().default([]).notNull(),
+    /** 外へ送れない理由（minor / age_unverified / private_post / terms_not_accepted）。 */
+    blockers: text("blockers").array().default([]).notNull(),
+    queueLength: integer("queue_length").notNull(),
+    waitSeconds: integer("wait_seconds").notNull(),
+    sourceUri: text("source_uri"),
+    /** gemini_failed のときの失敗の要約（本文は含めない）。 */
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    index("nagi_ai_hybrid_events_time_idx").on(t.createdAt),
+    index("nagi_ai_hybrid_events_outcome_idx").on(t.outcome, t.createdAt),
+  ],
+);
+
+/**
  * Nagi の有料AI返信が Gemini へ実際に送信される直前の予約台帳。
  * サービス全体枠だけに使うため、DID・投稿URI・本文は保存しない。
  */

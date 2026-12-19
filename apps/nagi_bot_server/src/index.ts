@@ -40,7 +40,7 @@ import {
 import { publishNews } from "./NagiNewsFeature.js";
 import { schedulePositiveNewsUpdates } from "./positiveNewsUpdater.js";
 import { scheduleUserNewsReviews } from "./userNewsReviewWorker.js";
-import { logAiRouteTable } from "@bsky-affirmative-bot/shared-configs";
+import { logAiHybridConfig, logAiRouteTable } from "@bsky-affirmative-bot/shared-configs";
 import { startGuestAffirmationWorker } from "./GuestAffirmationWorker.js";
 import { startNagiRadioWorker } from "./NagiRadioWorker.js";
 
@@ -53,6 +53,7 @@ const isDev = process.env.NODE_ENV === "development";
 async function start() {
   // どの機能がどのモデル/tierで動いているかを起動時に1回だけ出す。
   logAiRouteTable({ prefixes: ["COMMON_", "NAGI_", "NEWS_", "OLLAMA_"] });
+  logAiHybridConfig();
   await initializeDatabases();
   await initAgent();
 
