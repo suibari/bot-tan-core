@@ -49,19 +49,16 @@ import { buildMorningPostRequest, buildWhimsicalPostRequest, buildGoodNightPostR
 import { monologueImageSource } from "./monologueTriggers.js";
 import type { PendingMoodSprite } from "./moodSpriteWorker.js";
 import { buildScheduledSpriteImage } from "./scheduledSpriteImage.js";
-import { readDailyPlanSummary } from "./dailyPlan.js";
+import { SCHEDULED_IMAGE_MAX_BYTES, todaysOutfitSentence } from "./scheduledImageCommon.js";
+import { buildWhimsicalImages } from "./whimsicalSceneImage.js";
 import { rememberOwnPost } from "./selfPostMemory.js";
 import {
   buildBotMemoryTopicQuery,
   retrieveBotMemoryTopics,
 } from "./botMemoryTopics.js";
 
-/**
- * 配信先の blob 上限に対する余裕を見た値。
- * pub.leaflet の coverImage は 1,000,000 バイト上限で、Nagi も同じ桁。
- * ぴったりを狙うと符号化の誤差で弾かれるので少し下げる。
- */
-const IMAGE_MAX_BYTES = 950_000;
+/** 配信先の blob 上限に対する余裕を見た値（scheduledImageCommon.ts）。 */
+const IMAGE_MAX_BYTES = SCHEDULED_IMAGE_MAX_BYTES;
 
 /**
  * 画像の材料に添える「今日あったこと」。
@@ -110,20 +107,6 @@ export function goodNightImageSource(
     sourceText +
     todayActivityLines(botContext, now)
   );
-}
-
-/**
- * 予定表の「今日の服」の文。絵の私服に使う（botOutfit.ts）。今日の予定表でなければ使わない
- * （前日の服を着せない）。読めなくても絵は既定の私服で描けるので、失敗は飲む。
- */
-async function todaysOutfitSentence(now: Date): Promise<string | undefined> {
-  try {
-    const plan = await readDailyPlanSummary();
-    return plan && plan.botDate === botDayRange(now).date ? plan.outfit : undefined;
-  } catch (error) {
-    console.warn("[WARN][IMGGEN] 予定表の服を読めなかった。既定の私服を着せる:", error);
-    return undefined;
-  }
 }
 
 /**
@@ -376,8 +359,17 @@ export async function postMorning(botContext?: BotContext, sprite?: PendingMoodS
   }
 }
 
-/** @param sprite postMorning と同じ。 */
-export async function postWhimsical(currentMood: string, botContext?: BotContext, sprite?: PendingMoodSprite) {
+/**
+ * @param sprite postMorning と同じ（Bluesky と Fediverse のドット絵）。
+ * @param state 服を選ぶ材料。Nagi に毎回添える場面絵（#345、whimsicalSceneImage.ts）に使う。
+ *   省くと場面絵は描かない。
+ */
+export async function postWhimsical(
+  currentMood: string,
+  botContext?: BotContext,
+  sprite?: PendingMoodSprite,
+  state?: { status: string; schoolNap: boolean },
+) {
   const langStr = isJapanesePost ? "日本語" : "English";
   const nagiNews = await pickWhimsicalNagiNews();
   let userReplies: string[] | null = null;
@@ -468,12 +460,23 @@ export async function postWhimsical(currentMood: string, botContext?: BotContext
   }
   const song = reservedSong?.song ?? null;
 
+  // 本文の後に絵を待つ。ドット絵 → Nagi の場面絵の順で、合計300秒まで（whimsicalSceneImage.ts）。
+  // 絵ができるまで全ターゲットの投稿を待つ。
+  const images: { sprite?: ScheduledPostImage; scene?: ScheduledPostImage } = state
+    ? await buildWhimsicalImages({
+        pendingSprite: sprite,
+        textJa: generated.textJa,
+        currentActivity: currentMood,
+        state,
+      })
+    : { sprite: await buildScheduledSpriteImage(sprite) };
   const request = buildWhimsicalPostRequest({
     generated,
     song,
     isJapanesePost,
     news: generated.usedNagiNews ? nagiNews : null,
-    sprite: await buildScheduledSpriteImage(sprite),
+    sprite: images.sprite,
+    nagiImage: images.scene,
   });
   let results: Partial<Record<ScheduledPostNetwork, ScheduledPostResult>>;
   try {

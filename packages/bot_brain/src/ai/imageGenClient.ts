@@ -31,6 +31,12 @@ export type ImageGenRequest = {
   cutout?: { maxSide: number };
   /** 省けばサイドカーが毎回変える。 */
   seed?: number;
+  /**
+   * このリクエストの待ち時間の上限（ms）。既定（IMAGEGEN_TIMEOUT_MS / エンジンごとの既定）より
+   * **短くするときだけ**効く。呼び出し側に締め切りがある経路（気まぐれの場面絵、#345）が、残り時間で
+   * 切るために使う。サイドカーへは送らない。
+   */
+  timeoutMs?: number;
 };
 
 export type GeneratedImage = {
@@ -61,7 +67,11 @@ export async function requestImage(request: ImageGenRequest): Promise<GeneratedI
   // 領域プロンプトは UNet を1ステップに4回呼ぶので通常の1.6〜2倍かかる。
   // 実測は1枚 8〜26秒だが、コールドスタート（チェックポイント読み込み）が7秒ほど乗る。
   // MOSS は1枚約1分で、コールドスタートでは ComfyUI の起動も乗るので、既定は SDXL の 180秒より長く取る。
-  const timeoutMs = Number(process.env.IMAGEGEN_TIMEOUT_MS ?? (request.engine === "moss" ? 300_000 : 180_000));
+  const defaultTimeoutMs = Number(process.env.IMAGEGEN_TIMEOUT_MS ?? (request.engine === "moss" ? 300_000 : 180_000));
+  const timeoutMs =
+    request.timeoutMs !== undefined && Number.isFinite(request.timeoutMs)
+      ? Math.max(1, Math.min(defaultTimeoutMs, request.timeoutMs))
+      : defaultTimeoutMs;
 
   const body = {
     prompt: request.prompt,

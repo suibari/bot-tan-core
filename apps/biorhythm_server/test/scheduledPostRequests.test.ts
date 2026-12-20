@@ -248,3 +248,42 @@ test("おやすみ：ドット絵が間に合わない日は、その日の絵�
   assert.deepEqual(request.contentByTarget.fedi, { text: "日本語の生成本文", nightVideo });
   assert.ok(!("image" in request.contentByTarget.fedi!));
 });
+
+// --- 気まぐれの Nagi の場面絵（#345） ---
+
+const dotSprite = {
+  dataBase64: "ZG90", mimeType: "image/png", width: 1200, height: 675, alt: "いまの全肯定botたんのドット絵。本を読んでいる",
+};
+const scene = {
+  dataBase64: "c2NlbmU=", mimeType: "image/png", width: 1024, height: 1024, alt: "全肯定botたんの気まぐれのひとコマ。日本語の生成本文",
+};
+
+for (const withNews of [true, false]) {
+  test(`気まぐれ：場面絵は Nagi にだけ入り、Bluesky・Misskey はドット絵だけ（ニュース${withNews ? "あり＝引用と同居" : "なし"}）`, () => {
+    const request = buildWhimsicalPostRequest({
+      generated, song, isJapanesePost: true, news: withNews ? news : null, sprite: dotSprite, nagiImage: scene,
+    });
+    assert.deepEqual(request.contentByTarget.nagi?.image, scene);
+    assert.deepEqual(request.contentByTarget.bsky?.image, dotSprite);
+    assert.deepEqual(request.contentByTarget.fedi?.image, dotSprite);
+    assert.deepEqual(request.contentByTarget.nagi?.quote, withNews ? { uri: news.uri, cid: news.cid } : undefined);
+    // 場面絵のデータが Bluesky・Misskey へ漏れていない
+    const leaked = JSON.stringify({ bsky: request.contentByTarget.bsky, fedi: request.contentByTarget.fedi });
+    assert.ok(!leaked.includes(scene.dataBase64));
+  });
+}
+
+test("気まぐれ：場面絵が描けなかった回（枠なし・時間切れ・検査不合格）は Nagi に画像を付けない", () => {
+  const request = buildWhimsicalPostRequest({
+    generated, song: null, isJapanesePost: true, news, sprite: dotSprite, nagiImage: null,
+  });
+  assert.equal(request.contentByTarget.nagi?.image, undefined);
+  assert.deepEqual(request.contentByTarget.nagi?.quote, { uri: news.uri, cid: news.cid });
+});
+
+test("おはよう：Nagi には絵を付けない（場面絵もドット絵も）", () => {
+  const request = buildMorningPostRequest(generated, dotSprite);
+  assert.equal(request.contentByTarget.nagi?.image, undefined);
+  assert.deepEqual(request.contentByTarget.bsky?.image, dotSprite);
+  assert.deepEqual(request.contentByTarget.fedi?.image, dotSprite);
+});

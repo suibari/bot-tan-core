@@ -474,3 +474,97 @@ test("検査そのものが落ちたら描き直さず、絵も添えない", as
   assert.equal(await generateImage("今日は本を読んだよ"), null);
   assert.deepEqual(counts, { generate: 1, inspect: 1, text: 0, stray: 0 });
 });
+
+// --- 呼び出し元が渡す描き直しの上限と締め切り（気まぐれの場面絵、#345） ---
+
+test("maxRedraws は env より少なくするときだけ効く（既定2 → 1回で2枚、env 0 なら1枚）", async (t) => {
+  withEnv(t, pipelineEnv);
+  const counts = mockPipeline(t, [swapped, swapped, swapped]);
+  assert.equal(await generateImage("今日は本を読んだよ", undefined, { purpose: "picture", maxRedraws: 1 }), null);
+  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0, stray: 0 });
+
+  process.env.IMAGEGEN_INSPECT_REDRAWS = "0";
+  assert.equal(await generateImage("今日は本を読んだよ", undefined, { purpose: "picture", maxRedraws: 1 }), null);
+  assert.deepEqual(counts, { generate: 3, inspect: 3, text: 0, stray: 0 });
+});
+
+/** Date.now を偽の時計にし、サイドカーの1枚ごとに drawMs だけ進める。 */
+function fakeDrawClock(t: TestContext, drawMs: number) {
+  let now = 1_000_000;
+  t.mock.method(Date, "now", () => now);
+  return {
+    now: () => now,
+    /** mockPipeline の後に呼ぶ（その fetch を包む）。 */
+    advanceOnGenerate() {
+      const inner = globalThis.fetch;
+      t.mock.method(globalThis, "fetch", async (url: any, init: any) => {
+        if (String(url).endsWith("/generate")) now += drawMs;
+        return inner(url, init);
+      });
+    },
+  };
+}
+
+test("締め切りまでに1枚描く時間が無ければ、サイドカーを叩かない", async (t) => {
+  withEnv(t, pipelineEnv);
+  const clock = fakeDrawClock(t, 60_000);
+  const counts = mockPipeline(t, [clean]);
+  clock.advanceOnGenerate();
+  const result = await generateImage("今日は本を読んだよ", undefined, {
+    purpose: "picture", deadline: clock.now() + 80_000, minAttemptMs: 90_000,
+  });
+  assert.equal(result, null);
+  assert.equal(counts.generate, 0);
+});
+
+test("1枚目が不合格でも、残り時間が足りなければ描き直さない（0回で打ち切る）", async (t) => {
+  withEnv(t, pipelineEnv);
+  const clock = fakeDrawClock(t, 60_000);
+  const counts = mockPipeline(t, [swapped, clean]);
+  clock.advanceOnGenerate();
+  const result = await generateImage("今日は本を読んだよ", undefined, {
+    purpose: "picture", maxRedraws: 1, deadline: clock.now() + 140_000, minAttemptMs: 90_000,
+  });
+  assert.equal(result, null);
+  assert.deepEqual(counts, { generate: 1, inspect: 1, text: 0, stray: 0 });
+});
+
+test("残り時間があれば描き直しは1回まで行い、通った絵を返す", async (t) => {
+  withEnv(t, pipelineEnv);
+  const clock = fakeDrawClock(t, 60_000);
+  const counts = mockPipeline(t, [swapped, clean]);
+  clock.advanceOnGenerate();
+  const result = await generateImage("今日は本を読んだよ", undefined, {
+    purpose: "picture", maxRedraws: 1, deadline: clock.now() + 300_000, minAttemptMs: 90_000,
+  });
+  assert.ok(result);
+  assert.deepEqual(counts, { generate: 2, inspect: 2, text: 0, stray: 1 });
+});
+
+test("締め切りを過ぎてから描き上がった絵は、検査に通っても返さない", async (t) => {
+  withEnv(t, pipelineEnv);
+  const clock = fakeDrawClock(t, 200_000);
+  mockPipeline(t, [clean]);
+  clock.advanceOnGenerate();
+  const result = await generateImage("今日は本を読んだよ", undefined, {
+    purpose: "picture", deadline: clock.now() + 150_000, minAttemptMs: 90_000,
+  });
+  assert.equal(result, null);
+});
+
+test("サイドカーへのリクエストは残り時間で切る（既定より短いときだけ）", async (t) => {
+  withEnv(t, pipelineEnv);
+  const clock = fakeDrawClock(t, 0);
+  mockPipeline(t, [clean]);
+  const timeouts: number[] = [];
+  const realTimeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    timeouts.push(ms);
+    return realTimeout.call(AbortSignal, ms);
+  });
+  await generateImage("今日は本を読んだよ", undefined, { purpose: "picture", deadline: clock.now() + 120_000 });
+  await generateImage("今日は本を読んだよ", undefined, { purpose: "picture" });
+  // 既定は MOSS 300秒。締め切りがあれば残りの120秒で切り、無ければ既定のまま。
+  assert.ok(timeouts.includes(120_000), JSON.stringify(timeouts));
+  assert.ok(timeouts.includes(300_000), JSON.stringify(timeouts));
+});
