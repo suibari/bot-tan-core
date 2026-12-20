@@ -38,3 +38,16 @@ test("Sleep の使い回しは家と学校で混ざらず、掃除しても両�
     select school_nap, count(*)::int as count from affirmative_bot.bot_mood_sprites group by 1 order by 1`;
   assert.deepEqual(rows.map((row) => [row.school_nap, row.count]), [[false, 4], [true, 4]]);
 });
+
+test("id を指定して読むと、その行の状態だけを返す（新しい行が先に描けても前の絵を返さない）", { skip: !databaseUrl }, async () => {
+  await setup!`truncate affirmative_bot.bot_mood_sprites restart identity`;
+  const older = await database!.enqueueMoodSprite("Sleep", "寝ています");
+  await database!.completeMoodSprite(older, { plan: {}, image: "sleeping" });
+  const mine = await database!.enqueueMoodSprite("WakeUp", "起きた");
+  assert.deepEqual(await database!.getMoodSpriteState(mine), {
+    id: mine, state: "queued", status: "WakeUp", mood: "起きた", image: null,
+  });
+  await database!.completeMoodSprite(mine, { plan: {}, image: "awake" });
+  assert.equal((await database!.getMoodSpriteState(mine))?.image, "awake");
+  assert.equal(await database!.getMoodSpriteState(9999), undefined);
+});

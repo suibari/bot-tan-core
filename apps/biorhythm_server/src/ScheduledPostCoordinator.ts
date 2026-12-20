@@ -47,6 +47,8 @@ import { getRecentNewsArticleIds, recordRecentNewsArticle } from "./whimsicalPos
 import { selectGoodNightLearnedTerms, summarizeQuestionAnswers } from "./scheduledPostContent.js";
 import { buildMorningPostRequest, buildWhimsicalPostRequest, buildGoodNightPostRequest, buildMonologuePostRequest } from "./scheduledPostRequests.js";
 import { monologueImageSource } from "./monologueTriggers.js";
+import type { PendingMoodSprite } from "./moodSpriteWorker.js";
+import { buildScheduledSpriteImage } from "./scheduledSpriteImage.js";
 import { readDailyPlanSummary } from "./dailyPlan.js";
 import { rememberOwnPost } from "./selfPostMemory.js";
 import {
@@ -351,10 +353,16 @@ export async function recordScheduledPostMemoryUsage(
   return true;
 }
 
-export async function postMorning(botContext?: BotContext) {
+/**
+ * @param sprite この step で積んだ「いまのbotたん」の絵。描き上がりを待って Bluesky と Fediverse に
+ *   添える（最大150秒、間に合わなければ絵なし。scheduledSpriteImage.ts）。
+ */
+export async function postMorning(botContext?: BotContext, sprite?: PendingMoodSprite) {
   const recentThemes = await loadQuestionThemeHistory();
   const { textJa, textEn, theme } = await generateQuestion(botContext, { recentThemes });
-  const results = await publish(buildMorningPostRequest({ textJa, textEn }));
+  // 本文を作ってから待つ。待つ上限は積んだ時刻から数えるので、生成の時間ぶん待ちが縮む
+  const image = await buildScheduledSpriteImage(sprite);
+  const results = await publish(buildMorningPostRequest({ textJa, textEn }, image));
   if (results.bsky || results.nagi) {
     await rememberOwnPost({ kind: "morning", text: textJa });
     await rememberQuestionTheme(recentThemes, theme);
@@ -368,7 +376,8 @@ export async function postMorning(botContext?: BotContext) {
   }
 }
 
-export async function postWhimsical(currentMood: string, botContext?: BotContext) {
+/** @param sprite postMorning と同じ。 */
+export async function postWhimsical(currentMood: string, botContext?: BotContext, sprite?: PendingMoodSprite) {
   const langStr = isJapanesePost ? "日本語" : "English";
   const nagiNews = await pickWhimsicalNagiNews();
   let userReplies: string[] | null = null;
@@ -464,6 +473,7 @@ export async function postWhimsical(currentMood: string, botContext?: BotContext
     song,
     isJapanesePost,
     news: generated.usedNagiNews ? nagiNews : null,
+    sprite: await buildScheduledSpriteImage(sprite),
   });
   let results: Partial<Record<ScheduledPostNetwork, ScheduledPostResult>>;
   try {
@@ -567,7 +577,7 @@ export function nightVideoPickedPost(
   };
 }
 
-export async function postGoodNight(currentMood: string, botContext?: BotContext) {
+export async function postGoodNight(currentMood: string, botContext?: BotContext, sprite?: PendingMoodSprite) {
   let currentFollowers = 0;
   try {
     const actor = process.env.BSKY_DID;
@@ -640,9 +650,14 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
     // 絵は1日1枚ここだけで作る。本文が確定してから作るので、絵と文がずれない。
     const image = await buildGoodNightImage(generated.textJa, botContext);
 
+    // Misskey に添えるいまのbotたん（寝姿のドット絵）。その step で積んだ行を待つ（積んでから最大150秒）。
+    // その日の絵を描いているあいだに描き上がっていることが多い。間に合わなければ絵なし（動画と本文）。
+    const spriteImage = await buildScheduledSpriteImage(sprite);
+
     const request = buildGoodNightPostRequest({
       generated,
       image,
+      sprite: spriteImage,
       nightVideo: nightVideo ? { uri: nightVideo.post_uri, cid: nightVideo.post_cid } : null,
     });
     const results = await publish(request);

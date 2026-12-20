@@ -59,6 +59,35 @@ AppView GET /api/bot-sprite ── done の最新1枚を data URL で返す
 - AppView の `/api/bot-sprite` が `sprite.weather` として返す（`loadCurrentWeatherKind`）。**描いたときの天気ではなく、いまの天気。**
   1時間以上更新されていなければ（取得が6回続けて失敗）null にする。
 
+## 投稿に添える1枚絵（#338）
+
+おはよう・気まぐれポストの Bluesky と Misskey、おやすみポストの Misskey に、いまのbotたんを空の背景に載せた1枚絵を付ける
+（Nagi には付けない。Nagi の中では「いまのbotたん」カードで見えている）。おやすみは就寝時の mood なので寝姿になる。
+おやすみの AI 生成絵（その日の絵）は Nagi と Leaflet の日記に閉じ、Misskey にはこの1枚絵を出す（2026-12-20 オーナー決定）。
+
+```
+biorhythm step ── enqueueMoodSprite（行の id を受け取る）── おはよう / 気まぐれ / おやすみの本文を生成
+  └ その行が done になるまで待つ（積んでから最大150秒、5秒ごとに読む）
+  └ composeMoodSpriteScene（日本時間の空＋天気＋4倍のドット絵、1200x675 の PNG）
+  └ ScheduledPostImage として Bluesky / Fediverse へ（おやすみは Fediverse だけ）
+```
+
+- **待つのは、その step で積んだ行だけ**（`getMoodSpriteState(id)`）。`latestMoodSprite()` を使うと、
+  描き上がる前は前の mood の絵（起床直後なら寝姿）が付く。
+- 上限は150秒（2026-12-20 オーナー決定）。ワーカーは30秒ごとに拾い1枚60〜150秒かかるので、間に合わない回もある。
+  間に合わない・失敗・superseded・`MOOD_SPRITE_ENABLED` 無効のときは、古い絵で代用せず絵なしで出す。
+- 背景は nagi_client の `src/lib/bot-now/sky.ts`・`weather.ts`・`share-image.ts` の移植（出典はコードのコメント）。
+  時刻キーフレームの3色補間、8本の段々の帯、雨・雪の曇り空（`overcastColor`）、星（20〜4時に出て18〜20時・4〜6時で出入り）、
+  太陽（5〜19時）と月（18〜6時）の弧とドット絵、固定シードの星・雨粒・雪の位置。大きさと配置は Nagi の共有画像（UI-18）と同じ
+  1200x675・4倍。見出しと時刻の札、Nagi のロゴは付けない。
+- 天気は AppView の `/api/bot-sprite` と同じく `loadCurrentWeatherKind`（晴・雨・雪の3区分、1時間より古ければ null）。
+  **曇りは晴に寄せる区分なので、曇りの日は晴れの空になる**（Nagi と同じ）。雨・雪は曇り空にして雨粒・雪を降らせ、太陽・月・星は隠す。
+- 拡大は最近傍の4倍。`@napi-rs/canvas` 0.1.92 では `putImageData` が整数位置・等倍でも縁の1px を周りと混ぜ、
+  署名だけ正しい途中で切れた PNG を `loadImage` に渡すとプロセスごと落ちる（SIGSEGV）ことを 2026-12-20 に確かめた。
+  そのため、PNG のチャンク構造と CRC を確かめてからデコードし（`inspectPng`）、ドット絵は元の1画素を 4x4 の `fillRect` で描く。
+  半透明の縁は alpha 128 で二値にそろえる。
+- 代替テキストは「いまの全肯定botたんのドット絵。」＋描いた元の mood（100字まで）。英語の回も同じ。
+
 ## ドット絵化
 
 生成したままの絵はドット絵「風」で、ピクセルの格子が揃っておらず、ぼかしも残る。

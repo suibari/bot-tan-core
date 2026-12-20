@@ -126,6 +126,27 @@ export async function latestMoodSprite(): Promise<
   return row;
 }
 
+/**
+ * id を指定して1行の状態を読む。定期ポストが「この step で積んだ絵」が描き上がったかを
+ * 確かめるのに使う（#338）。latestMoodSprite と違い、前の mood の絵を返さない。
+ */
+export async function getMoodSpriteState(
+  id: number,
+): Promise<Pick<MoodSpriteRow, "id" | "state" | "status" | "mood" | "image"> | undefined> {
+  const [row] = await db
+    .select({
+      id: bot_mood_sprites.id,
+      state: bot_mood_sprites.state,
+      status: bot_mood_sprites.status,
+      mood: bot_mood_sprites.mood,
+      image: bot_mood_sprites.image,
+    })
+    .from(bot_mood_sprites)
+    .where(eq(bot_mood_sprites.id, id))
+    .limit(1);
+  return row;
+}
+
 /** 古い行を消す。いまの1枚と、使い回し元の Sleep の絵は残す。 */
 export async function pruneMoodSprites(now: Date = new Date()): Promise<void> {
   const cutoff = new Date(now.getTime() - RETENTION_DAYS * 24 * 60 * 60 * 1000);

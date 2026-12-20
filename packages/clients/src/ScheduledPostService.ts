@@ -10,6 +10,8 @@ export type ScheduledPostNetwork = "bsky" | "nagi" | "fedi";
 /**
  * おやすみポストで紹介する夜の動画（bot-tan-youtuber が 18:00 に Bluesky へ投稿したもの）。
  * Bluesky サーバは動画ポストを RP し、Nagi サーバは同じ blob を参照して投稿に埋め込む。
+ * Fediverse サーバは PDS から mp4 を取ってきて Misskey のドライブへ上げ直す。
+ * どこも動画のポストの URI と CID だけを受け取る（mp4 そのものは載せない）。
  */
 export interface ScheduledPostNightVideo {
   uri: string;
@@ -71,10 +73,20 @@ export interface ScheduledPostRequest {
 
 /**
  * 投稿に添える画像。**ターゲットごとに付けるかどうかを変えられる**のが要点で、
- * botたんの1日1枚の絵は Nagi と Leaflet には出すが Bluesky には出さない、という
- * 使い分けをここで表現している。
+ * 種類ごとの使い分けをここで表現している（#338）:
  *
- * データは base64。1日1回・1MB弱なので JSON に載せて構わない。
+ * | 種類 | 画像 | Bluesky | Fediverse | Nagi |
+ * |---|---|---|---|---|
+ * | おはよう・気まぐれ | いまのbotたんのドット絵を空に載せた1枚絵 | 付ける | 付ける | 付けない（「いまのbotたん」カードで見える） |
+ * | おやすみ | その日の出来事の絵（AI 生成） | 投稿には付けない（Leaflet の日記の表紙だけ） | 付けない | 付ける |
+ * | おやすみ | いまのbotたんの1枚絵（寝姿） | 付けない | 付ける（夜の動画の前） | 付けない |
+ *
+ * おやすみのその日の絵は Nagi（と Leaflet の日記）に閉じる（2026-12-20 オーナー決定）。
+ * | ひとりごと | ひとコマの絵 | — | — | 付ける |
+ *
+ * Bluesky サーバはおやすみの画像を受け取っても投稿に付けない（Leaflet のためだけに渡している）。
+ *
+ * データは base64。1回1MB弱までなので JSON に載せて構わない。
  */
 export interface ScheduledPostImage {
   /** base64。mimeType のとおりに符号化済み。 */
@@ -89,12 +101,19 @@ export interface ScheduledPostContent {
   text: string;
   langs?: string[];
   translations?: ScheduledPostTranslation[];
+  /** 付けるかどうかは ScheduledPostImage の表のとおり。 */
   image?: ScheduledPostImage;
-  /** Bluesky は RP、Nagi は動画ポストの blob を埋め込む（絵があれば #gallery で併用）。 */
+  /**
+   * おやすみだけ。Bluesky は RP、Nagi は動画ポストの blob を埋め込む（絵があれば #gallery で併用）、
+   * Fediverse は mp4 を上げ直して添付する。
+   */
   nightVideo?: ScheduledPostNightVideo;
   /** Nagi だけが使う。 */
   quote?: ScheduledPostQuote;
-  /** Bluesky だけが使う。 */
+  /**
+   * Bluesky だけが使う。image と一緒なら、1本目に絵、その返信の2本目にカードを出す
+   * （Bluesky の投稿は画像とリンクカードを同時に持てないため）。
+   */
   external?: ScheduledPostExternal;
   /** Bluesky だけが使う。 */
   footer?: string;
@@ -134,7 +153,7 @@ const isScheduledPostNetwork = (target: string): target is ScheduledPostNetwork 
 const MAX_TRANSPORT_ATTEMPTS = 3;
 
 /**
- * 950 KB の画像を base64 化した予約投稿を受け取れる上限。
+ * 950 KB の画像を base64 化した予約投稿を受け取れる上限（Bluesky・Nagi の受け口）。
  *
  * Express の既定値は 100 KB なので、画像生成に成功したおやすみ投稿だけが
  * ハンドラー到達前に 413 になる。画像本体は最大約 1.27 MB になるため、本文・対訳・
