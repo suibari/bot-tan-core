@@ -165,8 +165,8 @@ for (const withVideo of [true, false]) {
               ? { nightVideo }
               : {}),
           },
-          // 絵も動画も付けない
-          fedi: { text: "日本語の生成本文" },
+          // 夜の動画だけを添える（その日の絵は付けない）
+          fedi: { text: "日本語の生成本文", ...(withVideo ? { nightVideo } : {}) },
           nagi: {
             text: "日本語の生成本文",
             langs: ["ja"],
@@ -188,4 +188,41 @@ test("おやすみ：コメントの生成なしで動画をリポスト対象�
   assert.deepEqual(result.contentByTarget.bsky?.nightVideo, {
     uri: "at://did:plc:bot/app.bsky.feed.post/video", cid: "video-cid",
   });
+});
+
+const sprite = {
+  dataBase64: "c3ByaXRl", mimeType: "image/png", width: 1200, height: 675, alt: "いまの全肯定botたんのドット絵。起きた",
+};
+
+test("おはよう：いまのbotたんの絵は Bluesky と Fediverse にだけ付け、Nagi には付けない", () => {
+  const request = buildMorningPostRequest(generated, sprite);
+  assert.deepEqual(request.contentByTarget.bsky?.image, sprite);
+  assert.deepEqual(request.contentByTarget.fedi?.image, sprite);
+  assert.equal(request.contentByTarget.nagi?.image, undefined);
+  assert.ok(!("image" in request.contentByTarget.nagi!));
+  // 絵が無い回はキーごと持たない（他の要素は絵なしの回と同じ）
+  assert.deepEqual(buildMorningPostRequest(generated, null), buildMorningPostRequest(generated));
+  for (const target of ["bsky", "fedi", "nagi"] as const) {
+    assert.ok(!("image" in buildMorningPostRequest(generated, null).contentByTarget[target]!));
+  }
+});
+
+for (const withNews of [true, false]) {
+  test(`気まぐれ（ニュース${withNews ? "あり" : "なし"}）：絵は Bluesky と Fediverse にだけ。ニュースのカード・引用はそのまま`, () => {
+    const request = buildWhimsicalPostRequest({
+      generated, song, isJapanesePost: true, news: withNews ? news : null, sprite,
+    });
+    const plain = buildWhimsicalPostRequest({ generated, song, isJapanesePost: true, news: withNews ? news : null });
+    assert.deepEqual(request.contentByTarget.bsky, { ...plain.contentByTarget.bsky, image: sprite });
+    assert.deepEqual(request.contentByTarget.fedi, { ...plain.contentByTarget.fedi, image: sprite });
+    assert.deepEqual(request.contentByTarget.nagi, plain.contentByTarget.nagi);
+    assert.ok(!("image" in request.contentByTarget.nagi!));
+  });
+}
+
+test("おやすみ：Fediverse には夜の動画を渡し、その日の絵は渡さない", () => {
+  const nightVideo = { uri: "at://did:plc:bot/app.bsky.feed.post/video", cid: "video-cid" };
+  const request = buildGoodNightPostRequest({ generated, nightVideo, image });
+  assert.deepEqual(request.contentByTarget.fedi, { text: "日本語の生成本文", nightVideo });
+  assert.ok(!("image" in request.contentByTarget.fedi!));
 });

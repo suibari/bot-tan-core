@@ -46,13 +46,30 @@ export function moodSpriteEnabled(): boolean {
   return process.env.MOOD_SPRITE_ENABLED === "true" && isImageGenConfigured() && isOllamaConfigured();
 }
 
-/** step から呼ぶ。失敗しても mood の更新は止めない。 */
-export async function enqueueMoodSpriteSafely(status: string, mood: string, schoolNap: boolean): Promise<void> {
-  if (!moodSpriteEnabled()) return;
+/** step で積んだ行。定期ポストはこの行が描き上がるのを待って添える（scheduledSpriteImage.ts）。 */
+export interface PendingMoodSprite {
+  id: number;
+  /** 積んだ時刻（ms）。待つ上限はここから数える。 */
+  enqueuedAt: number;
+}
+
+/**
+ * step から呼ぶ。失敗しても mood の更新は止めない。
+ * 積めたら行の id を返す。無効・失敗のときは undefined（定期ポストは絵なしで出る）。
+ */
+export async function enqueueMoodSpriteSafely(
+  status: string,
+  mood: string,
+  schoolNap: boolean,
+  now: () => number = Date.now,
+): Promise<PendingMoodSprite | undefined> {
+  if (!moodSpriteEnabled()) return undefined;
   try {
-    await enqueueMoodSprite(status, mood, schoolNap);
+    const enqueuedAt = now();
+    return { id: await enqueueMoodSprite(status, mood, schoolNap), enqueuedAt };
   } catch (error) {
     console.error("[ERROR][MOOD_SPRITE] 積めなかった:", error);
+    return undefined;
   }
 }
 

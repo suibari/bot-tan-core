@@ -6,6 +6,7 @@ import type {
   ScheduledPostResult,
 } from "@bsky-affirmative-bot/clients";
 import { NAGI, type NagiImage, type NagiPost, type NagiVideo } from "@bsky-affirmative-bot/nagi-lexicon";
+import { resolveNightVideoBlob } from "@bsky-affirmative-bot/bot-runtime";
 import retry from "async-retry";
 import { agent } from "./agent.js";
 import { publishNagiPost } from "./nagiPost.js";
@@ -43,15 +44,13 @@ export async function uploadScheduledImage(image: ScheduledPostImage): Promise<N
   }
 }
 
-const BSKY_POST_URI = /^at:\/\/(did:[^/]+)\/app\.bsky\.feed\.post\/([^/]+)$/;
-
 /**
  * 夜の動画（botたんが Bluesky に投稿した動画ポスト）の blob を、Nagi の #video の形で返す。
  *
  * **動画は上げ直さない。** Bluesky と Nagi の botたんは同じアカウントなので、mp4 はすでに
  * 同じ PDS にあり、video.bsky.app での変換も済んでいる。Nagi のレコードから同じ blob を
  * 参照すれば、再生も同じ HLS になる。別アカウントの投稿だと blob が自分の PDS に無いので
- * 使わない。
+ * 使わない。blob の取り出しは Fediverse と共通（bot-runtime の resolveNightVideoBlob）。
  *
  * 失敗しても投稿自体は通す（絵と同じく飾りの扱い）。
  */
@@ -59,42 +58,20 @@ export async function resolveNightVideo(
   nightVideo: ScheduledPostNightVideo,
 ): Promise<NagiVideo | null> {
   try {
-    const match = BSKY_POST_URI.exec(nightVideo.uri);
-    if (!match) throw new Error(`Not a Bluesky post URI: ${nightVideo.uri}`);
-    const [, repo, rkey] = match;
-    const botDid = agent.session?.did ?? process.env.NAGI_BOT_DID;
-    if (repo !== botDid) throw new Error(`Night video is not in the bot's repo: ${repo}`);
-
-    const { data } = await agent.com.atproto.repo.getRecord({
-      repo,
-      collection: "app.bsky.feed.post",
-      rkey,
+    const blob = await resolveNightVideoBlob(nightVideo, {
+      botDid: agent.session?.did ?? process.env.NAGI_BOT_DID,
+      getRecord: async ({ repo, rkey }) =>
+        (await agent.com.atproto.repo.getRecord({ repo, collection: "app.bsky.feed.post", rkey })).data.value,
     });
-    const embed = (data.value as any)?.embed;
-    const source =
-      embed?.$type === "app.bsky.embed.video"
-        ? embed
-        : embed?.$type === "app.bsky.embed.recordWithMedia" &&
-            embed.media?.$type === "app.bsky.embed.video"
-          ? embed.media
-          : undefined;
-    // getRecord は blob を BlobRef（ref は CID）に復元して返す。生の JSON なら $link。
-    const ref = source?.video?.ref;
-    const cid = typeof ref?.$link === "string" ? ref.$link : ref?.toString();
-    if (!cid || source.video.mimeType !== "video/mp4") {
-      throw new Error("The night video post has no mp4 video embed");
-    }
     return {
       video: {
         $type: "blob",
-        ref: { $link: cid },
-        mimeType: source.video.mimeType,
-        size: source.video.size,
+        ref: { $link: blob.cid },
+        mimeType: blob.mimeType,
+        size: blob.size,
       },
-      ...(typeof source.alt === "string" && source.alt ? { alt: source.alt } : {}),
-      ...(source.aspectRatio?.width && source.aspectRatio?.height
-        ? { aspectRatio: { width: source.aspectRatio.width, height: source.aspectRatio.height } }
-        : {}),
+      ...(blob.alt ? { alt: blob.alt } : {}),
+      ...(blob.aspectRatio ? { aspectRatio: blob.aspectRatio } : {}),
     };
   } catch (error) {
     console.warn("[WARN][SCHEDULED_POST] 夜の動画を Nagi に載せられなかった:", error);

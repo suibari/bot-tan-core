@@ -19,6 +19,7 @@ export async function postContinuous(
   image?: {
     blob: BlobRef,
     alt: string,
+    aspectRatio?: { width: number, height: number },
   },
   embedTo?: {
     uri: string,
@@ -114,6 +115,7 @@ export async function postContinuous(
           {
             image: image.blob,
             alt: image.alt ?? "全肯定botより",
+            ...(image.aspectRatio ? { aspectRatio: image.aspectRatio } : {}),
           }
         ]
       };

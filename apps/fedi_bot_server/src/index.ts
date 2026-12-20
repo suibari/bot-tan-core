@@ -43,7 +43,12 @@ import {
   type TimedColumn,
 } from "./imageFeatures.js";
 import { handleNote, REPLY_INTERVAL_MS } from "./noteHandler.js";
-import { publishFediScheduledPost, type ScheduledPostWire } from "./scheduledPost.js";
+import {
+  FEDI_SCHEDULED_BODY_LIMIT,
+  publishFediScheduledPost,
+  scheduledPostDeps,
+  type ScheduledPostWire,
+} from "./scheduledPost.js";
 import { FediAutoReaction, FediEmojiPool } from "./autoReaction.js";
 import { ReactionEmojiDescriber } from "./reactionEmoji.js";
 import { handleScheduledReaction } from "./scheduledReaction.js";
@@ -284,16 +289,13 @@ async function main() {
 
   // biorhythm_server からの定期ポスト。サービス間の口なので loopback だけで待つ
   const app = express();
-  app.post("/posts/scheduled", express.json({ limit: "256kb" }), async (req: { body?: unknown }, res: JsonResponse) => {
+  // 本文と、おはよう・気まぐれの1枚絵（base64）を受ける。夜の動画は URI と CID だけ受けて、こちらで取ってくる
+  app.post("/posts/scheduled", express.json({ limit: FEDI_SCHEDULED_BODY_LIMIT }), async (req: { body?: unknown }, res: JsonResponse) => {
     try {
-      const outcome = await publishFediScheduledPost((req.body ?? {}) as ScheduledPostWire, {
-        createPublicNote: async (text) =>
-          (
-            await queue.enqueueAndWait("scheduled post", () =>
-              api.createNote({ text, visibility: "public" }),
-            )
-          )?.createdNote.id,
-      });
+      const outcome = await publishFediScheduledPost(
+        (req.body ?? {}) as ScheduledPostWire,
+        scheduledPostDeps({ api, queue, botDid: process.env.NAGI_BOT_DID || process.env.BSKY_DID }),
+      );
       res.status(outcome.status).json(outcome.body);
     } catch (error) {
       console.error("[ERROR][FEDI][SCHEDULED] failed:", error);

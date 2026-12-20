@@ -25,14 +25,28 @@ export function fediScheduledText(...parts: (string | undefined | null)[]): stri
   return parts.filter((part): part is string => Boolean(part?.trim())).join("\n\n");
 }
 
-/** 生成結果から、各投稿で許可する送信要素だけを明示的に組み立てる。 */
-export function buildMorningPostRequest(generated: GeneratedTexts): ScheduledPostPublishRequest {
+/**
+ * 生成結果から、各投稿で許可する送信要素だけを明示的に組み立てる。
+ *
+ * `sprite` は「いまのbotたん」のドット絵を空に載せた1枚絵（scheduledSpriteImage.ts）。
+ * Bluesky と Fediverse にだけ付ける。Nagi には付けない（Nagi の中では「いまのbotたん」の
+ * カードで常に見えているため。#338）。
+ */
+export function buildMorningPostRequest(
+  generated: GeneratedTexts,
+  sprite?: ScheduledPostImage | null,
+): ScheduledPostPublishRequest {
   const hashtags = "#全肯定質問コーナー #BottansQuestion";
   return {
     kind: "morning",
     contentByTarget: {
-      bsky: { text: generated.textJa, footer: hashtags, nagiLink: NAGI_LINK_FROM_JA },
-      fedi: { text: fediScheduledText(generated.textJa, hashtags) },
+      bsky: {
+        text: generated.textJa,
+        footer: hashtags,
+        nagiLink: NAGI_LINK_FROM_JA,
+        ...(sprite ? { image: sprite } : {}),
+      },
+      fedi: { text: fediScheduledText(generated.textJa, hashtags), ...(sprite ? { image: sprite } : {}) },
       nagi: {
         text: `${generated.textJa}\n\n${hashtags}`,
         langs: ["ja"],
@@ -66,8 +80,10 @@ export function buildWhimsicalPostRequest(params: {
   song: { title: string; artist: string; url: string } | null;
   isJapanesePost: boolean;
   news?: ScheduledPostNews | null;
+  /** いまのbotたんの1枚絵。Bluesky と Fediverse にだけ付ける（buildMorningPostRequest と同じ）。 */
+  sprite?: ScheduledPostImage | null;
 }): ScheduledPostPublishRequest {
-  const { generated, song, isJapanesePost, news } = params;
+  const { generated, song, isJapanesePost, news, sprite } = params;
   const moodSong = song ? `MyMoodSong:\n${song.title} - ${song.artist}\n${song.url}` : "";
   const texts = buildWhimsicalPostTexts({
     textJa: generated.textJa,
@@ -81,7 +97,9 @@ export function buildWhimsicalPostRequest(params: {
         text: isJapanesePost ? generated.textJa : generated.textEn,
         ...(moodSong ? { footer: moodSong } : {}),
         nagiLink: isJapanesePost ? NAGI_LINK_FROM_JA : NAGI_LINK_FROM_EN,
+        // 絵とカードが両方あるときは、Bluesky サーバが絵の投稿にカードの返信を続ける（2本構成）
         ...(news ? { external: buildNagiNewsExternal(news, isJapanesePost) } : {}),
+        ...(sprite ? { image: sprite } : {}),
       },
       // Misskey にリンクカードの指定は無い。本文に URL を置けば OGP からプレビューが付く。
       // Misskey のユーザーは大半が日本語話者なので、Bluesky が英語の回でも日本語で出す。
@@ -91,6 +109,7 @@ export function buildWhimsicalPostRequest(params: {
           moodSong,
           news ? nagiNewsPageUrl(news.rkey) : undefined,
         ),
+        ...(sprite ? { image: sprite } : {}),
       },
       nagi: {
         text: texts.nagiJa,
@@ -115,7 +134,8 @@ export function buildGoodNightPostRequest(params: {
   return {
     kind: "good-night",
     contentByTarget: {
-      // Blueskyサーバへ渡す画像はLeaflet日記用。Bluesky投稿自体には添付しない。
+      // Blueskyサーバへ渡す画像はLeaflet日記用。Bluesky投稿自体には添付しない
+      // （Bluesky サーバは画像をおはよう・気まぐれにだけ付ける）。
       bsky: {
         text: generated.textJa,
         nagiLink: NAGI_LINK_FROM_JA,
@@ -124,8 +144,12 @@ export function buildGoodNightPostRequest(params: {
           ? { nightVideo: { uri: nightVideo.uri, cid: nightVideo.cid } }
           : {}),
       },
-      // 絵も夜の動画も付けない（絵は Nagi と Leaflet だけ、動画は Bluesky の投稿なので）。
-      fedi: { text: fediScheduledText(generated.textJa) },
+      // 夜の動画を添える（Fediverse サーバが PDS から mp4 を取って上げ直す）。
+      // その日の絵は付けない（絵は Nagi と Leaflet だけ。Misskey のおやすみは動画、#338）。
+      fedi: {
+        text: fediScheduledText(generated.textJa),
+        ...(nightVideo ? { nightVideo: { uri: nightVideo.uri, cid: nightVideo.cid } } : {}),
+      },
       nagi: {
         text: texts.nagiJa,
         langs: ["ja"],
