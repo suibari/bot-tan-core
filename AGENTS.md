@@ -124,8 +124,12 @@ gemma4 の視覚エンコーダは**実効896px相当で頭打ち**になる。2
 （画像整形 104→119ms、生成 1,456〜1,553→1,555〜1,853ms、プロンプト 6,857→7,948 トークン）。
 
 `@napi-rs/canvas` の `loadImage` は**壊れた入力で reject せず永久に固まる**
-（`Buffer.from([1,2,3])` で再現）。`prepareModelImages` は署名判定とタイムアウトで塞いでいる。
-自前でデコードを書くとここを踏む。
+（`Buffer.from([1,2,3])` で再現）うえ、**途中で切れた PNG・JPEG・WebP、正常な HEIC、巨大な寸法の画像では
+プロセスごと落ちる**（SIGSEGV / abort、#343）。try/catch でもタイムアウトでも防げない。
+画像を開くときは `decodeImageSafely`（`imagePreprocess.ts`）を通すこと。デコード前に
+`inspectImageStructure`（`imageStructure.ts`）がファイルの終わりまでの構造を確かめている。
+自前で `loadImage` を呼ぶとここを踏む。落ちうる入力を試すときは必ず子プロセスで
+（`test/imageDecodeChild.ts` を参照）。
 
 画像の並びは「全体 → そのタイル」を守ること。`fitOllamaMessages` は画像を**後ろから**落とすので、
 この順序であれば予算が苦しいときに細部から捨てられ、全体像が最後まで残る。
