@@ -653,7 +653,7 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
     // 絵は1日1枚ここだけで作る。本文が確定してから作るので、絵と文がずれない。
     const image = await buildGoodNightImage(generated.textJa, botContext);
 
-    // Misskey に添えるいまのbotたん（寝姿のドット絵）。その step で積んだ行を待つ（積んでから最大150秒）。
+    // Bluesky と Misskey に添えるいまのbotたん（寝姿のドット絵）。その step で積んだ行を待つ（積んでから最大150秒）。
     // その日の絵を描いているあいだに描き上がっていることが多い。間に合わなければ絵なし（動画と本文）。
     const spriteImage = await buildScheduledSpriteImage(sprite);
 

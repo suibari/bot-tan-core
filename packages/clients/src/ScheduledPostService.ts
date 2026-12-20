@@ -66,6 +66,8 @@ export interface ScheduledPostRequest {
   langs?: string[];
   translations?: ScheduledPostTranslation[];
   image?: ScheduledPostImage;
+  /** おやすみの Bluesky だけが使う。ScheduledPostContent.spriteImage を参照。 */
+  spriteImage?: ScheduledPostImage;
   nightVideo?: ScheduledPostNightVideo;
   quote?: ScheduledPostQuote;
   external?: ScheduledPostExternal;
@@ -81,7 +83,7 @@ export interface ScheduledPostRequest {
  * | 気まぐれ | 場面絵（AI 生成、suibariLoRA。毎回描く、#345） | 付けない | 付けない | 付ける（ニュースの引用と同居） |
  * | おはよう | 場面絵 | — | — | 付けない |
  * | おやすみ | その日の出来事の絵（AI 生成） | 投稿には付けない（Leaflet の日記の表紙だけ） | 付けない | 付ける |
- * | おやすみ | いまのbotたんの1枚絵（寝姿） | 付けない | 付ける（夜の動画の前） | 付けない |
+ * | おやすみ | いまのbotたんの1枚絵（寝姿） | 付ける（`spriteImage` で渡す、#353） | 付ける（夜の動画の前） | 付けない |
  * | ひとりごと | ひとコマの絵 | — | — | 付ける |
  *
  * **AI 生成絵は Nagi に閉じる**（2026-12-20 オーナー決定）。おやすみのその日の絵も気まぐれの場面絵も、
@@ -95,7 +97,8 @@ export interface ScheduledPostRequest {
  * - 描き直しは最大1回（ほかは既定2回）。MOSS は1枚約1分かかり、2回描き直すと300秒に収まらない。
  * - 気まぐれは1日1回程度なので毎回描く。描画枠は通常枠で、上限なら描かない（枠なし・時間切れ・検査不合格は絵なし）。
  *
- * Bluesky サーバはおやすみの画像を受け取っても投稿に付けない（Leaflet のためだけに渡している）。
+ * Bluesky サーバはおやすみの `image`（その日の絵）を受け取っても投稿に付けない（Leaflet のためだけに渡している）。
+ * おやすみの Bluesky 投稿に付けるのは、別フィールドの `spriteImage`（いまのbotたん）だけ（#353）。
  *
  * データは base64。1回1MB弱までなので JSON に載せて構わない。
  */
@@ -114,6 +117,11 @@ export interface ScheduledPostContent {
   translations?: ScheduledPostTranslation[];
   /** 付けるかどうかは ScheduledPostImage の表のとおり。 */
   image?: ScheduledPostImage;
+  /**
+   * おやすみの Bluesky だけが使う。投稿に付けるいまのbotたんの1枚絵（寝姿）。
+   * おやすみの `image` はその日の絵（Leaflet の日記の表紙用）なので、混ざらないよう別に持つ（#353）。
+   */
+  spriteImage?: ScheduledPostImage;
   /**
    * おやすみだけ。Bluesky は RP、Nagi は動画ポストの blob を埋め込む（絵があれば #gallery で併用）、
    * Fediverse は mp4 を上げ直して添付する。

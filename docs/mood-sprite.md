@@ -61,19 +61,21 @@ AppView GET /api/bot-sprite ── done の最新1枚を data URL で返す
 
 ## 投稿に添える1枚絵（#338）
 
-おはよう・気まぐれポストの Bluesky と Misskey、おやすみポストの Misskey に、いまのbotたんを空の背景に載せた1枚絵を付ける
+おはよう・気まぐれ・おやすみポストの Bluesky と Misskey に、いまのbotたんを空の背景に載せた1枚絵を付ける
 （Nagi には付けない。Nagi の中では「いまのbotたん」カードで見えている）。おやすみは就寝時の mood なので寝姿になる。
 この「カードで見えているので付けない」はドット絵の話で、AI の場面絵には当てはまらない。Nagi の気まぐれには毎回
 suibariLoRA の場面絵を添える（#345、2026-12-20 オーナー決定。apps/biorhythm_server/README.md「定期投稿に添えるメディア」）。
 その回は**このドット絵を先に描き上げてから**（または150秒で打ち切ってから）場面絵を始める。サイドカーは同時実行1なので、
 場面絵を先に始めるとドット絵が150秒の待ちに間に合わない。絵待ちは両方を通して合計300秒。
 おやすみの AI 生成絵（その日の絵）は Nagi と Leaflet の日記に閉じ、Misskey にはこの1枚絵を出す（2026-12-20 オーナー決定）。
+Bluesky のおやすみには #341 の時点では付けていなかったが、おはよう・気まぐれと揃えるために付けた（#353）。
+Bluesky サーバへはその日の絵（Leaflet の日記の表紙用の `image`）と混ざらないよう、別フィールドの `spriteImage` で渡す。
 
 ```
 biorhythm step ── enqueueMoodSprite（行の id を受け取る）── おはよう / 気まぐれ / おやすみの本文を生成
   └ その行が done になるまで待つ（積んでから最大150秒、5秒ごとに読む）
   └ composeMoodSpriteScene（日本時間の空＋天気＋4倍のドット絵、1200x675 の PNG）
-  └ ScheduledPostImage として Bluesky / Fediverse へ（おやすみは Fediverse だけ）
+  └ ScheduledPostImage として Bluesky / Fediverse へ（おやすみの Bluesky は spriteImage）
 ```
 
 - **待つのは、その step で積んだ行だけ**（`getMoodSpriteState(id)`）。`latestMoodSprite()` を使うと、
