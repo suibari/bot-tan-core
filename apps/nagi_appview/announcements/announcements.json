@@ -1,6 +1,29 @@
 {
   "announcements": [
     {
+      "id": "2026-12-emoji-guide",
+      "importance": "normal",
+      "publishedAt": "2026-12-21T00:00:00+09:00",
+      "expiresAt": "2027-01-21T00:00:00+09:00",
+      "title": {
+        "ja": "カスタム絵文字に図鑑機能を追加しました",
+        "en": "Custom emoji now have a guide"
+      },
+      "body": {
+        "ja": "投稿やリアクションの絵文字にカーソルを合わせる（スマートフォンではタップ・長押し）と、botたんがその絵文字の元ネタや使い方を教えてくれます。\n絵文字ページには「えもじずかん」もできました。最近登録された絵文字と、よく使われている絵文字を、解説付きで眺められます。気に入ったものはお気に入りに入れて、ぜひ使ってみてください。\n解説はこれから少しずつ増えていきます。間違っているものを見つけたら、解説の「報告する」から教えてください。",
+        "en": "Hover over an emoji in a post or reaction (on a smartphone, tap or long-press it), and Bot-tan will tell you where that emoji comes from and how to use it.\nThe emoji page now has an \"Emoji guide\" too. You can browse recently registered emoji and frequently used emoji, with explanations. If you find one you like, add it to your favorites and try using it.\nExplanations will be added little by little. If you find one that is wrong, please let us know through \"Report explanation\" on the explanation."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "えもじずかん",
+            "en": "Emoji guide"
+          },
+          "href": "/emoji?tab=guide"
+        }
+      ]
+    },
+    {
       "id": "2026-12-terms",
       "importance": "normal",
       "publishedAt": "2026-12-18T00:00:00+09:00",
