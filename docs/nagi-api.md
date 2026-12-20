@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（105件）
+## エンドポイント（107件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -54,7 +54,9 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `getDraft` | GET | 必須 | ○ |  |
 | `getDrafts` | GET | 必須 | ○ |  |
 | `getEmoji` | GET | 任意 | ○ | Resolve a blue.moji.collection.item by AT-URI, indexing it on demand when it is not yet known. |
+| `getEmojiExplanations` | GET | 任意 |  | Return the short explanations (written by bot-tan, in Japanese and English) of the given blue.moji.collection.item URIs. Only emojis that currently pass moderation and have an explanation for their current content are answered; others are omitted. |
 | `getEmojiGenerations` | GET | 必須 | ○ | 自分の絵文字生成を新しい順に返す。 |
+| `getEmojiGuide` | GET | 任意 |  | Return a random selection of custom emojis that currently pass moderation, with their explanations when available. Emojis with an explanation come first. No usage counts or rankings are returned. |
 | `getHomeTimeline` | GET | 必須 | ○ |  |
 | `getLinkMetadata` | GET | 必須 | ○ |  |
 | `getLinkThumbnail` | GET | 必須 | ○ |  |

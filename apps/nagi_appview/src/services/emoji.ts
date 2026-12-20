@@ -46,12 +46,24 @@ import { operatorHiddenEmojis } from "../queries/reportActions.js";
 /**
  * 表示に使う列。検索用の embedding（1024次元）と読み取り文は一覧のたびに運ばない。
  */
-const { embedding: _embedding, searchText: _searchText, searchTextCid: _searchTextCid, ...emojiColumnSet } =
-  getTableColumns(nagiEmojis);
+const {
+  embedding: _embedding,
+  searchText: _searchText,
+  searchTextCid: _searchTextCid,
+  explanationJa: _explanationJa,
+  explanationEn: _explanationEn,
+  explanationCid: _explanationCid,
+  ...emojiColumnSet
+} = getTableColumns(nagiEmojis);
 export const emojiColumns = emojiColumnSet;
 export type EmojiRow = Omit<
   typeof nagiEmojis.$inferSelect,
-  "embedding" | "searchText" | "searchTextCid"
+  | "embedding"
+  | "searchText"
+  | "searchTextCid"
+  | "explanationJa"
+  | "explanationEn"
+  | "explanationCid"
 >;
 export type EmojiAliasRequest = { name: string; preferredUri?: string };
 export type EmojiAliasResolution = { name: string; emoji?: EmojiView };
@@ -78,10 +90,10 @@ const displayableEmoji = and(
 export const EMOJI_REJECTED_LABEL = "!reject";
 
 /**
- * 他の人の候補・検索・botたんの生成文に出してよい絵文字。現在の内容について判定が allow
- * （ラベル無し）のものだけ。判定待ち（NULL）と、判定導入前で未判定の legacy は出さない。
+ * 他の人の候補・検索・botたんの生成文・絵文字の解説に出してよい絵文字。現在の内容について
+ * 判定が allow（ラベル無し）のものだけ。判定待ち（NULL）と、判定導入前で未判定の legacy は出さない。
  */
-const suggestableEmoji = and(
+export const suggestableEmoji = and(
   displayableEmoji,
   isNotNull(nagiEmojis.moderationVersion),
   sql<boolean>`${nagiEmojis.moderationVersion} <> 'legacy'`,

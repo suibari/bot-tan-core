@@ -1,0 +1,43 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getEmojiExplanations",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Return the short explanations (written by bot-tan, in Japanese and English) of the given blue.moji.collection.item URIs. Only emojis that currently pass moderation and have an explanation for their current content are answered; others are omitted.",
+      "parameters": {
+        "type": "params",
+        "required": ["uris"],
+        "properties": {
+          "uris": {
+            "type": "array",
+            "maxLength": 50,
+            "items": { "type": "string", "format": "at-uri" }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["explanations"],
+          "properties": {
+            "explanations": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "#explanation" }
+            }
+          }
+        }
+      }
+    },
+    "explanation": {
+      "type": "object",
+      "required": ["uri", "ja", "en"],
+      "properties": {
+        "uri": { "type": "string", "format": "at-uri" },
+        "ja": { "type": "string", "maxGraphemes": 100 },
+        "en": { "type": "string", "maxGraphemes": 300 }
+      }
+    }
+  }
+}

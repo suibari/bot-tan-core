@@ -38,18 +38,17 @@ const MAX_ASSET_BYTES = 2 * 1024 * 1024;
 
 const backoff = createEmbeddingRetryBackoff();
 
-type PendingEmoji = {
-  uri: string;
-  cid: string;
+type EmojiAssetRow = {
   did: string;
-  name: string;
-  alt: string | null;
   formats: unknown;
 };
 
-/** 画像の実バイト。Lottie や取得失敗は undefined（名前だけで読む）。 */
-async function loadEmojiImage(
-  row: PendingEmoji,
+/**
+ * 画像の実バイト。Lottie や取得失敗は undefined（名前だけで読む）。
+ * 解説のワーカー（emojiExplainWorker）も同じ読み方をする。
+ */
+export async function loadEmojiImage(
+  row: EmojiAssetRow,
 ): Promise<{ buffer: Buffer; mimeType: string } | undefined> {
   if (!isNormalizedBluemojiFormats(row.formats)) return undefined;
   const { asset } = row.formats;

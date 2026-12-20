@@ -105,6 +105,11 @@ import {
   searchEmojis,
   searchEmojisSemantic,
 } from "../services/emoji.js";
+import {
+  getEmojiExplanations,
+  getEmojiGuide,
+  parseGuideLimit,
+} from "../services/emojiExplanations.js";
 import { resolveLexicon } from "../queries/resolveLexicon.js";
 import { getMutesView, setMute } from "../queries/mutes.js";
 import {
@@ -764,6 +769,34 @@ xrpc.get(
       res
         .set("Cache-Control", "public, max-age=60")
         .json(await getEmoji(String(req.query.uri ?? "")));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 絵文字の解説（nagi_client #480）。ホバー・長押しのたびに引くので、まとめて引けるようにし、
+// 公開のキャッシュに載せる。解説が後から書かれても数分で見えるよう短めにする。
+xrpc.get(
+  `/${NAGI.getEmojiExplanations}`,
+  optionalServiceAuth(NAGI.getEmojiExplanations),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "public, max-age=300")
+        .json(await getEmojiExplanations(req.query.uris));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// えもじずかん（nagi_client #481）。無作為に選ぶので、共有キャッシュは短くする。
+xrpc.get(
+  `/${NAGI.getEmojiGuide}`,
+  optionalServiceAuth(NAGI.getEmojiGuide),
+  async (req, res, next) => {
+    try {
+      const limit = parseGuideLimit(req.query.limit);
+      res.set("Cache-Control", "public, max-age=60").json(await getEmojiGuide(limit));
     } catch (e) {
       next(e);
     }

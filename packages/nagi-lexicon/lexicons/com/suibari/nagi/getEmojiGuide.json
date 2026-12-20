@@ -1,0 +1,44 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getEmojiGuide",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Return a random selection of custom emojis that currently pass moderation, with their explanations when available. Emojis with an explanation come first. No usage counts or rankings are returned.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "limit": { "type": "integer", "minimum": 1, "maximum": 60, "default": 30 }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["emojis"],
+          "properties": {
+            "emojis": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "#item" }
+            }
+          }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["emoji"],
+      "properties": {
+        "emoji": { "type": "unknown" },
+        "explanation": {
+          "type": "object",
+          "required": ["ja", "en"],
+          "properties": {
+            "ja": { "type": "string", "maxGraphemes": 100 },
+            "en": { "type": "string", "maxGraphemes": 300 }
+          }
+        }
+      }
+    }
+  }
+}

@@ -77,6 +77,10 @@ export const NAGI = {
   getEmoji: "com.suibari.nagi.getEmoji",
   /** 渡した絵文字のうち運営が全体非表示にしたもの（作者単位を含む、API-21）。認証不要。 */
   getOperatorHiddenEmojis: "com.suibari.nagi.getOperatorHiddenEmojis",
+  /** 渡した絵文字の解説（botたんのひとこと、日英）。判定が allow の絵文字だけ。認証不要。 */
+  getEmojiExplanations: "com.suibari.nagi.getEmojiExplanations",
+  /** えもじずかん。判定が allow の絵文字を無作為に、解説付きで返す。回数・順位は返さない。認証不要。 */
+  getEmojiGuide: "com.suibari.nagi.getEmojiGuide",
   getDiaries: "com.suibari.nagi.getDiaries",
   /** 感情グラフの点（自分の投稿の気分）を本人が直す。valence を省くと LLM の値に戻す。 */
   setPostMood: "com.suibari.nagi.setPostMood",

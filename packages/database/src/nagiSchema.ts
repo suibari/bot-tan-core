@@ -654,6 +654,12 @@ export const nagiEmojis = nagiSchema.table(
     // 名前 + alt + searchText の埋め込み。searchText を書き直すときに NULL へ戻し、
     // EmbeddingWorker が埋め直す。
     embedding: vector("embedding", { dimensions: 1024 }),
+    // 絵文字の解説（botたんのひとこと、nagi_client #480）。判定が allow の絵文字にだけ
+    // EmojiExplainWorker が書く。返すときも allow を確かめる（判定は後から変わりうる）。
+    explanationJa: text("explanation_ja"),
+    explanationEn: text("explanation_en"),
+    /** 解説を作ったときの cid。cid と違えば作り直し、それまでは返さない（画像の差し替え）。 */
+    explanationCid: text("explanation_cid"),
   },
   // embedding に HNSW は張らない。行数が千単位なら全件の厳密計算で数ms で、
   // 近似探索に距離の WHERE を重ねると近い行を取りこぼす（2026-10-28 に「かなしい」で 😢 が消えた）。

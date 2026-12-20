@@ -15,6 +15,7 @@ import {
 import { startEmbeddingWorker } from "./ingest/embeddingWorker.js";
 import { startModerationWorker } from "./ingest/moderationWorker.js";
 import { startEmojiCaptionWorker } from "./ingest/emojiCaptionWorker.js";
+import { startEmojiExplainWorker } from "./ingest/emojiExplainWorker.js";
 import { startBlueskyMoodImportWorker } from "./ingest/blueskyMoodImportWorker.js";
 import { syncUnicodeEmojis } from "./services/unicodeEmojiIndex.js";
 import { startActorResolveWorker } from "./ingest/actorResolveWorker.js";
@@ -160,6 +161,8 @@ const startIndexerWorkers = () => {
     console.error("[ERROR][UNICODE_EMOJI] sync failed:", error),
   );
   timers.push(startEmojiCaptionWorker());
+  // 絵文字の解説（botたんのひとこと、nagi_client #480）。判定 allow と読み取りが済んだものから書く。
+  timers.push(startEmojiExplainWorker());
   // Bluesky 過去投稿の感情グラフ取り込み（オプトイン、nagi_client#365）。採点はローカル Ollama。
   const blueskyMoodImport = startBlueskyMoodImportWorker();
   if (blueskyMoodImport) timers.push(blueskyMoodImport);

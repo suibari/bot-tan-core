@@ -258,6 +258,16 @@ export type EmojiView = {
   operatorHidden?: boolean;
 };
 /**
+ * カスタム絵文字の解説（botたんのひとこと、nagi_client #480）。判定が allow の絵文字にだけある。
+ * ja は40字前後、en は読み（ローマ字）と意味を含む120文字前後。
+ */
+export type EmojiExplanationView = { uri: string; ja: string; en: string };
+/** えもじずかんの1件。回数や順位は持たない。解説の無い絵文字は explanation を省く。 */
+export type EmojiGuideItem = {
+  emoji: EmojiView;
+  explanation?: { ja: string; en: string };
+};
+/**
  * botたんが書くユーザーの日記。本人だけが読むので PDS には置かず、AppView にだけ作る。
  * rkey は `${subject の ":" を "_" にしたもの}-${date}` で決定論的にする。
  */
