@@ -820,6 +820,56 @@ export function getCachedHealthSnapshot(): HealthSnapshot | null {
   return cached;
 }
 
+/** LLM 停止通知（llmOutageAlert）の判定に使う部品の ID。 */
+const LLM_OUTAGE_PART_IDS = [HEALTH_PART_IDS.ollamaApi, HEALTH_PART_IDS.ollamaPlacement] as const;
+
+export type LlmOutageParts =
+  | { ok: true; api: HealthPart; placement: HealthPart }
+  | { ok: false; missing: HealthPartId[] };
+
+/**
+ * LLM 停止通知に渡す2部品（ollama-api と ollama-placement）を ID で取り出す（#357）。
+ * 並び順には頼らない。探すのは Nagi LLM タイル（localLlm）の中だけ。
+ * 見つからない ID があれば ok: false と、足りない ID を返す。
+ */
+export function llmOutageParts(snapshot: Pick<HealthSnapshot, "localLlm">): LlmOutageParts {
+  const byId = (id: HealthPartId) => snapshot.localLlm.parts.find((part) => part.id === id);
+  const api = byId(HEALTH_PART_IDS.ollamaApi);
+  const placement = byId(HEALTH_PART_IDS.ollamaPlacement);
+  if (api && placement) return { ok: true, api, placement };
+  return { ok: false, missing: LLM_OUTAGE_PART_IDS.filter((id) => !byId(id)) };
+}
+
+export interface MissingPartsLogStep {
+  /** 次回へ持ち越す「見つからない状態にいるか」。 */
+  missing: boolean;
+  log?: { level: "warn" | "info"; message: string };
+}
+
+/**
+ * 部品が見つからないときのログを抑える。判定は30秒ごとに回るので、見つからない状態へ
+ * 入ったときに [WARN] を1回、見つかるようになったときに復帰を1行だけ出す。
+ */
+export function stepMissingPartsLog(wasMissing: boolean, missing: readonly HealthPartId[]): MissingPartsLogStep {
+  if (missing.length > 0) {
+    if (wasMissing) return { missing: true };
+    return {
+      missing: true,
+      log: {
+        level: "warn",
+        message: `[WARN][LLM_OUTAGE] localLlm タイルに部品 ${missing.join(", ")} が無いので、停止通知の判定を見送る`,
+      },
+    };
+  }
+  if (!wasMissing) return { missing: false };
+  return {
+    missing: false,
+    log: { level: "info", message: "[INFO][LLM_OUTAGE] localLlm タイルの部品が揃ったので、停止通知の判定を再開する" },
+  };
+}
+
+let partsMissing = false;
+
 export function startHealthMonitor(): () => void {
   const runProbes = async () => {
     [localLlmProbe, repoRelayProbe, searxngProbe, diskProbe, searchBudgetPart] = await Promise.all([
@@ -830,8 +880,14 @@ export function startHealthMonitor(): () => void {
       probeSearchBudget(),
     ]);
     const snapshot = await buildHealthSnapshot();
-    const [api, placement] = snapshot.localLlm.parts;
-    if (api && placement) await checkLlmOutage(api, placement);
+    const found = llmOutageParts(snapshot);
+    const step = stepMissingPartsLog(partsMissing, found.ok ? [] : found.missing);
+    partsMissing = step.missing;
+    if (step.log?.level === "warn") console.warn(step.log.message);
+    if (step.log?.level === "info") console.log(step.log.message);
+    // 部品が見つからないときは判定を見送る。tracker を動かすと、部品が無いだけで
+    // 「止まった」「戻った」を通知しかねない。
+    if (found.ok) await checkLlmOutage(found.api, found.placement);
   };
 
   const timer = startWorkerLoop({ name: "BIO_HEALTH", intervalMs: PROBE_INTERVAL_MS, immediate: true, tick: runProbes });
