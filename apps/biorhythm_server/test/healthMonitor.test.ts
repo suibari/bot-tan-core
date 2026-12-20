@@ -7,14 +7,20 @@ import {
   botReplyIndexPart,
   classifyDiskUsage,
   classifyRepoRelay,
+  composeHealthSnapshot,
+  HEALTH_PART_IDS,
   jetstreamActivityPart,
   jetstreamEndpointPart,
   ollamaPlacementPart,
   searchBudgetHealthPart,
   servicePart,
   upstreamPart,
-  type HealthPart,
+  type HealthProbes,
+  type HealthSnapshot,
+  type HealthTile,
+  type PartReading,
 } from "../src/healthMonitor.js";
+import type { HealthService, HeartbeatRecord } from "@bsky-affirmative-bot/database";
 
 const now = () => new Date().toISOString();
 
@@ -22,6 +28,7 @@ test("サービスはプロセスとJetstream接続の両方が正常なとき�
   const okAt = now();
   assert.equal(
     servicePart(
+      HEALTH_PART_IDS.nagiAppview,
       "Nagi AppView",
       { at: okAt, lastOkAt: okAt },
       { at: okAt, lastOkAt: okAt },
@@ -31,6 +38,7 @@ test("サービスはプロセスとJetstream接続の両方が正常なとき�
 
   assert.equal(
     servicePart(
+      HEALTH_PART_IDS.nagiAppview,
       "Nagi AppView",
       { at: okAt, lastOkAt: okAt },
       {
@@ -45,7 +53,7 @@ test("サービスはプロセスとJetstream接続の両方が正常なとき�
 });
 
 test("上流は1接続でも生きていればok、全接続断でdown", () => {
-  const part = (state: HealthPart["state"]): HealthPart => ({ name: state, state });
+  const part = (state: PartReading["state"]): PartReading => ({ state });
   assert.equal(upstreamPart([part("down"), part("ok"), part("down")]).state, "ok");
   assert.equal(upstreamPart([part("down"), part("down"), part("down")]).state, "down");
 });
@@ -244,4 +252,148 @@ test("AppView の行は分離後のハートビートがあればそちらを見
   assert.equal(split[0].state, "ok");
   assert.equal(split[1].state, "stale");
   assert.equal(split[2].state, "ok");
+});
+
+const TILES: HealthTile[] = ["jetstream", "botServer", "localLlm", "webSearch", "storage"];
+
+const probes = (): HealthProbes => ({
+  localLlm: { state: "ok", lastOkAt: now() },
+  searxng: { state: "down", lastError: "HTTP 502" },
+  searchBudget: searchBudgetHealthPart(undefined),
+  repoRelay: { state: "unknown" },
+  disk: { state: "ok", lastOkAt: now(), disk: { totalBytes: 100, usedBytes: 10, availableBytes: 90, usedPercent: 10 } },
+});
+
+const heartbeats = (services: Partial<Record<HealthService, HeartbeatRecord>>) =>
+  (service: HealthService) => services[service];
+
+/** 分離前（role=all の1プロセス）と分離後（indexer + API）の両方の状態。 */
+function snapshots(): Record<"legacy" | "split", HealthSnapshot> {
+  const okAt = now();
+  const ok: HeartbeatRecord = { at: okAt, lastOkAt: okAt };
+  const appviewStream: HeartbeatRecord = {
+    ...ok,
+    detail: { endpoint: "wss://jetstream1.us-east.bsky.network/subscribe", pendingBotWrites: 0 },
+  };
+  const shared = {
+    "jetstream-bsky": { ...ok, detail: { lastEventAt: okAt } },
+    "jetstream-nagi": ok,
+    "jetstream-appview": appviewStream,
+    "bsky-bot": ok,
+    "nagi-bot": ok,
+  } satisfies Partial<Record<HealthService, HeartbeatRecord>>;
+  return {
+    legacy: composeHealthSnapshot(
+      heartbeats({ ...shared, "nagi-appview": { ...ok, detail: { unindexedBotReplies: 0 } } }),
+      probes(),
+    ),
+    split: composeHealthSnapshot(
+      heartbeats({
+        ...shared,
+        "nagi-appview-indexer": { ...ok, detail: { unindexedBotReplies: 0 } },
+        "nagi-appview-api-1": ok,
+        "nagi-appview-api-2": ok,
+      }),
+      probes(),
+    ),
+  };
+}
+
+const allParts = (snapshot: HealthSnapshot) => TILES.flatMap((tile) => snapshot[tile].parts);
+
+/** タイルごとの部品 ID の並び。公開済みの ID なので、変えたらこのテストを落とす。 */
+const idsByTile = (snapshot: HealthSnapshot) =>
+  Object.fromEntries(TILES.map((tile) => [tile, snapshot[tile].parts.map((part) => part.id)]));
+
+test("分離前・分離後のどちらでも、全部品が重ならない安定IDを持つ", () => {
+  for (const [label, snapshot] of Object.entries(snapshots())) {
+    const ids = allParts(snapshot).map((part) => part.id);
+    for (const id of ids) {
+      assert.equal(typeof id, "string", `${label}: id の無い部品がある`);
+      assert.match(id, /^[a-z0-9-]+$/, `${label}: ${id}`);
+    }
+    // タイルをまたいでも重ならない（履歴のキーはスナップショット全体で一意）。
+    assert.equal(new Set(ids).size, ids.length, `${label}: ${ids.join(", ")}`);
+    // JSON（/health と WebSocket の配信形）にしても id が残る。
+    const wire = JSON.parse(JSON.stringify(snapshot)) as HealthSnapshot;
+    assert.deepEqual(allParts(wire).map((part) => part.id), ids);
+  }
+});
+
+test("部品の並びとIDの対応は公開済みの値から変わらない", () => {
+  const { legacy, split } = snapshots();
+  const common = {
+    jetstream: [
+      "upstream-websocket",
+      "pds-relay",
+      "jetstream-events",
+      "appview-jetstream-endpoint",
+      "appview-delivery-lag",
+    ],
+    localLlm: ["ollama-api", "ollama-placement"],
+    webSearch: ["search-gateway", "search-budget"],
+    storage: ["disk"],
+  };
+  assert.deepEqual(idsByTile(legacy), {
+    ...common,
+    botServer: ["bsky-bot", "nagi-bot", "nagi-appview", "bot-reply-index"],
+  });
+  assert.deepEqual(idsByTile(split), {
+    ...common,
+    botServer: ["bsky-bot", "nagi-bot", "nagi-appview-indexer", "nagi-appview-api", "bot-reply-index"],
+  });
+
+  // 表示名との対応も固定する（ID だけ入れ替わる取り違えを防ぐ）。
+  const names = Object.fromEntries(allParts(split).map((part) => [part.id, part.name]));
+  assert.deepEqual(names, {
+    "upstream-websocket": "Upstream WebSocket",
+    "pds-relay": "PDS → Relay",
+    "jetstream-events": "Jetstream events",
+    "appview-jetstream-endpoint": "AppView 接続先: jetstream1.us-east.bsky.network",
+    "appview-delivery-lag": "AppView 配送遅延",
+    "bsky-bot": "Bluesky botたん",
+    "nagi-bot": "Nagi botたん",
+    "nagi-appview-indexer": "Nagi AppView indexer",
+    "nagi-appview-api": "Nagi AppView API",
+    "bot-reply-index": "botたん返信の反映",
+    "ollama-api": "Ollama API",
+    "ollama-placement": "Ollama モデル配置",
+    "search-gateway": "検索 gateway",
+    "search-budget": "検索の無料枠",
+    disk: "Disk",
+  });
+  assert.equal(
+    allParts(legacy).find((part) => part.id === "nagi-appview")?.name,
+    "Nagi AppView",
+  );
+
+  // 定数に置いた ID は、どちらかの状態で必ず使われている（使われない ID を残さない）。
+  const used = new Set([...allParts(legacy), ...allParts(split)].map((part) => part.id));
+  assert.deepEqual([...used].sort(), Object.values(HEALTH_PART_IDS).sort());
+});
+
+test("AppView 接続先の部品は、接続先ホストが変わっても同じIDのまま", () => {
+  const a = jetstreamEndpointPart({ detail: { endpoint: "wss://jetstream1.us-east.bsky.network/subscribe" } });
+  const b = jetstreamEndpointPart({ detail: { endpoint: "wss://jetstream2.us-west.bsky.network/subscribe", rotations: 1 } });
+  const missing = jetstreamEndpointPart(undefined);
+  assert.notEqual(a.name, b.name);
+  assert.equal(a.id, "appview-jetstream-endpoint");
+  assert.equal(b.id, a.id);
+  assert.equal(missing.id, a.id);
+});
+
+test("状態が変わっても部品のIDは変わらない", () => {
+  const old = new Date(Date.now() - 60 * 60_000).toISOString();
+  const dead: HeartbeatRecord = { at: old, lastOkAt: old, lastError: "gone" };
+  const down = composeHealthSnapshot(() => dead, {
+    localLlm: { state: "down", lastError: "fetch failed" },
+    searxng: { state: "unconfigured" },
+    searchBudget: { id: HEALTH_PART_IDS.searchBudget, name: "検索の無料枠", state: "unconfigured" },
+    repoRelay: { state: "stale", lastError: "timeout" },
+    disk: { state: "down", lastError: "Disk probe failed" },
+  });
+  // 全ハートビートが古い（= 分離後の行も「ある」）ので分離後の並びになる。
+  assert.deepEqual(idsByTile(down), idsByTile(snapshots().split));
+  const empty = composeHealthSnapshot(() => undefined, probes());
+  assert.deepEqual(idsByTile(empty), idsByTile(snapshots().legacy));
 });
