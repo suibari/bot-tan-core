@@ -63,6 +63,7 @@ import {
   nagiMutes,
   nagiNotifications,
   nagiReactionNoticeLedger,
+  nagiEmojiExplanationReports,
   nagiEmojiGenerations,
   nagiNews,
   nagiNewsApprovals,
@@ -262,6 +263,15 @@ async function purgeAccountData(did: string) {
     // 本人所有 Bluemoji の複製は消すが、それを使った他ユーザーのリアクションは
     // そのユーザーのデータなので残す。表示時は emoji のフォールバック文字列を使う。
     await tx.delete(nagiEmojis).where(eq(nagiEmojis.did, did));
+    // 本人が送った絵文字の解説の報告と、本人の絵文字の解説への報告（nagi_client #480）。
+    await tx
+      .delete(nagiEmojiExplanationReports)
+      .where(
+        or(
+          eq(nagiEmojiExplanationReports.reporterDid, did),
+          like(nagiEmojiExplanationReports.emojiUri, `at://${did}/%`),
+        ),
+      );
     await tx.delete(nagiEmojiGenerations).where(eq(nagiEmojiGenerations.did, did));
     await tx.delete(nagiDiaries).where(eq(nagiDiaries.subjectDid, did));
     await tx.delete(nagiRadioReadStates).where(eq(nagiRadioReadStates.subjectDid, did));

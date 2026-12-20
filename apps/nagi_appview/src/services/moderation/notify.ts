@@ -274,3 +274,90 @@ export function resetModerationFailureState(): void {
   consecutiveFailures = 0;
   outageAlerted = false;
 }
+
+/**
+ * 絵文字の解説を公開せず確認待ちにした通知（nagi_client #480）。ボタンは付けず、操作は
+ * scripts/emojiExplanationReview.ts で行う（新しい管理画面は作らない）。失敗しても生成は止めない。
+ */
+export async function notifyEmojiExplanationHeld(notice: {
+  uri: string;
+  name: string;
+  short: { ja: string; en: string };
+  long: { ja: string; en: string };
+  reasons: string[];
+}): Promise<void> {
+  const command = "pnpm --filter nagi-appview emoji:explanations";
+  await post(
+    [
+      "🔎 絵文字の解説を確認待ちにしました（公開していません）",
+      `emoji: \`${notice.name}\``,
+      `uri: \`${notice.uri}\``,
+      `公開する: \`${command} --approve ${notice.uri}\``,
+      `公開しない: \`${command} --reject ${notice.uri}\``,
+      `作り直す: \`${command} --regenerate ${notice.uri}\``,
+    ].join("\n"),
+    [
+      {
+        title: "止めた理由と解説",
+        description: truncate(
+          [
+            notice.reasons.map((reason) => `- ${reason}`).join("\n"),
+            "",
+            `短い版 ja: ${notice.short.ja}`,
+            `短い版 en: ${notice.short.en}`,
+            `長い版 ja: ${notice.long.ja}`,
+            `長い版 en: ${notice.long.en}`,
+          ].join("\n"),
+          4_096,
+        ),
+        color: 0xf39c12,
+      },
+    ],
+  );
+}
+
+const EXPLANATION_REPORT_REASON_LABELS: Record<string, string> = {
+  wrongOrigin: "元ネタが違う",
+  hurtful: "人を傷つける内容",
+  other: "その他",
+};
+
+/**
+ * 利用者が絵文字の解説を報告した通知（nagi_client #480）。その解説への最初の報告のときだけ送る。
+ * 報告では解説を消さない（公開したまま）。操作は scripts/emojiExplanationReview.ts で行う。
+ */
+export async function notifyEmojiExplanationReported(notice: {
+  uri: string;
+  name: string;
+  reason: string;
+  short: { ja: string; en: string };
+  long: { ja: string; en: string };
+}): Promise<void> {
+  const command = "pnpm --filter nagi-appview emoji:explanations";
+  await post(
+    [
+      "📝 絵文字の解説に報告が届きました（公開したままです）",
+      `emoji: \`${notice.name}\``,
+      `uri: \`${notice.uri}\``,
+      `理由: ${EXPLANATION_REPORT_REASON_LABELS[notice.reason] ?? notice.reason}`,
+      `報告の一覧: \`${command} --reported\``,
+      `そのままにする: \`${command} --dismiss ${notice.uri}\``,
+      `取り下げる: \`${command} --withdraw ${notice.uri}\``,
+    ].join("\n"),
+    [
+      {
+        title: "公開中の解説",
+        description: truncate(
+          [
+            `短い版 ja: ${notice.short.ja}`,
+            `短い版 en: ${notice.short.en}`,
+            `長い版 ja: ${notice.long.ja}`,
+            `長い版 en: ${notice.long.en}`,
+          ].join("\n"),
+          4_096,
+        ),
+        color: 0x3498db,
+      },
+    ],
+  );
+}

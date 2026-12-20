@@ -1,0 +1,175 @@
+import { db, nagiEmojis, nagiReactions } from "@bsky-affirmative-bot/database";
+import {
+  BLUEMOJI_ITEM,
+  type EmojiExplanationVersions,
+  type EmojiExplanationView,
+  type EmojiGuideItem,
+  type EmojiGuideView,
+} from "@bsky-affirmative-bot/nagi-lexicon";
+import { and, desc, eq, gte, inArray, isNotNull, notInArray, sql } from "drizzle-orm";
+import { ApiError } from "../middleware/errors.js";
+import { emojiColumns, emojiView, suggestableEmoji, type EmojiRow } from "./emoji.js";
+
+/** lexicon の maxLength と同じ。 */
+export const EMOJI_EXPLANATION_QUERY_LIMIT = 50;
+export const EMOJI_GUIDE_DEFAULT_LIMIT = 30;
+export const EMOJI_GUIDE_MAX_LIMIT = 60;
+export const EMOJI_GUIDE_RECENT_DEFAULT = 6;
+export const EMOJI_GUIDE_RECENT_MAX = 12;
+/** 新着から解説のある絵文字を先に選ぶため、新しい順に件数の何倍まで見るか。 */
+const RECENT_CANDIDATE_FACTOR = 3;
+/** よく使われているかを数える期間。 */
+const POPULAR_WINDOW_DAYS = 90;
+
+/**
+ * いまの画像について書いた解説があるか。画像が差し替わった（cid が変わった）絵文字は、
+ * 作り直すまで解説が無いものとして扱う（古い絵柄の説明を出さない）。
+ */
+const explained = and(
+  isNotNull(nagiEmojis.explanationShortJa),
+  isNotNull(nagiEmojis.explanationShortEn),
+  isNotNull(nagiEmojis.explanationLongJa),
+  isNotNull(nagiEmojis.explanationLongEn),
+  eq(nagiEmojis.explanationCid, nagiEmojis.cid),
+)!;
+
+const explanationColumns = {
+  shortJa: nagiEmojis.explanationShortJa,
+  shortEn: nagiEmojis.explanationShortEn,
+  longJa: nagiEmojis.explanationLongJa,
+  longEn: nagiEmojis.explanationLongEn,
+};
+
+type ExplanationColumns = { shortJa: string | null; shortEn: string | null; longJa: string | null; longEn: string | null };
+
+/** 4列が揃っているときだけ解説として返す（explained と同じ条件）。 */
+function explanationVersions(row: ExplanationColumns): EmojiExplanationVersions | undefined {
+  if (!row.shortJa || !row.shortEn || !row.longJa || !row.longEn) return undefined;
+  return { short: { ja: row.shortJa, en: row.shortEn }, long: { ja: row.longJa, en: row.longEn } };
+}
+
+function parseUris(raw: unknown): string[] {
+  const values = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).map(String);
+  if (!values.length || values.length > EMOJI_EXPLANATION_QUERY_LIMIT)
+    throw new ApiError(
+      400,
+      "invalid_request",
+      `uris must have 1-${EMOJI_EXPLANATION_QUERY_LIMIT} items`,
+    );
+  if (values.some((uri) => !uri.startsWith("at://") || uri.split("/")[3] !== BLUEMOJI_ITEM))
+    throw new ApiError(400, "invalid_request", "Invalid Bluemoji URI");
+  return [...new Set(values)];
+}
+
+/**
+ * 渡した絵文字のうち、解説がある絵文字の解説を返す。解説を返すのは、いまの判定が allow
+ * （候補に出せる）で、全体非表示でない絵文字だけ（API-17・API-19）。それ以外と解説の無い
+ * 絵文字は応答に含めない。クライアントは含まれない絵文字を「解説なし」として :名前: だけを出す。
+ */
+export async function getEmojiExplanations(
+  raw: unknown,
+): Promise<{ explanations: EmojiExplanationView[] }> {
+  const uris = parseUris(raw);
+  const rows = await db
+    .select({ uri: nagiEmojis.uri, ...explanationColumns })
+    .from(nagiEmojis)
+    .where(and(inArray(nagiEmojis.uri, uris), suggestableEmoji, explained));
+  return {
+    explanations: rows.flatMap((row) => {
+      const versions = explanationVersions(row);
+      return versions ? [{ uri: row.uri, ...versions }] : [];
+    }),
+  };
+}
+
+function parseLimit(raw: unknown, fallback: number, max: number, name: string): number {
+  if (raw === undefined || raw === "") return fallback;
+  const limit = Number(raw);
+  if (!Number.isInteger(limit) || limit < 1 || limit > max)
+    throw new ApiError(400, "invalid_request", `${name} must be 1-${max}`);
+  return limit;
+}
+
+export type EmojiGuideLimits = { recent: number; popular: number };
+
+export function parseGuideLimits(query: { recentLimit?: unknown; popularLimit?: unknown }): EmojiGuideLimits {
+  return {
+    recent: parseLimit(query.recentLimit, EMOJI_GUIDE_RECENT_DEFAULT, EMOJI_GUIDE_RECENT_MAX, "recentLimit"),
+    popular: parseLimit(query.popularLimit, EMOJI_GUIDE_DEFAULT_LIMIT, EMOJI_GUIDE_MAX_LIMIT, "popularLimit"),
+  };
+}
+
+type GuideRow = EmojiRow & ExplanationColumns & { hasExplanation: boolean };
+
+const guideColumns = {
+  ...emojiColumns,
+  ...explanationColumns,
+  hasExplanation: sql<boolean>`coalesce(${explained}, false)`,
+};
+
+function guideItem({ shortJa, shortEn, longJa, longEn, hasExplanation, ...row }: GuideRow): EmojiGuideItem[] {
+  const emoji = emojiView(row);
+  if (!emoji) return [];
+  const explanation = hasExplanation ? explanationVersions({ shortJa, shortEn, longJa, longEn }) : undefined;
+  return [explanation ? { emoji, explanation } : { emoji }];
+}
+
+/** 並びから順位を読み取れないよう、返す前に混ぜる。 */
+function shuffle<T>(items: T[]): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j]!, items[i]!];
+  }
+  return items;
+}
+
+/**
+ * 登録した時刻。レコードの createdAt は書き手が決めるので、未来や取り込みより後の値は取り込んだ時刻で抑える。
+ */
+const registeredAt = sql`least(${nagiEmojis.createdAt}, ${nagiEmojis.indexedAt})`;
+
+/**
+ * えもじずかん（nagi_client #481）。上に最近登録された絵文字、下によく使われている絵文字を返す。
+ * 使われた回数や順位は持たせない（Nagi は数を比べさせない）。よく使われている絵文字は、
+ * 直近90日のリアクションで使った人の数が多い順に選び、選んだ後は無作為に並べる。
+ * 新着は、新しい順に多めに取って解説のある絵文字を先に選び、新しい順に並べる。
+ * 両方に入る絵文字は新着にだけ出す。判定が allow の絵文字だけを返す（API-17・API-19）。
+ * ミュートは本人の設定なので、認証なしで呼ぶこの API では除かず、クライアントが除く（PROFILE-05）。
+ */
+export async function getEmojiGuide(
+  limits: EmojiGuideLimits = { recent: EMOJI_GUIDE_RECENT_DEFAULT, popular: EMOJI_GUIDE_DEFAULT_LIMIT },
+): Promise<EmojiGuideView> {
+  const recentRows: GuideRow[] = await db
+    .select(guideColumns)
+    .from(nagiEmojis)
+    .where(suggestableEmoji)
+    .orderBy(desc(registeredAt), desc(nagiEmojis.uri))
+    .limit(limits.recent * RECENT_CANDIDATE_FACTOR);
+  // 解説のある絵文字を先に選ぶ（並べるのは新しい順のまま）。
+  const picked = new Set(
+    [...recentRows.filter((row) => row.hasExplanation), ...recentRows.filter((row) => !row.hasExplanation)]
+      .slice(0, limits.recent)
+      .map((row) => row.uri),
+  );
+  const recent = recentRows.filter((row) => picked.has(row.uri)).flatMap(guideItem);
+
+  const since = new Date(Date.now() - POPULAR_WINDOW_DAYS * 86_400_000);
+  const usage = db
+    .select({
+      emojiUri: nagiReactions.emojiUri,
+      users: sql<number>`count(distinct ${nagiReactions.did})`.as("users"),
+      uses: sql<number>`count(*)`.as("uses"),
+    })
+    .from(nagiReactions)
+    .where(and(isNotNull(nagiReactions.emojiUri), gte(nagiReactions.createdAt, since)))
+    .groupBy(nagiReactions.emojiUri)
+    .as("usage");
+  const popularRows: GuideRow[] = await db
+    .select(guideColumns)
+    .from(usage)
+    .innerJoin(nagiEmojis, eq(nagiEmojis.uri, usage.emojiUri))
+    .where(and(suggestableEmoji, picked.size ? notInArray(nagiEmojis.uri, [...picked]) : undefined))
+    .orderBy(desc(usage.users), desc(usage.uses), sql`random()`)
+    .limit(limits.popular);
+  return { recent, popular: shuffle(popularRows.flatMap(guideItem)) };
+}

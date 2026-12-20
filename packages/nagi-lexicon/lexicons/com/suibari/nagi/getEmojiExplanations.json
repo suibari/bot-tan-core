@@ -1,0 +1,88 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getEmojiExplanations",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Return bot-tan's explanations (Japanese and English) of the given blue.moji.collection.item URIs, in a short version (for hover and long-press) and a long version (for the emoji guide). Both versions are written from the same sources. Only emojis that currently pass moderation and have an explanation for their current content are answered; others are omitted.",
+      "parameters": {
+        "type": "params",
+        "required": ["uris"],
+        "properties": {
+          "uris": {
+            "type": "array",
+            "maxLength": 50,
+            "items": {
+              "type": "string",
+              "format": "at-uri"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["explanations"],
+          "properties": {
+            "explanations": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#explanation"
+              }
+            }
+          }
+        }
+      }
+    },
+    "explanation": {
+      "type": "object",
+      "required": ["uri", "short", "long"],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri"
+        },
+        "short": {
+          "type": "ref",
+          "ref": "#shortText"
+        },
+        "long": {
+          "type": "ref",
+          "ref": "#longText"
+        }
+      }
+    },
+    "shortText": {
+      "type": "object",
+      "description": "Origin and usage only, without bot-tan's own comment. Shown on hover and long-press.",
+      "required": ["ja", "en"],
+      "properties": {
+        "ja": {
+          "type": "string",
+          "maxGraphemes": 100
+        },
+        "en": {
+          "type": "string",
+          "maxGraphemes": 260
+        }
+      }
+    },
+    "longText": {
+      "type": "object",
+      "description": "Origin, usage and optionally bot-tan's comment. Shown in the emoji guide.",
+      "required": ["ja", "en"],
+      "properties": {
+        "ja": {
+          "type": "string",
+          "maxGraphemes": 140
+        },
+        "en": {
+          "type": "string",
+          "maxGraphemes": 400
+        }
+      }
+    }
+  }
+}

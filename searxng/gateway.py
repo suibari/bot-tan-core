@@ -138,20 +138,21 @@ DAY = 86400
 
 # Values accepted in X-Search-Source; anything else is counted as "other".
 SOURCES = frozenset({"grounding", "knowledge-card", "radio", "topic-song", "character", "probe", "calendar",
-                     "calendar-wiki", "research-page", "live-research", "fortune"})
+                     "calendar-wiki", "research-page", "live-research", "fortune", "emoji-explain"})
 
 # How long a web search answer counts as fresh, judged by the source that asks
 # (the cache key is shared, so a song lookup may reuse a grounding answer).
 # Sources not listed use SEARCH_CACHE_TTL.
 DEFAULT_SOURCE_TTLS = {"live-research": 6 * 3600, "grounding": DAY, "knowledge-card": 7 * DAY,
-                       "topic-song": 7 * DAY, "character": 30 * DAY}
+                       "topic-song": 7 * DAY, "character": 30 * DAY, "emoji-explain": 30 * DAY}
 # When the allowance (or the source's allocation) is used up, an expired answer up
 # to this old is served instead of a 429. Live research is about current topics.
 DEFAULT_STALE_MAX = 30 * DAY
 DEFAULT_STALE_LIMITS = {"live-research": DAY}
 # Only these sources' answers are written to disk. Grounding and live research
 # queries are built from user posts, so they stay in memory (owner decision, #273).
-PERSISTED_SOURCES = frozenset({"knowledge-card", "topic-song", "character"})
+# Emoji explanation queries come from public custom emoji names (nagi_client #480), so they may persist.
+PERSISTED_SOURCES = frozenset({"knowledge-card", "topic-song", "character", "emoji-explain"})
 
 
 class Allocation:
@@ -169,9 +170,9 @@ class Allocation:
     TIERS = ("high", "mid", "low")
     DEFAULTS = {
         "tiers": {"live-research": "high", "grounding": "high", "character": "high",
-                  "knowledge-card": "mid", "topic-song": "low", "probe": "low"},
+                  "knowledge-card": "mid", "topic-song": "low", "probe": "low", "emoji-explain": "low"},
         "reserve": {"high": 30, "mid": 15},
-        "caps": {"topic-song": 20, "probe": 5},
+        "caps": {"topic-song": 20, "probe": 5, "emoji-explain": 20},
     }
 
     def __init__(self, tiers=None, reserve=None, caps=None, mode="observe"):

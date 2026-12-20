@@ -654,12 +654,57 @@ export const nagiEmojis = nagiSchema.table(
     // 名前 + alt + searchText の埋め込み。searchText を書き直すときに NULL へ戻し、
     // EmbeddingWorker が埋め直す。
     embedding: vector("embedding", { dimensions: 1024 }),
+    // 絵文字の解説（botたんの解説、nagi_client #480）。判定が allow の絵文字にだけ
+    // EmojiExplainWorker が書く。返すときも allow を確かめる（判定は後から変わりうる）。
+    // 短い版（ホバー・長押し）と長い版（えもじずかん）を同じ根拠から書き、4列とも揃えて書く。
+    explanationShortJa: text("explanation_short_ja"),
+    explanationShortEn: text("explanation_short_en"),
+    explanationLongJa: text("explanation_long_ja"),
+    explanationLongEn: text("explanation_long_en"),
+    /** 解説を作ったときの cid。cid と違えば作り直し、それまでは返さない（画像の差し替え）。 */
+    explanationCid: text("explanation_cid"),
+    /** 解説の根拠（検索語・裏の取れた作品名・根拠の URL とドメイン）。API には出さない。 */
+    explanationSources: jsonb("explanation_sources"),
+    /**
+     * この絵文字の解説に使った Web 検索の累計。保存に至らなかった回も足す。全行の合計が
+     * 検索の累計の上限（EmojiExplainWorker）で、1行の値が絵文字ごとの上限になる。
+     */
+    explanationSearches: integer("explanation_searches").notNull().default(0),
+    /**
+     * 自動で公開せず運営の確認に回した解説（性別・容姿・差別などに関わる語を含むもの）。
+     * { status: pending | rejected | regenerate | approved, cid, short: {ja, en}, long: {ja, en}, reasons, sources, heldAt, decidedAt?,
+     *   extraSearches? }。API には出さない。pending・rejected の間は同じ cid で作り直さない。
+     */
+    explanationReview: jsonb("explanation_review"),
   },
   // embedding に HNSW は張らない。行数が千単位なら全件の厳密計算で数ms で、
   // 近似探索に距離の WHERE を重ねると近い行を取りこぼす（2026-10-28 に「かなしい」で 😢 が消えた）。
   (t) => [
     index("nagi_emoji_did_name_idx").on(t.did, t.name),
     index("nagi_emoji_name_idx").on(t.name),
+  ],
+);
+/**
+ * 利用者からの絵文字の解説の報告（nagi_client #480）。報告では解説を消さず、運営の確認の一覧に載せるだけ。
+ * 1人が同じ絵文字の同じ解説（explanation_cid）に送れるのは1件で、送り直すと理由だけを置き換える。
+ * 運営が「そのまま」と決めた報告（dismissed_at）は、同じ人が送り直しても開き直さない。
+ */
+export const nagiEmojiExplanationReports = nagiSchema.table(
+  "emoji_explanation_reports",
+  {
+    emojiUri: text("emoji_uri").notNull(),
+    reporterDid: text("reporter_did").notNull(),
+    /** 報告した解説を書いたときの画像の cid。解説が書き直されたら別の報告になる。 */
+    explanationCid: text("explanation_cid").notNull(),
+    /** wrongOrigin | hurtful | other */
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.emojiUri, t.reporterDid, t.explanationCid] }),
+    index("nagi_emoji_explanation_reports_open_idx").on(t.emojiUri, t.explanationCid, t.dismissedAt),
   ],
 );
 /**
