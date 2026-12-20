@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
-import { buildMarkSql, DRIZZLE_DIR, marksThrough, readJournal } from "./migrationMarks.mjs";
+import { buildMarkSql, DRIZZLE_DIR, MIGRATIONS_TABLE, marksThrough, readJournal } from "./migrationMarks.mjs";
 
 const PACKAGE_DIR = fileURLToPath(new URL("..", import.meta.url));
 const MIGRATE_TIMEOUT_MS = 180_000;
@@ -88,10 +88,11 @@ async function state(name) {
     const [{ tables }] = await sql`
       SELECT count(*)::int AS tables FROM information_schema.tables
       WHERE table_schema IN ('public', 'affirmative_bot', 'nagi') AND table_type = 'BASE TABLE'`;
-    const [{ exists }] = await sql`SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS exists`;
-    const marks = exists ? await sql`SELECT hash, created_at::text AS created_at FROM drizzle.__drizzle_migrations ORDER BY id` : [];
+    const [{ exists }] = await sql`SELECT to_regclass(${MIGRATIONS_TABLE}) IS NOT NULL AS exists`;
+    const [{ legacy }] = await sql`SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS legacy`;
+    const marks = exists ? await sql.unsafe(`SELECT hash, created_at::text AS created_at FROM ${MIGRATIONS_TABLE} ORDER BY id`) : [];
     const extensions = (await sql`SELECT extname FROM pg_extension ORDER BY extname`).map((row) => row.extname);
-    return { tables, marks, extensions };
+    return { tables, marks, extensions, legacy };
   });
 }
 
@@ -117,6 +118,7 @@ try {
     const afterFirst = await state(name);
     check(`空DB: テーブルが ${expectedTables} 件できる`, afterFirst.tables === expectedTables, `実際: ${afterFirst.tables}`);
     check("空DB: 拡張 vector・pg_trgm ができる", ["vector", "pg_trgm"].every((ext) => afterFirst.extensions.includes(ext)));
+    check(`空DB: 記録は ${MIGRATIONS_TABLE} にあり、既定の drizzle スキーマは使わない`, !afterFirst.legacy);
     check(`空DB: 印が journal と同じ ${entries.length} 行`, afterFirst.marks.length === entries.length);
     check(
       "空DB: 印の hash が SQL ファイルの sha256 と一致する",

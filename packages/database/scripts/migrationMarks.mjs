@@ -1,15 +1,25 @@
 // 既存DB（push 時代に作った本番・開発DB）へ「ここまで適用済み」の印を入れるための共通処理。
 //
-// drizzle の migrate は drizzle.__drizzle_migrations の created_at の最大値だけを見て、
+// drizzle の migrate は記録表（drizzle.config.cjs の migrations、bot_tan_drizzle.__drizzle_migrations）の created_at の最大値だけを見て、
 // それより journal の when が新しいマイグレーションを適用する（hash は照合しない）。
 // そのため、ベースラインまでの行を入れておけば、ベースラインの CREATE TABLE は走らない。
 // hash は記録として drizzle と同じ方法（SQL ファイル全体の sha256）で入れる。
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const DRIZZLE_DIR = fileURLToPath(new URL("../drizzle/", import.meta.url));
+
+// 記録表の場所は drizzle.config.cjs の migrations が正本。
+const { migrations } = createRequire(import.meta.url)("../drizzle.config.cjs");
+const IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
+if (!IDENTIFIER.test(migrations?.schema ?? "") || !IDENTIFIER.test(migrations?.table ?? "")) {
+  throw new Error("drizzle.config.cjs の migrations.schema / migrations.table が不正");
+}
+export const MIGRATIONS_SCHEMA = migrations.schema;
+export const MIGRATIONS_TABLE = `${migrations.schema}.${migrations.table}`;
 
 /** 印を入れる前に、そのDBがベースライン相当であることを確かめる目印。 */
 const REQUIRED_RELATIONS = [
@@ -64,9 +74,9 @@ export function buildMarkSql(marks) {
     .map(
       (mark) =>
         `-- ${mark.tag}\n` +
-        `INSERT INTO drizzle.__drizzle_migrations (hash, created_at)\n` +
+        `INSERT INTO ${MIGRATIONS_TABLE} (hash, created_at)\n` +
         `SELECT '${mark.hash}', ${mark.when}\n` +
-        `WHERE NOT EXISTS (SELECT 1 FROM drizzle.__drizzle_migrations WHERE hash = '${mark.hash}');`,
+        `WHERE NOT EXISTS (SELECT 1 FROM ${MIGRATIONS_TABLE} WHERE hash = '${mark.hash}');`,
     )
     .join("\n");
   return `BEGIN;
@@ -76,15 +86,15 @@ BEGIN
 ${relationChecks}
 ${extensionChecks}
 END $$;
-CREATE SCHEMA IF NOT EXISTS drizzle;
-CREATE TABLE IF NOT EXISTS drizzle.__drizzle_migrations (
+CREATE SCHEMA IF NOT EXISTS ${MIGRATIONS_SCHEMA};
+CREATE TABLE IF NOT EXISTS ${MIGRATIONS_TABLE} (
   id SERIAL PRIMARY KEY,
   hash text NOT NULL,
   created_at bigint
 );
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM drizzle.__drizzle_migrations WHERE created_at > ${last.when}) THEN
+  IF EXISTS (SELECT 1 FROM ${MIGRATIONS_TABLE} WHERE created_at > ${last.when}) THEN
     RAISE EXCEPTION 'ベースラインより新しい印がすでにある。手順を確認すること';
   END IF;
 END $$;
