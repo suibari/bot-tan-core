@@ -291,7 +291,7 @@ class NotificationTests(DeployTestCase):
         self.assertIn('再起動: biorhythm-server, bsky-bot', message)
         self.assertEqual(sandbox.read_state(), sandbox.initial)
 
-    def test_term_from_webhook_server_reports_the_stage(self):
+    def test_term_from_caller_timeout_reports_the_stage(self):
         sandbox = self.sandbox
         sandbox.commit(['apps/fedi_bot_server/src/index.ts'])
         sandbox.reset_logs()
@@ -302,7 +302,7 @@ class NotificationTests(DeployTestCase):
             if sandbox.hang_pid_file.exists():
                 break
             time.sleep(0.05)
-        os.killpg(process.pid, signal.SIGTERM)  # webhook_server.py と同じ止め方
+        os.killpg(process.pid, signal.SIGTERM)  # 呼び出し側の全体タイムアウトがプロセスグループを止める場合
         process.communicate(timeout=30)
         sandbox.collect()
         self.assertEqual(process.returncode, 143)

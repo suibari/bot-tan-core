@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # scripts/deploy.sh
 #
-# GitHub Webhook（scripts/github-webhook/webhook_server.py）が main への push を受けて実行する。
-# TTY も stdin も無い前提で、どこでも入力を待たない。
+# main への push を受けた呼び出し側（本番ではリポジトリ外の webhook）が実行する。
+# 呼び出し側に求めること（同時に1本だけ・stdin を閉じる・全体タイムアウトなど）は AGENTS.md の
+# 「デプロイ（deploy.sh）」節を参照。TTY も stdin も無い前提で、どこでも入力を待たない。
 #
 # 差分の基準は「最後に成功したデプロイの SHA」（状態ファイル、#347）。pull の前後ではない。
 # 失敗したデプロイを再実行したとき、pull の差分はゼロでも、成功 SHA からの差分で
@@ -405,14 +406,14 @@ on_exit() {
     exit "$rc"
 }
 
-# webhook サーバが上限時間を超えて止めに来たとき。
+# 呼び出し側が全体タイムアウトで打ち切ったとき（SIGTERM）。
 on_term() {
     trap - TERM
     if [ "$NOTIFIED" = false ]; then
         NOTIFIED=true
         notify --kind timeout --stage "$STAGE" --from "${BASE:-$OLD_COMMIT}" --to "$NEW_COMMIT" \
             --restarted "${RESTARTED[*]:-}" --duration "$SECONDS" \
-            --detail "deploy.sh が停止の合図（SIGTERM）を受けました。webhook サーバの上限時間（DEPLOY_TIMEOUT_SEC）を超えた可能性があります。"
+            --detail "deploy.sh が停止の合図（SIGTERM）を受けました。呼び出し側が全体タイムアウトで打ち切った可能性があります。"
     fi
     exit 143
 }

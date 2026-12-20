@@ -90,9 +90,6 @@ jobs:
       - name: Run deploy notification and fail-fast tests
         if: ${{ !cancelled() }}
         run: python3 scripts/test/deployNotify.test.py
-      - name: Run GitHub webhook server tests
-        if: ${{ !cancelled() }}
-        run: python3 scripts/test/githubWebhook.test.py
       - name: Run Nagi PDS operation script tests
         if: ${{ !cancelled() }}
         run: python3 scripts/test/nagiPds.test.py

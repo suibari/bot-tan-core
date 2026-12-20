@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/deploy-notify.sh
 # デプロイの完了・失敗・タイムアウトを運用アラートの Discord（OPS_DISCORD_WEBHOOK_URL）へ知らせる（#347）。
-# scripts/deploy.sh と scripts/github-webhook/webhook_server.py から呼ばれる。
+# scripts/deploy.sh から呼ばれる。
 #
 #   deploy-notify.sh --kind success|failure|partial|timeout [--from SHA] [--to SHA] [--stage 段階名]
 #                    [--restarted "svc svc"] [--duration 秒] [--failed "searxng appview ..."]
@@ -97,7 +97,7 @@ failed_item() {
 HOST="$(hostname 2>/dev/null || echo unknown)"
 RANGE="$(range_line)"
 TOOK="$(format_duration "$DURATION")"
-RETRY='再実行すると、最後に成功した SHA からの差分で DB push・再起動をやり直します（webhook の再送か `bash scripts/deploy.sh`）。'
+RETRY='再実行すると、最後に成功した SHA からの差分で DB push・再起動をやり直します（`bash scripts/deploy.sh` を再実行）。'
 
 case "$KIND" in
     success)
@@ -125,7 +125,7 @@ case "$KIND" in
         MESSAGE+=$'\n'"$(restarted_line)"
         [ -n "$TOOK" ] && MESSAGE+=$'\n'"所要時間: $TOOK"
         [ -n "$DETAIL" ] && MESSAGE+=$'\n'"$DETAIL"
-        MESSAGE+=$'\n'"ログ: \`journalctl -u github-webhook\`"
+        MESSAGE+=$'\n'"ログ: deploy.sh を実行した呼び出し側の出力"
         MESSAGE+=$'\n'"$RETRY"
         ;;
     timeout)
