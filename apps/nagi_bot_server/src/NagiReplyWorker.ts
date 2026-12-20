@@ -38,6 +38,7 @@ import {
   nagiAiRouteForAttempt,
   nextNagiReplyAttemptAt,
 } from "./nagiReplyRetry.js";
+import { planNagiHybridReply, type NagiHybridGeminiPlan } from "./nagiAiHybrid.js";
 import { reactAfterBotPost } from "./nagiAutoReaction.js";
 import { reactionGate } from "./reactionGate.js";
 import { runOneNagiReactionWithoutReply } from "./nagiReactionWithoutReply.js";
@@ -138,6 +139,8 @@ export function startNagiReplyWorker() {
     );
 
     let generationMode: "ai" | "template" | undefined;
+    /** Gemini ハイブリッドで、この返信を Gemini で書くと決めたとき（#334）。 */
+    let hybridPlan: NagiHybridGeminiPlan | undefined;
     try {
       // bot宛返信はAI/定型/最終的な生成成否を問わず「受けた入力」として残す。
       // AppViewの公開判定が確定した行だけを採用する。こっそりも覚えるが、
@@ -213,13 +216,28 @@ export function startNagiReplyWorker() {
         // リアクションを待つ間に落ちても unhandled rejection にしない。
         // 失敗は createNagiReply の await で投げ直り、これまでどおり再試行へ回る。
         context?.catch(() => undefined);
+        // 混雑の判定は待ちを測るので、リアクションを待つ前（処理を始めた時点）で行う。
+        // 判定そのものが落ちてもローカルで続ける（planNagiHybridReply が握る）。
+        hybridPlan =
+          decision.mode === "ai" ? await planNagiHybridReply(job, undefined, now) : undefined;
         await reaction.pass();
         try {
           result = await createNagiReply(job, {
             mode: decision.mode,
+            // ハイブリッドの Gemini は 1日の上限を nagiAiHybrid.ts が持つ。従来の Gemini 用の
+            // 予約（上限で定型文へ落とす）は通さない。上限でもローカルで続けるため。
             beforeGeminiRequest:
-              decision.mode === "ai" ? reserveNagiAiRequest : undefined,
-            aiRoute,
+              decision.mode === "ai" && !hybridPlan ? reserveNagiAiRequest : undefined,
+            aiRoute: hybridPlan?.route ?? aiRoute,
+            ...(hybridPlan
+              ? {
+                  hybrid: {
+                    fallback: aiRoute,
+                    onSuccess: hybridPlan.onSuccess,
+                    onFailure: hybridPlan.onFailure,
+                  },
+                }
+              : {}),
             welcome,
             context,
           });
@@ -280,6 +298,7 @@ export function startNagiReplyWorker() {
         sourceUri: job.sourceUri,
         attempt,
         generationMode: generationMode ?? "template",
+        ...(hybridPlan ? { hybrid: "gemini" } : {}),
         // リアクションと並べて準備するので、リアクションの開始から数える。
         elapsedMs: Math.round(performance.now() - replyStartedAt),
         // 準備が終わってからリアクションを待った時間。0 に近ければ準備の方が長い。
@@ -400,6 +419,7 @@ export function startNagiReplyWorker() {
             ? {
                 model: aiRoute.model,
                 serviceTier: aiRoute.serviceTier,
+                ...(hybridPlan ? { hybrid: "gemini" } : {}),
               }
             : {}),
           category: classification.category,

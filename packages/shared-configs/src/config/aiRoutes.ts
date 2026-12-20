@@ -24,7 +24,6 @@ export type ModelAliasName =
   | "gemini-flash"
   | "gemini-35-lite"
   | "gemini-36-flash"
-  | "gemini-image"
   | "ollama-chat"
   | "ollama-embed"
   | "ollama-translate"
@@ -125,7 +124,6 @@ const MODEL_ALIAS_SPECS: Record<ModelAliasName, ModelAliasSpec> = {
   "gemini-flash": { env: "MODEL_GEMINI_FLASH", fallback: () => "gemini-2.5-flash" },
   "gemini-35-lite": { env: "MODEL_GEMINI_35_LITE", fallback: () => "gemini-3.5-flash-lite" },
   "gemini-36-flash": { env: "MODEL_GEMINI_36_FLASH", fallback: () => "gemini-3.6-flash" },
-  "gemini-image": { env: "MODEL_GEMINI_IMAGE", fallback: () => "gemini-2.5-flash-image-preview" },
   "ollama-chat": { env: "OLLAMA_MODEL", fallback: () => DEFAULT_OLLAMA_TEXT_MODEL },
   "ollama-embed": { env: "OLLAMA_EMBED_MODEL", fallback: () => "snowflake-arctic-embed2" },
   "ollama-translate": {
@@ -461,7 +459,8 @@ function resolveUncached(feature: AiFeatureKey): ResolvedAiRoute {
   //
   // 以前はここに `spec.alias !== "gemini-image"` という例外があった。画像生成だけは
   // モデル能力と API 契約が違うので巻き込めなかったため。画像は下の第2レジストリへ
-  // 移したので、この表にはもうテキストしか無く、例外は要らなくなった。
+  // 移したので、この表にはもうテキストしか無く、例外は要らなくなった
+  // （その後、Gemini の画像生成の経路そのものを削除した。#334）。
   // AI_TEXT_PROVIDER は未指定機能の一括既定。AI_ROUTE_<feature> が明示された
   // 場合はそちらを優先し、grounding が必要な一機能だけ Gemini へ戻せるようにする。
   if (spec.provider === "gemini" && aiTextProvider() === "ollama" && source !== "env") {
@@ -563,35 +562,35 @@ export function logAiRouteTable(options: { prefixes?: string[] } = {}): void {
 // ---------------------------------------------------------------------------
 // 画像生成のルーティング（テキストとは別レジストリ）
 //
-// テキスト側の AI_ROUTES / AI_FEATURES に混ぜていない。混ぜると壊れるものが3つある。
+// **画像生成はローカルだけ。Gemini は画像生成に使わない（#334、オーナー決定）。**
+// 以前はここに `image-gemini`（gemini-2.5-flash-image-preview、いわゆる nano banana）への
+// 切り戻し口があり、`AI_ROUTE_BSKY_IMAGE=image-gemini` の1行で、おやすみポスト・ひとりごと・
+// お絵描きのすべてが課金経路に乗った。費用が高すぎるので経路ごと削除した。
+// 戻す道をコードに残さないこと。環境変数に `image-gemini` が書かれていても警告してローカルで描く。
+//
+// テキスト側の AI_ROUTES / AI_FEATURES に混ぜていない理由は従来どおり:
 //   1. generateContentForProvider() は provider を "ollama" かそれ以外かで二分岐する。
-//      画像の provider を足しても黙って Gemini 側へ落ちる。
 //   2. AI_ROUTE_NAMES は AI_ROUTE_<機能キー> env の検証テーブル。画像ルート名を混ぜると、
 //      テキスト機能に画像ルートを指定しても検証を通ってしまう。
-//   3. resolveUncached() の gemini→ollama 一括差し替えは「表にテキストしか無い」ことに
-//      依存している。以前は alias !== "gemini-image" という例外でそれを保っていた。
-//
-// 3層の形（別名 → ルート → 機能）は真似る。モデル名が書いてある場所を1箇所に
-// 閉じ込めるという原則は画像でも同じだから。
+//   3. resolveUncached() の gemini→ollama 一括差し替えは「表にテキストしか無い」ことに依存している。
 // ---------------------------------------------------------------------------
 
-export type AiImageProvider = "local" | "gemini";
+export type AiImageProvider = "local";
 
-export type AiImageRouteName = "image-local" | "image-gemini";
+export type AiImageRouteName = "image-local";
 
-type AiImageRouteSpec = { provider: AiImageProvider; alias: ModelAliasName | null };
+type AiImageRouteSpec = { provider: AiImageProvider };
 
 export const AI_IMAGE_ROUTES = {
   // ローカルは実モデル名をサイドカー側が持つ（チェックポイントと LoRA のファイル名）。
-  // ここに書くと2箇所を人手で合わせることになるので alias は持たせない。
-  "image-local": { provider: "local", alias: null },
-  "image-gemini": { provider: "gemini", alias: "gemini-image" },
+  "image-local": { provider: "local" },
 } as const satisfies Record<AiImageRouteName, AiImageRouteSpec>;
 
 export const AI_IMAGE_ROUTE_NAMES = Object.keys(AI_IMAGE_ROUTES) as AiImageRouteName[];
 
 export const AI_IMAGE_FEATURES = {
   // botたんが「その日の印象的な出来事」を1日1枚描く。おやすみポストに添える。
+  // ひとりごと・お絵描きも同じキーで描く。
   BSKY_IMAGE: "image-local",
 } as const satisfies Record<string, AiImageRouteName>;
 
@@ -605,19 +604,13 @@ export type ResolvedAiImageRoute = {
   feature: AiImageFeatureKey;
   route: AiImageRouteName;
   provider: AiImageProvider;
-  /** provider === "gemini" のときだけ入る。ローカルはサイドカーがモデルを持つ。 */
-  model?: string;
   source: "default" | "env" | "env-invalid";
 };
 
 const imageRouteCache = new Map<AiImageFeatureKey, ResolvedAiImageRoute>();
 
 /**
- * 機能キー → 実際に使う画像ルート。
- *
- * **Gemini へ自動フォールバックしない。** 2025-09 に費用の問題で止めた経路
- * （ea19880 / ccf265d）で、落ちたときに黙って課金経路へ戻ると、絵は出続けるので
- * 気付けない。切り戻すときは AI_ROUTE_BSKY_IMAGE=image-gemini を明示すること。
+ * 機能キー → 実際に使う画像ルート。いまはローカルしか無い。
  *
  * テキスト側と同じく module scope で env を読まない。dotenv.config() は ESM では
  * 全 import 評価の「後」に走るので、トップレベルで読むと .env の上書きが黙って無視される。
@@ -637,18 +630,17 @@ export function resolveAiImageRoute(feature: AiImageFeatureKey): ResolvedAiImage
     } else {
       source = "env-invalid";
       console.warn(
-        `[WARN][AI_ROUTE] AI_ROUTE_${feature}="${override}" は画像ルートとして無効。${fallback} を使う。`,
+        override === "image-gemini"
+          ? `[WARN][AI_ROUTE] AI_ROUTE_${feature}="image-gemini" は削除済み。画像生成に Gemini は使わない。${fallback} で描く。`
+          : `[WARN][AI_ROUTE] AI_ROUTE_${feature}="${override}" は画像ルートとして無効。${fallback} を使う。`,
       );
     }
   }
 
-  const spec = AI_IMAGE_ROUTES[route];
-  const alias = spec.alias ? MODEL_ALIAS_SPECS[spec.alias] : undefined;
   const resolved: ResolvedAiImageRoute = {
     feature,
     route,
-    provider: spec.provider,
-    ...(alias ? { model: process.env[alias.env]?.trim() || alias.fallback() } : {}),
+    provider: AI_IMAGE_ROUTES[route].provider,
     source,
   };
   imageRouteCache.set(feature, resolved);
@@ -663,7 +655,7 @@ export function logAiImageRouteTable(): void {
       feature: key,
       route: resolved.route,
       provider: resolved.provider,
-      model: resolved.model ?? "(sidecar)",
+      model: "(sidecar)",
       source: resolved.source,
     };
   });

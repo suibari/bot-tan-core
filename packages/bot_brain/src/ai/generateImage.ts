@@ -1,4 +1,3 @@
-import { resolveAiImageRoute } from "@bsky-affirmative-bot/shared-configs";
 import {
   buildImagePrompt,
   buildMossImagePrompt,
@@ -9,7 +8,6 @@ import {
   type ImageStyle,
   type ImageWriting,
 } from "./buildImagePrompt.js";
-import { generateImageGemini } from "./generateImageGemini.js";
 import { isImageGenConfigured, requestImage, type GeneratedImage } from "./imageGenClient.js";
 import { applyBotSignature } from "./botSignature.js";
 import { imageInspectionRedraws, inspectGeneratedImage } from "./inspectImage.js";
@@ -18,10 +16,10 @@ import { botOutfitSpec, casualOutfitTags, chooseBotOutfit, DEFAULT_SCENE_CUES } 
 
 /**
  * 絵を描ける状態か。お絵描き機能は、描けないときに依頼の判定（LLM）ごと回さないためにこれを見る。
- * Gemini ルートを明示しているときはサイドカーが無くても描ける。
+ * 画像生成はローカルのサイドカーだけ（Gemini の画像生成は #334 で削除した）。
  */
 export function isImageGenerationAvailable(): boolean {
-  return resolveAiImageRoute("BSKY_IMAGE").provider === "gemini" || isImageGenConfigured();
+  return isImageGenConfigured();
 }
 
 /**
@@ -46,9 +44,9 @@ export function isImageGenerationAvailable(): boolean {
  * 呼び出し元はおやすみポストの経路。ここで例外を投げると投稿そのものが飛ぶ。
  * **絵は無くてもおやすみポストは成立する**ので、null を返して呼び出し側に判断させる。
  *
- * ## Gemini へ自動フォールバックしない
- * 費用で止めた経路なので、AI_ROUTE_BSKY_IMAGE=image-gemini を明示したときしか使わない。
- * 自動で戻すと、サイドカーが落ちている間ずっと課金され、しかも絵は出続けるので気付けない。
+ * ## 画像生成はローカルだけ
+ * Gemini（nano banana）の画像生成は費用が高すぎるので経路ごと削除した（#334）。
+ * サイドカーが落ちたら絵を添えない。課金経路へ逃がさない。
  *
  * @param sourceText その日の出来事やユーザーとの会話から、印象に残ったことを書いた文。
  *                   おやすみポストの本文をそのまま渡す使い方を想定している。
@@ -75,16 +73,7 @@ export async function generateImage(
     writing?: ImageWriting;
   } = {},
 ): Promise<GeneratedImage | null> {
-  const route = resolveAiImageRoute("BSKY_IMAGE");
-
   try {
-    if (route.provider === "gemini") {
-      const data = await generateImageGemini(sourceText);
-      return data
-        ? await applyBotSignature({ data, mimeType: "image/png", width: 0, height: 0 }, maxBytes)
-        : null;
-    }
-
     if (!isImageGenConfigured()) {
       console.log("[INFO][IMGGEN] IMAGEGEN_BASE_URL が未設定なので画像生成をしない。");
       return null;

@@ -310,7 +310,6 @@ Nagi のリプライは**失敗するたびに段を上げる再試行ラダー*
 |---|---|---|
 | `gemini-lite` | `MODEL_GEMINI_LITE` | `gemini-2.5-flash-lite` |
 | `gemini-flash` | `MODEL_GEMINI_FLASH` | `gemini-2.5-flash` |
-| `gemini-image` | `MODEL_GEMINI_IMAGE` | `gemini-2.5-flash-image-preview` |（画像レジストリ専用）
 | `ollama-chat` | `OLLAMA_MODEL` | `hf.co/unsloth/gemma-4-12B-it-qat-GGUF:UD-Q4_K_XL` |
 | `ollama-embed` | `OLLAMA_EMBED_MODEL` | `snowflake-arctic-embed2` |
 | `ollama-translate` | `OLLAMA_TRANSLATION_MODEL` | → `OLLAMA_MODEL` → 指定Gemma 4 |
@@ -390,7 +389,10 @@ model: aiModel("NAGI_ANALYSIS"),
 | ルート名 | provider | モデルの持ち主 |
 | --- | --- | --- |
 | `image-local` | `local` | GPU 機のサイドカー（チェックポイントと LoRA のファイル名を持つ） |
-| `image-gemini` | `gemini` | `MODEL_GEMINI_IMAGE` |
+
+**画像生成はローカルだけ。** Gemini の画像生成（`image-gemini`、gemini-2.5-flash-image-preview）は
+費用が高すぎるので経路ごと削除した（#334）。`AI_ROUTE_BSKY_IMAGE=image-gemini` が残っていても
+警告を出してローカルで描く。
 
 | 機能キー | 既定 | 用途 |
 | --- | --- | --- |
@@ -408,17 +410,11 @@ LLM 呼び出しはしない。
 3人目は捨てて warn を出す（`MAX_GIRLS`）。予定表は3人同伴の日を作るが、左右2分割の領域を
 3分割すると 1216x832 では1人ぶんの幅が足りずキャラが崩れる。
 
-### Gemini へ自動フォールバックしない
+### Gemini へは戻さない
 
-2025-09 に費用の問題で止めた経路（`ea19880` / `ccf265d`）なので、
-サイドカーが落ちても**自動では Gemini に戻らない**。戻すときは明示する。
-
-```
-AI_ROUTE_BSKY_IMAGE=image-gemini
-```
-
-自動で戻すと、サイドカーが落ちている間ずっと課金され、**しかも絵は出続けるので気付けない**。
-落ちたときは絵を出さないほうがマシ、という判断。
+サイドカーが落ちたら絵を添えない。課金経路へ逃がす口はコードに無い。
+以前は `AI_ROUTE_BSKY_IMAGE=image-gemini` の1行で、おやすみポスト・ひとりごと・お絵描きの
+すべてが Gemini の画像生成に乗った。戻す道を残さないために削除した（#334）。
 
 ### 生成された絵の行き先
 
@@ -434,3 +430,73 @@ Leaflet の日記が Bluesky 側のおやすみポストの副作用として発
 
 `pub.leaflet` の `coverImage` は **1,000,000 バイト上限**の blob。
 サイドカーに上限を渡して、品質を落としながら収めさせている（実測 229KB 程度）。
+
+---
+
+## Gemini ハイブリッド（#334）
+
+**ほぼすべてをローカルで生成し、返信キューが超混雑したときだけ、その返信を Gemini で書く。**
+対象はいま **Nagi の返信だけ**（Bluesky の返信は対象外）。実装は
+`packages/shared-configs/src/config/aiHybrid.ts`（設定と判定）と
+`apps/nagi_bot_server/src/nagiAiHybrid.ts`（DB を読む側）。
+
+### 絶対条件
+
+- **Gemini はテキスト生成だけ。画像生成には使わない。** 画像生成のためのテキスト処理
+  （`BSKY_IMAGE_PROMPT`・`BSKY_IMAGE_INSPECT`・`BSKY_DRAWING_REQUEST`・`NAGI_DRAWING_GIFT`・
+  `BIORHYTHM_SPRITE_SCENE`・`NAGI_EMOJI_CAPTION`）も、許可リストに書くと設定ミスとして off に倒れる。
+- **規約の改定前は外へ送らない。** `AI_HYBRID_REQUIRED_TERMS_VERSION`（コードの定数）が `null` の間は、
+  `AI_HYBRID=auto|on` でも observe として動く。環境変数だけでは有効にできない。規約を改定して
+  `NAGI_TERMS_VERSION` を上げる PR で、この定数へ同じ版を書く。送るのは、その版以降に同意した人の返信だけ。
+- **常にローカル**：18歳未満（Nagi の申告、または Bluesky の `is_u18`）、年齢未確認（未申告）、
+  非公開投稿（こっそり、ルートがこっそりのスレッド、AppView にしか無い投稿、3行日記など Nagi の投稿以外、
+  まだ取り込まれていない投稿）。年齢未確認は、規約の改定まで安全側に倒してローカル。
+- Grounding に Gemini は使わない。Gemini へ回すときも、その場調べの材料は自前の Grounding
+  （SearXNG とリンクの本文）で指示側へ入れ、Google Search / URL Context のツールは送らない。
+  ユーザ投稿がプロンプトのいちばん後ろに来る並びも変わらない。添付画像は投稿の一部として送る。
+
+### 判定
+
+混雑は「自分以外の未処理が `AI_HYBRID_QUEUE_THRESHOLD` 件**超**」または「処理できる状態に
+なってから `AI_HYBRID_WAIT_SECONDS` 秒**超**」。返信ワーカーが1件を掴んだ時点で測る。
+
+| モード | 混雑時 | 外部送信 |
+|---|---|---|
+| `off` | 何もしない | しない |
+| `observe`（既定） | `nagi.ai_hybrid_events` に「送るはずだった」ことと理由・送れない理由を記録 | しない |
+| `auto` | 送れる返信は Gemini で書く | する（規約の改定後だけ） |
+| `on` | 混雑に関係なく、送れる返信は Gemini で書く | する（規約の改定後だけ） |
+
+- 1日（直近24時間）の上限 `AI_HYBRID_DAILY_LIMIT` を超えたらローカルで続ける（定型文には落とさない）。
+  数えるのは送った回数（失敗も含む）。台帳は `nagi.ai_hybrid_events` の `outcome in ('gemini','gemini_failed')`。
+- Gemini が失敗したら**再試行せず**、その返信をすぐローカルで作り直す。連続で
+  `AI_HYBRID_FAILURE_LIMIT` 回失敗したら `AI_HYBRID_COOLDOWN_SECONDS` 秒は回さない。
+- 判定そのものが落ちてもローカルで続ける。
+
+### 環境変数
+
+**どれか1つでも不正な値なら、ハイブリッド全体を off に倒す**（起動時に `[WARN][AI_HYBRID]`）。
+
+| 変数 | 既定 | 意味 |
+|---|---|---|
+| `AI_HYBRID` | `observe` | `off` / `observe` / `auto` / `on` |
+| `AI_HYBRID_FEATURES` | `NAGI_REPLY` | 対象（許可リスト） |
+| `AI_HYBRID_QUEUE_THRESHOLD` | `10` | キューの長さの閾値 |
+| `AI_HYBRID_WAIT_SECONDS` | `120` | 待ちの閾値（秒） |
+| `AI_HYBRID_DAILY_LIMIT` | `130` | Gemini へ送る回数の上限（直近24時間） |
+| `AI_HYBRID_ROUTE` | `35-lite-standard` | 回す先（Gemini のテキストルート） |
+| `AI_HYBRID_FAILURE_LIMIT` | `5` | 連続失敗でこの回数に達したら止める |
+| `AI_HYBRID_COOLDOWN_SECONDS` | `600` | 止める時間 |
+| `AI_HYBRID_GEMINI_TIMEOUT_SECONDS` | `20` | Gemini 1回の待ち時間の上限 |
+
+### 観察期間の集計
+
+```sql
+-- 日ごとに、送るはずだった件数と理由、送れない理由
+select date_trunc('day', created_at) as day, outcome, reasons, blockers, count(*)
+from nagi.ai_hybrid_events
+group by 1, 2, 3, 4 order by 1, 2;
+```
+
+`blockers` が空の `observed` が、auto にしたとき実際に Gemini へ送る件数の見込み。
+返信の総数は `nagi.bot_reply_jobs` から数える。行は30日で消える。
