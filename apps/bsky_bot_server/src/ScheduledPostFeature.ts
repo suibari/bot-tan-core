@@ -112,9 +112,18 @@ export async function buildScheduledExternal(
 const IMAGE_BLOB_MAX_BYTES = 1_000_000;
 const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
-/** 画像を付けるのはおはよう・気まぐれだけ（おやすみの絵は Leaflet の日記にだけ使う）。 */
+/** request.image を付けるのはおはよう・気まぐれだけ（おやすみの image は Leaflet の日記にだけ使う）。 */
 export function attachesScheduledImage(kind: ScheduledPostRequest["kind"]): boolean {
   return kind === "morning" || kind === "whimsical";
+}
+
+/**
+ * Bluesky の投稿に付ける絵。おはよう・気まぐれは `image`（いまのbotたん）、おやすみは
+ * `spriteImage`（いまのbotたんの寝姿、#353）。おやすみの `image`（その日の絵）は決して返さない。
+ */
+export function scheduledPostImage(request: ScheduledPostRequest): ScheduledPostImage | undefined {
+  if (request.kind === "good-night") return request.spriteImage;
+  return attachesScheduledImage(request.kind) ? request.image : undefined;
 }
 
 /**
@@ -176,11 +185,12 @@ export async function publishScheduledPost(
   //
   // おやすみの絵（botたんが1日1枚描く絵）は、**Nagi と Leaflet には出すが Bluesky には出さない**
   // という決めになっている。この経路が受け取るのは、Leaflet の日記が Bluesky 側のおやすみポストの
-  // 副作用として発行されているから。Bluesky に付けるのは、おはよう・気まぐれの「いまのbotたん」の
-  // 1枚絵だけ（#338）。
+  // 副作用として発行されているから。Bluesky に付けるのは「いまのbotたん」の1枚絵だけで、
+  // おはよう・気まぐれは image、おやすみは別フィールドの spriteImage で受け取る（#338、#353）。
   // 画像とカードはリトライの外で一度だけ作る（失敗のたびに孤児 blob を増やさない）。
-  const image = request.image && attachesScheduledImage(request.kind)
-    ? await (dependencies.uploadImage ?? uploadScheduledImage)(request.image)
+  const postImage = scheduledPostImage(request);
+  const image = postImage
+    ? await (dependencies.uploadImage ?? uploadScheduledImage)(postImage)
     : undefined;
   const external = request.external ? await buildScheduledExternal(request.external) : undefined;
   // Bluesky の投稿は画像とリンクカードを同時に持てない。両方あるときは、1本目に絵（まず botたんの

@@ -165,7 +165,8 @@ for (const withVideo of [true, false]) {
           bsky: {
             text: "日本語の生成本文",
             nagiLink: { label: "🌐 English" },
-            ...(withImage ? { image } : {}),
+            // image（その日の絵）は Leaflet の日記用、spriteImage（いまのbotたん）が投稿に付く（#353）
+            ...(withImage ? { image, spriteImage: sleepSprite } : {}),
             ...(withVideo
               ? { nightVideo }
               : {}),
@@ -236,9 +237,40 @@ test("おやすみ：その日の絵（AI 生成）は Nagi と Leaflet 用の b
   assert.deepEqual(request.contentByTarget.nagi?.image, image);
   // Bluesky サーバは受け取ったおやすみの絵を Leaflet の日記にだけ使う（投稿には付けない）
   assert.deepEqual(request.contentByTarget.bsky?.image, image);
-  // いまのbotたんは Nagi・Bluesky には渡さない
+  // いまのbotたんは image としては Nagi・Bluesky に渡さない
   for (const target of ["bsky", "nagi"] as const) {
     assert.notDeepEqual(request.contentByTarget[target]?.image, sleepSprite);
+  }
+});
+
+test("おやすみ：いまのbotたん（寝姿）は Bluesky に spriteImage で渡す。その日の絵とは混ざらない（#353）", () => {
+  const nightVideo = { uri: "at://did:plc:bot/app.bsky.feed.post/video", cid: "video-cid" };
+  const request = buildGoodNightPostRequest({ generated, nightVideo, image, sprite: sleepSprite });
+  const plain = buildGoodNightPostRequest({ generated, nightVideo, image, sprite: null });
+  assert.deepEqual(request.contentByTarget.bsky, { ...plain.contentByTarget.bsky, spriteImage: sleepSprite });
+  assert.deepEqual(request.contentByTarget.bsky?.image, image);
+  // Fediverse・Nagi は従来どおり（spriteImage を持たない）
+  assert.deepEqual(request.contentByTarget.fedi, { text: "日本語の生成本文", image: sleepSprite, nightVideo });
+  assert.deepEqual(request.contentByTarget.nagi, plain.contentByTarget.nagi);
+  for (const target of ["fedi", "nagi"] as const) {
+    assert.ok(!("spriteImage" in request.contentByTarget[target]!));
+  }
+  // その日の絵が無い日でもドット絵だけは渡す
+  const spriteOnly = buildGoodNightPostRequest({ generated, sprite: sleepSprite });
+  assert.deepEqual(spriteOnly.contentByTarget.bsky?.spriteImage, sleepSprite);
+  assert.ok(!("image" in spriteOnly.contentByTarget.bsky!));
+  // ドット絵が無い日はキーごと持たない
+  assert.ok(!("spriteImage" in plain.contentByTarget.bsky!));
+});
+
+test("おはよう・気まぐれは spriteImage を使わない（従来どおり image）", () => {
+  for (const request of [
+    buildMorningPostRequest(generated, sprite),
+    buildWhimsicalPostRequest({ generated, song, isJapanesePost: true, sprite }),
+  ]) {
+    for (const target of ["bsky", "fedi", "nagi"] as const) {
+      assert.ok(!("spriteImage" in request.contentByTarget[target]!));
+    }
   }
 });
 
@@ -247,6 +279,7 @@ test("おやすみ：ドット絵が間に合わない日は、その日の絵�
   const request = buildGoodNightPostRequest({ generated, nightVideo, image, sprite: null });
   assert.deepEqual(request.contentByTarget.fedi, { text: "日本語の生成本文", nightVideo });
   assert.ok(!("image" in request.contentByTarget.fedi!));
+  assert.ok(!("spriteImage" in request.contentByTarget.bsky!));
 });
 
 // --- 気まぐれの Nagi の場面絵（#345） ---
