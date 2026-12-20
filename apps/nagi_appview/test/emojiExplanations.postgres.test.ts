@@ -29,8 +29,8 @@ const reports = await import("../src/queries/reports.js");
 type Versions = { short: { ja: string; en: string }; long: { ja: string; en: string } };
 const GOOD: Versions = {
   short: {
-    ja: "うれしい気持ちを伝えたいときに使う絵文字だよ。",
-    en: '"Ureshii" means "happy." Use it when something makes you smile.',
+    ja: "うれしい気持ちを伝えたいときに使う絵文字だよ。笑顔の猫のように、喜びをそのまま届けたい場面で使ってね。",
+    en: '"Ureshii" means "happy." Use it when something makes you smile and you want to share that bright, cheerful feeling with everyone.',
   },
   long: {
     ja: "うれしい気持ちを伝えたいときに使う絵文字だよ。わたしもいっしょに喜んじゃう！",
@@ -49,7 +49,7 @@ let writeReply: Versions = GOOD;
 const HELD: Versions = {
   short: {
     ja: "海外の掲示板で使われるネットスラングで、人をからかうときに使うよ。",
-    en: "This is internet slang from anime forums, used to tease someone.",
+    en: "This is internet slang from anime forums, used to tease someone in a mocking way when a picture or comment is posted.",
   },
   long: {
     ja: "海外の掲示板で使われるネットスラングだよ。女の子のように見える男の子のことを指すときに使うんだ。",
