@@ -22,6 +22,7 @@
  */
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import type { LanguageName } from "@bsky-affirmative-bot/shared-configs";
+import { inspectImageStructure } from "./imageStructure.js";
 
 /** 全体像の長辺。実効解像度の頭打ち（896相当）より少しだけ上に置く。 */
 const WHOLE_MAX_LONG_SIDE = 1024;
@@ -38,34 +39,10 @@ const JPEG_QUALITY = 0.85;
  *
  * `@napi-rs/canvas` の `loadImage` は**壊れた入力で reject せず永久に固まる**
  * （実測: `Buffer.from([1,2,3])` を渡すと settle しない）。ここを素通しすると
- * 画像1枚で返信生成が止まったままになる。下の署名判定が第一のガードで、
+ * 画像1枚で返信生成が止まったままになる。`inspectImageStructure` が第一のガードで、
  * これは未知の破損パターン向けの保険。
  */
 const DECODE_TIMEOUT_MS = 10_000;
-
-/**
- * 署名で扱える形式かを見る。拡張子や Content-Type ではなく実バイトで判定する
- * （PDS の mimeType は投稿側の申告なので当てにならない）。
- */
-function isDecodableImage(buffer: Buffer): boolean {
-  if (buffer.length < 12) return false;
-  // PNG
-  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
-    return true;
-  // JPEG
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return true;
-  // GIF
-  if (buffer.subarray(0, 6).toString("latin1").match(/^GIF8[79]a$/)) return true;
-  // RIFF....WEBP
-  if (
-    buffer.subarray(0, 4).toString("latin1") === "RIFF" &&
-    buffer.subarray(8, 12).toString("latin1") === "WEBP"
-  )
-    return true;
-  // ISO-BMFF (AVIF / HEIC)
-  if (buffer.subarray(4, 8).toString("latin1") === "ftyp") return true;
-  return false;
-}
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -77,11 +54,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 /**
- * 署名判定とタイムアウトを挟んでデコードする。prepareModelImages 以外で画像を開くときもこれを通す
- * （`loadImage` は壊れた入力で固まる）。
+ * 構造の検証とタイムアウトを挟んでデコードする。`loadImage` を直に呼ばず、画像を開くときは必ずこれを通す。
+ *
+ * `loadImage` は壊れた入力で固まるだけでなく、**途中で切れた PNG・JPEG・WebP や HEIC では
+ * プロセスごと落ちる**（SIGSEGV、#343）。try/catch でもタイムアウトでも防げないので、
+ * `inspectImageStructure` が通した入力だけを渡す。通らなければ `InvalidImageStructureError` を投げる。
  */
 export async function decodeImageSafely(buffer: Buffer) {
-  if (!isDecodableImage(buffer)) throw new Error("unrecognised image signature");
+  inspectImageStructure(buffer);
   return withTimeout(loadImage(buffer), DECODE_TIMEOUT_MS, "loadImage");
 }
 
@@ -223,10 +203,7 @@ export async function prepareModelImages(
   } = {},
 ): Promise<PreparedImage[]> {
   try {
-    if (!isDecodableImage(buffer)) {
-      throw new Error("unrecognised image signature");
-    }
-    const source = await withTimeout(loadImage(buffer), DECODE_TIMEOUT_MS, "loadImage");
+    const source = await decodeImageSafely(buffer);
     const sourceWidth = source.width;
     const sourceHeight = source.height;
     if (!sourceWidth || !sourceHeight) throw new Error("decoded image has no size");
@@ -313,8 +290,8 @@ export function tileLabel(
  * 外部の画像を blob の上限に収める（リンクカードのサムネ向け）。
  *
  * 上限以下ならそのまま返す。超えていれば長辺を縮めた JPEG にし、それでも超えるなら
- * もう一段縮める。デコードは prepareModelImages と同じく署名判定とタイムアウトで守る
- * （`loadImage` は壊れた入力で固まる）。収められなければ undefined（サムネ無しで出す）。
+ * もう一段縮める。デコードは prepareModelImages と同じく decodeImageSafely で守る
+ * （`loadImage` は壊れた入力で固まる・落ちる）。収められなければ undefined（サムネ無しで出す）。
  */
 export async function shrinkImageToBytes(
   buffer: Buffer,
@@ -325,8 +302,7 @@ export async function shrinkImageToBytes(
     return { data: buffer, mimeType };
   }
   try {
-    if (!isDecodableImage(buffer)) return undefined;
-    const source = await withTimeout(loadImage(buffer), DECODE_TIMEOUT_MS, "loadImage");
+    const source = await decodeImageSafely(buffer);
     if (!source.width || !source.height) return undefined;
     for (const longSide of [1600, 1000, 640]) {
       const { width, height } = scaleToLongSide(source.width, source.height, longSide);
