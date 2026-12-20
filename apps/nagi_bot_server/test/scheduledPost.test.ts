@@ -156,3 +156,26 @@ test("気まぐれ：紹介する Nagi のニュースを #quote で埋め込む
     record: { uri: "at://did:plc:bot/com.suibari.nagi.news/3news", cid: "bafynews" },
   });
 });
+
+test("気まぐれ：場面絵（#345）はニュースの #quote と同居する", async (t) => {
+  let record: any;
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response("{}", { headers: { "content-type": "application/json" } }));
+  t.mock.method(agent, "uploadBlob", async () => ({ data: { blob } }));
+  t.mock.method(agent.api.com.atproto.repo, "createRecord", async (params: any) => {
+    record = params.record;
+    return { data: { uri: "at://did:plc:bot/com.suibari.nagi.post/new", cid: "new-cid" } };
+  });
+  await publishScheduledPost({
+    kind: "whimsical",
+    text: "ニュースだよ！みんなは最近どう？",
+    langs: ["ja"],
+    image: { dataBase64: "c3R1Yg==", mimeType: "image/png", width: 1024, height: 1024, alt: "全肯定botたんの気まぐれのひとコマ。" },
+    quote: { uri: "at://did:plc:bot/com.suibari.nagi.news/3news", cid: "bafynews" },
+  });
+  assert.equal(record.embed.$type, "com.suibari.nagi.post#quote");
+  assert.deepEqual(record.embed.record, { uri: "at://did:plc:bot/com.suibari.nagi.news/3news", cid: "bafynews" });
+  assert.equal(record.embed.images.length, 1);
+  assert.equal(record.embed.images[0].alt, "全肯定botたんの気まぐれのひとコマ。");
+  assert.deepEqual(record.embed.images[0].aspectRatio, { width: 1024, height: 1024 });
+});

@@ -655,7 +655,10 @@ export class BiorhythmManager extends EventEmitter {
         if (probability < this.getEnergy || process.env.NODE_ENV === "development") {
           console.log(`[INFO][BIORHYTHM] post and decrease energy!`);
           postedOtherThisStep = true;
-          await postWhimsical(this.getMood, botContext, pendingSprite);
+          await postWhimsical(this.getMood, botContext, pendingSprite, {
+            status: this.status,
+            schoolNap: this.schoolNap.active,
+          });
           await this.changeEnergy(-6000);
         }
       }

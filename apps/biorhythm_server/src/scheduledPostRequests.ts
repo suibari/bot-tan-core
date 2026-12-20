@@ -31,6 +31,11 @@ export function fediScheduledText(...parts: (string | undefined | null)[]): stri
  * `sprite` は「いまのbotたん」のドット絵を空に載せた1枚絵（scheduledSpriteImage.ts）。
  * Bluesky と Fediverse にだけ付ける。Nagi には付けない（Nagi の中では「いまのbotたん」の
  * カードで常に見えているため。#338）。
+ *
+ * 気まぐれの `nagiImage` は suibariLoRA の場面絵（#345、whimsicalSceneImage.ts）。こちらは
+ * **Nagi にだけ**付ける。上の「カードで見えている」はドット絵の話で、AI の場面絵には当てはまらない
+ * （2026-12-20 オーナー決定で取り消し）。AI 生成絵は Nagi に閉じるので Bluesky・Fediverse には渡さない。
+ * おはようには場面絵を付けない。
  */
 export function buildMorningPostRequest(
   generated: GeneratedTexts,
@@ -82,8 +87,10 @@ export function buildWhimsicalPostRequest(params: {
   news?: ScheduledPostNews | null;
   /** いまのbotたんの1枚絵。Bluesky と Fediverse にだけ付ける（buildMorningPostRequest と同じ）。 */
   sprite?: ScheduledPostImage | null;
+  /** 毎回描く場面絵（AI 生成、#345。描けなかった回は無い）。Nagi にだけ付ける。ニュースの引用（#quote）と同居する。 */
+  nagiImage?: ScheduledPostImage | null;
 }): ScheduledPostPublishRequest {
-  const { generated, song, isJapanesePost, news, sprite } = params;
+  const { generated, song, isJapanesePost, news, sprite, nagiImage } = params;
   const moodSong = song ? `MyMoodSong:\n${song.title} - ${song.artist}\n${song.url}` : "";
   const texts = buildWhimsicalPostTexts({
     textJa: generated.textJa,
@@ -117,6 +124,7 @@ export function buildWhimsicalPostRequest(params: {
         langs: ["ja"],
         translations: [{ lang: "en", text: texts.nagiEn }],
         ...(news ? { quote: { uri: news.uri, cid: news.cid } } : {}),
+        ...(nagiImage ? { image: nagiImage } : {}),
       },
     },
   };

@@ -73,8 +73,29 @@ export async function generateImage(
      * MOSS だけが読む。SDXL は文字を書けないので無視する。
      */
     writing?: ImageWriting;
+    /**
+     * 検査不合格時の描き直しの上限。`IMAGEGEN_INSPECT_REDRAWS`（既定2）より**少なくするときだけ**効く。
+     * 省けば従来どおり env の値（おやすみ・お絵描き・ひとりごとはこちら）。気まぐれの場面絵は1（#345）。
+     */
+    maxRedraws?: number;
+    /**
+     * 打ち切り時刻（epoch ms）。省けば締め切りなし（従来どおり）。
+     * 渡すと、描き始める前に残り時間を見て、足りなければ描かずに null を返す。サイドカーへの
+     * リクエストも残り時間で切る。締め切りを過ぎてから描き上がった絵も null（呼び出し側は絵なしで投稿する）。
+     */
+    deadline?: number;
+    /**
+     * 1枚描いて検査するのに要る残り時間（ms）。deadline があるときだけ効く。これを切っていたら
+     * 描き始めない（1枚目も描き直しも）。**クライアントが接続を切ってもサイドカーの生成が止まる保証は無い**ので、
+     * 間に合わない絵は始めないのが GPU を占有し続けないための本筋。
+     */
+    minAttemptMs?: number;
   } = {},
 ): Promise<GeneratedImage | null> {
+  const { deadline } = options;
+  const minAttemptMs = Math.max(0, options.minAttemptMs ?? 0);
+  /** 残り時間（ms）。締め切りが無ければ Infinity。 */
+  const remaining = () => (deadline === undefined ? Infinity : deadline - Date.now());
   const route = resolveAiImageRoute("BSKY_IMAGE");
 
   try {
@@ -122,8 +143,21 @@ export async function generateImage(
     );
     // 描き直しは requestImage の「リトライしない」とは別物。あちらはサイドカーの失敗で、
     // ここは描けた絵が検査で落ちた場合。シードはサイドカーが毎回変えるので別の絵になる。
-    const redraws = imageInspectionRedraws();
+    const redraws = Math.min(
+      imageInspectionRedraws(),
+      options.maxRedraws !== undefined && Number.isFinite(options.maxRedraws)
+        ? Math.max(0, Math.floor(options.maxRedraws))
+        : Infinity,
+    );
     for (let attempt = 0; attempt <= redraws; attempt++) {
+      const left = remaining();
+      if (left <= 0 || left < minAttemptMs) {
+        console.log(
+          `[INFO][IMGGEN] 残り ${Math.max(0, Math.round(left / 1000))} 秒では描き切れないので` +
+            (attempt === 0 ? "描かない。" : "描き直さない。"),
+        );
+        return null;
+      }
       const generated = await requestImage({
         prompt: built.prompt,
         negativePrompt: built.negativePrompt,
@@ -134,6 +168,7 @@ export async function generateImage(
         engine: built.engine,
         checkpoint: built.checkpoint,
         ...(maxBytes ? { maxBytes } : {}),
+        ...(deadline !== undefined ? { timeoutMs: left } : {}),
       });
       if (!generated) return null;
 
@@ -141,6 +176,10 @@ export async function generateImage(
       // 書かせた言葉があれば、その文字が正しく読めるかも見る（#327）。
       const words = moss ? (built as BuiltMossPrompt).words : undefined;
       const inspection = await inspectGeneratedImage(generated, { words });
+      if (remaining() <= 0) {
+        console.log("[INFO][IMGGEN] 締め切りを過ぎたので、描けた絵は添えない。");
+        return null;
+      }
       if (inspection.ok) {
         if (words && inspection.texts) {
           console.log(`[INFO][IMGGEN_INSPECT] 文字を確認した: expected="${words}" saw=${JSON.stringify(inspection.texts)}`);
