@@ -3,9 +3,8 @@
 # 現行から増やしたのは KillMode=mixed と TimeoutStopSec だけで、どちらも任意（README.md）。
 
 [Unit]
-Description=GitHub webhook (bot-tan-core deploy / bsky feeds)
-Wants=network-online.target
-After=network-online.target
+Description=GitHub Webhook Server
+After=network.target
 
 [Service]
 User=suibari
@@ -13,8 +12,8 @@ WorkingDirectory=/opt/github-webhook
 # 現行の中身は GOAT_USERNAME / GOAT_PASSWORD だけ。webhook の秘密は無くても動く。
 # 署名検証を有効にするときだけ GITHUB_WEBHOOK_SECRET を足す（README.md の任意の手順）。
 EnvironmentFile=/opt/github-webhook/deploy.env
-# goat 0.2.10 を使うため linuxbrew の bin を先頭に置く（docs/atproto-spaces-migration.md）。先頭より後ろは現行の値に合わせる。
-Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+# goat 0.2.10 を使うため linuxbrew の bin を先頭に置く（docs/atproto-spaces-migration.md）。
+Environment="PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 ExecStart=/opt/github-webhook/venv/bin/uvicorn webhook_server:app --host 127.0.0.1 --port 9000
 Restart=always
 # 任意。止めるときはまず uvicorn にだけ SIGTERM を送り、別セッションで動いているデプロイは

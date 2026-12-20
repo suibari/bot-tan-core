@@ -14,7 +14,8 @@ main への push を GitHub Webhook で受けて、リポジトリごとの反�
 - unit（`github-webhook.service`）:
   - `User=suibari`、`WorkingDirectory=/opt/github-webhook`、`Restart=always`
   - `EnvironmentFile=/opt/github-webhook/deploy.env`（中身は `GOAT_USERNAME` / `GOAT_PASSWORD` だけ。webhook の秘密は無い）
-  - PATH の先頭が `/home/linuxbrew/.linuxbrew/bin`（goat 0.2.10）
+  - `Description=GitHub Webhook Server`、`After=network.target`
+  - `Environment="PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"`（先頭の linuxbrew は goat 0.2.10 のため）
   - `ExecStart=/opt/github-webhook/venv/bin/uvicorn webhook_server:app --host 127.0.0.1 --port 9000`
 - ref が `refs/heads/main` のときだけ、`repository.name` で3つに分ける。
 
@@ -43,8 +44,9 @@ main への push を GitHub Webhook で受けて、リポジトリごとの反�
 SIGTERM を受けた deploy.sh は段階名つきでタイムアウトを知らせる。SIGKILL まで要ったときだけ、この
 サーバが `deploy-notify.sh` で知らせる。フィードの失敗は通知せず、ログ（`journalctl -u github-webhook`）だけ。
 
-依存は標準ライブラリだけ（ASGI アプリを直接書いている）。本番の venv にある uvicorn でそのまま動く
-（venv の FastAPI は使わなくなるが、消さなくてよい）。
+依存は標準ライブラリだけ（ASGI アプリを直接書いている）。本番の venv（Python 3.11.2 / uvicorn 0.34.2、
+確認済み）にある uvicorn でそのまま動く。同じ組み合わせ（Python 3.11 / uvicorn 0.34.2）でテストと起動を確かめている。
+venv の FastAPI は使わなくなるが、消さなくてよい。
 
 ### 環境変数
 
