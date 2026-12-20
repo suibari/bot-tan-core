@@ -282,6 +282,25 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 - デプロイ（`scripts/deploy.sh`）は、変更のあったワークスペースとそれに依存するアプリだけを
   再起動する。テスト・文書・`scripts/` だけの変更では再起動しない。
 
+## デプロイ（deploy.sh と GitHub Webhook）
+
+デプロイは GitHub Webhook（`scripts/github-webhook/webhook_server.py`、本番は `/opt/github-webhook/`）が
+main への push を受けて `scripts/deploy.sh` を回す。TTY も stdin も無い（#347）。
+
+- **入力を待つ処理を足さない。** `drizzle:push` は120秒（`DRIZZLE_PUSH_TIMEOUT_SEC`）で子プロセスごと止める。
+  drizzle-kit の確認プロンプトに `--force`（自動承認）で答えないこと（オーナー決定）。プロンプト自体を
+  出さない回避策は `prepareDrizzlePush.mjs`。
+- **差分の基準は最後に成功した SHA**（`.git/bot-tan-deploy/last-success-sha`）で、pull の前後ではない。
+  失敗後の再実行は、成功 SHA からの差分で push・再起動をやり直す。状態ファイルが無い・壊れている・
+  その SHA が main の祖先でないときは、全部やる。
+- 差分で決まる処理を足したら、失敗したときに成功 SHA を進めないこと（進めると再実行の差分から消える）。
+  差分に関係なく毎回走る処理（お知らせのレコード、検索 gateway のイメージ確認）は進めてよい。
+- 段階を足したら `STAGE` を更新する。失敗通知に「どこで落ちたか」として出る。
+- 通知は `scripts/deploy-notify.sh` を `notify` 経由で呼ぶ。通知の失敗でデプロイの結果を変えない。
+  `OPS_DISCORD_WEBHOOK_URL` は秘密情報なので、引数・ログ・通知文に出さない（curl へは標準入力で渡す）。
+- `webhook_server.py` を変えたら、本番の `/opt/github-webhook/` へ手で反映する（`scripts/github-webhook/README.md`）。
+  deploy.sh は自分を動かしているサーバを置き換えない。
+
 ## Nagi AppView の役割分担（API / indexer）
 
 **AppView は API（`nagi-appview-api-1` / `-2`）と indexer（`nagi-appview-indexer`）に分かれる
