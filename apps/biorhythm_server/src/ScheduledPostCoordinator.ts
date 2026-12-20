@@ -577,7 +577,7 @@ export function nightVideoPickedPost(
   };
 }
 
-export async function postGoodNight(currentMood: string, botContext?: BotContext) {
+export async function postGoodNight(currentMood: string, botContext?: BotContext, sprite?: PendingMoodSprite) {
   let currentFollowers = 0;
   try {
     const actor = process.env.BSKY_DID;
@@ -650,9 +650,14 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
     // 絵は1日1枚ここだけで作る。本文が確定してから作るので、絵と文がずれない。
     const image = await buildGoodNightImage(generated.textJa, botContext);
 
+    // Misskey に添えるいまのbotたん（寝姿のドット絵）。その step で積んだ行を待つ（積んでから最大150秒）。
+    // その日の絵を描いているあいだに描き上がっていることが多い。間に合わなければ絵なし（動画と本文）。
+    const spriteImage = await buildScheduledSpriteImage(sprite);
+
     const request = buildGoodNightPostRequest({
       generated,
       image,
+      sprite: spriteImage,
       nightVideo: nightVideo ? { uri: nightVideo.post_uri, cid: nightVideo.post_cid } : null,
     });
     const results = await publish(request);

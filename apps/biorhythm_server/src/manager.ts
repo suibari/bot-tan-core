@@ -588,7 +588,7 @@ export class BiorhythmManager extends EventEmitter {
       // 活動ログをDBに保存
       await MemoryService.addBiorhythmHistory(this.status, status_text, status_text_en, Math.round(this.getEnergy));
       // Nagi の「いまのbotたん」のドット絵を描き直す（moodSpriteWorker.ts）。積むだけで、描くのはワーカー。
-      // この step でおはよう・気まぐれを出すなら、この行の描き上がりを待って添える（#338）
+      // この step でおはよう・気まぐれ・おやすみ（Misskey だけ）を出すなら、この行の描き上がりを待って添える（#338）
       const pendingSprite = await enqueueMoodSpriteSafely(this.status, status_text, this.schoolNap.active);
 
       // 定期ポストへ渡す記憶。bot-runtime の getBotContext() は TTL 5分キャッシュを持つので
@@ -621,7 +621,7 @@ export class BiorhythmManager extends EventEmitter {
       })) {
         console.log(`[INFO][BIORHYTHM] post goodnight!`);
         postedOtherThisStep = true;
-        await postGoodNight(this.getMood, botContext);
+        await postGoodNight(this.getMood, botContext, pendingSprite);
         await this.setGoodNightPostDate(today);
       }
 

@@ -134,9 +134,9 @@ function numberedRecorder(overrides: Partial<Parameters<typeof publishFediSchedu
 const nightUpload = {
   data: mp4, name: "bottan-night-7.mp4", mimeType: "video/mp4", comment: "夜の動画", timeoutMs: 300_000,
 };
-const dayImageUpload = { data: png, name: "bottan-good-night-7.png", mimeType: "image/png", comment: sprite.alt };
+const sleepSpriteUpload = { data: png, name: "bottan-good-night-7.png", mimeType: "image/png", comment: sprite.alt };
 
-test("おやすみ：その日の絵 → 夜の動画の順に上げ、その順で fileIds を付けて出す", async () => {
+test("おやすみ：いまのbotたんの1枚絵（寝姿）→ 夜の動画の順に上げ、その順で fileIds を付けて出す", async () => {
   const { deps, calls, uploads, notes } = numberedRecorder();
   const outcome = await publishFediScheduledPost(
     { kind: "good-night", text: "おやすみ", nightVideo, image: sprite },
@@ -144,7 +144,7 @@ test("おやすみ：その日の絵 → 夜の動画の順に上げ、その順
   );
   assert.equal(outcome.status, 200);
   assert.deepEqual(calls, ["upload", `fetch:${nightVideo.uri}`, "upload", "note"]);
-  assert.deepEqual(uploads, [dayImageUpload, nightUpload]);
+  assert.deepEqual(uploads, [sleepSpriteUpload, nightUpload]);
   assert.deepEqual(notes, [{ text: "おやすみ", fileIds: ["file-1", "file-2"] }]);
 });
 
@@ -157,7 +157,7 @@ test("おやすみ：絵の無い日は動画だけ、動画の無い日は絵�
   const imageOnly = numberedRecorder();
   await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", image: sprite }, imageOnly.deps);
   assert.deepEqual(imageOnly.calls, ["upload", "note"]);
-  assert.deepEqual(imageOnly.uploads, [dayImageUpload]);
+  assert.deepEqual(imageOnly.uploads, [sleepSpriteUpload]);
   assert.deepEqual(imageOnly.notes, [{ text: "おやすみ", fileIds: ["file-1"] }]);
 });
 

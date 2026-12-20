@@ -125,9 +125,12 @@ export function buildWhimsicalPostRequest(params: {
 export function buildGoodNightPostRequest(params: {
   generated: GeneratedTexts;
   nightVideo?: { uri: string; cid: string } | null;
+  /** その日の絵（AI 生成）。Nagi と Leaflet の日記にだけ使う。 */
   image?: ScheduledPostImage | null;
+  /** いまのbotたんの1枚絵（寝姿のドット絵）。Fediverse にだけ付ける。 */
+  sprite?: ScheduledPostImage | null;
 }): ScheduledPostPublishRequest {
-  const { generated, nightVideo, image } = params;
+  const { generated, nightVideo, image, sprite } = params;
   const texts = buildGoodNightPostTexts({
     textJa: generated.textJa,
     textEn: generated.textEn,
@@ -145,12 +148,13 @@ export function buildGoodNightPostRequest(params: {
           ? { nightVideo: { uri: nightVideo.uri, cid: nightVideo.cid } }
           : {}),
       },
-      // Nagi と同じく、その日の絵と夜の動画を添える（絵 → 動画の順）。動画は Fediverse サーバが
-      // PDS から mp4 を取って上げ直す。#338 の希望表では動画だけだったが、2026-12-20 の
-      // オーナー決定で Nagi と同じ絵＋動画にした。
+      // いまのbotたんの1枚絵（おはよう・気まぐれと同じ経路。就寝時なので寝姿）と夜の動画を添える
+      // （絵 → 動画の順）。動画は Fediverse サーバが PDS から mp4 を取って上げ直す。
+      // **その日の絵（image）は渡さない。** AI 生成のその日の絵は Nagi（と Leaflet の日記）に閉じる
+      // （2026-12-20 オーナー決定、#338）。
       fedi: {
         text: fediScheduledText(generated.textJa),
-        ...(image ? { image } : {}),
+        ...(sprite ? { image: sprite } : {}),
         ...(nightVideo ? { nightVideo: { uri: nightVideo.uri, cid: nightVideo.cid } } : {}),
       },
       nagi: {

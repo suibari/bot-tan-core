@@ -7,8 +7,7 @@ import type { SendQueue } from "./sendQueue.js";
 export const FEDI_SCHEDULED_KINDS: ReadonlySet<string> = new Set(["morning", "whimsical", "good-night"]);
 
 /**
- * 受け口の上限。画像は「いまのbotたん」の1枚絵（実測 30〜60KB の PNG）か、おやすみのその日の絵
- * （biorhythm が 950,000 バイト以下に収める）。後者を base64（約1.27MB）で載せても収まる大きさ。
+ * 受け口の上限。「いまのbotたん」の1枚絵（実測 30〜60KB の PNG）を base64 で載せても十分な大きさ。
  * 夜の動画はここを通さない（URI と CID だけを受け取り、こちらで PDS から取ってくる）。
  */
 export const FEDI_SCHEDULED_BODY_LIMIT = "2mb";
@@ -26,7 +25,10 @@ const EXTENSION: Record<string, string> = { "image/png": "png", "image/jpeg": "j
 export interface ScheduledPostWire {
   kind?: unknown;
   text?: unknown;
-  /** おはよう・気まぐれの「いまのbotたん」の1枚絵、おやすみのその日の絵（ScheduledPostImage）。 */
+  /**
+   * 「いまのbotたん」の1枚絵（ScheduledPostImage）。おはよう・気まぐれ・おやすみ（寝姿）で同じ経路。
+   * おやすみの AI 生成の「その日の絵」はここへ来ない（Nagi と Leaflet に閉じる。2026-12-20 オーナー決定）。
+   */
   image?: unknown;
   /** おやすみの夜の動画のポスト（ScheduledPostNightVideo）。 */
   nightVideo?: unknown;
@@ -72,7 +74,7 @@ function parseNightVideo(value: unknown): { uri: string; cid: string } | undefin
   return typeof uri === "string" && typeof cid === "string" && uri && cid ? { uri, cid } : undefined;
 }
 
-/** 種類ごとに添付する画像。おはよう・気まぐれは「いまのbotたん」、おやすみは「その日の絵」。 */
+/** いまのbotたんの1枚絵を添付する種類。おやすみは就寝時の mood なので寝姿になる。 */
 const IMAGE_KINDS: ReadonlySet<string> = new Set(["morning", "whimsical", "good-night"]);
 
 /** 画像を1枚上げる。どこで失敗しても undefined（その画像なしで続ける）。 */
@@ -131,7 +133,7 @@ async function uploadNightVideo(
  * 添付するファイルを用意して上げ、ノートに付ける順で fileIds を返す。
  *
  * - おはよう・気まぐれ：「いまのbotたん」の1枚絵
- * - おやすみ：その日の絵 → 夜の動画（Nagi の #gallery と同じ順。#338 のオーナー決定で絵＋動画）
+ * - おやすみ：いまのbotたんの1枚絵（寝姿）→ 夜の動画（2026-12-20 オーナー決定）
  *
  * 1つずつ独立に失敗を飲むので、絵だけ・動画だけ・本文だけのどれにも落ちる。
  */
@@ -157,7 +159,7 @@ async function uploadAttachments(
  * 公開範囲は public。返信と違ってハッシュタグは残す（タグで見つけてもらうため）。
  * メンションと MFM 関数は無効にする。
  *
- * おはよう・気まぐれには「いまのbotたん」の1枚絵、おやすみにはその日の絵と夜の動画を、先にドライブへ
+ * おはよう・気まぐれには「いまのbotたん」の1枚絵、おやすみにはその1枚絵（寝姿）と夜の動画を、先にドライブへ
  * 上げて `fileIds` で添付する。上げられなかったものは外して投稿する（公開範囲は public のまま）。
  *
  * ニュース回のリンクは本文の URL のまま。Misskey のクライアントは添付（MkMediaList）と本文 URL の
