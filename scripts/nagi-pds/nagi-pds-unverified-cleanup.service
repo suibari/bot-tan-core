@@ -1,0 +1,14 @@
+# 未認証アカウントの掃除（#339）。nagi-pds-signup-watch.service が Wants= で起動する。
+# 見張りとは別のユニットにしてあるので、掃除が失敗しても見張りは止まらず、ログも別に追える。
+[Unit]
+Description=Delete unverified accounts on Nagi PDS after the grace period
+Wants=network-online.target
+After=network-online.target docker.service nagi-pds-signup-watch.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/nagi-pds-watch/env
+ExecStart=/usr/bin/python3 /usr/local/bin/nagi-pds-unverified-cleanup.py
+StateDirectory=nagi-pds-watch
+TimeoutStartSec=5min
+Nice=10
