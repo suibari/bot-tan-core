@@ -51,8 +51,10 @@ try {
         [
           `${row.heldAt}\t${row.status}${row.stale ? "（画像が差し替わった）" : ""}\t${row.name}\t${row.uri}`,
           ...row.reasons.map((reason) => `  理由: ${reason}`),
-          `  ja: ${row.ja}`,
-          `  en: ${row.en}`,
+          `  短い版 ja: ${row.short.ja}`,
+          `  短い版 en: ${row.short.en}`,
+          `  長い版 ja: ${row.long.ja}`,
+          `  長い版 en: ${row.long.en}`,
         ].join("\n"),
       );
     }

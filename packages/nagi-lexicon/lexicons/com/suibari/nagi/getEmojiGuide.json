@@ -8,7 +8,12 @@
       "parameters": {
         "type": "params",
         "properties": {
-          "limit": { "type": "integer", "minimum": 1, "maximum": 60, "default": 30 }
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60,
+            "default": 30
+          }
         }
       },
       "output": {
@@ -19,7 +24,10 @@
           "properties": {
             "emojis": {
               "type": "array",
-              "items": { "type": "ref", "ref": "#item" }
+              "items": {
+                "type": "ref",
+                "ref": "#item"
+              }
             }
           }
         }
@@ -29,13 +37,21 @@
       "type": "object",
       "required": ["emoji"],
       "properties": {
-        "emoji": { "type": "unknown" },
+        "emoji": {
+          "type": "unknown"
+        },
         "explanation": {
           "type": "object",
-          "required": ["ja", "en"],
+          "required": ["short", "long"],
           "properties": {
-            "ja": { "type": "string", "maxGraphemes": 140 },
-            "en": { "type": "string", "maxGraphemes": 400 }
+            "short": {
+              "type": "ref",
+              "ref": "com.suibari.nagi.getEmojiExplanations#shortText"
+            },
+            "long": {
+              "type": "ref",
+              "ref": "com.suibari.nagi.getEmojiExplanations#longText"
+            }
           }
         }
       }

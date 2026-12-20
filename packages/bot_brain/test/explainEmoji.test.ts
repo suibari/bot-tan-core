@@ -3,6 +3,10 @@ import { mock, test } from "node:test";
 import {
   trimTrailingSentences,
   buildEmojiExplainMessages,
+  buildShortExplainMessages,
+  shortCommentProblem,
+  parseShortExplanation,
+  writeEmojiExplanation,
   englishNameBefore,
   explainEmoji,
   explanationProblem,
@@ -45,6 +49,21 @@ const ORIGIN_DRAFT = {
   kindJa: "カードゲーム漫画のセリフ",
   kindEn: "a line from a card-game manga",
 };
+
+const SHORT = {
+  ja: "元ネタは『遊戯王』で、城之内が名付けた攻撃名だよ。全力でいくときに使ってね。",
+  en: "It comes from Yu-Gi-Oh!, where Jonouchi names an attack. Use it when you go all out!",
+};
+
+/** 短い版の答え（元ネタと使う場面を別の欄で返す）。 */
+const shortReply = (jaOrigin: string, jaUsage: string, enOrigin: string, enUsage: string) =>
+  JSON.stringify({ ja_origin: jaOrigin, ja_usage: jaUsage, en_origin: enOrigin, en_usage: enUsage });
+const SHORT_REPLY = shortReply(
+  "元ネタは『遊戯王』で、城之内が名付けた攻撃名だよ。",
+  "全力でいくときに使ってね",
+  "It comes from Yu-Gi-Oh!, where Jonouchi names an attack.",
+  "Use it when you go all out!",
+);
 
 const GOOD = {
   ja: "元ネタは『遊戯王』で、城之内が勝手に名付けた攻撃名だよ。気合いを入れて全力でいくときに使ってね！",
@@ -287,6 +306,9 @@ test("段階をつなぎ、検証に落ちた解説は理由を添えて書き�
     }),
     JSON.stringify({ ja: "やる気満々のときや、全力で応援したいときに使う絵文字だよ。わたしも熱くなっちゃう！", en: GOOD.en }),
     JSON.stringify(GOOD),
+    // 短い版：ひとことを入れたら書き直させる。
+    shortReply("元ネタは『遊戯王』の攻撃名だよ。", "わたしも大好き！", "It comes from Yu-Gi-Oh!.", "Use it when you go all out!"),
+    SHORT_REPLY,
   ];
   const bodies: any[] = [];
   t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
@@ -302,8 +324,17 @@ test("段階をつなぎ、検証に落ちた解説は理由を添えて書き�
       },
     },
   );
-  assert.equal(result.ja, GOOD.ja);
+  assert.deepEqual(result.long, GOOD);
+  assert.deepEqual(result.short, SHORT);
   assert.equal(result.sources.attempts, 2);
+  assert.equal(result.sources.shortAttempts, 2);
+  // 検索は増やさない（短い版は同じ根拠から書く）。
+  assert.equal(result.sources.webSearches, 1);
+  // 短い版には長い版と元ネタのメモを渡し、画像は渡さない。
+  assert.match(bodies[4].messages[1].content, /長い解説（ja）: 元ネタは『遊戯王』/);
+  assert.match(bodies[4].messages[1].content, /作品名: 『遊戯王』/);
+  assert.equal(bodies[4].messages[1].images, undefined);
+  assert.match(bodies[5].messages[1].content, /前回の出力の問題: 短い版に botたんのひとこと/);
   assert.deepEqual(result.sources.origin.works.map((work) => work.ja), ["遊戯王"]);
   assert.equal("evidenceText" in result.sources.origin, false);
   // 性別・容姿・差別などに関わる語が無いので、自動で公開してよい。
@@ -319,7 +350,7 @@ test("長すぎる解説は末尾の文（ひとこと）から削り、元ネ�
     en: `${GOOD.en} ${"I really love this one and I hope everyone uses it a lot every single day on Nagi with friends. ".repeat(3)}`.trim(),
   };
   const trimmed = trimTrailingSentences(long);
-  assert.ok([...trimmed.en].length <= 360);
+  assert.ok([...trimmed.en].length <= 330);
   assert.ok(trimmed.en.startsWith("It comes from Yu-Gi-Oh!"));
   assert.ok(trimmed.ja.startsWith("元ネタは『遊戯王』"));
   assert.equal(explanationProblem(trimmed), undefined);
@@ -487,4 +518,69 @@ test("英語の引用の最初の語は固有名詞として扱わない（引�
     unsupportedNameProblem({ ja: "あ", en: 'It is the attack "Lava Golem" uses.' }, origin, ":x:") ?? "",
     /Golem/,
   );
+});
+
+test("英語の文を小文字で始めない（短い版で「internet slang. use to …」と書いた）", () => {
+  assert.match(
+    explanationProblem({ ja: SHORT.ja, en: "internet slang. use to humorously express being in a desperate situation." }, "short") ?? "",
+    /capital letter/,
+  );
+  assert.match(explanationProblem({ ja: SHORT.ja, en: "It is slang from online games. use it when you lose a match." }, "short") ?? "", /capital letter/);
+  assert.equal(explanationProblem({ ja: SHORT.ja, en: 'It means "ok." Use it when you agree, e.g. at work.' }, "short"), undefined);
+});
+
+test("短い版は ja 60字・en 160文字まで、長い版は ja 110字・en 330文字まで", () => {
+  assert.equal(explanationProblem(SHORT, "short"), undefined);
+  assert.equal(explanationProblem(GOOD, "long"), undefined);
+  const jaOf = (n: number) => `元ネタは『遊戯王』だよ。${"あ".repeat(n - 13)}。`;
+  assert.equal(explanationProblem({ ...SHORT, ja: jaOf(60) }, "short"), undefined);
+  assert.match(explanationProblem({ ...SHORT, ja: jaOf(61) }, "short") ?? "", /61字で長い。60字以内/);
+  assert.equal(explanationProblem({ ...GOOD, ja: jaOf(110) }, "long"), undefined);
+  assert.match(explanationProblem({ ...GOOD, ja: jaOf(111) }, "long") ?? "", /111字で長い。110字以内/);
+  const enOf = (n: number) => `It comes from Yu-Gi-Oh! ${"a".repeat(n - 25)}.`;
+  assert.equal(explanationProblem({ ...SHORT, en: enOf(160) }, "short"), undefined);
+  assert.match(explanationProblem({ ...SHORT, en: enOf(161) }, "short") ?? "", /under 160/);
+  assert.equal(explanationProblem({ ...GOOD, en: enOf(330) }, "long"), undefined);
+  assert.match(explanationProblem({ ...GOOD, en: enOf(331) }, "long") ?? "", /under 330/);
+});
+
+test("短い版に botたんのひとことを入れない（引用の中の一人称は台詞として許す）", () => {
+  assert.equal(shortCommentProblem(SHORT), undefined);
+  assert.match(shortCommentProblem({ ...SHORT, ja: "使う場面だよ。わたしも好き！" }) ?? "", /ひとこと/);
+  assert.match(shortCommentProblem({ ...SHORT, en: "Use it when you win. I love it!" }) ?? "", /no I/);
+  assert.match(shortCommentProblem({ ...SHORT, en: "Use it when you win. My favorite!" }) ?? "", /no I/);
+  assert.equal(shortCommentProblem({ ja: "「わたしは負けない」という台詞が元ネタだよ。", en: 'It means "I won\'t lose" and fits a comeback.' }), undefined);
+  const [system] = buildShortExplainMessages(GOOD, VERIFIED);
+  assert.match(system.content, /余裕があっても書かない/);
+  assert.match(system.content, /見出しは付けず/);
+  assert.match(system.content, /ja_usage: どんなときに使うか/);
+});
+
+test("片方の版だけが確認待ちの語に当たっても、両方を止める理由を返す", async (t) => {
+  process.env.OLLAMA_BASE_URL = "http://ollama.invalid";
+  process.env.OLLAMA_MODEL = "test-model";
+  const replies = [
+    JSON.stringify(GOOD),
+    shortReply(
+      "元ネタは『遊戯王』の攻撃名で、下ネタっぽく使う人もいるよ。",
+      "全力でいくときに使ってね。",
+      "It comes from Yu-Gi-Oh!, where Jonouchi names an attack.",
+      "Use it when you go all out!",
+    ),
+  ];
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify({ message: { content: replies.shift() } })),
+  );
+  const result = await writeEmojiExplanation({ name: ":jounouchi_fire:" }, VERIFIED, {
+    phrase: "城之内ファイヤー",
+    queries: [],
+    webSearches: 1,
+    evidence: [],
+  });
+  assert.deepEqual(result.findings.map((finding) => [finding.where, finding.match]), [["ja", "下ネタ"]]);
+});
+
+test("短い版は元ネタと使う場面の欄をつなぐ（句点が無ければ補う）", () => {
+  assert.deepEqual(parseShortExplanation(SHORT_REPLY), SHORT);
+  assert.equal(parseShortExplanation("not json"), null);
 });

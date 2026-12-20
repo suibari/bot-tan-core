@@ -1,6 +1,7 @@
 import { db, nagiEmojis } from "@bsky-affirmative-bot/database";
 import {
   BLUEMOJI_ITEM,
+  type EmojiExplanationVersions,
   type EmojiExplanationView,
   type EmojiGuideItem,
 } from "@bsky-affirmative-bot/nagi-lexicon";
@@ -18,15 +19,27 @@ export const EMOJI_GUIDE_MAX_LIMIT = 60;
  * 作り直すまで解説が無いものとして扱う（古い絵柄の説明を出さない）。
  */
 const explained = and(
-  isNotNull(nagiEmojis.explanationJa),
-  isNotNull(nagiEmojis.explanationEn),
+  isNotNull(nagiEmojis.explanationShortJa),
+  isNotNull(nagiEmojis.explanationShortEn),
+  isNotNull(nagiEmojis.explanationLongJa),
+  isNotNull(nagiEmojis.explanationLongEn),
   eq(nagiEmojis.explanationCid, nagiEmojis.cid),
 )!;
 
 const explanationColumns = {
-  ja: nagiEmojis.explanationJa,
-  en: nagiEmojis.explanationEn,
+  shortJa: nagiEmojis.explanationShortJa,
+  shortEn: nagiEmojis.explanationShortEn,
+  longJa: nagiEmojis.explanationLongJa,
+  longEn: nagiEmojis.explanationLongEn,
 };
+
+type ExplanationColumns = { shortJa: string | null; shortEn: string | null; longJa: string | null; longEn: string | null };
+
+/** 4列が揃っているときだけ解説として返す（explained と同じ条件）。 */
+function explanationVersions(row: ExplanationColumns): EmojiExplanationVersions | undefined {
+  if (!row.shortJa || !row.shortEn || !row.longJa || !row.longEn) return undefined;
+  return { short: { ja: row.shortJa, en: row.shortEn }, long: { ja: row.longJa, en: row.longEn } };
+}
 
 function parseUris(raw: unknown): string[] {
   const values = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).map(String);
@@ -55,7 +68,10 @@ export async function getEmojiExplanations(
     .from(nagiEmojis)
     .where(and(inArray(nagiEmojis.uri, uris), suggestableEmoji, explained));
   return {
-    explanations: rows.map((row) => ({ uri: row.uri, ja: row.ja!, en: row.en! })),
+    explanations: rows.flatMap((row) => {
+      const versions = explanationVersions(row);
+      return versions ? [{ uri: row.uri, ...versions }] : [];
+    }),
   };
 }
 
@@ -79,8 +95,7 @@ export async function getEmojiGuide(
   const rows = await db
     .select({
       ...emojiColumns,
-      explanationJa: nagiEmojis.explanationJa,
-      explanationEn: nagiEmojis.explanationEn,
+      ...explanationColumns,
       hasExplanation: sql<boolean>`coalesce(${explained}, false)`,
     })
     .from(nagiEmojis)
@@ -88,14 +103,13 @@ export async function getEmojiGuide(
     .orderBy(sql`coalesce(${explained}, false) desc`, sql`random()`)
     .limit(limit);
   return {
-    emojis: rows.flatMap(({ explanationJa, explanationEn, hasExplanation, ...row }) => {
+    emojis: rows.flatMap(({ shortJa, shortEn, longJa, longEn, hasExplanation, ...row }) => {
       const emoji = emojiView(row);
       if (!emoji) return [];
-      return [
-        hasExplanation && explanationJa && explanationEn
-          ? { emoji, explanation: { ja: explanationJa, en: explanationEn } }
-          : { emoji },
-      ];
+      const explanation = hasExplanation
+        ? explanationVersions({ shortJa, shortEn, longJa, longEn })
+        : undefined;
+      return [explanation ? { emoji, explanation } : { emoji }];
     }),
   };
 }

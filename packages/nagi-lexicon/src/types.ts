@@ -257,15 +257,19 @@ export type EmojiView = {
   /** 運営が全体非表示にした絵文字（API-19）。画像の代わりに名前で表示する。 */
   operatorHidden?: boolean;
 };
+/** 解説の日英の文。 */
+export type EmojiExplanationText = { ja: string; en: string };
 /**
- * カスタム絵文字の解説（botたんのひとこと、nagi_client #480）。判定が allow の絵文字にだけある。
- * ja は40字前後、en は読み（ローマ字）と意味を含む120文字前後。
+ * カスタム絵文字の解説（nagi_client #480）。判定が allow の絵文字にだけある。同じ根拠から書いた2版。
+ * short はホバー・長押し用（元ネタと使う場面だけ。ja 60字・en 160文字まで）、
+ * long はえもじずかん用（botたんのひとことを含みうる。ja 110字・en 330文字まで）。
  */
-export type EmojiExplanationView = { uri: string; ja: string; en: string };
+export type EmojiExplanationVersions = { short: EmojiExplanationText; long: EmojiExplanationText };
+export type EmojiExplanationView = { uri: string } & EmojiExplanationVersions;
 /** えもじずかんの1件。回数や順位は持たない。解説の無い絵文字は explanation を省く。 */
 export type EmojiGuideItem = {
   emoji: EmojiView;
-  explanation?: { ja: string; en: string };
+  explanation?: EmojiExplanationVersions;
 };
 /**
  * botたんが書くユーザーの日記。本人だけが読むので PDS には置かず、AppView にだけ作る。

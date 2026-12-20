@@ -23,22 +23,35 @@ const { EMOJI_REJECTED_LABEL } = await import("../src/services/emoji.js");
 const { explainPendingEmojis } = await import("../src/ingest/emojiExplainWorker.js");
 const review = await import("../src/services/emojiExplanationReview.js");
 
-const GOOD = {
-  ja: "うれしい気持ちを伝えたいときに使う絵文字だよ。わたしもいっしょに喜んじゃう！",
-  en: '"Ureshii" means "happy." Use it when something makes you smile. I\'m so happy with you!',
+type Versions = { short: { ja: string; en: string }; long: { ja: string; en: string } };
+const GOOD: Versions = {
+  short: {
+    ja: "うれしい気持ちを伝えたいときに使う絵文字だよ。",
+    en: '"Ureshii" means "happy." Use it when something makes you smile.',
+  },
+  long: {
+    ja: "うれしい気持ちを伝えたいときに使う絵文字だよ。わたしもいっしょに喜んじゃう！",
+    en: '"Ureshii" means "happy." Use it when something makes you smile. I\'m so happy with you!',
+  },
 };
 /** Ollama と検索 gateway の呼び出しを記録し、決まった答えを返す。 */
 let ollamaPrompts: string[] = [];
 let webQueries: string[] = [];
 let searchReply: "ok" | "fail" | "quota" = "ok";
 /** 書く段の答え。既定は普通の解説。 */
-let writeReply: { ja: string; en: string } = GOOD;
+let writeReply: Versions = GOOD;
 /**
  * :trap_card: で実際に書かれた、確認に回すべき解説（この試験の元ネタは「なし」なので、由来の言い方は外した）。
  */
-const HELD = {
-  ja: "海外の掲示板で使われるネットスラングだよ。女の子のように見える男の子のことを指すときに使うんだ。",
-  en: "This is internet slang used on anime forums. It is used to describe a boy who looks like a girl.",
+const HELD: Versions = {
+  short: {
+    ja: "海外の掲示板で使われるネットスラングで、人をからかうときに使うよ。",
+    en: "This is internet slang from anime forums, used to tease someone.",
+  },
+  long: {
+    ja: "海外の掲示板で使われるネットスラングだよ。女の子のように見える男の子のことを指すときに使うんだ。",
+    en: "This is internet slang used on anime forums. It is used to describe a boy who looks like a girl.",
+  },
 };
 const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, init: RequestInit) => {
   const url = new URL(String(input));
@@ -65,7 +78,9 @@ const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, i
     : fields.includes("has_origin")
       ? { has_origin: false, candidates: [], origin_ja: "", origin_en: "", kind_ja: "", kind_en: "",
           works: [], people: [], evidence: [] }
-      : writeReply;
+      : body.messages[0].content.includes("短い解説")
+        ? { ja_origin: writeReply.short.ja, ja_usage: "", en_origin: writeReply.short.en, en_usage: "" }
+        : writeReply.long;
   return Response.json({ message: { content: JSON.stringify(content) } });
 });
 
@@ -118,12 +133,14 @@ async function emoji(
   const formats = { version: 1, asset: { kind: "bytes", value: Buffer.from("x").toString("base64"), mediaType: "image/png" } };
   await client`insert into nagi.emojis
     (uri, cid, did, name, formats, adult_only, moderation_labels, moderation_version, created_at, indexed_at,
-     search_text, search_text_cid, explanation_ja, explanation_en, explanation_cid)
+     search_text, search_text_cid, explanation_short_ja, explanation_short_en, explanation_long_ja,
+     explanation_long_en, explanation_cid)
     values (${uri}, 'cid', ${did}, ${`:${name}:`}, ${JSON.stringify(formats)}::jsonb, ${opts.adultOnly ?? false},
       ${opts.moderationLabels ?? []},
       ${opts.moderationVersion === undefined ? "test-rule" : opts.moderationVersion},
       '2026-10-01T00:00:00Z', ${opts.indexedAt ?? "2026-10-01T00:00:00Z"},
       ${"うれしい\n笑顔の猫\n喜び"}, ${opts.searchTextCid === undefined ? "cid" : opts.searchTextCid},
+      ${opts.explanation ? `${name}の短い解説` : null}, ${opts.explanation ? `${name} short` : null},
       ${opts.explanation ? `${name}の解説` : null}, ${opts.explanation ? `${name} explanation` : null},
       ${opts.explanation ? (opts.explanation.cid ?? "cid") : null})`;
   return uri;
@@ -155,7 +172,9 @@ test("解説は判定 allow で、今の画像について書いた絵文字だ�
     hidden,
     hiddenAuthor,
   ]);
-  assert.deepEqual(explanations, [{ uri: allow, ja: "allowの解説", en: "allow explanation" }]);
+  assert.deepEqual(explanations, [
+    { uri: allow, short: { ja: "allowの短い解説", en: "allow short" }, long: { ja: "allowの解説", en: "allow explanation" } },
+  ]);
 });
 
 test("解説の照会は Bluemoji の URI を1〜50件だけ受け付ける", { skip: !testUrl }, async () => {
@@ -222,7 +241,7 @@ test("ワーカーは allow で読み取り済みの絵文字にだけ、検索�
   assert.equal(await explainPendingEmojis(), 1);
   assert.equal(await explainPendingEmojis(), 0);
   const rows = await client`select uri, explanation_sources, explanation_searches
-    from nagi.emojis where explanation_cid = cid and explanation_ja = ${GOOD.ja} order by uri`;
+    from nagi.emojis where explanation_cid = cid and explanation_long_ja = ${GOOD.long.ja} and explanation_short_ja = ${GOOD.short.ja} order by uri`;
   assert.deepEqual(rows.map((row) => row.uri).sort(), [fresh, replaced].sort());
   // 検索に出すのは絵文字の言葉だけ。根拠の URL を残し、検索の回数を数える。
   assert.deepEqual(webQueries, ["うれしい 元ネタ", "うれしい 元ネタ"]);
@@ -239,8 +258,8 @@ test("検索に失敗したら保存せず、使った回数だけは数え、�
   const target = await emoji("target");
   searchReply = "fail";
   assert.equal(await explainPendingEmojis(), 0);
-  const [failed] = await client`select explanation_ja, explanation_searches from nagi.emojis where uri = ${target}`;
-  assert.equal(failed.explanation_ja, null);
+  const [failed] = await client`select explanation_long_ja, explanation_searches from nagi.emojis where uri = ${target}`;
+  assert.equal(failed.explanation_long_ja, null);
   assert.equal(failed.explanation_searches, 1);
 
   // 累計の上限に届いていたら検索しない。
@@ -264,13 +283,16 @@ test("性別・容姿などに関わる解説は公開せず確認待ちにし�
   const uri = await emoji("trap");
   writeReply = HELD;
   assert.equal(await explainPendingEmojis(), 0);
-  const [row] = await client`select explanation_ja, explanation_cid, explanation_review, explanation_searches
+  const [row] = await client`select explanation_short_ja, explanation_long_ja, explanation_cid, explanation_review, explanation_searches
     from nagi.emojis where uri = ${uri}`;
-  assert.equal(row.explanation_ja, null);
+  // 長い版だけが当たっても、短い版も出さない。
+  assert.equal(row.explanation_short_ja, null);
+  assert.equal(row.explanation_long_ja, null);
   assert.equal(row.explanation_cid, null);
   assert.equal(row.explanation_review.status, "pending");
   assert.equal(row.explanation_review.cid, "cid");
-  assert.equal(row.explanation_review.ja, HELD.ja);
+  assert.deepEqual(row.explanation_review.long, HELD.long);
+  assert.deepEqual(row.explanation_review.short, HELD.short);
   assert.match(row.explanation_review.reasons.join("\n"), /解説（日本語）に性別・性的指向に関わる語「女の子のように見える男の子」/);
   assert.equal(row.explanation_searches, 1);
   // API・ずかんには出ない。
@@ -298,7 +320,7 @@ test("確認待ちの承認で公開し、却下では解説なしのまま作�
 
   assert.equal(await review.approveHeldExplanation(approved), "done");
   assert.deepEqual((await getEmojiExplanations([approved])).explanations, [
-    { uri: approved, ja: HELD.ja, en: HELD.en },
+    { uri: approved, ...HELD },
   ]);
   const [sources] = await client`select explanation_sources from nagi.emojis where uri = ${approved}`;
   assert.equal(sources.explanation_sources.webSearches, 1);
@@ -328,7 +350,7 @@ test("作り直しを選んだら、絵文字ごとの上限を足してもう�
   webQueries = [];
   assert.equal(await explainPendingEmojis(), 1);
   assert.equal(webQueries.length, 1);
-  assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ja: GOOD.ja, en: GOOD.en }]);
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ...GOOD }]);
 });
 
 test("画像が差し替わったら、確認待ちでも新しい画像として書き直し、古い解説は承認できない", { skip: !testUrl }, async () => {
@@ -341,5 +363,5 @@ test("画像が差し替わったら、確認待ちでも新しい画像とし�
   assert.equal(await review.approveHeldExplanation(uri), "stale");
   writeReply = GOOD;
   assert.equal(await explainPendingEmojis(), 1);
-  assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ja: GOOD.ja, en: GOOD.en }]);
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ...GOOD }]);
 });

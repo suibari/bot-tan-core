@@ -287,8 +287,8 @@ export function resetModerationFailureState(): void {
 export async function notifyEmojiExplanationHeld(notice: {
   uri: string;
   name: string;
-  ja: string;
-  en: string;
+  short: { ja: string; en: string };
+  long: { ja: string; en: string };
   reasons: string[];
 }): Promise<void> {
   const command = "pnpm --filter nagi-appview emoji:explanations";
@@ -308,8 +308,10 @@ export async function notifyEmojiExplanationHeld(notice: {
           [
             notice.reasons.map((reason) => `- ${reason}`).join("\n"),
             "",
-            `ja: ${notice.ja}`,
-            `en: ${notice.en}`,
+            `短い版 ja: ${notice.short.ja}`,
+            `短い版 en: ${notice.short.en}`,
+            `長い版 ja: ${notice.long.ja}`,
+            `長い版 en: ${notice.long.en}`,
           ].join("\n"),
           4_096,
         ),

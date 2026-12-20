@@ -170,10 +170,12 @@ if (command === "caption") {
         results[name] = {
           name: entry.name,
           url: entry.url,
-          ja: written.ja,
-          en: written.en,
-          jaLength: [...written.ja].length,
-          enLength: [...written.en].length,
+          short: written.short,
+          long: written.long,
+          lengths: {
+            short: { ja: [...written.short.ja].length, en: [...written.short.en].length },
+            long: { ja: [...written.long.ja].length, en: [...written.long.en].length },
+          },
           sources: written.sources,
           findings: written.findings,
           evidenceDetail: gathered.evidence,

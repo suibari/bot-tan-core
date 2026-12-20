@@ -50,8 +50,10 @@ const {
   embedding: _embedding,
   searchText: _searchText,
   searchTextCid: _searchTextCid,
-  explanationJa: _explanationJa,
-  explanationEn: _explanationEn,
+  explanationShortJa: _explanationShortJa,
+  explanationShortEn: _explanationShortEn,
+  explanationLongJa: _explanationLongJa,
+  explanationLongEn: _explanationLongEn,
   explanationCid: _explanationCid,
   explanationSources: _explanationSources,
   explanationSearches: _explanationSearches,
@@ -64,8 +66,10 @@ export type EmojiRow = Omit<
   | "embedding"
   | "searchText"
   | "searchTextCid"
-  | "explanationJa"
-  | "explanationEn"
+  | "explanationShortJa"
+  | "explanationShortEn"
+  | "explanationLongJa"
+  | "explanationLongEn"
   | "explanationCid"
   | "explanationSources"
   | "explanationSearches"

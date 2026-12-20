@@ -654,10 +654,13 @@ export const nagiEmojis = nagiSchema.table(
     // 名前 + alt + searchText の埋め込み。searchText を書き直すときに NULL へ戻し、
     // EmbeddingWorker が埋め直す。
     embedding: vector("embedding", { dimensions: 1024 }),
-    // 絵文字の解説（botたんのひとこと、nagi_client #480）。判定が allow の絵文字にだけ
+    // 絵文字の解説（botたんの解説、nagi_client #480）。判定が allow の絵文字にだけ
     // EmojiExplainWorker が書く。返すときも allow を確かめる（判定は後から変わりうる）。
-    explanationJa: text("explanation_ja"),
-    explanationEn: text("explanation_en"),
+    // 短い版（ホバー・長押し）と長い版（えもじずかん）を同じ根拠から書き、4列とも揃えて書く。
+    explanationShortJa: text("explanation_short_ja"),
+    explanationShortEn: text("explanation_short_en"),
+    explanationLongJa: text("explanation_long_ja"),
+    explanationLongEn: text("explanation_long_en"),
     /** 解説を作ったときの cid。cid と違えば作り直し、それまでは返さない（画像の差し替え）。 */
     explanationCid: text("explanation_cid"),
     /** 解説の根拠（検索語・裏の取れた作品名・根拠の URL とドメイン）。API には出さない。 */
@@ -669,7 +672,7 @@ export const nagiEmojis = nagiSchema.table(
     explanationSearches: integer("explanation_searches").notNull().default(0),
     /**
      * 自動で公開せず運営の確認に回した解説（性別・容姿・差別などに関わる語を含むもの）。
-     * { status: pending | rejected | regenerate | approved, cid, ja, en, reasons, sources, heldAt, decidedAt?,
+     * { status: pending | rejected | regenerate | approved, cid, short: {ja, en}, long: {ja, en}, reasons, sources, heldAt, decidedAt?,
      *   extraSearches? }。API には出さない。pending・rejected の間は同じ cid で作り直さない。
      */
     explanationReview: jsonb("explanation_review"),

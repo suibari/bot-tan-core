@@ -133,8 +133,8 @@ export async function explainPendingEmojis(): Promise<number> {
         const reasons = explanation.findings.map(describeFinding);
         const held = await holdExplanation(row.uri, {
           cid: row.cid,
-          ja: explanation.ja,
-          en: explanation.en,
+          short: explanation.short,
+          long: explanation.long,
           reasons,
           sources: explanation.sources,
         });
@@ -143,8 +143,8 @@ export async function explainPendingEmojis(): Promise<number> {
           await notifyEmojiExplanationHeld({
             uri: row.uri,
             name: row.name,
-            ja: explanation.ja,
-            en: explanation.en,
+            short: explanation.short,
+            long: explanation.long,
             reasons,
           });
         }
@@ -154,8 +154,10 @@ export async function explainPendingEmojis(): Promise<number> {
       await db
         .update(nagiEmojis)
         .set({
-          explanationJa: explanation.ja,
-          explanationEn: explanation.en,
+          explanationShortJa: explanation.short.ja,
+          explanationShortEn: explanation.short.en,
+          explanationLongJa: explanation.long.ja,
+          explanationLongEn: explanation.long.en,
           explanationCid: row.cid,
           explanationSources: explanation.sources,
         })

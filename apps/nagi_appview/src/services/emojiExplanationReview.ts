@@ -1,4 +1,5 @@
 import { db, nagiEmojis } from "@bsky-affirmative-bot/database";
+import type { EmojiExplanationText } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, desc, eq, sql } from "drizzle-orm";
 
 /**
@@ -8,7 +9,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
  * `explanation_review` に残し、運営がスクリプト（scripts/emojiExplanationReview.ts）で
  * 承認（公開）・却下（解説なしのまま）・作り直しを選ぶ。
  *
- * - API は `explanation_ja` / `explanation_en`（explanation_cid = cid のもの）しか返さないので、
+ * - API は公開の列（`explanation_short_*` / `explanation_long_*`、explanation_cid = cid のもの）しか返さないので、
  *   確認待ちの文は外に出ない。確認待ちがいくら溜まっても公開側の処理は変わらない。
  * - pending・rejected の間は同じ cid で作り直さない（検索の枠を使わない）。画像が差し替わって
  *   cid が変わったら、新しい画像として普通に作り直す。
@@ -21,8 +22,9 @@ export type ExplanationReview = {
   status: ExplanationReviewStatus;
   /** 止めた解説を書いたときの画像の cid。 */
   cid: string;
-  ja: string;
-  en: string;
+  /** 短い版と長い版。どちらかが当たれば両方を止める。 */
+  short: EmojiExplanationText;
+  long: EmojiExplanationText;
   /** 止めた理由（運営向けの1行ずつ）。 */
   reasons: string[];
   /** 解説の根拠（explanation_sources と同じ形）。承認したら explanation_sources に移す。 */
@@ -60,8 +62,8 @@ export async function holdExplanation(
       explanationReview: sql`jsonb_build_object(
         'status', 'pending',
         'cid', ${review.cid}::text,
-        'ja', ${review.ja}::text,
-        'en', ${review.en}::text,
+        'short', ${JSON.stringify(review.short)}::jsonb,
+        'long', ${JSON.stringify(review.long)}::jsonb,
         'reasons', ${JSON.stringify(review.reasons)}::jsonb,
         'sources', ${JSON.stringify(review.sources ?? null)}::jsonb,
         'heldAt', now(),
@@ -134,8 +136,10 @@ export async function approveHeldExplanation(uri: string): Promise<ReviewOutcome
   await db
     .update(nagiEmojis)
     .set({
-      explanationJa: review.ja,
-      explanationEn: review.en,
+      explanationShortJa: review.short.ja,
+      explanationShortEn: review.short.en,
+      explanationLongJa: review.long.ja,
+      explanationLongEn: review.long.en,
       explanationCid: review.cid,
       explanationSources: review.sources,
       explanationReview: decided(review, "approved"),
