@@ -127,7 +127,7 @@ LLM の点は本人の解釈と違うことがあるので、日付を押した�
 で permission set を再公開してからクライアントを出す。）
 
 1. `pnpm --filter @bsky-affirmative-bot/database drizzle:push`（`nagi.post_moods` の作成。
-   手動なら `packages/database/drizzle/0081_nagi_post_moods.sql`）
+   手動なら `packages/database/drizzle/legacy/0081_nagi_post_moods.sql`）
 2. AppView と nagi-bot を再起動。ワーカーが自動でバックフィルを始める
    （実測 約52件/分。開発DBの利用者の投稿 約2,150件で40分ほど）。
 3. クライアント（nagi_client）を出す。バックフィル中はグラフの下に未採点数が出る。

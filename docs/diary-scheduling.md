@@ -45,7 +45,7 @@ Nagi は本人・日付の存在確認と一意な rkey で既存の日記を再
 1. DB を先に更新する。`packages/database` の `pnpm drizzle:push` で
    `diary_day_preferences`、`diary_day_schedules`、`diary_jobs` と
    `followers.diary_bsky_lang` を作る。手動適用用 SQL は
-   `packages/database/drizzle/0101_nagi_diary_day.sql`。
+   `packages/database/drizzle/legacy/0101_nagi_diary_day.sql`。
 2. AppView を更新する。
 3. 旧版の両 bot を停止し、両方を新版へ切り替えてから起動する。
    旧版と新版を混ぜると、旧版がジョブを見ずに書くため二重生成の可能性がある。

@@ -107,7 +107,7 @@ before(async () => {
   await client`create schema if not exists nagi`;
   await client`drop table if exists nagi.private_spaces`;
   await client.unsafe(
-    readFileSync(new URL("../../../packages/database/drizzle/0108_nagi_private_spaces.sql", import.meta.url), "utf8"),
+    readFileSync(new URL("../../../packages/database/drizzle/legacy/0108_nagi_private_spaces.sql", import.meta.url), "utf8"),
   );
   for (const table of [
     database.nagiMutes,

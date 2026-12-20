@@ -28,7 +28,7 @@ before(async () => {
   await client.unsafe(
     await readFile(
       new URL(
-        "../../../packages/database/drizzle/0080_nagi_chronicle_read_years.sql",
+        "../../../packages/database/drizzle/legacy/0080_nagi_chronicle_read_years.sql",
         import.meta.url,
       ),
       "utf8",

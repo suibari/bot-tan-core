@@ -23,7 +23,7 @@ const {
 } = await import("../src/queries/pushSubscriptions.js");
 
 const migration = (name: string) =>
-  readFileSync(new URL(`../../../packages/database/drizzle/${name}`, import.meta.url), "utf8")
+  readFileSync(new URL(`../../../packages/database/drizzle/legacy/${name}`, import.meta.url), "utf8")
     .split("--> statement-breakpoint");
 const prepare = fileURLToPath(new URL("../../../packages/database/scripts/prepareDrizzlePush.mjs", import.meta.url));
 const runPrepare = () => promisify(execFile)(process.execPath, [prepare]);

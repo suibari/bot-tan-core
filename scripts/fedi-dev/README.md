@@ -37,7 +37,7 @@ curl -s -X POST -H 'Content-Type: application/json' \
 
 ```sh
 docker exec -i bsky-affirmative-bot-postgres-1 psql -U postgres -d nagi_dev \
-  < packages/database/drizzle/0107_fedi_followers.sql
+  < packages/database/drizzle/legacy/0107_fedi_followers.sql
 pnpm --filter fedi-bot-server build
 cd apps/fedi_bot_server
 FEDI_MISSKEY_ORIGIN=http://127.0.0.1:3390 FEDI_MISSKEY_TOKEN=<bottan token> \
