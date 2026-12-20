@@ -101,7 +101,8 @@ export function buildWhimsicalPostRequest(params: {
         ...(news ? { external: buildNagiNewsExternal(news, isJapanesePost) } : {}),
         ...(sprite ? { image: sprite } : {}),
       },
-      // Misskey にリンクカードの指定は無い。本文に URL を置けば OGP からプレビューが付く。
+      // Misskey にリンクカードの指定は無い。本文に URL を置けば、クライアントが OGP からプレビューを
+      // 出す（添付の絵とは別枠で描くので、Bluesky のように2本に分けなくてよい）。
       // Misskey のユーザーは大半が日本語話者なので、Bluesky が英語の回でも日本語で出す。
       fedi: {
         text: fediScheduledText(
@@ -144,10 +145,12 @@ export function buildGoodNightPostRequest(params: {
           ? { nightVideo: { uri: nightVideo.uri, cid: nightVideo.cid } }
           : {}),
       },
-      // 夜の動画を添える（Fediverse サーバが PDS から mp4 を取って上げ直す）。
-      // その日の絵は付けない（絵は Nagi と Leaflet だけ。Misskey のおやすみは動画、#338）。
+      // Nagi と同じく、その日の絵と夜の動画を添える（絵 → 動画の順）。動画は Fediverse サーバが
+      // PDS から mp4 を取って上げ直す。#338 の希望表では動画だけだったが、2026-12-20 の
+      // オーナー決定で Nagi と同じ絵＋動画にした。
       fedi: {
         text: fediScheduledText(generated.textJa),
+        ...(image ? { image } : {}),
         ...(nightVideo ? { nightVideo: { uri: nightVideo.uri, cid: nightVideo.cid } } : {}),
       },
       nagi: {

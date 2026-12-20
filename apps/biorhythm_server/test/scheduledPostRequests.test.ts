@@ -165,8 +165,12 @@ for (const withVideo of [true, false]) {
               ? { nightVideo }
               : {}),
           },
-          // 夜の動画だけを添える（その日の絵は付けない）
-          fedi: { text: "日本語の生成本文", ...(withVideo ? { nightVideo } : {}) },
+          // Nagi と同じく、その日の絵と夜の動画を添える（#338 のオーナー決定）
+          fedi: {
+            text: "日本語の生成本文",
+            ...(withImage ? { image } : {}),
+            ...(withVideo ? { nightVideo } : {}),
+          },
           nagi: {
             text: "日本語の生成本文",
             langs: ["ja"],
@@ -220,9 +224,10 @@ for (const withNews of [true, false]) {
   });
 }
 
-test("おやすみ：Fediverse には夜の動画を渡し、その日の絵は渡さない", () => {
+test("おやすみ：Fediverse にはその日の絵と夜の動画の両方を渡す（Nagi と同じもの）", () => {
   const nightVideo = { uri: "at://did:plc:bot/app.bsky.feed.post/video", cid: "video-cid" };
   const request = buildGoodNightPostRequest({ generated, nightVideo, image });
-  assert.deepEqual(request.contentByTarget.fedi, { text: "日本語の生成本文", nightVideo });
-  assert.ok(!("image" in request.contentByTarget.fedi!));
+  assert.deepEqual(request.contentByTarget.fedi, { text: "日本語の生成本文", image, nightVideo });
+  assert.deepEqual(request.contentByTarget.fedi?.image, request.contentByTarget.nagi?.image);
+  assert.deepEqual(request.contentByTarget.fedi?.nightVideo, request.contentByTarget.nagi?.nightVideo);
 });

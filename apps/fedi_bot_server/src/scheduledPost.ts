@@ -7,7 +7,8 @@ import type { SendQueue } from "./sendQueue.js";
 export const FEDI_SCHEDULED_KINDS: ReadonlySet<string> = new Set(["morning", "whimsical", "good-night"]);
 
 /**
- * 受け口の上限。「いまのbotたん」の1枚絵（実測 30〜60KB の PNG）を base64 で載せても十分な大きさ。
+ * 受け口の上限。画像は「いまのbotたん」の1枚絵（実測 30〜60KB の PNG）か、おやすみのその日の絵
+ * （biorhythm が 950,000 バイト以下に収める）。後者を base64（約1.27MB）で載せても収まる大きさ。
  * 夜の動画はここを通さない（URI と CID だけを受け取り、こちらで PDS から取ってくる）。
  */
 export const FEDI_SCHEDULED_BODY_LIMIT = "2mb";
@@ -25,7 +26,7 @@ const EXTENSION: Record<string, string> = { "image/png": "png", "image/jpeg": "j
 export interface ScheduledPostWire {
   kind?: unknown;
   text?: unknown;
-  /** おはよう・気まぐれの「いまのbotたん」の1枚絵（ScheduledPostImage）。 */
+  /** おはよう・気まぐれの「いまのbotたん」の1枚絵、おやすみのその日の絵（ScheduledPostImage）。 */
   image?: unknown;
   /** おやすみの夜の動画のポスト（ScheduledPostNightVideo）。 */
   nightVideo?: unknown;
@@ -71,51 +72,83 @@ function parseNightVideo(value: unknown): { uri: string; cid: string } | undefin
   return typeof uri === "string" && typeof cid === "string" && uri && cid ? { uri, cid } : undefined;
 }
 
+/** 種類ごとに添付する画像。おはよう・気まぐれは「いまのbotたん」、おやすみは「その日の絵」。 */
+const IMAGE_KINDS: ReadonlySet<string> = new Set(["morning", "whimsical", "good-night"]);
+
+/** 画像を1枚上げる。どこで失敗しても undefined（その画像なしで続ける）。 */
+async function uploadImage(
+  kind: string,
+  request: ScheduledPostWire,
+  deps: ScheduledPostDeps & { uploadFile: NonNullable<ScheduledPostDeps["uploadFile"]> },
+): Promise<string | undefined> {
+  if (!IMAGE_KINDS.has(kind) || request.image === undefined) return undefined;
+  const image = parseScheduledImage(request.image);
+  if (!image) {
+    console.warn(`[WARN][FEDI][SCHEDULED] ${kind} の画像が不正なので画像なしで出す`);
+    return undefined;
+  }
+  try {
+    const uploaded = await deps.uploadFile({
+      data: image.data,
+      name: `bottan-${kind}-${(deps.now ?? Date.now)()}.${EXTENSION[image.mimeType]}`,
+      mimeType: image.mimeType,
+      ...(image.alt ? { comment: image.alt } : {}),
+    });
+    return uploaded?.id;
+  } catch (error) {
+    console.warn(`[WARN][FEDI][SCHEDULED] ${kind} の画像を上げられなかった。画像なしで出す:`, error);
+    return undefined;
+  }
+}
+
+/** おやすみの夜の動画を取ってきて上げる。どこで失敗しても undefined（動画なしで続ける）。 */
+async function uploadNightVideo(
+  kind: string,
+  request: ScheduledPostWire,
+  deps: ScheduledPostDeps & { uploadFile: NonNullable<ScheduledPostDeps["uploadFile"]> },
+): Promise<string | undefined> {
+  if (kind !== "good-night" || !deps.fetchNightVideo) return undefined;
+  const nightVideo = parseNightVideo(request.nightVideo);
+  if (!nightVideo) return undefined;
+  try {
+    const video = await deps.fetchNightVideo(nightVideo);
+    const uploaded = await deps.uploadFile({
+      data: video.data,
+      name: `bottan-night-${(deps.now ?? Date.now)()}.mp4`,
+      mimeType: video.mimeType,
+      ...(video.alt ? { comment: video.alt } : {}),
+      // 動画は数十MB になりうるので、画像より長く待つ
+      timeoutMs: 5 * 60_000,
+    });
+    return uploaded?.id;
+  } catch (error) {
+    console.warn(`[WARN][FEDI][SCHEDULED] ${kind} の夜の動画を上げられなかった。動画なしで出す:`, error);
+    return undefined;
+  }
+}
+
 /**
- * 添付するファイルを用意して上げる。どこで失敗しても undefined（本文だけで投稿する）。
- * 画像はおはよう・気まぐれ、動画はおやすみだけ（#338）。
+ * 添付するファイルを用意して上げ、ノートに付ける順で fileIds を返す。
+ *
+ * - おはよう・気まぐれ：「いまのbotたん」の1枚絵
+ * - おやすみ：その日の絵 → 夜の動画（Nagi の #gallery と同じ順。#338 のオーナー決定で絵＋動画）
+ *
+ * 1つずつ独立に失敗を飲むので、絵だけ・動画だけ・本文だけのどれにも落ちる。
  */
-async function uploadAttachment(
+async function uploadAttachments(
   kind: string,
   request: ScheduledPostWire,
   deps: ScheduledPostDeps,
-): Promise<string | undefined> {
-  if (!deps.uploadFile) return undefined;
-  try {
-    let file: UploadFileInput | undefined;
-    if (kind === "morning" || kind === "whimsical") {
-      const image = parseScheduledImage(request.image);
-      if (request.image !== undefined && !image) {
-        console.warn(`[WARN][FEDI][SCHEDULED] ${kind} の画像が不正なので本文だけで出す`);
-      }
-      if (image) {
-        file = {
-          data: image.data,
-          name: `bottan-${kind}-${(deps.now ?? Date.now)()}.${EXTENSION[image.mimeType]}`,
-          mimeType: image.mimeType,
-          ...(image.alt ? { comment: image.alt } : {}),
-        };
-      }
-    } else if (kind === "good-night" && deps.fetchNightVideo) {
-      const nightVideo = parseNightVideo(request.nightVideo);
-      if (nightVideo) {
-        const video = await deps.fetchNightVideo(nightVideo);
-        file = {
-          data: video.data,
-          name: `bottan-night-${(deps.now ?? Date.now)()}.mp4`,
-          mimeType: video.mimeType,
-          ...(video.alt ? { comment: video.alt } : {}),
-          // 動画は数十MB になりうるので、画像より長く待つ
-          timeoutMs: 5 * 60_000,
-        };
-      }
-    }
-    if (!file) return undefined;
-    return (await deps.uploadFile(file))?.id;
-  } catch (error) {
-    console.warn(`[WARN][FEDI][SCHEDULED] ${kind} の添付を上げられなかった。本文だけで出す:`, error);
-    return undefined;
-  }
+): Promise<string[]> {
+  const { uploadFile } = deps;
+  if (!uploadFile) return [];
+  const withUpload = { ...deps, uploadFile };
+  const ids: string[] = [];
+  const imageId = await uploadImage(kind, request, withUpload);
+  if (imageId) ids.push(imageId);
+  const videoId = await uploadNightVideo(kind, request, withUpload);
+  if (videoId) ids.push(videoId);
+  return ids;
 }
 
 /**
@@ -124,8 +157,11 @@ async function uploadAttachment(
  * 公開範囲は public。返信と違ってハッシュタグは残す（タグで見つけてもらうため）。
  * メンションと MFM 関数は無効にする。
  *
- * おはよう・気まぐれには「いまのbotたん」の1枚絵、おやすみには夜の動画を、先にドライブへ上げて
- * `fileIds` で添付する。上げられなかったときも本文だけで投稿する（公開範囲は public のまま）。
+ * おはよう・気まぐれには「いまのbotたん」の1枚絵、おやすみにはその日の絵と夜の動画を、先にドライブへ
+ * 上げて `fileIds` で添付する。上げられなかったものは外して投稿する（公開範囲は public のまま）。
+ *
+ * ニュース回のリンクは本文の URL のまま。Misskey のクライアントは添付（MkMediaList）と本文 URL の
+ * プレビュー（MkUrlPreview）を別々に描くので、絵と同じノートに置いてもカードは消えない。
  *
  * Misskey には URI と CID が無いので、どちらにもノート ID を入れて返す
  * （`ScheduledPostResult` の取り決め）。biorhythm_server はこの ID を、返答の照合用に
@@ -144,10 +180,13 @@ export async function publishFediScheduledPost(
     return { status: 400, body: { error: "kind and text are required" } };
   }
   const text = sanitizeMisskeyText(request.text, { keepHashtags: true });
-  const fileId = await uploadAttachment(request.kind, request, deps);
+  const fileIds = await uploadAttachments(request.kind, request, deps);
   const noteId =
-    (await deps.createPublicNote(text, fileId ? [fileId] : undefined)) ?? `dry-run-${(deps.now ?? Date.now)()}`;
-  console.log(`[INFO][FEDI][SCHEDULED] posted ${request.kind}: ${noteId}${fileId ? ` (file ${fileId})` : ""}`);
+    (await deps.createPublicNote(text, fileIds.length ? fileIds : undefined)) ??
+    `dry-run-${(deps.now ?? Date.now)()}`;
+  console.log(
+    `[INFO][FEDI][SCHEDULED] posted ${request.kind}: ${noteId}${fileIds.length ? ` (files ${fileIds.join(",")})` : ""}`,
+  );
   return { status: 200, body: { uri: noteId, cid: noteId } };
 }
 

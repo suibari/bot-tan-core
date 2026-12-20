@@ -117,35 +117,115 @@ test("形式・署名・大きさが合わない画像は上げずに本文だ�
   }
 });
 
-test("おやすみ：夜の動画を取ってきて上げ、fileIds を付けて出す。絵は付けない", async () => {
-  const { deps, calls, uploads, notes } = recorder();
+/** 上げた順に file-1, file-2… を返す recorder */
+function numberedRecorder(overrides: Partial<Parameters<typeof publishFediScheduledPost>[1]> = {}) {
+  let n = 0;
+  const r = recorder(overrides);
+  const base = r.deps.uploadFile!;
+  if (!overrides.uploadFile) {
+    r.deps.uploadFile = async (file) => {
+      await base(file);
+      return { id: `file-${++n}` };
+    };
+  }
+  return r;
+}
+
+const nightUpload = {
+  data: mp4, name: "bottan-night-7.mp4", mimeType: "video/mp4", comment: "夜の動画", timeoutMs: 300_000,
+};
+const dayImageUpload = { data: png, name: "bottan-good-night-7.png", mimeType: "image/png", comment: sprite.alt };
+
+test("おやすみ：その日の絵 → 夜の動画の順に上げ、その順で fileIds を付けて出す", async () => {
+  const { deps, calls, uploads, notes } = numberedRecorder();
   const outcome = await publishFediScheduledPost(
     { kind: "good-night", text: "おやすみ", nightVideo, image: sprite },
     deps,
   );
   assert.equal(outcome.status, 200);
-  assert.deepEqual(calls, [`fetch:${nightVideo.uri}`, "upload", "note"]);
-  assert.deepEqual(uploads, [{
-    data: mp4, name: "bottan-night-7.mp4", mimeType: "video/mp4", comment: "夜の動画", timeoutMs: 300_000,
-  }]);
-  assert.deepEqual(notes, [{ text: "おやすみ", fileIds: ["file-1"] }]);
+  assert.deepEqual(calls, ["upload", `fetch:${nightVideo.uri}`, "upload", "note"]);
+  assert.deepEqual(uploads, [dayImageUpload, nightUpload]);
+  assert.deepEqual(notes, [{ text: "おやすみ", fileIds: ["file-1", "file-2"] }]);
 });
 
-test("おやすみ：動画を取れない・上げられない日は、動画なしで public に出す", async (t) => {
+test("おやすみ：絵の無い日は動画だけ、動画の無い日は絵だけ", async () => {
+  const videoOnly = numberedRecorder();
+  await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", nightVideo }, videoOnly.deps);
+  assert.deepEqual(videoOnly.uploads, [nightUpload]);
+  assert.deepEqual(videoOnly.notes, [{ text: "おやすみ", fileIds: ["file-1"] }]);
+
+  const imageOnly = numberedRecorder();
+  await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", image: sprite }, imageOnly.deps);
+  assert.deepEqual(imageOnly.calls, ["upload", "note"]);
+  assert.deepEqual(imageOnly.uploads, [dayImageUpload]);
+  assert.deepEqual(imageOnly.notes, [{ text: "おやすみ", fileIds: ["file-1"] }]);
+});
+
+test("おやすみ：動画を取れない・上げられない日は絵だけ、絵が不正・上げられない日は動画だけで出す", async (t) => {
   t.mock.method(console, "warn", () => {});
-  const fetchFails = recorder({ fetchNightVideo: async () => { throw new Error("not in the bot's repo"); } });
+  const fetchFails = numberedRecorder({ fetchNightVideo: async () => { throw new Error("not in the bot's repo"); } });
+  await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", nightVideo, image: sprite }, fetchFails.deps);
+  assert.deepEqual(fetchFails.calls, ["upload", "note"]);
+  assert.deepEqual(fetchFails.notes, [{ text: "おやすみ", fileIds: ["file-1"] }]);
+
+  // 動画のアップロードだけが落ちる
+  const videoUploadFails = recorder({
+    uploadFile: async (file) => {
+      if (file.mimeType === "video/mp4") throw new Error("too large");
+      return { id: "image-id" };
+    },
+  });
+  await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", nightVideo, image: sprite }, videoUploadFails.deps);
+  assert.deepEqual(videoUploadFails.notes, [{ text: "おやすみ", fileIds: ["image-id"] }]);
+
+  // 絵のアップロードだけが落ちる
+  const imageUploadFails = recorder({
+    uploadFile: async (file) => {
+      if (file.mimeType !== "video/mp4") throw new Error("drive full");
+      return { id: "video-id" };
+    },
+  });
+  await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", nightVideo, image: sprite }, imageUploadFails.deps);
+  assert.deepEqual(imageUploadFails.notes, [{ text: "おやすみ", fileIds: ["video-id"] }]);
+
+  // 絵が不正（SVG）なら上げずに動画だけ
+  const badImage = numberedRecorder();
+  await publishFediScheduledPost(
+    { kind: "good-night", text: "おやすみ", nightVideo, image: { ...sprite, mimeType: "image/svg+xml" } },
+    badImage.deps,
+  );
+  assert.deepEqual(badImage.uploads, [nightUpload]);
+  assert.deepEqual(badImage.notes, [{ text: "おやすみ", fileIds: ["file-1"] }]);
+});
+
+test("おやすみ：絵も動画も上げられない日・どちらも無い日は本文だけで public に出す", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const allFail = recorder({ uploadFile: async () => { throw new Error("drive full"); } });
+  await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", nightVideo, image: sprite }, allFail.deps);
+  assert.deepEqual(allFail.notes, [{ text: "おやすみ" }]);
+
+  const fetchFails = recorder({ fetchNightVideo: async () => { throw new Error("gone") } });
   await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", nightVideo }, fetchFails.deps);
   assert.deepEqual(fetchFails.calls, ["note"]);
   assert.deepEqual(fetchFails.notes, [{ text: "おやすみ" }]);
-
-  const uploadFails = recorder({ uploadFile: async () => { throw new Error("too large"); } });
-  await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", nightVideo }, uploadFails.deps);
-  assert.deepEqual(uploadFails.notes, [{ text: "おやすみ" }]);
 
   // 動画の無い日はそもそも取りに行かない
   const none = recorder();
   await publishFediScheduledPost({ kind: "good-night", text: "おやすみ" }, none.deps);
   assert.deepEqual(none.calls, ["note"]);
+});
+
+test("ドライラン：おやすみでも上げずに本文だけ（仮の ID）", async () => {
+  const { deps, notes } = recorder({
+    uploadFile: async () => undefined,
+    createPublicNote: async (text, fileIds) => {
+      notes.push({ text, ...(fileIds ? { fileIds } : {}) });
+      return undefined;
+    },
+  });
+  const outcome = await publishFediScheduledPost({ kind: "good-night", text: "おやすみ", nightVideo, image: sprite }, deps);
+  assert.deepEqual(outcome, { status: 200, body: { uri: "dry-run-7", cid: "dry-run-7" } });
+  assert.deepEqual(notes, [{ text: "おやすみ" }]);
 });
 
 test("本番の配線：アップロードとノートを同じ列に並べ、添付の有無にかかわらず public で出す", async (t) => {
