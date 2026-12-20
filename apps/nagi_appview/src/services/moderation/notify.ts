@@ -279,3 +279,42 @@ export function resetModerationFailureState(): void {
   consecutiveFailures = 0;
   outageAlerted = false;
 }
+
+/**
+ * 絵文字の解説を公開せず確認待ちにした通知（nagi_client #480）。ボタンは付けず、操作は
+ * scripts/emojiExplanationReview.ts で行う（新しい管理画面は作らない）。失敗しても生成は止めない。
+ */
+export async function notifyEmojiExplanationHeld(notice: {
+  uri: string;
+  name: string;
+  ja: string;
+  en: string;
+  reasons: string[];
+}): Promise<void> {
+  const command = "pnpm --filter nagi-appview emoji:explanations";
+  await post(
+    [
+      "🔎 絵文字の解説を確認待ちにしました（公開していません）",
+      `emoji: \`${notice.name}\``,
+      `uri: \`${notice.uri}\``,
+      `公開する: \`${command} --approve ${notice.uri}\``,
+      `公開しない: \`${command} --reject ${notice.uri}\``,
+      `作り直す: \`${command} --regenerate ${notice.uri}\``,
+    ].join("\n"),
+    [
+      {
+        title: "止めた理由と解説",
+        description: truncate(
+          [
+            notice.reasons.map((reason) => `- ${reason}`).join("\n"),
+            "",
+            `ja: ${notice.ja}`,
+            `en: ${notice.en}`,
+          ].join("\n"),
+          4_096,
+        ),
+        color: 0xf39c12,
+      },
+    ],
+  );
+}

@@ -1,4 +1,8 @@
 import { resolveAiRoute } from "@bsky-affirmative-bot/shared-configs";
+import {
+  sensitiveExplanationFindings,
+  type SensitiveFinding,
+} from "./emojiExplanationSafety.js";
 import { ollamaChat, type OllamaMessage } from "../ollamaChat.js";
 import { emojiDisplayName } from "./captionEmoji.js";
 import { prepareModelImages } from "./imagePreprocess.js";
@@ -79,7 +83,14 @@ export type EmojiExplainSources = {
   attempts: number;
 };
 
-export type EmojiExplainResult = EmojiExplanation & { sources: EmojiExplainSources };
+export type EmojiExplainResult = EmojiExplanation & {
+  sources: EmojiExplainSources;
+  /**
+   * 自動で公開せず運営の確認に回す理由（emojiExplanationSafety）。空なら公開してよい。
+   * 解説文だけでなく、元ネタの説明と検索の根拠も見る。
+   */
+  findings: SensitiveFinding[];
+};
 
 export type EmojiExplainOptions = {
   search: EmojiOriginSearch;
@@ -832,11 +843,14 @@ export function unsupportedNameProblem(
       .map((word) => word.toLowerCase()),
   );
   for (const sentence of explanation.en.split(/(?<=[.!?]["”’']?)\s+/)) {
-    const words = sentence.replace(/["“”'‘’()]/g, " ").split(/\s+/).filter(Boolean);
-    for (let index = 1; index < words.length; index++) {
-      const word = words[index].replace(/[^A-Za-z'-]/g, "");
+    const tokens = sentence.split(/\s+/).filter(Boolean);
+    for (let index = 1; index < tokens.length; index++) {
+      // 引用の最初の語は文頭と同じ（means "Good job!" の Good）。引用の2語目以降は確かめる。
+      if (/^["“'‘(]/.test(tokens[index])) continue;
+      const word = tokens[index].replace(/[^A-Za-z'-]/g, "").replace(/^'+|'+$/g, "");
       if (!/^[A-Z]/.test(word) || COMMON_CAPITALIZED.has(word)) continue;
-      const lower = word.toLowerCase();
+      // 所有格（JoJo's）は語幹で照らす。
+      const lower = word.replace(/'s$/i, "").toLowerCase();
       if (allowed.has(lower) || normalizeForMatch(evidence).includes(lower)) continue;
       return `en mentions ${word}, which is not a verified name`;
     }
@@ -940,6 +954,11 @@ export async function writeEmojiExplanation(
     if (explanation && !feedback) {
       return {
         ...explanation,
+        findings: sensitiveExplanationFindings({
+          explanation,
+          originTexts: [origin.summaryJa, origin.summaryEn, origin.kindJa, origin.kindEn],
+          evidence: context.evidence,
+        }),
         sources: {
           phrase: context.phrase,
           queries: context.queries,
@@ -1002,3 +1021,10 @@ export function gatewayEmojiOriginSearch(options: { engines?: string } = {}): Em
     },
   };
 }
+
+export {
+  describeFinding,
+  sensitiveExplanationFindings,
+  type SensitiveFinding,
+  type SensitiveTopic,
+} from "./emojiExplanationSafety.js";

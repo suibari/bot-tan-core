@@ -306,6 +306,8 @@ test("段階をつなぎ、検証に落ちた解説は理由を添えて書き�
   assert.equal(result.sources.attempts, 2);
   assert.deepEqual(result.sources.origin.works.map((work) => work.ja), ["遊戯王"]);
   assert.equal("evidenceText" in result.sources.origin, false);
+  // 性別・容姿・差別などに関わる語が無いので、自動で公開してよい。
+  assert.deepEqual(result.findings, []);
   assert.match(bodies[3].messages[1].content, /前回の出力の問題: ja must name the origin work/);
   // num_ctx は送らない（AGENTS.md「Ollama の num_ctx」）。
   for (const body of bodies) assert.equal(body.options.num_ctx, undefined);
@@ -470,4 +472,19 @@ test("確かめた説明があるときは、意味を取り違えうる連想�
   const plain = (await buildEmojiExplainMessages(input, { ...origin, hasOrigin: false, summaryJa: "" }))
     .at(-1)!.content as string;
   assert.match(plain, /連想語/);
+});
+
+test("英語の引用の最初の語は固有名詞として扱わない（引用の2語目以降は確かめる）", () => {
+  const origin: EmojiOrigin = {
+    hasOrigin: false, summaryJa: "", summaryEn: "", kindJa: "", kindEn: "",
+    works: [], people: [], rejected: [], evidenceText: "",
+  };
+  assert.equal(
+    unsupportedNameProblem({ ja: "あ", en: 'Gj means "Good job!" and "Nice work" too.' }, origin, ":gj:"),
+    undefined,
+  );
+  assert.match(
+    unsupportedNameProblem({ ja: "あ", en: 'It is the attack "Lava Golem" uses.' }, origin, ":x:") ?? "",
+    /Golem/,
+  );
 });

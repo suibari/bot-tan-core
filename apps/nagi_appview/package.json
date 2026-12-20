@@ -20,6 +20,7 @@
     "trilines:purge-unshared": "tsx --env-file=../../.env scripts/purgeUnsharedTrilines.ts",
     "emoji:restore-moderated": "tsx --env-file=../../.env scripts/restoreModeratedEmojis.ts",
     "moderation:actions": "tsx --env-file=../../.env scripts/operatorActions.ts",
+    "emoji:explanations": "tsx --env-file=../../.env scripts/emojiExplanationReview.ts",
     "account-status:audit": "tsx --env-file=../../.env scripts/auditAccountStatus.ts"
   },
   "dependencies": {

@@ -1,5 +1,6 @@
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import {
+  describeFinding,
   EmojiSearchQuotaError,
   explainEmoji,
   gatewayEmojiOriginSearch,
@@ -13,6 +14,12 @@ import {
 } from "@bsky-affirmative-bot/database";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { suggestableEmoji } from "../services/emoji.js";
+import {
+  explanationOnHold,
+  extraSearchAllowance,
+  holdExplanation,
+} from "../services/emojiExplanationReview.js";
+import { notifyEmojiExplanationHeld } from "../services/moderation/notify.js";
 import { loadEmojiImage } from "./emojiCaptionWorker.js";
 
 /**
@@ -31,6 +38,9 @@ import { loadEmojiImage } from "./emojiCaptionWorker.js";
  * 検索の回数は、1日の上限（NAGI_EMOJI_EXPLAIN_DAILY_SEARCHES）、DB に数える累計の上限
  * （NAGI_EMOJI_EXPLAIN_TOTAL_SEARCHES）、絵文字ごとの上限（PER_EMOJI_SEARCHES）で止める。
  * gateway 側にも呼び出し元ごとの上限がある。
+ *
+ * 性別・容姿・差別などに関わる語を含む解説は公開せず、運営の確認に回す
+ * （services/emojiExplanationReview.ts、Discord に通知）。それ以外は自動で公開する。
  */
 const BATCH_SIZE = 1;
 const INTERVAL_MS = 30_000;
@@ -77,7 +87,8 @@ export async function explainPendingEmojis(): Promise<number> {
         suggestableEmoji,
         eq(nagiEmojis.searchTextCid, nagiEmojis.cid),
         sql`${nagiEmojis.explanationCid} is distinct from ${nagiEmojis.cid}`,
-        sql`coalesce(${nagiEmojis.explanationSearches}, 0) + 2 <= ${PER_EMOJI_SEARCHES}`,
+        sql`coalesce(${nagiEmojis.explanationSearches}, 0) + 2 <= ${PER_EMOJI_SEARCHES} + ${extraSearchAllowance}`,
+        sql`not ${explanationOnHold}`,
       ),
     )
     .orderBy(desc(nagiEmojis.indexedAt))
@@ -118,6 +129,28 @@ export async function explainPendingEmojis(): Promise<number> {
           maxWebSearches: 2,
         },
       );
+      if (explanation.findings.length) {
+        const reasons = explanation.findings.map(describeFinding);
+        const held = await holdExplanation(row.uri, {
+          cid: row.cid,
+          ja: explanation.ja,
+          en: explanation.en,
+          reasons,
+          sources: explanation.sources,
+        });
+        if (held) {
+          console.info("[EMOJI_EXPLAIN] held for review", row.uri, reasons.join(" / "));
+          await notifyEmojiExplanationHeld({
+            uri: row.uri,
+            name: row.name,
+            ja: explanation.ja,
+            en: explanation.en,
+            reasons,
+          });
+        }
+        backoff.succeed(row.uri);
+        continue;
+      }
       await db
         .update(nagiEmojis)
         .set({

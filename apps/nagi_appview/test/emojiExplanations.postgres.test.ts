@@ -21,6 +21,7 @@ const { getEmojiExplanations, getEmojiGuide, parseGuideLimit } = await import(
 );
 const { EMOJI_REJECTED_LABEL } = await import("../src/services/emoji.js");
 const { explainPendingEmojis } = await import("../src/ingest/emojiExplainWorker.js");
+const review = await import("../src/services/emojiExplanationReview.js");
 
 const GOOD = {
   ja: "うれしい気持ちを伝えたいときに使う絵文字だよ。わたしもいっしょに喜んじゃう！",
@@ -30,6 +31,15 @@ const GOOD = {
 let ollamaPrompts: string[] = [];
 let webQueries: string[] = [];
 let searchReply: "ok" | "fail" | "quota" = "ok";
+/** 書く段の答え。既定は普通の解説。 */
+let writeReply: { ja: string; en: string } = GOOD;
+/**
+ * :trap_card: で実際に書かれた、確認に回すべき解説（この試験の元ネタは「なし」なので、由来の言い方は外した）。
+ */
+const HELD = {
+  ja: "海外の掲示板で使われるネットスラングだよ。女の子のように見える男の子のことを指すときに使うんだ。",
+  en: "This is internet slang used on anime forums. It is used to describe a boy who looks like a girl.",
+};
 const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, init: RequestInit) => {
   const url = new URL(String(input));
   if (url.origin === "http://gateway.test") {
@@ -55,7 +65,7 @@ const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, i
     : fields.includes("has_origin")
       ? { has_origin: false, candidates: [], origin_ja: "", origin_en: "", kind_ja: "", kind_en: "",
           works: [], people: [], evidence: [] }
-      : GOOD;
+      : writeReply;
   return Response.json({ message: { content: JSON.stringify(content) } });
 });
 
@@ -80,6 +90,7 @@ beforeEach(async () => {
   ollamaPrompts = [];
   webQueries = [];
   searchReply = "ok";
+  writeReply = GOOD;
 });
 after(async () => {
   fetchMock.mock.restore();
@@ -247,4 +258,88 @@ test("検索に失敗したら保存せず、使った回数だけは数え、�
   await client`update nagi.emojis set explanation_searches = 5 where uri = ${target}`;
   assert.equal(await explainPendingEmojis(), 0);
   assert.deepEqual(webQueries, []);
+});
+
+test("性別・容姿などに関わる解説は公開せず確認待ちにし、同じ画像では作り直さない", { skip: !testUrl }, async () => {
+  const uri = await emoji("trap");
+  writeReply = HELD;
+  assert.equal(await explainPendingEmojis(), 0);
+  const [row] = await client`select explanation_ja, explanation_cid, explanation_review, explanation_searches
+    from nagi.emojis where uri = ${uri}`;
+  assert.equal(row.explanation_ja, null);
+  assert.equal(row.explanation_cid, null);
+  assert.equal(row.explanation_review.status, "pending");
+  assert.equal(row.explanation_review.cid, "cid");
+  assert.equal(row.explanation_review.ja, HELD.ja);
+  assert.match(row.explanation_review.reasons.join("\n"), /解説（日本語）に性別・性的指向に関わる語「女の子のように見える男の子」/);
+  assert.equal(row.explanation_searches, 1);
+  // API・ずかんには出ない。
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, []);
+  assert.equal((await getEmojiGuide(10)).emojis.find((item) => item.emoji.uri === uri)?.explanation, undefined);
+  // 確認待ちのあいだは拾わず、検索も使わない。
+  webQueries = [];
+  writeReply = GOOD;
+  assert.equal(await explainPendingEmojis(), 0);
+  assert.deepEqual(webQueries, []);
+  // 運営の一覧に、理由付きで出る。
+  const [held] = await review.listHeldExplanations();
+  assert.equal(held.uri, uri);
+  assert.equal(held.stale, false);
+  assert.ok(held.reasons.length > 0);
+});
+
+test("確認待ちの承認で公開し、却下では解説なしのまま作り直さない", { skip: !testUrl }, async () => {
+  writeReply = HELD;
+  const approved = await emoji("approve-me");
+  await explainPendingEmojis();
+  const rejected = await emoji("reject-me", { indexedAt: "2026-09-01T00:00:00Z" });
+  await explainPendingEmojis();
+  writeReply = GOOD;
+
+  assert.equal(await review.approveHeldExplanation(approved), "done");
+  assert.deepEqual((await getEmojiExplanations([approved])).explanations, [
+    { uri: approved, ja: HELD.ja, en: HELD.en },
+  ]);
+  const [sources] = await client`select explanation_sources from nagi.emojis where uri = ${approved}`;
+  assert.equal(sources.explanation_sources.webSearches, 1);
+
+  assert.equal(await review.rejectHeldExplanation(rejected), "done");
+  webQueries = [];
+  assert.equal(await explainPendingEmojis(), 0);
+  assert.deepEqual(webQueries, []);
+  assert.deepEqual((await getEmojiExplanations([rejected])).explanations, []);
+  // 決めたものは確認待ちの一覧から消え、--all では残る。
+  assert.deepEqual(await review.listHeldExplanations(), []);
+  const all = await review.listHeldExplanations(["pending", "rejected", "regenerate", "approved"]);
+  assert.deepEqual(all.map((item) => item.status).sort(), ["approved", "rejected"]);
+  // 二度は決められない。
+  assert.equal(await review.approveHeldExplanation(rejected), "not-pending");
+  assert.equal(await review.rejectHeldExplanation("at://did:plc:none/blue.moji.collection.item/x"), "not-found");
+});
+
+test("作り直しを選んだら、絵文字ごとの上限を足してもう一度書く", { skip: !testUrl }, async () => {
+  const uri = await emoji("regen");
+  writeReply = HELD;
+  await explainPendingEmojis();
+  // 絵文字ごとの上限（6回）に近くても、作り直しの分は使える。
+  await client`update nagi.emojis set explanation_searches = 5 where uri = ${uri}`;
+  assert.equal(await review.regenerateHeldExplanation(uri), "done");
+  writeReply = GOOD;
+  webQueries = [];
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.equal(webQueries.length, 1);
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ja: GOOD.ja, en: GOOD.en }]);
+});
+
+test("画像が差し替わったら、確認待ちでも新しい画像として書き直し、古い解説は承認できない", { skip: !testUrl }, async () => {
+  const uri = await emoji("replaced-image");
+  writeReply = HELD;
+  await explainPendingEmojis();
+  await client`update nagi.emojis set cid = 'cid-2', search_text_cid = 'cid-2' where uri = ${uri}`;
+  const [held] = await review.listHeldExplanations();
+  assert.equal(held.stale, true);
+  assert.equal(await review.approveHeldExplanation(uri), "stale");
+  writeReply = GOOD;
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ja: GOOD.ja, en: GOOD.en }]);
 });

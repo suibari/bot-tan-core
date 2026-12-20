@@ -667,6 +667,12 @@ export const nagiEmojis = nagiSchema.table(
      * 検索の累計の上限（EmojiExplainWorker）で、1行の値が絵文字ごとの上限になる。
      */
     explanationSearches: integer("explanation_searches").notNull().default(0),
+    /**
+     * 自動で公開せず運営の確認に回した解説（性別・容姿・差別などに関わる語を含むもの）。
+     * { status: pending | rejected | regenerate | approved, cid, ja, en, reasons, sources, heldAt, decidedAt?,
+     *   extraSearches? }。API には出さない。pending・rejected の間は同じ cid で作り直さない。
+     */
+    explanationReview: jsonb("explanation_review"),
   },
   // embedding に HNSW は張らない。行数が千単位なら全件の厳密計算で数ms で、
   // 近似探索に距離の WHERE を重ねると近い行を取りこぼす（2026-10-28 に「かなしい」で 😢 が消えた）。

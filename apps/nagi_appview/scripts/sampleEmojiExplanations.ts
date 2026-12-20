@@ -9,6 +9,7 @@
  *   # 3. 解説。--search gateway は共通の検索 gateway（無料枠）、replay は記録した検索結果を使う。
  *   ... explain --captions /tmp/captions.json --search gateway --out /tmp/out.json
  *   ... explain --captions /tmp/captions.json --search replay --replay /tmp/api.json --provider exa-lite --out ...
+ *   ... explain --captions /tmp/captions.json --search none --out ...   # 検索なし（確認に回す判定の見込み）
  *
  * 検索 gateway の X-Search-Source は emoji-explain。共有の Ollama なので1件ずつ直列にし、間を空ける。
  */
@@ -82,6 +83,8 @@ function searchFor(): EmojiOriginSearch {
     (await searchWikipediaTitles(query, { language, limit: 3, source: "emoji-explain" })).map(
       (hit) => ({ title: hit.title, url: hit.url, snippet: hit.snippet, provider: "wikipedia" }),
     );
+  // 検索なし（根拠が空）。確認に回す判定の見込みを、費用をかけずに多くの絵文字で測るときに使う。
+  if (values.search === "none") return { wikipedia: async () => [], web: async () => [] };
   if (values.search === "replay") {
     const recorded = readJson(values.replay) as Record<
       string,
@@ -172,6 +175,7 @@ if (command === "caption") {
           jaLength: [...written.ja].length,
           enLength: [...written.en].length,
           sources: written.sources,
+          findings: written.findings,
           evidenceDetail: gathered.evidence,
           searchMs,
           ms: Date.now() - started,
