@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, beforeEach, mock, test } from "node:test";
 
 // Dedicated disposable database only; never run fixtures against the app database.
@@ -16,12 +17,14 @@ process.env.NAGI_EMOJI_EXPLAIN_DAILY_SEARCHES = "100";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
-const { getEmojiExplanations, getEmojiGuide, parseGuideLimit } = await import(
+const { getEmojiExplanations, getEmojiGuide, parseGuideLimits } = await import(
   "../src/services/emojiExplanations.js"
 );
 const { EMOJI_REJECTED_LABEL } = await import("../src/services/emoji.js");
 const { explainPendingEmojis } = await import("../src/ingest/emojiExplainWorker.js");
 const review = await import("../src/services/emojiExplanationReview.js");
+const explanationReports = await import("../src/services/emojiExplanationReports.js");
+const reports = await import("../src/queries/reports.js");
 
 type Versions = { short: { ja: string; en: string }; long: { ja: string; en: string } };
 const GOOD: Versions = {
@@ -87,7 +90,11 @@ const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, i
 before(async () => {
   if (!testUrl) return;
   await client`create extension if not exists vector`;
-  for (const table of [database.nagiEmojis, database.nagiOperatorActions]) {
+  for (const table of [
+    database.nagiEmojis,
+    database.nagiOperatorActions,
+    database.nagiReactions,
+  ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
     await client.unsafe(`create schema if not exists ${quote(schema)}`);
@@ -98,10 +105,18 @@ before(async () => {
         .join(", ")})`,
     );
   }
+  // 複合主キーと既定値が要るので、この表はマイグレーションの SQL で作る。
+  await client.unsafe(`drop table if exists nagi.emoji_explanation_reports`);
+  const migration = readFileSync(
+    new URL("../../../packages/database/drizzle/0124_nagi_emoji_explanation_reports.sql", import.meta.url),
+    "utf8",
+  );
+  for (const statement of migration.split("--> statement-breakpoint")) await client.unsafe(statement);
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.emojis, nagi.operator_actions`;
+  await client`truncate nagi.emojis, nagi.operator_actions, nagi.reactions, nagi.emoji_explanation_reports`;
+  reports.resetReportRateLimit();
   ollamaPrompts = [];
   webQueries = [];
   searchReply = "ok";
@@ -125,6 +140,7 @@ async function emoji(
     searchTextCid?: string | null;
     explanation?: { cid?: string };
     indexedAt?: string;
+    createdAt?: string;
   } = {},
 ) {
   const did = opts.did ?? "did:plc:alice";
@@ -138,7 +154,7 @@ async function emoji(
     values (${uri}, 'cid', ${did}, ${`:${name}:`}, ${JSON.stringify(formats)}::jsonb, ${opts.adultOnly ?? false},
       ${opts.moderationLabels ?? []},
       ${opts.moderationVersion === undefined ? "test-rule" : opts.moderationVersion},
-      '2026-10-01T00:00:00Z', ${opts.indexedAt ?? "2026-10-01T00:00:00Z"},
+      ${opts.createdAt ?? "2026-10-01T00:00:00Z"}, ${opts.indexedAt ?? "2026-10-01T00:00:00Z"},
       ${"うれしい\n笑顔の猫\n喜び"}, ${opts.searchTextCid === undefined ? "cid" : opts.searchTextCid},
       ${opts.explanation ? `${name}の短い解説` : null}, ${opts.explanation ? `${name} short` : null},
       ${opts.explanation ? `${name}の解説` : null}, ${opts.explanation ? `${name} explanation` : null},
@@ -186,44 +202,81 @@ test("解説の照会は Bluemoji の URI を1〜50件だけ受け付ける", { 
   await assert.rejects(getEmojiExplanations(["at://did:plc:a/app.bsky.feed.post/1"]), /Invalid/);
 });
 
-test("えもじずかんは allow だけを、解説ありを先に無作為で返し、回数や順位を持たない（#481）", { skip: !testUrl }, async () => {
-  const explained = [];
-  for (let i = 0; i < 4; i++) explained.push(await emoji(`ex${i}`, { explanation: {} }));
-  const plain = await emoji("plain");
-  await emoji("pending", { moderationVersion: null, explanation: {} });
-  await emoji("labeled", { moderationLabels: ["sexual"], explanation: {} });
-  const hidden = await emoji("hidden", { explanation: {} });
-  await client`insert into nagi.operator_actions (target_type, target_key) values ('emoji', ${hidden})`;
+/** 何人かが、その絵文字でリアクションしたことにする。daysAgo は何日前に付けたか。 */
+async function react(emojiUri: string, users: number, daysAgo = 1) {
+  const at = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+  for (let i = 0; i < users; i++)
+    await client`insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_uri, emoji_key, created_at, indexed_at)
+      values (${`at://did:plc:r${i}/com.suibari.nagi.reaction/${++seq}`}, 'cid', ${`did:plc:r${i}`},
+        'at://did:plc:author/com.suibari.nagi.post/1', ':x:', ${emojiUri}, ${emojiUri}, ${at}, ${at})`;
+}
 
-  const all = await getEmojiGuide(30);
-  assert.deepEqual(
-    all.emojis.map((item) => item.emoji.uri).sort(),
-    [...explained, plain].sort(),
-  );
-  // 解説のある絵文字が先、足りない分を解説なしで埋める。
-  assert.deepEqual(
-    all.emojis.map((item) => Boolean(item.explanation)),
-    [true, true, true, true, false],
-  );
-  for (const item of all.emojis) {
+test("ずかんの新着は allow だけを新しい順に、解説のある絵文字を先に選ぶ（#481）", { skip: !testUrl }, async () => {
+  const day = (d: number) => `2026-12-${String(d).padStart(2, "0")}T00:00:00Z`;
+  const old = await emoji("old", { explanation: {}, createdAt: day(1), indexedAt: day(1) });
+  const plainNew = await emoji("plainnew", { createdAt: day(10), indexedAt: day(10) });
+  const explainedA = await emoji("exa", { explanation: {}, createdAt: day(8), indexedAt: day(8) });
+  const explainedB = await emoji("exb", { explanation: {}, createdAt: day(9), indexedAt: day(9) });
+  // createdAt を未来にしても、取り込んだ時刻より新しくは扱わない。
+  const future = await emoji("future", { explanation: {}, createdAt: "2030-01-01T00:00:00Z", indexedAt: day(2) });
+  await emoji("pending", { moderationVersion: null, explanation: {}, createdAt: day(11), indexedAt: day(11) });
+  await emoji("labeled", { moderationLabels: ["sexual"], explanation: {}, createdAt: day(11), indexedAt: day(11) });
+
+  const two = await getEmojiGuide({ recent: 2, popular: 30 });
+  assert.deepEqual(two.recent.map((item) => item.emoji.uri), [explainedB, explainedA]);
+  // 解説のある絵文字が足りなければ、解説の無い絵文字で埋め、並びは新しい順のまま。
+  const all = await getEmojiGuide({ recent: 6, popular: 30 });
+  assert.deepEqual(all.recent.map((item) => item.emoji.uri), [plainNew, explainedB, explainedA, future, old]);
+  assert.equal(all.recent[0]?.explanation, undefined);
+  for (const item of all.recent) {
     assert.deepEqual(Object.keys(item).sort(), item.explanation ? ["emoji", "explanation"] : ["emoji"]);
     assert.equal("count" in item.emoji, false);
   }
-  const few = await getEmojiGuide(2);
-  assert.equal(few.emojis.length, 2);
-  assert.ok(few.emojis.every((item) => item.explanation));
+});
 
-  // 無作為に選ぶ（何度か引けば並びが変わる）。
+test("ずかんのよく使われている絵文字は、直近に使った人の多い順に選んで無作為に並べ、回数を持たない（#481）", { skip: !testUrl }, async () => {
+  const popular = [];
+  for (let i = 0; i < 4; i++) {
+    const uri = await emoji(`pop${i}`, { explanation: {} });
+    await react(uri, 5 - i);
+    popular.push(uri);
+  }
+  const rare = await emoji("rare");
+  await react(rare, 1);
+  const stale = await emoji("stale");
+  await react(stale, 9, 200);
+  const unused = await emoji("unused", { explanation: {} });
+  const labeled = await emoji("labeled", { moderationLabels: ["sexual"] });
+  await react(labeled, 9);
+  const hidden = await emoji("hidden");
+  await react(hidden, 9);
+  await client`insert into nagi.operator_actions (target_type, target_key) values ('emoji', ${hidden})`;
+
+  const top = await getEmojiGuide({ recent: 1, popular: 3 });
+  // 新着に出した絵文字はよく使われている側に重ねない。
+  const recentUri = top.recent[0]!.emoji.uri;
+  const expected = [...popular, rare].filter((uri) => uri !== recentUri).slice(0, 3);
+  assert.deepEqual(top.popular.map((item) => item.emoji.uri).sort(), expected.sort());
+  const all = await getEmojiGuide({ recent: 1, popular: 30 });
+  const uris = all.popular.map((item) => item.emoji.uri);
+  // 90日より前だけに使われた・使われていない・判定や全体非表示で外れた絵文字は入れない。
+  for (const excluded of [stale, unused, labeled, hidden]) assert.equal(uris.includes(excluded), false);
+  for (const item of all.popular) {
+    assert.deepEqual(Object.keys(item).sort(), item.explanation ? ["emoji", "explanation"] : ["emoji"]);
+    assert.equal("count" in item.emoji, false);
+  }
+  // 並びは順位にしない（何度か引けば並びが変わる）。
   const orders = new Set<string>();
   for (let i = 0; i < 20; i++)
-    orders.add((await getEmojiGuide(4)).emojis.map((item) => item.emoji.uri).join(","));
+    orders.add((await getEmojiGuide({ recent: 1, popular: 30 })).popular.map((item) => item.emoji.uri).join(","));
   assert.ok(orders.size > 1);
 });
 
-test("ずかんの件数は既定30・上限60", () => {
-  assert.equal(parseGuideLimit(undefined), 30);
-  assert.equal(parseGuideLimit("12"), 12);
-  for (const bad of ["0", "61", "abc", "1.5"]) assert.throws(() => parseGuideLimit(bad), /1-60/);
+test("ずかんの件数は新着が既定6・上限12、よく使われている絵文字が既定30・上限60", () => {
+  assert.deepEqual(parseGuideLimits({}), { recent: 6, popular: 30 });
+  assert.deepEqual(parseGuideLimits({ recentLimit: "4", popularLimit: "40" }), { recent: 4, popular: 40 });
+  for (const bad of ["0", "13", "abc", "1.5"]) assert.throws(() => parseGuideLimits({ recentLimit: bad }), /recentLimit must be 1-12/);
+  for (const bad of ["0", "61", "abc", "1.5"]) assert.throws(() => parseGuideLimits({ popularLimit: bad }), /popularLimit must be 1-60/);
 });
 
 test("ワーカーは allow で読み取り済みの絵文字にだけ、検索の根拠を添えて1件ずつ解説を書く", { skip: !testUrl }, async () => {
@@ -297,7 +350,7 @@ test("性別・容姿などに関わる解説は公開せず確認待ちにし�
   assert.equal(row.explanation_searches, 1);
   // API・ずかんには出ない。
   assert.deepEqual((await getEmojiExplanations([uri])).explanations, []);
-  assert.equal((await getEmojiGuide(10)).emojis.find((item) => item.emoji.uri === uri)?.explanation, undefined);
+  assert.equal((await getEmojiGuide({ recent: 10, popular: 10 })).recent.find((item) => item.emoji.uri === uri)?.explanation, undefined);
   // 確認待ちのあいだは拾わず、検索も使わない。
   webQueries = [];
   writeReply = GOOD;
@@ -364,4 +417,61 @@ test("画像が差し替わったら、確認待ちでも新しい画像とし�
   writeReply = GOOD;
   assert.equal(await explainPendingEmojis(), 1);
   assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ...GOOD }]);
+});
+
+test("解説の報告はログインした人の1件に集約し、解説は公開したまま運営の一覧に載せる", { skip: !testUrl }, async () => {
+  const uri = await emoji("reported", { explanation: {} });
+  await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "wrongOrigin" });
+  // 同じ人が送り直すと、理由だけを置き換える（件数は増えない）。
+  await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "hurtful" });
+  await explanationReports.reportEmojiExplanation("did:plc:b", { emoji: uri, reason: "hurtful" });
+  const [{ value }] = await client`select count(*)::int as value from nagi.emoji_explanation_reports`;
+  assert.equal(value, 2);
+  // 報告では消さない。
+  assert.equal((await getEmojiExplanations([uri])).explanations.length, 1);
+  const [listed] = await explanationReports.listReportedExplanations();
+  assert.equal(listed.uri, uri);
+  assert.deepEqual(listed.reasons, { hurtful: 2 });
+
+  // そのまま：報告を閉じ、同じ人が送り直しても開き直さない。
+  assert.equal(await explanationReports.dismissExplanationReports(uri), "done");
+  assert.deepEqual(await explanationReports.listReportedExplanations(), []);
+  await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "other" });
+  assert.deepEqual(await explanationReports.listReportedExplanations(), []);
+  // まだ送っていない人の報告は新しく載る。
+  await explanationReports.reportEmojiExplanation("did:plc:c", { emoji: uri, reason: "other" });
+  assert.deepEqual((await explanationReports.listReportedExplanations())[0]?.reasons, { other: 1 });
+});
+
+test("解説の無い・判定で外れた絵文字の解説は報告できず、理由は3つだけ", { skip: !testUrl }, async () => {
+  const plain = await emoji("plain");
+  const labeled = await emoji("labeled", { moderationLabels: ["sexual"], explanation: {} });
+  for (const target of [plain, labeled])
+    await assert.rejects(
+      explanationReports.reportEmojiExplanation("did:plc:a", { emoji: target, reason: "other" }),
+      /Explanation not found/,
+    );
+  const uri = await emoji("ok", { explanation: {} });
+  await assert.rejects(
+    explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "spam" }),
+    /reason is invalid/,
+  );
+  await assert.rejects(
+    explanationReports.reportEmojiExplanation("did:plc:a", { emoji: "at://did:plc:a/app.bsky.feed.post/1", reason: "other" }),
+    /Bluemoji URI/,
+  );
+});
+
+test("報告された解説の取り下げで、解説なしにして却下として残し、作り直しを選べる", { skip: !testUrl }, async () => {
+  const uri = await emoji("withdraw", { explanation: {} });
+  await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "hurtful" });
+  assert.equal(await explanationReports.withdrawReportedExplanation(uri), "done");
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, []);
+  assert.deepEqual(await explanationReports.listReportedExplanations(), []);
+  const [held] = await review.listHeldExplanations(["rejected"]);
+  assert.equal(held.uri, uri);
+  // 却下の間はワーカーが書き直さない。
+  webQueries = [];
+  assert.equal(await explainPendingEmojis(), 0);
+  assert.equal(await review.regenerateHeldExplanation(uri), "done");
 });

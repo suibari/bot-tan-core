@@ -8,6 +8,11 @@
  *   pnpm --filter nagi-appview emoji:explanations --approve <uri>      # 公開する（止めた解説をそのまま出す）
  *   pnpm --filter nagi-appview emoji:explanations --reject <uri>       # 公開しない（解説なしのまま。同じ画像では作り直さない）
  *   pnpm --filter nagi-appview emoji:explanations --regenerate <uri>   # 作り直す（Web 検索を最大2回使う）
+ *
+ * 利用者から報告が届いた解説（公開したまま）:
+ *   pnpm --filter nagi-appview emoji:explanations --reported           # 報告の一覧（理由ごとの人数）
+ *   pnpm --filter nagi-appview emoji:explanations --dismiss <uri>      # そのままにする（報告を閉じる）
+ *   pnpm --filter nagi-appview emoji:explanations --withdraw <uri>     # 取り下げる（解説なしにし、却下として残す。書き直すなら続けて --regenerate）
  */
 import { client } from "@bsky-affirmative-bot/database";
 import {
@@ -17,11 +22,18 @@ import {
   rejectHeldExplanation,
   type ReviewOutcome,
 } from "../src/services/emojiExplanationReview.js";
+import {
+  dismissExplanationReports,
+  listReportedExplanations,
+  withdrawReportedExplanation,
+} from "../src/services/emojiExplanationReports.js";
 
 const ACTIONS = {
   "--approve": approveHeldExplanation,
   "--reject": rejectHeldExplanation,
   "--regenerate": regenerateHeldExplanation,
+  "--dismiss": dismissExplanationReports,
+  "--withdraw": withdrawReportedExplanation,
 } as const;
 
 const MESSAGES: Record<ReviewOutcome, string> = {
@@ -41,6 +53,24 @@ try {
     const outcome = await ACTIONS[flag](uri);
     console.log(`[INFO][emoji-explanations] ${flag.slice(2)} ${uri}: ${MESSAGES[outcome]}`);
     if (outcome !== "done") process.exitCode = 1;
+  } else if (process.argv.includes("--reported")) {
+    const rows = await listReportedExplanations();
+    if (!rows.length) console.log("[INFO][emoji-explanations] 決めていない報告はありません");
+    for (const row of rows) {
+      const reasons = Object.entries(row.reasons)
+        .map(([reason, count]) => `${reason} ${count}人`)
+        .join("、");
+      console.log(
+        [
+          `${row.firstReportedAt}\t報告（公開中）\t${row.name}\t${row.uri}`,
+          `  理由: ${reasons}`,
+          `  短い版 ja: ${row.short.ja}`,
+          `  短い版 en: ${row.short.en}`,
+          `  長い版 ja: ${row.long.ja}`,
+          `  長い版 en: ${row.long.en}`,
+        ].join("\n"),
+      );
+    }
   } else {
     const rows = await listHeldExplanations(
       process.argv.includes("--all") ? ["pending", "rejected", "regenerate", "approved"] : ["pending"],

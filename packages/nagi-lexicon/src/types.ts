@@ -261,7 +261,7 @@ export type EmojiView = {
 export type EmojiExplanationText = { ja: string; en: string };
 /**
  * カスタム絵文字の解説（nagi_client #480）。判定が allow の絵文字にだけある。同じ根拠から書いた2版。
- * short はホバー・長押し用（元ネタと使う場面だけ。ja 60字・en 160文字まで）、
+ * short はホバー・長押し用（元ネタと使う場面だけ。ja 80字・en 210文字まで）、
  * long はえもじずかん用（botたんのひとことを含みうる。ja 110字・en 330文字まで）。
  */
 export type EmojiExplanationVersions = { short: EmojiExplanationText; long: EmojiExplanationText };
@@ -271,6 +271,8 @@ export type EmojiGuideItem = {
   emoji: EmojiView;
   explanation?: EmojiExplanationVersions;
 };
+/** えもじずかんの応答。recent は新しい順、popular は無作為の順。同じ絵文字は片方にだけ入る。 */
+export type EmojiGuideView = { recent: EmojiGuideItem[]; popular: EmojiGuideItem[] };
 /**
  * botたんが書くユーザーの日記。本人だけが読むので PDS には置かず、AppView にだけ作る。
  * rkey は `${subject の ":" を "_" にしたもの}-${date}` で決定論的にする。

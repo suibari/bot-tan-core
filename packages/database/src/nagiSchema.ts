@@ -685,6 +685,29 @@ export const nagiEmojis = nagiSchema.table(
   ],
 );
 /**
+ * 利用者からの絵文字の解説の報告（nagi_client #480）。報告では解説を消さず、運営の確認の一覧に載せるだけ。
+ * 1人が同じ絵文字の同じ解説（explanation_cid）に送れるのは1件で、送り直すと理由だけを置き換える。
+ * 運営が「そのまま」と決めた報告（dismissed_at）は、同じ人が送り直しても開き直さない。
+ */
+export const nagiEmojiExplanationReports = nagiSchema.table(
+  "emoji_explanation_reports",
+  {
+    emojiUri: text("emoji_uri").notNull(),
+    reporterDid: text("reporter_did").notNull(),
+    /** 報告した解説を書いたときの画像の cid。解説が書き直されたら別の報告になる。 */
+    explanationCid: text("explanation_cid").notNull(),
+    /** wrongOrigin | hurtful | other */
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.emojiUri, t.reporterDid, t.explanationCid] }),
+    index("nagi_emoji_explanation_reports_open_idx").on(t.emojiUri, t.explanationCid, t.dismissedAt),
+  ],
+);
+/**
  * 絵文字検索で Unicode 絵文字をカスタム絵文字と同じクエリ埋め込みで引くための表。
  * 中身は emoji-picker-element-data（クライアントのピッカーと同じデータ）から
  * 起動時に同期する。データ版が変わったら upsert し、埋め込み文が変わった行だけ作り直す。

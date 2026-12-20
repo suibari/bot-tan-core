@@ -307,7 +307,12 @@ test("段階をつなぎ、検証に落ちた解説は理由を添えて書き�
     JSON.stringify({ ja: "やる気満々のときや、全力で応援したいときに使う絵文字だよ。わたしも熱くなっちゃう！", en: GOOD.en }),
     JSON.stringify(GOOD),
     // 短い版：ひとことを入れたら書き直させる。
-    shortReply("元ネタは『遊戯王』の攻撃名だよ。", "わたしも大好き！", "It comes from Yu-Gi-Oh!.", "Use it when you go all out!"),
+    shortReply(
+      "元ネタは『遊戯王』で、城之内が名付けた攻撃名だよ。",
+      "わたしも大好きで、全力でいくときに使ってね！",
+      "It comes from Yu-Gi-Oh!, where Jonouchi names an attack.",
+      "I love it, so use it when you go all out!",
+    ),
     SHORT_REPLY,
   ];
   const bodies: any[] = [];
@@ -522,24 +527,26 @@ test("英語の引用の最初の語は固有名詞として扱わない（引�
 
 test("英語の文を小文字で始めない（短い版で「internet slang. use to …」と書いた）", () => {
   assert.match(
-    explanationProblem({ ja: SHORT.ja, en: "internet slang. use to humorously express being in a desperate situation." }, "short") ?? "",
+    explanationProblem({ ja: SHORT.ja, en: "It is internet slang. use it to humorously express being in a desperate situation, like a deadline." }, "short") ?? "",
     /capital letter/,
   );
-  assert.match(explanationProblem({ ja: SHORT.ja, en: "It is slang from online games. use it when you lose a match." }, "short") ?? "", /capital letter/);
-  assert.equal(explanationProblem({ ja: SHORT.ja, en: 'It means "ok." Use it when you agree, e.g. at work.' }, "short"), undefined);
+  assert.match(explanationProblem({ ja: SHORT.ja, en: "It is slang from online games. use it when you lose a match you really wanted to win." }, "short") ?? "", /capital letter/);
+  assert.equal(explanationProblem({ ja: SHORT.ja, en: 'It means "ok." Use it when you agree with someone, e.g. at work or in a group chat with friends.' }, "short"), undefined);
 });
 
-test("短い版は ja 60字・en 160文字まで、長い版は ja 110字・en 330文字まで", () => {
+test("短い版は ja 80字・en 210文字まで、長い版は ja 110字・en 330文字まで", () => {
   assert.equal(explanationProblem(SHORT, "short"), undefined);
   assert.equal(explanationProblem(GOOD, "long"), undefined);
   const jaOf = (n: number) => `元ネタは『遊戯王』だよ。${"あ".repeat(n - 13)}。`;
-  assert.equal(explanationProblem({ ...SHORT, ja: jaOf(60) }, "short"), undefined);
-  assert.match(explanationProblem({ ...SHORT, ja: jaOf(61) }, "short") ?? "", /61字で長い。60字以内/);
+  assert.equal(explanationProblem({ ...SHORT, ja: jaOf(80) }, "short"), undefined);
+  assert.match(explanationProblem({ ...SHORT, ja: jaOf(81) }, "short") ?? "", /81字で長い。80字以内/);
+  assert.match(explanationProblem({ ...SHORT, ja: jaOf(29) }, "short") ?? "", /29字で短い/);
   assert.equal(explanationProblem({ ...GOOD, ja: jaOf(110) }, "long"), undefined);
   assert.match(explanationProblem({ ...GOOD, ja: jaOf(111) }, "long") ?? "", /111字で長い。110字以内/);
   const enOf = (n: number) => `It comes from Yu-Gi-Oh! ${"a".repeat(n - 25)}.`;
-  assert.equal(explanationProblem({ ...SHORT, en: enOf(160) }, "short"), undefined);
-  assert.match(explanationProblem({ ...SHORT, en: enOf(161) }, "short") ?? "", /under 160/);
+  assert.equal(explanationProblem({ ...SHORT, en: enOf(210) }, "short"), undefined);
+  assert.match(explanationProblem({ ...SHORT, en: enOf(211) }, "short") ?? "", /under 210/);
+  assert.match(explanationProblem({ ...SHORT, en: enOf(79) }, "short") ?? "", /too short/);
   assert.equal(explanationProblem({ ...GOOD, en: enOf(330) }, "long"), undefined);
   assert.match(explanationProblem({ ...GOOD, en: enOf(331) }, "long") ?? "", /under 330/);
 });
@@ -554,6 +561,7 @@ test("短い版に botたんのひとことを入れない（引用の中の一�
   assert.match(system.content, /余裕があっても書かない/);
   assert.match(system.content, /見出しは付けず/);
   assert.match(system.content, /ja_usage: どんなときに使うか/);
+  assert.match(system.content, /ja_detail: .*繰り返さず/);
 });
 
 test("片方の版だけが確認待ちの語に当たっても、両方を止める理由を返す", async (t) => {
@@ -580,7 +588,23 @@ test("片方の版だけが確認待ちの語に当たっても、両方を止�
   assert.deepEqual(result.findings.map((finding) => [finding.where, finding.match]), [["ja", "下ネタ"]]);
 });
 
-test("短い版は元ネタと使う場面の欄をつなぐ（句点が無ければ補う）", () => {
+test("短い版は元ネタ・中身・使う場面の欄をつなぐ（句点が無ければ補い、中身の欄が無くても受け取る）", () => {
   assert.deepEqual(parseShortExplanation(SHORT_REPLY), SHORT);
+  assert.deepEqual(
+    parseShortExplanation(
+      JSON.stringify({
+        ja_origin: "元ネタは『遊戯王』だよ",
+        ja_detail: "城之内が名付けた攻撃名だよ。",
+        ja_usage: "全力でいくときに使ってね",
+        en_origin: "It comes from Yu-Gi-Oh!",
+        en_detail: "Jonouchi names an attack",
+        en_usage: "Use it when you go all out!",
+      }),
+    ),
+    {
+      ja: "元ネタは『遊戯王』だよ。城之内が名付けた攻撃名だよ。全力でいくときに使ってね。",
+      en: "It comes from Yu-Gi-Oh! Jonouchi names an attack. Use it when you go all out!",
+    },
+  );
   assert.equal(parseShortExplanation("not json"), null);
 });

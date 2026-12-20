@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（107件）
+## エンドポイント（108件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -56,7 +56,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `getEmoji` | GET | 任意 | ○ | Resolve a blue.moji.collection.item by AT-URI, indexing it on demand when it is not yet known. |
 | `getEmojiExplanations` | GET | 任意 |  | Return bot-tan's explanations (Japanese and English) of the given blue.moji.collection.item URIs, in a short version (for hover and long-press) and a long version (for the emoji guide). Both versions are written from the same sources. Only emojis that currently pass moderation and have an explanation for their current content are answered; others are omitted. |
 | `getEmojiGenerations` | GET | 必須 | ○ | 自分の絵文字生成を新しい順に返す。 |
-| `getEmojiGuide` | GET | 任意 |  | Return a random selection of custom emojis that currently pass moderation, with their explanations when available. Emojis with an explanation come first. No usage counts or rankings are returned. |
+| `getEmojiGuide` | GET | 任意 |  | Return custom emojis that currently pass moderation for the emoji guide: recently registered emojis (newest first, emojis with an explanation preferred) and often-used emojis (chosen by how many people used them as reactions recently, returned in random order). No usage counts or rankings are returned. An emoji appears in at most one list. |
 | `getHomeTimeline` | GET | 必須 | ○ |  |
 | `getLinkMetadata` | GET | 必須 | ○ |  |
 | `getLinkThumbnail` | GET | 必須 | ○ |  |
@@ -102,6 +102,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `refreshPushSubscription` | POST | 不要 |  |  |
 | `register` | POST | 必須 | ○ | Register the authenticated account as a Nagi user. Records from accounts that have not registered are not indexed. Idempotent: calling it again keeps the original registration time. |
 | `registerPushSubscription` | POST | 必須 | ○ | 本人の端末のWeb Push購読を登録する。 |
+| `reportEmojiExplanation` | POST | 必須 | ○ | Report bot-tan's explanation of a custom emoji to the operators. The explanation stays published; the report only puts it on the operators' review list. One report per user per emoji explanation: reporting again replaces the reason. Reports the operators have dismissed are not reopened. |
 | `requestNewsReview` | POST | 必須 | ○ | 本人のPDSに作成したニュースレコードを受け付け、その場で掲載する。 |
 | `resetZenkatsu` | POST | 必須 | ○ | **開発専用。 |
 | `resolveLexicon` | GET | 不要 |  | NSID を受け、publish 済み Lexicon のスキーマ定義を解決して返す。 |

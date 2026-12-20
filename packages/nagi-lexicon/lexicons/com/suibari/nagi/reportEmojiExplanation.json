@@ -1,0 +1,51 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.reportEmojiExplanation",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Report bot-tan's explanation of a custom emoji to the operators. The explanation stays published; the report only puts it on the operators' review list. One report per user per emoji explanation: reporting again replaces the reason. Reports the operators have dismissed are not reopened.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["emoji", "reason"],
+          "properties": {
+            "emoji": {
+              "type": "string",
+              "format": "at-uri",
+              "description": "The blue.moji.collection.item whose explanation is reported."
+            },
+            "reason": {
+              "type": "string",
+              "knownValues": ["wrongOrigin", "hurtful", "other"]
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        },
+        {
+          "name": "InvalidRequest"
+        },
+        {
+          "name": "NotFound",
+          "description": "The emoji has no published explanation."
+        },
+        {
+          "name": "RateLimited",
+          "description": "Too many reports in a short time (shared with createReport)."
+        }
+      ]
+    }
+  }
+}

@@ -61,11 +61,11 @@
       "properties": {
         "ja": {
           "type": "string",
-          "maxGraphemes": 80
+          "maxGraphemes": 100
         },
         "en": {
           "type": "string",
-          "maxGraphemes": 200
+          "maxGraphemes": 260
         }
       }
     },

@@ -108,7 +108,7 @@ import {
 import {
   getEmojiExplanations,
   getEmojiGuide,
-  parseGuideLimit,
+  parseGuideLimits,
 } from "../services/emojiExplanations.js";
 import { resolveLexicon } from "../queries/resolveLexicon.js";
 import { getMutesView, setMute } from "../queries/mutes.js";
@@ -131,6 +131,7 @@ import {
   putBookmarkFolder,
 } from "../queries/bookmarks.js";
 import { createReport, getReactionSenders } from "../queries/reports.js";
+import { reportEmojiExplanation } from "../services/emojiExplanationReports.js";
 import { getAnnouncementReactions, parseAnnouncementUris } from "../queries/announcements.js";
 import { announcementViews, approvedAnnouncements } from "../services/announcementCatalog.js";
 import { getMyNagi } from "../queries/myNagi.js";
@@ -452,6 +453,20 @@ xrpc.get(
       res
         .set("Cache-Control", "private, no-store")
         .json(await getReactionSenders(req.viewerDid!, String(req.query.uri ?? "")));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 絵文字の解説の報告（nagi_client #480）。解説は消さず、運営の確認の一覧に載せる。
+xrpc.post(
+  `/${NAGI.reportEmojiExplanation}`,
+  requiredServiceAuth(NAGI.reportEmojiExplanation),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await reportEmojiExplanation(req.viewerDid!, req.body));
     } catch (e) {
       next(e);
     }
@@ -789,14 +804,14 @@ xrpc.get(
     }
   },
 );
-// えもじずかん（nagi_client #481）。無作為に選ぶので、共有キャッシュは短くする。
+// えもじずかん（nagi_client #481）。新着とよく使われている絵文字。並びを混ぜるので、共有キャッシュは短くする。
 xrpc.get(
   `/${NAGI.getEmojiGuide}`,
   optionalServiceAuth(NAGI.getEmojiGuide),
   async (req, res, next) => {
     try {
-      const limit = parseGuideLimit(req.query.limit);
-      res.set("Cache-Control", "public, max-age=60").json(await getEmojiGuide(limit));
+      const limits = parseGuideLimits(req.query);
+      res.set("Cache-Control", "public, max-age=60").json(await getEmojiGuide(limits));
     } catch (e) {
       next(e);
     }
