@@ -300,6 +300,10 @@ main への push を受けて `scripts/deploy.sh` を回す。TTY も stdin も�
   `OPS_DISCORD_WEBHOOK_URL` は秘密情報なので、引数・ログ・通知文に出さない（curl へは標準入力で渡す）。
 - `webhook_server.py` を変えたら、本番の `/opt/github-webhook/` へ手で反映する（`scripts/github-webhook/README.md`）。
   deploy.sh は自分を動かしているサーバを置き換えない。
+- `webhook_server.py` は bot-tan-core のほかにフィード2件（bsky_feed_LikesBack / LikeTracer）の main push も受ける。
+  **ファイル1枚を上書きして再起動するだけで動く形を保つ**こと。unit や `/opt/github-webhook/deploy.env`（webhook の
+  秘密は入っていない）の変更を必須にしない。署名検証は `GITHUB_WEBHOOK_SECRET` があるときだけ必須。
+  知らないリポジトリ・ほかの owner・main 以外の push では何も実行しない。
 
 ## Nagi AppView の役割分担（API / indexer）
 

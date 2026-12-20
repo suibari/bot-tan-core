@@ -1,28 +1,26 @@
-# github-webhook.service の参考（#347）。本番の現行 unit を確かめずに丸ごと置き換えないこと。
-# 現行の unit（sudo systemctl cat github-webhook.service）と突き合わせ、足りない行だけを足す。
-# User・ポート・uvicorn の場所・秘密の渡し方は本番の現行値に合わせる（ここの値は仮）。
+# github-webhook.service（#347）。本番（raspberrypi）の現行 unit に合わせたもの。
+# webhook_server.py を置き換えるだけなら、この unit は変えなくてよい。
+# 現行から増やしたのは KillMode=mixed と TimeoutStopSec だけで、どちらも任意（README.md）。
 
 [Unit]
-Description=GitHub webhook -> bot-tan-core deploy (scripts/deploy.sh)
+Description=GitHub webhook (bot-tan-core deploy / bsky feeds)
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 User=suibari
 WorkingDirectory=/opt/github-webhook
-# GITHUB_WEBHOOK_SECRET を置く（root:root 600）。値はリポジトリに入れない。
-EnvironmentFile=/etc/github-webhook/env
-# goat 0.2.10 を使うため linuxbrew の bin を先頭に置く（docs/atproto-spaces-migration.md）。
+# 現行の中身は GOAT_USERNAME / GOAT_PASSWORD だけ。webhook の秘密は無くても動く。
+# 署名検証を有効にするときだけ GITHUB_WEBHOOK_SECRET を足す（README.md の任意の手順）。
+EnvironmentFile=/opt/github-webhook/deploy.env
+# goat 0.2.10 を使うため linuxbrew の bin を先頭に置く（docs/atproto-spaces-migration.md）。先頭より後ろは現行の値に合わせる。
 Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
-Environment=DEPLOY_TIMEOUT_SEC=1800
-Environment=DEPLOY_TERM_GRACE_SEC=30
-ExecStart=/usr/bin/env uvicorn webhook_server:app --host 127.0.0.1 --port 9000
-# サービスを止めるときは、まず uvicorn にだけ SIGTERM を送る。デプロイ（deploy.sh）は
-# 別セッションで動いているので、TimeoutStopSec を過ぎたら cgroup ごと SIGKILL される。
+ExecStart=/opt/github-webhook/venv/bin/uvicorn webhook_server:app --host 127.0.0.1 --port 9000
+Restart=always
+# 任意。止めるときはまず uvicorn にだけ SIGTERM を送り、別セッションで動いているデプロイは
+# TimeoutStopSec を過ぎたら cgroup ごと SIGKILL される。
 KillMode=mixed
 TimeoutStopSec=60
-Restart=on-failure
-RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
