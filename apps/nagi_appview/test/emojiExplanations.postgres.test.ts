@@ -11,6 +11,8 @@ if (testUrl) {
 }
 process.env.OLLAMA_BASE_URL = "http://ollama.test/v1";
 process.env.OLLAMA_MODEL = "test-model";
+process.env.SEARXNG_BASE_URL = "http://gateway.test";
+process.env.NAGI_EMOJI_EXPLAIN_DAILY_SEARCHES = "100";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
@@ -24,13 +26,37 @@ const GOOD = {
   ja: "うれしい気持ちを伝えたいときに使う絵文字だよ。わたしもいっしょに喜んじゃう！",
   en: '"Ureshii" means "happy." Use it when something makes you smile. I\'m so happy with you!',
 };
-/** Ollama の呼び出しを記録し、決まった解説を返す。 */
+/** Ollama と検索 gateway の呼び出しを記録し、決まった答えを返す。 */
 let ollamaPrompts: string[] = [];
-const fetchMock = mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-  assert.equal(url, "http://ollama.test/api/chat");
+let webQueries: string[] = [];
+let searchReply: "ok" | "fail" | "quota" = "ok";
+const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, init: RequestInit) => {
+  const url = new URL(String(input));
+  if (url.origin === "http://gateway.test") {
+    assert.equal(new Headers(init.headers).get("X-Search-Source"), "emoji-explain");
+    if (url.pathname.startsWith("/wikipedia/")) return Response.json({ query: { search: [] } });
+    webQueries.push(url.searchParams.get("q") ?? "");
+    // 既定の順（tavily → exa）ではなく、比較で間違いの無かった Exa を先に頼む。
+    assert.equal(url.searchParams.get("engines"), "exa,tavily");
+    if (searchReply === "fail") return new Response("down", { status: 502 });
+    if (searchReply === "quota") return new Response("quota", { status: 429 });
+    return Response.json({
+      results: [
+        { title: "うれしい", url: "https://dic.nicovideo.jp/a/ureshii", content: "うれしいは喜びを表す言葉。" },
+      ],
+    });
+  }
+  assert.equal(String(input), "http://ollama.test/api/chat");
   const body = JSON.parse(String(init.body));
   ollamaPrompts.push(body.messages.at(-1).content);
-  return Response.json({ message: { content: JSON.stringify(GOOD) } });
+  const fields = Object.keys(body.format?.properties ?? {});
+  const content = fields.includes("phrase")
+    ? { phrase: "うれしい", kana: "うれしい" }
+    : fields.includes("has_origin")
+      ? { has_origin: false, candidates: [], origin_ja: "", origin_en: "", kind_ja: "", kind_en: "",
+          works: [], people: [], evidence: [] }
+      : GOOD;
+  return Response.json({ message: { content: JSON.stringify(content) } });
 });
 
 before(async () => {
@@ -52,6 +78,8 @@ beforeEach(async () => {
   if (!testUrl) return;
   await client`truncate nagi.emojis, nagi.operator_actions`;
   ollamaPrompts = [];
+  webQueries = [];
+  searchReply = "ok";
 });
 after(async () => {
   fetchMock.mock.restore();
@@ -168,7 +196,7 @@ test("ずかんの件数は既定30・上限60", () => {
   for (const bad of ["0", "61", "abc", "1.5"]) assert.throws(() => parseGuideLimit(bad), /1-60/);
 });
 
-test("ワーカーは allow で読み取り済みの絵文字にだけ解説を書く", { skip: !testUrl }, async () => {
+test("ワーカーは allow で読み取り済みの絵文字にだけ、検索の根拠を添えて1件ずつ解説を書く", { skip: !testUrl }, async () => {
   const fresh = await emoji("fresh", { indexedAt: "2026-12-01T00:00:00Z" });
   const replaced = await emoji("replaced", { explanation: { cid: "old-cid" } });
   await emoji("done", { explanation: {} });
@@ -179,12 +207,44 @@ test("ワーカーは allow で読み取り済みの絵文字にだけ解説を�
   const hidden = await emoji("hidden");
   await client`insert into nagi.operator_actions (target_type, target_key) values ('emoji', ${hidden})`;
 
-  assert.equal(await explainPendingEmojis(), 2);
-  const rows = await client`select uri, explanation_ja, explanation_en, explanation_cid
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.equal(await explainPendingEmojis(), 0);
+  const rows = await client`select uri, explanation_sources, explanation_searches
     from nagi.emojis where explanation_cid = cid and explanation_ja = ${GOOD.ja} order by uri`;
   assert.deepEqual(rows.map((row) => row.uri).sort(), [fresh, replaced].sort());
-  assert.equal(ollamaPrompts.length, 2);
+  // 検索に出すのは絵文字の言葉だけ。根拠の URL を残し、検索の回数を数える。
+  assert.deepEqual(webQueries, ["うれしい 元ネタ", "うれしい 元ネタ"]);
+  for (const row of rows) {
+    assert.equal(row.explanation_searches, 1);
+    assert.equal(row.explanation_sources.webSearches, 1);
+    assert.equal(row.explanation_sources.evidence[0].domain, "dic.nicovideo.jp");
+  }
   // 読み取り（search_text）を材料に渡す。
-  assert.match(ollamaPrompts[0], /画像の文字: うれしい\n絵柄: 笑顔の猫\n連想語: 喜び/);
+  assert.ok(ollamaPrompts.some((prompt) => /画像の文字: うれしい/.test(prompt)));
+});
+
+test("検索に失敗したら保存せず、使った回数だけは数え、累計の上限で止まる", { skip: !testUrl }, async () => {
+  const target = await emoji("target");
+  searchReply = "fail";
   assert.equal(await explainPendingEmojis(), 0);
+  const [failed] = await client`select explanation_ja, explanation_searches from nagi.emojis where uri = ${target}`;
+  assert.equal(failed.explanation_ja, null);
+  assert.equal(failed.explanation_searches, 1);
+
+  // 累計の上限に届いていたら検索しない。
+  searchReply = "ok";
+  process.env.NAGI_EMOJI_EXPLAIN_TOTAL_SEARCHES = "2";
+  webQueries = [];
+  try {
+    assert.equal(await explainPendingEmojis(), 0);
+    assert.deepEqual(webQueries, []);
+  } finally {
+    delete process.env.NAGI_EMOJI_EXPLAIN_TOTAL_SEARCHES;
+  }
+
+  // 絵文字ごとの上限（6回）に届いたものは拾わない。
+  await client`update nagi.emojis set explanation_searches = 5 where uri = ${target}`;
+  assert.equal(await explainPendingEmojis(), 0);
+  assert.deepEqual(webQueries, []);
 });

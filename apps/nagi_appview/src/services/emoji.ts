@@ -53,6 +53,8 @@ const {
   explanationJa: _explanationJa,
   explanationEn: _explanationEn,
   explanationCid: _explanationCid,
+  explanationSources: _explanationSources,
+  explanationSearches: _explanationSearches,
   ...emojiColumnSet
 } = getTableColumns(nagiEmojis);
 export const emojiColumns = emojiColumnSet;
@@ -64,6 +66,8 @@ export type EmojiRow = Omit<
   | "explanationJa"
   | "explanationEn"
   | "explanationCid"
+  | "explanationSources"
+  | "explanationSearches"
 >;
 export type EmojiAliasRequest = { name: string; preferredUri?: string };
 export type EmojiAliasResolution = { name: string; emoji?: EmojiView };

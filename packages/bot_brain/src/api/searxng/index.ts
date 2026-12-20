@@ -73,7 +73,8 @@ export function isSearxngConfigured(): boolean {
 }
 
 export type GatewaySource =
-  | "grounding" | "knowledge-card" | "radio" | "topic-song" | "character" | "probe" | "live-research" | "research-page" | "fortune";
+  | "grounding" | "knowledge-card" | "radio" | "topic-song" | "character" | "probe" | "live-research" | "research-page" | "fortune"
+  | "emoji-explain";
 
 /**
  * gateway 経由の Wikipedia API（action=query）。Web 検索の無料枠を使わない。

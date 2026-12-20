@@ -6,3 +6,9 @@ ALTER TABLE "nagi"."emojis" ADD COLUMN IF NOT EXISTS "explanation_ja" text;
 ALTER TABLE "nagi"."emojis" ADD COLUMN IF NOT EXISTS "explanation_en" text;
 --> statement-breakpoint
 ALTER TABLE "nagi"."emojis" ADD COLUMN IF NOT EXISTS "explanation_cid" text;
+--> statement-breakpoint
+-- 解説の根拠（検索語・裏の取れた作品名・根拠の URL）。API には出さない。
+ALTER TABLE "nagi"."emojis" ADD COLUMN IF NOT EXISTS "explanation_sources" jsonb;
+--> statement-breakpoint
+-- 解説に使った Web 検索の累計（保存に至らなかった回も含む）。検索の累計と絵文字ごとの上限に使う。
+ALTER TABLE "nagi"."emojis" ADD COLUMN IF NOT EXISTS "explanation_searches" integer DEFAULT 0 NOT NULL;

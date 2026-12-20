@@ -660,6 +660,13 @@ export const nagiEmojis = nagiSchema.table(
     explanationEn: text("explanation_en"),
     /** 解説を作ったときの cid。cid と違えば作り直し、それまでは返さない（画像の差し替え）。 */
     explanationCid: text("explanation_cid"),
+    /** 解説の根拠（検索語・裏の取れた作品名・根拠の URL とドメイン）。API には出さない。 */
+    explanationSources: jsonb("explanation_sources"),
+    /**
+     * この絵文字の解説に使った Web 検索の累計。保存に至らなかった回も足す。全行の合計が
+     * 検索の累計の上限（EmojiExplainWorker）で、1行の値が絵文字ごとの上限になる。
+     */
+    explanationSearches: integer("explanation_searches").notNull().default(0),
   },
   // embedding に HNSW は張らない。行数が千単位なら全件の厳密計算で数ms で、
   // 近似探索に距離の WHERE を重ねると近い行を取りこぼす（2026-10-28 に「かなしい」で 😢 が消えた）。

@@ -241,12 +241,16 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(allocation.decide("topic-song", 100, 20), "source_cap")
         self.assertIsNone(allocation.decide("topic-song", 100, 19))
         self.assertEqual(allocation.decide("probe", 100, 5), "source_cap")
+        # Emoji explanations (nagi_client #480) back off first and stop at 20 a day.
+        self.assertEqual(allocation.decide("emoji-explain", 45, 0), "reserve")
+        self.assertEqual(allocation.decide("emoji-explain", 100, 20), "source_cap")
+        self.assertIsNone(allocation.decide("emoji-explain", 100, 19))
         self.assertIsNone(Allocation(mode="off").decide("topic-song", 0, 99))
 
     def test_settings_merge_and_fail_open(self):
         merged = Allocation.parse('{"caps": {"topic-song": 30, "probe": null}, "tiers": {"radio": "low"},'
                                   ' "reserve": {"mid": 5}}')
-        self.assertEqual(merged["caps"], {"topic-song": 30})
+        self.assertEqual(merged["caps"], {"topic-song": 30, "emoji-explain": 20})
         self.assertEqual(merged["tiers"]["radio"], "low")
         self.assertEqual(merged["tiers"]["grounding"], "high")
         self.assertEqual(merged["reserve"], {"high": 30, "mid": 5})

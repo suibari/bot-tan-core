@@ -65,9 +65,9 @@ API ごとの上限は月の無料枠÷31。Tavily 1,000回 → 32回、Exa は 
 |---|---|---|
 | 高 | live-research、grounding、character | 止まらない（総枠が尽きるまで） |
 | 中 | knowledge-card、calendar、other（不明・未申告） | 残りが30回（高の取り置き）以下 |
-| 低 | topic-song、probe | 残りが45回（高30＋中15）以下、または呼び出し元ごとの上限 |
+| 低 | topic-song、probe、emoji-explain | 残りが45回（高30＋中15）以下、または呼び出し元ごとの上限 |
 
-呼び出し元ごとの上限は topic-song 20回・probe 5回（その日、上流が答えた回数で数える）。
+呼び出し元ごとの上限は topic-song 20回・probe 5回・emoji-explain 20回（その日、上流が答えた回数で数える）。
 radio・fortune・research-page・calendar-wiki は Wikipedia API しか使わないので配分の対象外。
 
 - `SEARCH_ALLOCATION_MODE`: 既定 `observe`。断らずに、断ったはずの要求を `search_allocation` の行と
@@ -86,6 +86,7 @@ radio・fortune・research-page・calendar-wiki は Wikipedia API しか使わ�
 | grounding | 24時間 | メモリだけ |
 | knowledge-card、topic-song | 7日 | メモリ＋ `data/cache.sqlite` |
 | character | 30日 | メモリ＋ `data/cache.sqlite` |
+| emoji-explain | 30日 | メモリ＋ `data/cache.sqlite`（語は公開の絵文字名だけ。[emoji-explanations.md](emoji-explanations.md)） |
 
 - grounding・live-research の語は利用者の投稿から作るので、ディスクに書かない（オーナー決定）。
   ディスクのキーは path の SHA-256。最大2,000件・32MiB、30日より古いものは消す。

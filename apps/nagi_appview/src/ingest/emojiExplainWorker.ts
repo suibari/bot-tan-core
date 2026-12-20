@@ -1,6 +1,8 @@
 import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import {
+  EmojiSearchQuotaError,
   explainEmoji,
+  gatewayEmojiOriginSearch,
   isEmojiExplainRouteLocal,
 } from "@bsky-affirmative-bot/bot-brain/emoji-explain";
 import { isOllamaConfigured } from "@bsky-affirmative-bot/bot-brain/ollama-chat";
@@ -14,7 +16,7 @@ import { suggestableEmoji } from "../services/emoji.js";
 import { loadEmojiImage } from "./emojiCaptionWorker.js";
 
 /**
- * カスタム絵文字の解説（botたんのひとこと、日英）を書く（nagi_client #480）。
+ * カスタム絵文字の解説（元ネタ・使う場面・botたんのひとこと、日英）を書く（nagi_client #480）。
  *
  * 対象は判定が allow の絵文字だけ（suggestableEmoji）。判定待ち・label・reject・成人向け・
  * 全体非表示には書かない。EmojiCaptionWorker の読み取り（search_text）を材料にするので、
@@ -23,9 +25,38 @@ import { loadEmojiImage } from "./emojiCaptionWorker.js";
  *
  * ジョブ表は持たず `explanation_cid IS DISTINCT FROM cid` を拾う（EmojiCaptionWorker と同じ方式）。
  * 共有の Ollama を叩くので1件ずつ直列にし、1 tick を短く切って返信生成が割り込めるようにする。
+ *
+ * 作品名の裏取りに Web 検索を使う（docs/emoji-explanations.md）。検索は既定で止めてあり、
+ * NAGI_EMOJI_EXPLAIN_SEARCH=gateway のときだけ起動する（オーナーの承認後に有効化する）。
+ * 検索の回数は、1日の上限（NAGI_EMOJI_EXPLAIN_DAILY_SEARCHES）、DB に数える累計の上限
+ * （NAGI_EMOJI_EXPLAIN_TOTAL_SEARCHES）、絵文字ごとの上限（PER_EMOJI_SEARCHES）で止める。
+ * gateway 側にも呼び出し元ごとの上限がある。
  */
-const BATCH_SIZE = 2;
-const INTERVAL_MS = 15_000;
+const BATCH_SIZE = 1;
+const INTERVAL_MS = 30_000;
+const DEFAULT_DAILY_SEARCHES = 20;
+const DEFAULT_TOTAL_SEARCHES = 1_500;
+/** 1件で最大2回。3回書き直しても通らない絵文字に検索を使い続けない。 */
+const PER_EMOJI_SEARCHES = 6;
+
+const positiveInt = (raw: string | undefined, fallback: number) => {
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= 0 ? value : fallback;
+};
+
+/** JST の日付。gateway の無料枠の日替わり（0時 JST）に合わせる。 */
+const jstDay = (now = new Date()) =>
+  new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
+
+const searchState = { day: "", used: 0, pausedUntilDay: "" };
+
+/** DB に数えた Web 検索の累計（再起動しても、保存に至らなかった回も減らない）。 */
+async function totalSearches(): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<number>`coalesce(sum(${nagiEmojis.explanationSearches}), 0)` })
+    .from(nagiEmojis);
+  return Number(row?.total ?? 0);
+}
 
 const backoff = createEmbeddingRetryBackoff();
 
@@ -46,38 +77,80 @@ export async function explainPendingEmojis(): Promise<number> {
         suggestableEmoji,
         eq(nagiEmojis.searchTextCid, nagiEmojis.cid),
         sql`${nagiEmojis.explanationCid} is distinct from ${nagiEmojis.cid}`,
+        sql`coalesce(${nagiEmojis.explanationSearches}, 0) + 2 <= ${PER_EMOJI_SEARCHES}`,
       ),
     )
     .orderBy(desc(nagiEmojis.indexedAt))
     .limit(BATCH_SIZE + backoff.size());
 
+  const today = jstDay();
+  if (searchState.day !== today) Object.assign(searchState, { day: today, used: 0 });
+  if (searchState.pausedUntilDay && searchState.pausedUntilDay > today) return 0;
+  const dailyLimit = positiveInt(process.env.NAGI_EMOJI_EXPLAIN_DAILY_SEARCHES, DEFAULT_DAILY_SEARCHES);
+  // 1件で Web 検索を最大2回使うので、残りが2回を切ったら今日は止める。
+  if (searchState.used + 2 > dailyLimit) return 0;
+  const totalLimit = positiveInt(process.env.NAGI_EMOJI_EXPLAIN_TOTAL_SEARCHES, DEFAULT_TOTAL_SEARCHES);
+  if ((await totalSearches()) + 2 > totalLimit) {
+    console.info("[EMOJI_EXPLAIN] total search limit reached; stopped");
+    return 0;
+  }
+  const search = gatewayEmojiOriginSearch();
   let done = 0;
   for (const row of rows.filter((r) => !backoff.blocked(r.uri)).slice(0, BATCH_SIZE)) {
+    let searches = 0;
     try {
-      const explanation = await explainEmoji({
-        name: row.name,
-        alt: row.alt,
-        searchText: row.searchText,
-        image: await loadEmojiImage(row),
-      });
+      const explanation = await explainEmoji(
+        {
+          name: row.name,
+          alt: row.alt,
+          searchText: row.searchText,
+          image: await loadEmojiImage(row),
+        },
+        {
+          search: {
+            ...search,
+            web: async (query) => {
+              searchState.used++;
+              searches++;
+              return search.web(query);
+            },
+          },
+          maxWebSearches: 2,
+        },
+      );
       await db
         .update(nagiEmojis)
         .set({
           explanationJa: explanation.ja,
           explanationEn: explanation.en,
           explanationCid: row.cid,
+          explanationSources: explanation.sources,
         })
         // 書いている間に画像が差し替わっていたら書かない（次の回に新しい cid で書き直す）。
         .where(and(eq(nagiEmojis.uri, row.uri), eq(nagiEmojis.cid, row.cid)));
       backoff.succeed(row.uri);
       done++;
     } catch (error) {
+      if (error instanceof EmojiSearchQuotaError) {
+        // 無料枠が切れた・gateway の上限に達した。今日は止め、明日の0時（JST）から再開する。
+        searchState.pausedUntilDay = jstDay(new Date(Date.now() + 24 * 3_600_000));
+        console.info("[EMOJI_EXPLAIN] search quota exhausted; paused until tomorrow");
+        return done;
+      }
+      // 検索の失敗・検証に落ちた出力は保存しない（作品名の裏が取れない解説を見せない）。後で再試行する。
       backoff.fail(row.uri);
       console.warn(
         "[WARN][EMOJI_EXPLAIN] failed",
         row.uri,
         error instanceof Error ? error.message : error,
       );
+    } finally {
+      if (searches > 0) {
+        await db
+          .update(nagiEmojis)
+          .set({ explanationSearches: sql`coalesce(${nagiEmojis.explanationSearches}, 0) + ${searches}` })
+          .where(eq(nagiEmojis.uri, row.uri));
+      }
     }
   }
   return done;
@@ -87,6 +160,10 @@ export async function explainPendingEmojis(): Promise<number> {
 export function startEmojiExplainWorker(): NodeJS.Timeout | undefined {
   if (!isOllamaConfigured() || !isEmojiExplainRouteLocal()) {
     console.info("[EMOJI_EXPLAIN] disabled (local Ollama route is not configured)");
+    return undefined;
+  }
+  if (process.env.NAGI_EMOJI_EXPLAIN_SEARCH?.trim() !== "gateway") {
+    console.info("[EMOJI_EXPLAIN] disabled (NAGI_EMOJI_EXPLAIN_SEARCH is not gateway)");
     return undefined;
   }
   const timer = startWorkerLoop({

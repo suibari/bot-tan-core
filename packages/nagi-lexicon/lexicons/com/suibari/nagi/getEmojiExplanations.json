@@ -35,8 +35,8 @@
       "required": ["uri", "ja", "en"],
       "properties": {
         "uri": { "type": "string", "format": "at-uri" },
-        "ja": { "type": "string", "maxGraphemes": 100 },
-        "en": { "type": "string", "maxGraphemes": 300 }
+        "ja": { "type": "string", "maxGraphemes": 140 },
+        "en": { "type": "string", "maxGraphemes": 400 }
       }
     }
   }
