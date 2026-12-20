@@ -95,3 +95,5 @@ async function main() {
 }
 
 await main();
+// DB プールや keep-alive の接続が残ってイベントループが空かず、描き終えても終わらないので明示的に抜ける。
+process.exit(0);
