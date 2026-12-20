@@ -87,6 +87,9 @@ jobs:
       - name: Run SearXNG deployment script tests
         if: ${{ !cancelled() }}
         run: python3 scripts/test/deploySearxng.test.py
+      - name: Run deploy notification and fail-fast tests
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test/deployNotify.test.py
       - name: Run Nagi PDS operation script tests
         if: ${{ !cancelled() }}
         run: python3 scripts/test/nagiPds.test.py
