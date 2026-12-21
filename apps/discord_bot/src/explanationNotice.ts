@@ -1,15 +1,21 @@
 /**
- * 絵文字の解説の通知（確認待ち・利用者の報告・作り直しの結果）のボタンと入力欄の純粋関数（nagi_client #480）。
+ * 絵文字の解説の通知（確認待ち・利用者の報告・作り直しの結果・解説なし）のボタンと入力欄の純粋関数（nagi_client #480）。
  * discord.js に触れないのでそのままテストできる。
  */
-import { EMOJI_EXPLANATION_HINT_MAX } from '@bsky-affirmative-bot/shared-configs';
+import {
+  composeExplanationHint,
+  EMOJI_EXPLANATION_HINT_MAX,
+  EMOJI_EXPLANATION_WORDS_MAX,
+  splitExplanationHint,
+} from '@bsky-affirmative-bot/shared-configs';
 import type { ButtonSpec } from './reportNotice.js';
 
 /**
  * AppView が送ってくる、ボタンの対象。embed のフッターに書いて押下時に読み戻す。
- * k: 確認待ち（held）か公開中（published）か、u: 絵文字の URI、c: 画像の cid、v: 通知に載せた文のハッシュ。
+ * k: 確認待ち（held）・公開中（published）・解説なし（failed）のどれか、u: 絵文字の URI、c: 画像の cid、
+ * v: 通知に載せた文（failed は失敗の記録）のハッシュ。
  */
-export type ExplanationSubject = { k: 'held' | 'published'; u: string; c: string; v: string };
+export type ExplanationSubject = { k: 'held' | 'published' | 'failed'; u: string; c: string; v: string };
 
 export type ExplanationAction = 'approve' | 'reject' | 'dismiss' | 'withdraw' | 'regenerate';
 
@@ -20,7 +26,7 @@ export const explanationFooter = (subject: ExplanationSubject) =>
 
 export function normalizeExplanationSubject(value: unknown): ExplanationSubject | null {
   const v = value as Partial<ExplanationSubject> | null;
-  if (!v || (v.k !== 'held' && v.k !== 'published')) return null;
+  if (!v || (v.k !== 'held' && v.k !== 'published' && v.k !== 'failed')) return null;
   if (typeof v.u !== 'string' || !/^at:\/\/did:[^/\s]+\/blue\.moji\.collection\.item\/[^/\s]+$/.test(v.u)) return null;
   if (typeof v.c !== 'string' || !/^[A-Za-z0-9]+$/.test(v.c)) return null;
   if (typeof v.v !== 'string' || !/^[0-9a-f]+$/.test(v.v)) return null;
@@ -41,6 +47,7 @@ export function parseExplanationSubject(footer: string | null | undefined): Expl
 export const explanationCustomId = (action: ExplanationAction) => `exp:${action}`;
 export const EXPLANATION_MODAL_ID = 'expm:regenerate';
 export const EXPLANATION_HINT_INPUT_ID = 'hint';
+export const EXPLANATION_WORDS_INPUT_ID = 'words';
 
 export function parseExplanationCustomId(customId: string): ExplanationAction | null {
   const match = /^exp:(approve|reject|dismiss|withdraw|regenerate)$/.exec(customId);
@@ -58,6 +65,7 @@ const LABELS: Record<ExplanationAction, ButtonSpec> = {
 const ACTIONS: Record<ExplanationSubject['k'], ExplanationAction[]> = {
   held: ['approve', 'reject', 'regenerate'],
   published: ['dismiss', 'withdraw', 'regenerate'],
+  failed: ['regenerate'],
 };
 
 export const explanationButtons = (subject: ExplanationSubject): ButtonSpec[] =>
@@ -100,6 +108,7 @@ function clip(value: string, max: number): string {
 
 const COMPONENT_ACTION_ROW = 1;
 const COMPONENT_TEXT_INPUT = 4;
+const TEXT_INPUT_SHORT = 1;
 const TEXT_INPUT_PARAGRAPH = 2;
 
 /** 作り直しの入力欄。ヒントは任意で、空のまま送ればヒントなしで作り直す。 */
@@ -125,6 +134,57 @@ export const explanationModal = (hint: string) => ({
   ],
 });
 
+/** 言葉を「」で囲んでヒントに足すので、その分を空けておく。 */
+const ORIGIN_MAX = EMOJI_EXPLANATION_HINT_MAX - EMOJI_EXPLANATION_WORDS_MAX - 2;
+
+/**
+ * 解説なしの通知から作り直す入力欄。「言葉」は絵文字の言葉の元の表記で、表記ゆれとして照合に使う。
+ * どちらも任意で、送ると1本のヒントにまとめる（submittedHint）。
+ */
+export function failedExplanationModal(hint: string) {
+  const { words, origin } = splitExplanationHint(hint);
+  const row = (input: Record<string, unknown>, value: string) => ({
+    type: COMPONENT_ACTION_ROW,
+    components: [{ type: COMPONENT_TEXT_INPUT, required: false, ...input, ...(value ? { value } : {}) }],
+  });
+  return {
+    title: '絵文字の解説を作り直す',
+    custom_id: EXPLANATION_MODAL_ID,
+    components: [
+      row(
+        {
+          custom_id: EXPLANATION_WORDS_INPUT_ID,
+          style: TEXT_INPUT_SHORT,
+          label: '言葉（任意。絵文字の言葉の元の表記・別表記）',
+          placeholder: '例: 目一杯の祝福を君に',
+          max_length: EMOJI_EXPLANATION_WORDS_MAX,
+        },
+        clip(words, EMOJI_EXPLANATION_WORDS_MAX),
+      ),
+      row(
+        {
+          custom_id: EXPLANATION_HINT_INPUT_ID,
+          style: TEXT_INPUT_PARAGRAPH,
+          label: '元ネタ（任意。検索で裏が取れた分だけ使います）',
+          placeholder: '作品名や由来。例: 機動戦士ガンダム 水星の魔女',
+          max_length: ORIGIN_MAX,
+        },
+        clip(origin, ORIGIN_MAX),
+      ),
+    ],
+  };
+}
+
+/** 作り直しの入力欄。解説なしの通知は2欄、ほかは1欄。 */
+export const regenerateModal = (subject: ExplanationSubject, hint: string) =>
+  subject.k === 'failed' ? failedExplanationModal(hint) : explanationModal(hint);
+
+/** 送られた入力欄から、AppView に渡すヒントを作る。 */
+export const submittedHint = (subject: ExplanationSubject, read: (inputId: string) => string): string =>
+  subject.k === 'failed'
+    ? composeExplanationHint({ words: read(EXPLANATION_WORDS_INPUT_ID), origin: read(EXPLANATION_HINT_INPUT_ID) })
+    : read(EXPLANATION_HINT_INPUT_ID).trim();
+
 export type ExplanationStatus = 'done' | 'already' | 'stale' | 'not-found';
 
 const DONE: Record<ExplanationAction, string> = {
@@ -132,7 +192,7 @@ const DONE: Record<ExplanationAction, string> = {
   reject: '却下しました（公開しません）',
   dismiss: 'そのままにしました（報告を閉じました）',
   withdraw: '取り下げました（解説を外しました）',
-  regenerate: '作り直しを頼みました（書けるまで解説は出ません。公開できたら新しい通知が届きます）',
+  regenerate: '作り直しを頼みました（書けるまで解説は出ません。公開できたときも書けなかったときも、新しい通知が届きます）',
 };
 
 /** 結果の1行。ヒントは利用者の記入を含むので、ここには書かず、付けたかどうかだけを示す。 */

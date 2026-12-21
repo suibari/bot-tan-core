@@ -672,8 +672,9 @@ export const nagiEmojis = nagiSchema.table(
     explanationSearches: integer("explanation_searches").notNull().default(0),
     /**
      * 自動で公開せず運営の確認に回した解説（性別・容姿・差別などに関わる語を含むもの）。
-     * { status: pending | rejected | regenerate | approved, cid, short: {ja, en}, long: {ja, en}, reasons, sources, heldAt, decidedAt?,
-     *   extraSearches? }。API には出さない。pending・rejected の間は同じ cid で作り直さない。
+     * { status: pending | rejected | regenerate | approved | failed, cid, short?: {ja, en}, long?: {ja, en}, reasons, sources?,
+     *   heldAt, decidedAt?, extraSearches? }。API には出さない。failed は書けないまま打ち切ったもの（文は無い）。
+     * pending・rejected・failed の間は同じ cid で作り直さない。
      */
     explanationReview: jsonb("explanation_review"),
   },

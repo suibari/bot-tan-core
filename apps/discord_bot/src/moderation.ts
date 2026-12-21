@@ -8,19 +8,19 @@ import {
 } from 'discord.js';
 import {
   appendResult,
-  EXPLANATION_HINT_INPUT_ID,
   EXPLANATION_MODAL_ID,
   explanationAllows,
   explanationButtons,
   explanationCustomId,
   explanationFooter,
-  explanationModal,
   explanationResultLine,
   normalizeExplanationSubject,
   noticeHint,
   parseExplanationCustomId,
   parseExplanationSubject,
+  regenerateModal,
   stillEnabled,
+  submittedHint,
   type ExplanationAction,
   type ExplanationStatus,
 } from './explanationNotice.js';
@@ -455,10 +455,11 @@ export async function handleExplanation(
   if (action === 'regenerate') {
     if (interaction.isButton()) {
       // 3秒の応答期限があるので、AppView には聞かず、通知に載せたヒントを初期値にする。
-      await interaction.showModal(explanationModal(noticeHint(message.embeds[0]?.fields)) as any);
+      await interaction.showModal(regenerateModal(subject, noticeHint(message.embeds[0]?.fields)) as any);
       return;
     }
-    hint = interaction.fields.getTextInputValue(EXPLANATION_HINT_INPUT_ID).trim();
+    const { fields } = interaction;
+    hint = submittedHint(subject, (id) => fields.getTextInputValue(id));
   }
 
   if (interaction.isButton()) await interaction.deferUpdate();

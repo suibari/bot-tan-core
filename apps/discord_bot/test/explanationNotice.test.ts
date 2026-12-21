@@ -5,6 +5,7 @@ import {
   explanationButtons,
   explanationFooter,
   explanationModal,
+  failedExplanationModal,
   noticeHint,
   parseExplanationCustomId,
   parseExplanationSubject,
@@ -15,19 +16,22 @@ import { handleExplanation, type ModerationConfig } from '../src/moderation.js';
 const URI = 'at://did:plc:maker/blue.moji.collection.item/blessing';
 const REPORTED = { k: 'published' as const, u: URI, c: 'bafycid', v: '0123abcd' };
 const HELD = { ...REPORTED, k: 'held' as const };
+const FAILED = { ...REPORTED, k: 'failed' as const };
 const HINT_FIELD = { name: 'ヒント：報告した人の記入（未確認）', value: '```\n水星の魔女「目一杯の祝福を君に」\n```' };
 
 test('the footer round-trips and rejects malformed subjects', () => {
-  assert.deepEqual(parseExplanationSubject(explanationFooter(REPORTED)), REPORTED);
+  for (const subject of [REPORTED, HELD, FAILED])
+    assert.deepEqual(parseExplanationSubject(explanationFooter(subject)), subject);
   for (const bad of [{ k: 'x' }, { u: 'at://did:plc:a/app.bsky.feed.post/1' }, { c: '' }, { v: 'not hex' }])
     assert.equal(parseExplanationSubject(`explanation: ${JSON.stringify({ ...REPORTED, ...bad })}`), null);
   assert.equal(parseExplanationSubject('subject: at://x cid'), null);
 });
 
 test('reported and held notices get their own buttons', () => {
-  const ids = (subject: typeof HELD | typeof REPORTED) => explanationButtons(subject).map((b) => b.customId);
+  const ids = (subject: typeof HELD | typeof REPORTED | typeof FAILED) => explanationButtons(subject).map((b) => b.customId);
   assert.deepEqual(ids(REPORTED), ['exp:dismiss', 'exp:withdraw', 'exp:regenerate']);
   assert.deepEqual(ids(HELD), ['exp:approve', 'exp:reject', 'exp:regenerate']);
+  assert.deepEqual(ids(FAILED), ['exp:regenerate']);
   for (const id of [...ids(REPORTED), ...ids(HELD)]) assert.ok(parseExplanationCustomId(id));
   assert.equal(parseExplanationCustomId('exp:delete'), null);
   assert.deepEqual(stillEnabled('withdraw', 'done'), ['regenerate']);
@@ -63,7 +67,7 @@ const CONFIG = {
 } satisfies ModerationConfig;
 
 function interaction(opts: {
-  modal?: string; subject?: object; channelId?: string; roles?: string[]; author?: string; fields?: object[];
+  modal?: string; words?: string; subject?: object; channelId?: string; roles?: string[]; author?: string; fields?: object[];
 }) {
   const calls: { reply: any[]; modal: any[]; edit: any[]; deferred: number } = { reply: [], modal: [], edit: [], deferred: 0 };
   return {
@@ -82,7 +86,14 @@ function interaction(opts: {
         content: '通知',
         embeds: [{ footer: { text: explanationFooter((opts.subject ?? REPORTED) as any) }, fields: opts.fields ?? [HINT_FIELD] }],
       },
-      fields: { getTextInputValue: () => opts.modal },
+      fields: {
+        // 無い欄を読むと discord.js は例外を投げる。
+        getTextInputValue: (id: string) => {
+          if (id === 'hint') return opts.modal;
+          if (id === 'words' && opts.words !== undefined) return opts.words;
+          throw new Error(`no such field: ${id}`);
+        },
+      },
       reply: async (v: any) => void calls.reply.push(v),
       showModal: async (v: any) => void calls.modal.push(v),
       deferUpdate: async () => void calls.deferred++,
@@ -126,6 +137,34 @@ test('submitting the modal sends the hint and closes the buttons', async () => {
   const blank = interaction({ modal: ' ' });
   const [body] = await withAppView('done', () => handleExplanation(blank.value, CONFIG, 'regenerate'));
   assert.equal('hint' in body, false);
+});
+
+test('the no-explanation notice asks for the words and the origin separately', async () => {
+  const fields = failedExplanationModal('').components.map((row) => row.components[0] as any);
+  assert.deepEqual(fields.map((f) => f.custom_id), ['words', 'hint']);
+  // 2欄をまとめても、ヒントの上限（500）に収まる。
+  assert.equal(fields[0].max_length + fields[1].max_length + 2, 500);
+  for (const f of fields) {
+    assert.ok(f.label.length <= 45 && f.placeholder.length <= 100);
+    assert.equal('value' in f, false);
+  }
+  // 前回のヒントは2欄に分けて初期値にする。
+  const open = interaction({ subject: FAILED });
+  await withAppView('done', () => handleExplanation(open.value, CONFIG, 'regenerate'));
+  assert.deepEqual(open.calls.modal[0].components.map((row: any) => row.components[0].value), [
+    '目一杯の祝福を君に', '水星の魔女',
+  ]);
+
+  const send = async (words: string, modal: string) => {
+    const it = interaction({ subject: FAILED, words, modal });
+    const [body] = await withAppView('done', () => handleExplanation(it.value, CONFIG, 'regenerate'));
+    assert.ok(it.calls.edit[0].components[0].components.every((b: any) => b.disabled));
+    return body.hint;
+  };
+  assert.equal(await send(' 目一杯の祝福を君に ', ' 水星の魔女 '), '水星の魔女「目一杯の祝福を君に」');
+  assert.equal(await send('「目一杯の祝福を君に」', ''), '「目一杯の祝福を君に」');
+  assert.equal(await send('', '水星の魔女'), '水星の魔女');
+  assert.equal(await send(' ', ''), undefined);
 });
 
 test('withdraw leaves only regenerate, and a stale notice closes every button', async () => {

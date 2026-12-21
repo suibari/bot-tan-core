@@ -16,11 +16,20 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { suggestableEmoji } from "../services/emoji.js";
 import {
   explanationOnHold,
-  extraSearchAllowance,
   holdExplanation,
+  positiveInt,
+  recordExplanationFailure,
+  recordInterruptedSearches,
   regenerationHint,
+  SEARCHES_PER_ATTEMPT,
+  searchesExhausted,
+  totalSearchBudget,
 } from "../services/emojiExplanationReview.js";
-import { notifyEmojiExplanationHeld, notifyEmojiExplanationRegenerated } from "../services/moderation/notify.js";
+import {
+  notifyEmojiExplanationFailed,
+  notifyEmojiExplanationHeld,
+  notifyEmojiExplanationRegenerated,
+} from "../services/moderation/notify.js";
 import { loadEmojiImage } from "./emojiCaptionWorker.js";
 
 /**
@@ -42,32 +51,19 @@ import { loadEmojiImage } from "./emojiCaptionWorker.js";
  *
  * 性別・容姿・差別などに関わる語を含む解説は公開せず、運営の確認に回す
  * （services/emojiExplanationReview.ts、Discord に通知）。それ以外は自動で公開する。
+ *
+ * 書けないまま絵文字ごとの上限に達したら「解説なし」（failed）として残し、そのときだけ Discord に知らせる。
+ * 途中の失敗・枠切れ（429）・1日や累計の上限での停止は知らせない（枠が戻れば書き直すか、上限を上げれば続く）。
  */
 const BATCH_SIZE = 1;
 const INTERVAL_MS = 30_000;
 const DEFAULT_DAILY_SEARCHES = 20;
-const DEFAULT_TOTAL_SEARCHES = 1_500;
-/** 1件で最大2回。3回書き直しても通らない絵文字に検索を使い続けない。 */
-const PER_EMOJI_SEARCHES = 6;
-
-const positiveInt = (raw: string | undefined, fallback: number) => {
-  const value = Number(raw);
-  return Number.isInteger(value) && value >= 0 ? value : fallback;
-};
 
 /** JST の日付。gateway の無料枠の日替わり（0時 JST）に合わせる。 */
 const jstDay = (now = new Date()) =>
   new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10);
 
 const searchState = { day: "", used: 0, pausedUntilDay: "" };
-
-/** DB に数えた Web 検索の累計（再起動しても、保存に至らなかった回も減らない）。 */
-async function totalSearches(): Promise<number> {
-  const [row] = await db
-    .select({ total: sql<number>`coalesce(sum(${nagiEmojis.explanationSearches}), 0)` })
-    .from(nagiEmojis);
-  return Number(row?.total ?? 0);
-}
 
 const backoff = createEmbeddingRetryBackoff();
 
@@ -89,7 +85,7 @@ export async function explainPendingEmojis(): Promise<number> {
         suggestableEmoji,
         eq(nagiEmojis.searchTextCid, nagiEmojis.cid),
         sql`${nagiEmojis.explanationCid} is distinct from ${nagiEmojis.cid}`,
-        sql`coalesce(${nagiEmojis.explanationSearches}, 0) + 2 <= ${PER_EMOJI_SEARCHES} + ${extraSearchAllowance}`,
+        sql`not ${searchesExhausted()}`,
         sql`not ${explanationOnHold}`,
       ),
     )
@@ -101,9 +97,8 @@ export async function explainPendingEmojis(): Promise<number> {
   if (searchState.pausedUntilDay && searchState.pausedUntilDay > today) return 0;
   const dailyLimit = positiveInt(process.env.NAGI_EMOJI_EXPLAIN_DAILY_SEARCHES, DEFAULT_DAILY_SEARCHES);
   // 1件で Web 検索を最大2回使うので、残りが2回を切ったら今日は止める。
-  if (searchState.used + 2 > dailyLimit) return 0;
-  const totalLimit = positiveInt(process.env.NAGI_EMOJI_EXPLAIN_TOTAL_SEARCHES, DEFAULT_TOTAL_SEARCHES);
-  if ((await totalSearches()) + 2 > totalLimit) {
+  if (searchState.used + SEARCHES_PER_ATTEMPT > dailyLimit) return 0;
+  if ((await totalSearchBudget()).exhausted) {
     console.info("[EMOJI_EXPLAIN] total search limit reached; stopped");
     return 0;
   }
@@ -127,10 +122,16 @@ export async function explainPendingEmojis(): Promise<number> {
             web: async (query) => {
               searchState.used++;
               searches++;
-              return search.web(query);
+              try {
+                return await search.web(query);
+              } catch (error) {
+                // 枠切れで断られた検索は上流へ出ていないので、使った回数に数えない。
+                if (error instanceof EmojiSearchQuotaError) searches--;
+                throw error;
+              }
             },
           },
-          maxWebSearches: 2,
+          maxWebSearches: SEARCHES_PER_ATTEMPT,
         },
       );
       if (explanation.findings.length) {
@@ -189,15 +190,35 @@ export async function explainPendingEmojis(): Promise<number> {
         // 無料枠が切れた・gateway の上限に達した。今日は止め、明日の0時（JST）から再開する。
         searchState.pausedUntilDay = jstDay(new Date(Date.now() + 24 * 3_600_000));
         console.info("[EMOJI_EXPLAIN] search quota exhausted; paused until tomorrow");
+        if (searches > 0) await recordInterruptedSearches(row.uri, searches);
+        searches = 0;
         return done;
       }
       // 検索の失敗・検証に落ちた出力は保存しない（作品名の裏が取れない解説を見せない）。後で再試行する。
       backoff.fail(row.uri);
-      console.warn(
-        "[WARN][EMOJI_EXPLAIN] failed",
-        row.uri,
-        error instanceof Error ? error.message : error,
-      );
+      const reason = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+      console.warn("[WARN][EMOJI_EXPLAIN] failed", row.uri, reason);
+      const failure = await recordExplanationFailure(row.uri, {
+        cid: row.cid,
+        searches,
+        reason,
+        ...(hint ? { hint } : {}),
+      });
+      searches = 0;
+      if (failure) {
+        // もう自動では書き直さない（最終失敗）。作り直しを選べるように、このときだけ知らせる。
+        backoff.succeed(row.uri);
+        console.info("[EMOJI_EXPLAIN] gave up (no explanation)", row.uri);
+        await notifyEmojiExplanationFailed({
+          uri: row.uri,
+          name: row.name,
+          cid: row.cid,
+          heldAt: failure.heldAt,
+          reason,
+          regenerating,
+          hint,
+        });
+      }
     } finally {
       if (searches > 0) {
         await db

@@ -11,10 +11,11 @@ import {
 import {
   approveHeldExplanation,
   regenerateHeldExplanation,
+  regenerateUnexplainedEmoji,
   rejectHeldExplanation,
   type ExplanationReview,
 } from "./emojiExplanationReview.js";
-import { explanationVersion } from "./emojiExplanationVersion.js";
+import { explanationFailureVersion, explanationVersion } from "./emojiExplanationVersion.js";
 
 /**
  * Discord の通知のボタンから、絵文字の解説の確認・報告を処理する（nagi_client #480）。
@@ -51,6 +52,10 @@ export function parseExplanationActionInput(body: unknown): ExplanationActionInp
   return { uri, cid, version, action: action as ExplanationAction, actor, ...(hint ? { hint } : {}) };
 }
 
+/** 止めた解説は文、解説なし（最終失敗）とその作り直しは失敗の記録で見分ける。 */
+const reviewVersion = ({ short, long, cid, heldAt }: ExplanationReview) =>
+  short && long ? explanationVersion({ short, long }) : explanationFailureVersion({ cid, heldAt });
+
 /** 通知に載せた解説が、いまどの状態か。 */
 async function currentState(input: ExplanationActionInput) {
   const [row] = await db
@@ -77,8 +82,8 @@ async function currentState(input: ExplanationActionInput) {
   )
     return "published" as const;
   const review = row.review as ExplanationReview | null;
-  if (!review || review.cid !== input.cid || explanationVersion(review) !== input.version) return "stale" as const;
-  if (review.status === "pending" || review.status === "rejected") return review.status;
+  if (!review || review.cid !== input.cid || reviewVersion(review) !== input.version) return "stale" as const;
+  if (review.status === "pending" || review.status === "rejected" || review.status === "failed") return review.status;
   return "decided" as const;
 }
 
@@ -93,7 +98,8 @@ export async function applyExplanationAction(input: ExplanationActionInput): Pro
     return "already";
   }
   let outcome: "done" | "not-found" | "not-pending" | "stale" | undefined;
-  if (action === "regenerate" && state !== "decided") outcome = await regenerateHeldExplanation(uri, hint);
+  if (action === "regenerate" && state === "failed") outcome = await regenerateUnexplainedEmoji(uri, hint);
+  else if (action === "regenerate" && state !== "decided") outcome = await regenerateHeldExplanation(uri, hint);
   else if (action === "approve" && state === "pending") outcome = await approveHeldExplanation(uri);
   else if (action === "reject" && state === "pending") outcome = await rejectHeldExplanation(uri);
   return outcome === undefined || outcome === "not-pending" ? "already" : outcome;

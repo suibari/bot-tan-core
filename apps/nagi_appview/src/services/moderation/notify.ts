@@ -1,7 +1,7 @@
 import { config } from "../../config.js";
 import type { ModerationDecision } from "./rules.js";
 import { nagiRecordUrl } from "../nagiLinks.js";
-import { explanationVersion } from "../emojiExplanationVersion.js";
+import { explanationFailureVersion, explanationVersion } from "../emojiExplanationVersion.js";
 
 /**
  * 運用者向けの Discord 通知。
@@ -94,10 +94,10 @@ type NoticeAction = { uri: string; cid: string; decision: ModerationDecision };
 
 /**
  * 絵文字の解説の通知に付けるボタンの対象（nagi_client #480）。discord_bot が embed のフッターに書き、
- * 押されたら /internal/emoji-explanations/action へ返す。k: 確認待ち（held）か公開中（published）か、
- * u: 絵文字の URI、c: 画像の cid、v: 通知に載せた文のハッシュ。
+ * 押されたら /internal/emoji-explanations/action へ返す。k: 確認待ち（held）・公開中（published）・
+ * 解説なし（failed）のどれか、u: 絵文字の URI、c: 画像の cid、v: 通知に載せた文（failed は失敗の記録）のハッシュ。
  */
-export type ExplanationNoticeSubject = { k: "held" | "published"; u: string; c: string; v: string };
+export type ExplanationNoticeSubject = { k: "held" | "published" | "failed"; u: string; c: string; v: string };
 
 /**
  * discord_bot 経由で投稿する。ボタン付きメッセージは bot でしか送れない（通常の
@@ -419,5 +419,40 @@ export async function notifyEmojiExplanationRegenerated(
     [],
     undefined,
     explanationSubject("published", notice),
+  );
+}
+
+/**
+ * 解説を書けないまま打ち切った（最終失敗、解説なし）通知。途中の失敗と検索の枠切れでは送らない。
+ * 作り直しのボタンは「言葉」と「元ネタ」の入力欄を開く。
+ */
+export async function notifyEmojiExplanationFailed(
+  notice: Pick<ExplanationNotice, "uri" | "name" | "cid" | "hint"> & {
+    /** 失敗の記録（explanation_review）の時刻。ボタンをこの失敗に結び付ける。 */
+    heldAt: string;
+    reason: string;
+    /** 運営が選んだ作り直しの結果か。 */
+    regenerating: boolean;
+  },
+): Promise<void> {
+  await post(
+    [
+      `🫥 絵文字の解説を${notice.regenerating ? "作り直しましたが、" : ""}書けませんでした（解説なし。自動ではもう書き直しません）`,
+      `emoji: \`${notice.name}\``,
+      `uri: \`${notice.uri}\``,
+      `作り直す: \`${EXPLANATION_COMMAND} --regenerate ${notice.uri} --words "元の表記" --hint "元ネタ"\``,
+      `解説なしの一覧: \`${EXPLANATION_COMMAND} --unexplained\``,
+    ].join("\n"),
+    [
+      {
+        title: "最後に書けなかった理由",
+        description: truncate(notice.reason, 4_096),
+        color: 0x95a5a6,
+        fields: hintFields("作り直しに使ったもの", notice.hint),
+      },
+    ],
+    [],
+    undefined,
+    { k: "failed", u: notice.uri, c: notice.cid, v: explanationFailureVersion(notice) },
   );
 }
