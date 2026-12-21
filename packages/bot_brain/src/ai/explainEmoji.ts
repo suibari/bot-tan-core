@@ -7,6 +7,8 @@ import { ollamaChat, type OllamaMessage } from "../ollamaChat.js";
 import { emojiDisplayName } from "./captionEmoji.js";
 import { appearanceProblem } from "./emojiAppearance.js";
 import { confirmedPhrase, coveredByNames, hintAliases, hintNameCandidates, hintQueryTerms, isSpellingVariant, namesInHint } from "./emojiHint.js";
+import { feedbackHint } from "./emojiFeedback.js";
+import { isQuotable, keigoIn, maskQuoted, quotableNames } from "./emojiQuote.js";
 import { prepareModelImages } from "./imagePreprocess.js";
 import {
   containsName,
@@ -1137,21 +1139,6 @@ export function originLines(origin: EmojiOrigin): string[] {
   return lines;
 }
 
-/** 検証の理由（英語）に、書き直しで何をすればよいかを添える。Gemma は理由だけだと同じ誤りを繰り返す。 */
-function feedbackHint(problem: string): string {
-  const name = problem.match(/mentions (?:unverified name )?(.+?)(?:,|$)/)?.[1];
-  if (name && /^en /.test(problem))
-    return `en から「${name}」を消し、「the main character」「a manga series」のように種類で言う。`;
-  if (name) return `「${name}」は裏が取れていないので、ja にも en にも書かない。`;
-  if (/look of the picture/.test(problem))
-    return "絵柄の見た目（描かれているもの・表情・色）は書かず、どんな場面・気持ちで使うかを書く。言葉の意味と元ネタは残す。";
-  if (/描写の botたんが無い|what Bot-tan is doing/.test(problem))
-    return "描写に書かれた botたん（ja は「botたん」、en は「Bot-tan」と書く）の様子を、三人称で1つの文に入れる。短い版では ja_detail と en_detail に書く。";
-  if (/repeats the reading/.test(problem))
-    return "en で「〜 means 〜」に名前をそのまま繰り返さない。固有名詞の技名・台詞なら、意味ではなく何の名前・台詞かを書く。";
-  return "";
-}
-
 export async function buildEmojiExplainMessages(
   input: EmojiExplainInput,
   origin: EmojiOrigin,
@@ -1234,8 +1221,8 @@ export function buildShortExplainMessages(
 /** 量子化モデルは別の文字体系を混ぜることがある（production-llm: Gemma）。 */
 const FOREIGN_SCRIPT = /[Ͱ-ϿЀ-ӿ֐-ۿऀ-෿฀-๿ᄀ-ᇿ가-힯]/u;
 const JAPANESE = /[぀-ヿ㐀-鿿]/u;
+const JAPANESE_RUN = /[぀-ヿ㐀-鿿]+/u;
 const LINK_LIKE = /https?:|www\.|[@#＃]/i;
-const KEIGO = /(です|ます|ました|ません|ください|ございます)(?=[。！!？?」]|$)/u;
 const PICTOGRAPH = /\p{Extended_Pictographic}/u;
 const PARENTHESIZED = /[（(][^（）()]*[）)]/gu;
 /** `"Owata" means "owata."` のように、意味の代わりに読みを繰り返した英語。 */
@@ -1251,26 +1238,34 @@ function repeatsReading(en: string): boolean {
   });
 }
 
-/** 形の検証（長さ・言語・混入）。合格なら undefined。 */
+/**
+ * 形の検証（長さ・言語・混入）。合格なら undefined。
+ * quotable は引用してよい言葉（quotableNames）。英文の中の日本語と敬語は、その引用を除いた地の文だけを見る。
+ */
 export function explanationProblem(
   explanation: EmojiExplanation,
   version: EmojiExplanationVersion = "long",
+  quotable: readonly string[] = [],
 ): string | undefined {
   const { ja, en } = explanation;
   const limits = EXPLANATION_LENGTHS[version];
   const drop = version === "long" ? "ひとことを削る" : "ja_origin は30字、ja_detail と ja_usage は25字以内";
   if (length(ja) > limits.ja.max)
     return `ja が${length(ja)}字で長い。${limits.ja.max}字以内に縮める（${drop}。元ネタは残す）`;
-  if (length(ja) < limits.ja.min) return `ja が${length(ja)}字で短い`;
+  if (length(ja) < limits.ja.min)
+    return `ja が${length(ja)}字で短い。${limits.ja.min}字以上にする`;
   if (length(en) > limits.en.max)
     return `en is ${length(en)} characters, too long. Keep it under ${limits.en.max} (${version === "long" ? "drop the comment first" : "en_origin under 75, en_detail and en_usage under 65 characters each"}, keep the origin)`;
-  if (length(en) < limits.en.min) return `en is ${length(en)} characters, too short`;
+  if (length(en) < limits.en.min)
+    return `en is ${length(en)} characters, too short. Make it at least ${limits.en.min}`;
   if (/元ネタのメモ|確かめた元ネタ|^(説明|種類)[:：]/.test(ja) || /^(source|origin|english)\s*:/i.test(en))
     return "メモの見出し・項目名（元ネタのメモ、説明:、Source: など）を書き写さない";
   if (!JAPANESE.test(ja)) return "ja is not Japanese";
-  if (JAPANESE.test(en.replace(PARENTHESIZED, ""))) return "en is not English";
-  if (/[「」『』、。]/.test(en)) return "en has Japanese punctuation (use English quotes)";
-  if (!/[a-z]{3}/i.test(en)) return "en is not English";
+  const enProse = maskQuoted(en, quotable);
+  const japanese = enProse.replace(PARENTHESIZED, "").match(JAPANESE_RUN)?.[0];
+  if (japanese) return `en is not English: Japanese text "${japanese}"`;
+  if (/[「」『』、。]/.test(enProse)) return "en has Japanese punctuation (use English quotes)";
+  if (!/[a-z]{3}/i.test(en)) return "en is not English: no English words";
   // 「!」「?」の後は題名（Yu-Gi-Oh! is …）でありうるので、文頭と「.」の後だけを見る。
   if (/^[a-z]|(?<!\b(?:e\.g|i\.e|vs|etc))\.\s+[a-z]{2,}/.test(en))
     return "en sentences must start with a capital letter";
@@ -1283,7 +1278,8 @@ export function explanationProblem(
     if (LINK_LIKE.test(text)) return `${lang} has a link or mention`;
     if (PICTOGRAPH.test(text)) return `${lang} has an emoji`;
   }
-  if (KEIGO.test(ja)) return "ja uses keigo";
+  const keigo = keigoIn(maskQuoted(ja, quotable));
+  if (keigo) return `ja uses keigo (${keigo})`;
   return undefined;
 }
 
@@ -1301,21 +1297,24 @@ export function shortCommentProblem(explanation: EmojiExplanation): string | und
  * - 裏の取れなかった名前、渡していない『』の題名を書いた。
  * - 裏の取れた作品名があるのに ja に無い。英語の題名が取れているのに en に無い。
  * - 元ネタがあるのに、作品名も元ネタの説明・種類の手がかりも書いていない（名前の言い換えや使う場面だけ）。
+ * words は絵文字の言葉と別の書き方。その引用は、題名としても、書いてはいけない名前としても数えない。
  */
 export function originProblem(
   explanation: EmojiExplanation,
   origin: EmojiOrigin,
+  words: readonly string[] = [],
 ): string | undefined {
   const { ja, en } = explanation;
+  const quotable = quotableNames(origin, words);
+  // 言葉や裏の取れた題名の一部が、書いてはいけない名前と同じことがある（「俺がガンダムだ」の「ガンダム」）。
+  const prose = [maskQuoted(ja, quotable), maskQuoted(en, quotable)];
   for (const name of origin.rejected) {
-    if (containsName(ja, name) || containsName(en, name)) return `mentions unverified name ${name}`;
+    if (prose.some((text) => containsName(text, name))) return `mentions unverified name ${name}`;
   }
-  const verified = [...origin.works, ...origin.people].map((item) => item.ja);
   for (const [, title] of ja.matchAll(/『([^』]+)』/g)) {
-    // 裏の取れた題名そのもの（表記の揺れは許す）だけ。裏の取れた題名を含む長い題名は、根拠に書かれて
+    // 言葉・裏の取れた名前そのもの（表記の揺れは許す）だけ。裏の取れた題名を含む長い題名は、根拠に書かれて
     // いても、正式名としての裏取り（第2段階）を通っていないので書かせない。
-    if (!verified.some((name) => normalizeForMatch(name) === normalizeForMatch(title)))
-      return `mentions unverified title 『${title}』`;
+    if (!isQuotable(title, quotable)) return `mentions unverified title 『${title}』`;
   }
   if (!origin.hasOrigin) {
     return ORIGIN_CLAIM.test(ja) ? "ja claims an origin that the search could not confirm" : undefined;
@@ -1348,6 +1347,7 @@ const COMMON_CAPITALIZED = new Set(
  * 解説に出てくる固有名詞らしい語が、裏の取れた名前か根拠の本文にあるか。
  * - ja: 『』《》で囲んだ語と、中黒でつないだカタカナの語（「ラヴァ・ゴーレム」など）。
  * - en: 文中の大文字で始まる語（読みのローマ字・裏の取れた英語名・ありふれた語を除く）。
+ * words（絵文字の言葉と別の書き方）と裏の取れた名前の引用は見ない。
  */
 export function unsupportedNameProblem(
   explanation: EmojiExplanation,
@@ -1355,15 +1355,18 @@ export function unsupportedNameProblem(
   emojiName: string,
   /** 運営の描写（作品名は伏せてある）。ここに書かれた名前は書いてよい。 */
   description = "",
+  words: readonly string[] = [],
 ): string | undefined {
+  const quotable = quotableNames(origin, words);
   const evidence = origin.evidenceText ?? "";
   const verified = [...origin.works, ...origin.people];
   const jaNames = [
     ...[...explanation.ja.matchAll(/[『《]([^』》]+)[』》]/g)].map((match) => match[1]),
-    ...(explanation.ja.match(/[ァ-ヶー]+(?:・[ァ-ヶー]+)+/g) ?? []),
+    ...(maskQuoted(explanation.ja, quotable).match(/[ァ-ヶー]+(?:・[ァ-ヶー]+)+/g) ?? []),
   ];
   for (const name of jaNames) {
     const known =
+      isQuotable(name, quotable) ||
       containsName(evidence, name) ||
       containsName(description, name) ||
       verified.some((item) => containsName(name, item.ja) || containsName(item.ja, name));
@@ -1379,7 +1382,7 @@ export function unsupportedNameProblem(
       .filter(Boolean)
       .map((word) => word.toLowerCase()),
   );
-  for (const sentence of explanation.en.split(/(?<=[.!?]["”’']?)\s+/)) {
+  for (const sentence of maskQuoted(explanation.en, quotable).split(/(?<=[.!?]["”’']?)\s+/)) {
     const tokens = sentence.split(/\s+/).filter(Boolean);
     for (let index = 1; index < tokens.length; index++) {
       // 引用の最初の語は文頭と同じ（means "Good job!" の Good）。引用の2語目以降は確かめる。
@@ -1544,10 +1547,12 @@ export async function writeEmojiExplanation(
   context: { phrase: string; aliases?: readonly string[]; queries: string[]; webSearches: number; evidence: readonly EmojiEvidence[] },
 ): Promise<EmojiExplainResult> {
   const { text: description, origin } = describedByOperator(input.description, verifiedOrigin, context.phrase);
+  const words = [context.phrase, ...(context.aliases ?? [])];
+  const quotable = quotableNames(origin, words);
   const common = (explanation: EmojiExplanation) =>
     descriptionProblem(explanation, description) ??
-    originProblem(explanation, origin) ??
-    unsupportedNameProblem(explanation, origin, input.name, description) ??
+    originProblem(explanation, origin, words) ??
+    unsupportedNameProblem(explanation, origin, input.name, description, words) ??
     appearanceProblem(explanation, input.name, [
       input.alt,
       description,
@@ -1562,13 +1567,13 @@ export async function writeEmojiExplanation(
   const long = await writeVersion(
     "long",
     (feedback) => buildEmojiExplainMessages(input, origin, feedback, context.phrase, description),
-    (explanation) => explanationProblem(explanation, "long") ?? common(explanation),
+    (explanation) => explanationProblem(explanation, "long", quotable) ?? common(explanation),
   );
   const short = await writeVersion(
     "short",
     (feedback) => buildShortExplainMessages(long.explanation, origin, feedback, context.phrase, description),
     (explanation) =>
-      explanationProblem(explanation, "short") ?? shortCommentProblem(explanation) ?? common(explanation),
+      explanationProblem(explanation, "short", quotable) ?? shortCommentProblem(explanation) ?? common(explanation),
   );
   return {
     short: short.explanation,
