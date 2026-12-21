@@ -21,8 +21,8 @@ import { notifyEmojiExplanationReported } from "./moderation/notify.js";
  * - 送信の枠は通報（createReport）と共通で、1人1時間10件まで。
  * - 正しい元ネタを任意で書ける（hint、500文字まで）。運営が見て、作り直しのヒントに使うかを決める。
  *   記入だけでは何も作り直さない。
- * - Discord へは、その解説に最初の報告が届いたときと、報告した人が初めて元ネタを書いたときだけ知らせる
- *   （それ以外の2件目以降は一覧で数える）。
+ * - Discord へは、その解説に最初の報告が届いたときと、2件目以降でもまだ届いていない元ネタが書かれたときに
+ *   知らせる。決めていない報告に同じ内容があれば知らせない。連投は上の送信の枠で止める。
  */
 export const EXPLANATION_REPORT_REASONS = ["wrongOrigin", "hurtful", "other"] as const;
 export type ExplanationReportReason = (typeof EXPLANATION_REPORT_REASONS)[number];
@@ -60,6 +60,12 @@ export function parseExplanationHint(value: unknown): string | undefined {
     );
   return hint || undefined;
 }
+
+/** 全角半角・大小・空白だけの違いは同じ内容とみなす。 */
+const sameHint = (a: string, b: string) => {
+  const fold = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
+  return fold(a) === fold(b);
+};
 
 /** 公開中の解説（いまの画像について書いたもの）。報告できるのはこれだけ。 */
 async function publishedExplanation(uri: string) {
@@ -109,20 +115,10 @@ export async function reportEmojiExplanation(
   const notify = await db.transaction(async (tx) => {
     // 同じ解説への報告を直列にし、「最初の1件」を1度だけ数える。
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${input.emoji} ${explanation.cid}`}))`);
-    const [{ value: before }] = await tx
-      .select({ value: sql<number>`count(*)::int` })
-      .from(nagiEmojiExplanationReports)
-      .where(open);
-    const [mine] = await tx
+    const before = await tx
       .select({ hint: nagiEmojiExplanationReports.hint })
       .from(nagiEmojiExplanationReports)
-      .where(
-        and(
-          eq(nagiEmojiExplanationReports.emojiUri, input.emoji),
-          eq(nagiEmojiExplanationReports.explanationCid, explanation.cid),
-          eq(nagiEmojiExplanationReports.reporterDid, viewerDid),
-        ),
-      );
+      .where(open);
     const written = await tx
       .insert(nagiEmojiExplanationReports)
       .values({
@@ -145,7 +141,9 @@ export async function reportEmojiExplanation(
       })
       .returning({ uri: nagiEmojiExplanationReports.emojiUri });
     // 閉じた報告への送り直しは書き込まれず、知らせもしない。
-    return written.length > 0 && (before === 0 || (!!input.hint && !mine?.hint));
+    const newHint =
+      !!input.hint && !before.some((row) => row.hint && sameHint(row.hint, input.hint!));
+    return written.length > 0 && (before.length === 0 || newHint);
   });
   if (notify) {
     await notifyEmojiExplanationReported({

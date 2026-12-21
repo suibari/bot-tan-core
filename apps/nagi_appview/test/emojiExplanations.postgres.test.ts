@@ -620,23 +620,35 @@ test("記入された元ネタは保存して通知に載せるが、それだ�
   await report("did:plc:a");
   assert.equal(notices.length, 1);
   assert.deepEqual(notices[0].embed.fields, []);
-  // 記入なしで報告した人が元ネタを書いて送り直したら、もう一度知らせる。同じ人の書き直しでは知らせない。
+  // 記入なしで報告した人が元ネタを書いて送り直したら、もう一度知らせる。
   await report("did:plc:a", "@everyone ```水星の魔女```");
   assert.equal(notices.length, 2);
   assert.equal(notices[1].embed.fields[0].value, "```\n@everyone ˋˋˋ水星の魔女ˋˋˋ\n```");
   assert.equal(notices[1].subject.k, "published");
+  // 別の元ネタに書き直したら、新しい方を採って知らせる。
   await report("did:plc:a", "機動戦士ガンダム 水星の魔女");
-  await report("did:plc:b");
-  assert.equal(notices.length, 2);
+  assert.equal(notices.length, 3);
+  assert.match(notices[2].embed.fields[0].value, /機動戦士ガンダム 水星の魔女/);
   // 書かずに送り直しても、前の記入は残る。
   await report("did:plc:a");
-  assert.deepEqual((await explanationReports.listReportedExplanations())[0]?.hints, ["機動戦士ガンダム 水星の魔女"]);
+  // 記入の無い2人目、同じ内容の送り直し、空白だけ違う別の人の記入では知らせない。
+  await report("did:plc:b");
+  await report("did:plc:a", "機動戦士ガンダム 水星の魔女");
+  await report("did:plc:c", "機動戦士ガンダム　水星の魔女 ");
+  assert.equal(notices.length, 3);
+  // 2人目以降でも、まだ届いていない元ネタなら知らせる。
+  await report("did:plc:d", "YOASOBI「祝福」");
+  assert.equal(notices.length, 4);
+  assert.match(notices[3].embed.fields[0].value, /YOASOBI「祝福」/);
+  const [mine] = await client`select hint from nagi.emoji_explanation_reports where reporter_did = 'did:plc:a'`;
+  assert.equal(mine.hint, "機動戦士ガンダム 水星の魔女");
+  assert.ok((await explanationReports.listReportedExplanations())[0]?.hints.includes("YOASOBI「祝福」"));
   assert.equal((await getEmojiExplanations([uri])).explanations.length, 1);
   assert.equal(await explainPendingEmojis(), 0);
   // 閉じた報告は、元ネタを書いて送り直しても開かず、知らせない。
   await explanationReports.dismissExplanationReports(uri);
   await report("did:plc:b", "別の記入");
-  assert.equal(notices.length, 2);
+  assert.equal(notices.length, 4);
   assert.deepEqual(await explanationReports.listReportedExplanations(), []);
 });
 
