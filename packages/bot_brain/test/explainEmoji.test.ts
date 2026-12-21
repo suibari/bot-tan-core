@@ -5,12 +5,14 @@ import {
   gatherEmojiEvidence,
   mentionsPhrase,
   phraseMatchesName,
+  quotesPhrase,
   verifyName,
   verifyOrigin,
   withEnglishTitles,
   type EmojiEvidence,
   type EmojiOrigin,
 } from "../src/ai/explainEmoji.js";
+import { originSentence } from "../src/ai/emojiParts.js";
 import { romajiToHiragana } from "../src/ai/romajiKana.js";
 
 const evidence = (id: number, url: string, title: string, snippet: string): EmojiEvidence => ({
@@ -53,18 +55,41 @@ test("名前のローマ字をかなに戻し、英単語は元のまま残す",
   assert.equal(phraseMatchesName("おれががんだむだ", ":oregagandamuda-3:"), true);
 });
 
-test("作品名の裏取りは、表記と同じ根拠に名前があり、信頼できるドメインか別サイト2件以上のときだけ", () => {
-  // atwiki と twicomi の2サイトが、表記と「遊戯王」を同時に書いている。
+test("元ネタの門：名前と言葉が同じページにあれば1件で通り、別々のページに分かれていれば通らない", () => {
   assert.deepEqual(verifyName("遊戯王", "城之内ファイヤー", JOUNOUCHI), [1, 2]);
-  // 表記に触れていない根拠（3）は数えない。1サイトだけなら取れない。
-  assert.equal(verifyName("遊戯王", "城之内ファイヤー", [JOUNOUCHI[0], JOUNOUCHI[2]]), undefined);
-  // 百科事典系のドメインは1件で足りる。
-  assert.deepEqual(
-    verifyName("ジョジョの奇妙な冒険", "スゴ味", [
-      evidence(1, "https://dic.pixiv.net/a/x", "凄み", "元ネタはジョジョの奇妙な冒険の第五部。ブチャラティの「スゴ味があるッ！」"),
-    ]),
-    [1],
-  );
+  // 辞書系でないサイトでも、1ページで足りる。言葉に触れていない根拠（3）は数えない。
+  assert.deepEqual(verifyName("遊戯王", "城之内ファイヤー", [JOUNOUCHI[0], JOUNOUCHI[2]]), [1]);
+  assert.equal(verifyName("遊戯王", "城之内ファイヤー", [JOUNOUCHI[2]]), undefined);
+  // 検索結果の題名だけに両方があってもよい（:aigami_kawaii: 型）。表記の揺れは正規化して合わせる。
+  const aigami = evidence(1, "https://example.com/a", "遊戯王 藍神「お前ホント可愛いなァ…」", "");
+  assert.deepEqual(verifyName("遊☆戯☆王", "お前ほんと可愛いなぁ〜！", [aigami]), [1]);
+  // 言葉の中にだけ出てくる名前は、作品の話か分からない。
+  const gundam = evidence(1, "https://example.com/g", "「俺がガンダムだ」の使い方", "便利な言葉。");
+  assert.equal(verifyName("ガンダム", "俺がガンダムだ", [gundam]), undefined);
+});
+
+test("元ネタの門：短い言葉は、別の言葉の一部として出てくるページを数えない", () => {
+  const eru = evidence(1, "https://dic.pixiv.net/a/e", "大丈夫だ、問題ない", "『エルシャダイ』のセリフ。");
+  assert.equal(verifyName("エルシャダイ", "大丈夫", [eru]), undefined);
+  assert.equal(quotesPhrase("「おけまる」は磯丸水産の…", "おけ"), false);
+  assert.equal(quotesPhrase("『ぼっち・ざ・ろっく！』のぼっちちゃん", "ぼったんいぎょ"), false);
+  for (const text of ["「大丈夫」の意味", "大丈夫とは", "【大丈夫】"]) assert.equal(quotesPhrase(text, "大丈夫"), true, text);
+});
+
+test("元ネタの門：辞書系サイトでは、長い言葉の表記の揺れをもっと許す", () => {
+  const text = "ジョジョの奇妙な冒険のブチャラティの「スゴ味があるんやで」";
+  const page = (url: string) => [evidence(1, url, "凄み", text)];
+  assert.deepEqual(verifyName("ジョジョの奇妙な冒険", "スゴ味があるんだッ", page("https://dic.pixiv.net/a/x")), [1]);
+  assert.equal(verifyName("ジョジョの奇妙な冒険", "スゴ味があるんだッ", page("https://blog.example/x")), undefined);
+});
+
+test("種類は、検索結果のページに書かれているときだけ使う。運営が書いた種類は確かめない", () => {
+  const page = (snippet: string) => [evidence(1, "https://example.com/a", "城之内ファイヤー 遊戯王", snippet)];
+  const draft = { ...ORIGIN_DRAFT, works: [{ ja: "遊戯王" }], people: [] };
+  const kind = (snippet: string, hinted = {}) => verifyOrigin(draft, "城之内ファイヤー", page(snippet), hinted);
+  assert.equal(originSentence(kind("名言として有名")).ja, "『遊戯王』のセリフだよ。");
+  assert.equal(originSentence(kind("2004年の話")).ja, "『遊戯王』が元ネタだよ。");
+  assert.equal(originSentence(kind("2004年の話", { kindConfirmed: true })).ja, "『遊戯王』のセリフだよ。");
 });
 
 test("裏の取れない作品名は捨て、その名前を含む説明も渡さない", () => {

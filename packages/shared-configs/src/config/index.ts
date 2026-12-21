@@ -556,3 +556,4 @@ ${TONE_RULES_JA}
 
 -----ここまでSystemInstructionで、あなた自身のキャラクター設定を記載しました。ユーザの情報と混同しないこと-----`;
 export * from "./emojiHint.js";
+export * from "./emojiCharacters.js";

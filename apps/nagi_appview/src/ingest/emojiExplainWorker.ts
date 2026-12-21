@@ -14,6 +14,7 @@ import {
 } from "@bsky-affirmative-bot/database";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { suggestableEmoji } from "../services/emoji.js";
+import { loadEmojiContext } from "../services/emojiExplanationContext.js";
 import {
   explanationOnHold,
   holdExplanation,
@@ -33,7 +34,7 @@ import {
 import { loadEmojiImage } from "./emojiCaptionWorker.js";
 
 /**
- * カスタム絵文字の解説（元ネタ・使う場面・botたんのひとこと、日英）を書く（nagi_client #480）。
+ * カスタム絵文字の解説（意味・使う場面・確信のある元ネタ・botたんのひとこと、日英）を書く（nagi_client #480）。
  *
  * 対象は判定が allow の絵文字だけ（suggestableEmoji）。判定待ち・label・reject・成人向け・
  * 全体非表示には書かない。EmojiCaptionWorker の読み取り（search_text）を材料にするので、
@@ -41,6 +42,8 @@ import { loadEmojiImage } from "./emojiCaptionWorker.js";
  * 次の tick で拾われ、既存の絵文字は新しい順に埋まっていく。
  *
  * ジョブ表は持たず `explanation_cid IS DISTINCT FROM cid` を拾う（EmojiCaptionWorker と同じ方式）。
+ * 書き方を変えても、公開済みの解説（explanation_cid = cid）は作り直さない。新しい書き方になるのは、まだ書いていない
+ * 絵文字・画像が差し替わった絵文字・運営が作り直しを選んだ絵文字だけ（2026-12-22 オーナー決定）。
  * 共有の Ollama を叩くので1件ずつ直列にし、1 tick を短く切って返信生成が割り込めるようにする。
  *
  * 作品名の裏取りに Web 検索を使う（docs/emoji-explanations.md）。検索は既定で止めてあり、
@@ -114,6 +117,7 @@ export async function explainPendingEmojis(): Promise<number> {
           alt: row.alt,
           searchText: row.searchText,
           image: await loadEmojiImage(row),
+          context: await loadEmojiContext(row),
           ...(hint ? { hint } : {}),
           ...(phrase ? { correctPhrase: phrase } : {}),
           ...(description ? { description } : {}),

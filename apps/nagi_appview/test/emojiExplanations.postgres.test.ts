@@ -34,12 +34,13 @@ const { explanationVersion } = await import("../src/services/emojiExplanationVer
 type Text = { ja: string; en: string };
 type Versions = { short: Text; long: Text };
 /** 書く段の答え（部品）と、元ネタの文が無いときに組み立てられる解説。 */
-type Written = { usage: Text; comment: Text };
-const assembled = ({ usage, comment }: Written): Versions => ({
-  short: usage,
-  long: { ja: `${usage.ja}${comment.ja}`, en: `${usage.en} ${comment.en}` },
+type Written = { meaning: Text; usage: Text; comment: Text };
+const assembled = ({ meaning, usage, comment }: Written): Versions => ({
+  short: { ja: `${meaning.ja}${usage.ja}`, en: `${meaning.en} ${usage.en}` },
+  long: { ja: `${meaning.ja}${usage.ja}${comment.ja}`, en: `${meaning.en} ${usage.en} ${comment.en}` },
 });
 const GOOD_PARTS: Written = {
+  meaning: { ja: "喜びを表す言葉だよ。", en: "It is a word of joy." },
   usage: {
     ja: "うれしい気持ちを伝えたいときに使ってね。",
     en: '"Ureshii" means "happy." Use it when something makes you smile.',
@@ -64,6 +65,7 @@ let writeReply: Written | "fail" = GOOD_PARTS;
  * :trap_card: で実際に書かれた、確認に回すべき解説（この試験の元ネタは「なし」なので、由来の言い方は外した）。
  */
 const HELD_PARTS: Written = {
+  meaning: { ja: "罠のことだよ。", en: "It means a trap." },
   usage: {
     ja: "海外の掲示板で使われるネットスラングで、人をからかうときに使うよ。",
     en: "This is internet slang from anime forums, used to tease someone.",
@@ -106,13 +108,14 @@ const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, i
   ollamaPrompts.push(body.messages.at(-1).content);
   const fields = Object.keys(body.format?.properties ?? {});
   if (fields.includes("usage_ja") && writeReply === "fail") return new Response("down", { status: 500 });
-  const { usage, comment } = writeReply === "fail" ? GOOD_PARTS : writeReply;
+  const { meaning, usage, comment } = writeReply === "fail" ? GOOD_PARTS : writeReply;
   const content = fields.includes("phrase")
     ? { phrase: "うれしい", kana: "うれしい" }
     : fields.includes("has_origin")
       ? { has_origin: false, candidates: [], origin_ja: "", origin_en: "", kind_ja: "", kind_en: "",
           works: [], people: [], evidence: [], ...originReply }
-      : { usage_ja: usage.ja, usage_en: usage.en, comment_ja: comment.ja, comment_en: comment.en };
+      : { characters: [], meaning_ja: meaning.ja, meaning_en: meaning.en,
+          usage_ja: usage.ja, usage_en: usage.en, comment_ja: comment.ja, comment_en: comment.en };
   return Response.json({ message: { content: JSON.stringify(content) } });
 });
 
@@ -164,6 +167,8 @@ after(async () => {
   await client.end();
 });
 
+/** 埋め込みの次元の、中身の無いベクトル。 */
+const ZERO_VECTOR = `[${Array.from({ length: Number(getTableConfig(database.nagiEmojis).columns.find((column) => column.name === "embedding")!.getSQLType().match(/\d+/)![0]) }, () => 0).join(",")}]`;
 let seq = 0;
 async function emoji(
   name: string,
@@ -453,7 +458,7 @@ test("ずかんの件数は新着が既定6・上限12、よく使われてい�
 test("ワーカーは allow で読み取り済みの絵文字にだけ、検索の根拠を添えて1件ずつ解説を書く", { skip: !testUrl }, async () => {
   const fresh = await emoji("fresh", { indexedAt: "2026-12-01T00:00:00Z" });
   const replaced = await emoji("replaced", { explanation: { cid: "old-cid" } });
-  await emoji("done", { explanation: {} });
+  const done = await emoji("done", { explanation: {} });
   await emoji("uncaptioned", { searchTextCid: null });
   await emoji("pending", { moderationVersion: null });
   await emoji("labeled", { moderationLabels: ["sexual"] });
@@ -474,6 +479,8 @@ test("ワーカーは allow で読み取り済みの絵文字にだけ、検索�
     assert.equal(row.explanation_sources.webSearches, 1);
     assert.equal(row.explanation_sources.evidence[0].domain, "dic.nicovideo.jp");
   }
+  // 公開済みの解説は、新しい書き方になっても作り直さない。
+  assert.equal((await getEmojiExplanations([done])).explanations[0].long.ja, "doneの解説");
   // 読み取り（search_text）を材料に渡す。
   assert.ok(ollamaPrompts.some((prompt) => /画像の文字: うれしい/.test(prompt)));
 });
@@ -491,7 +498,7 @@ test("正式名の裏取りに使った追加の Web 検索も回数に数え、
   assert.equal(await explainPendingEmojis(), 1);
   assert.deepEqual(webQueries, ["うれしい 元ネタ", formal]);
   const [row] = await client`select explanation_long_ja, explanation_sources, explanation_searches from nagi.emojis where uri = ${uri}`;
-  assert.equal(row.explanation_long_ja, `『${formal}』のセリフだよ。${GOOD.long.ja}`);
+  assert.equal(row.explanation_long_ja, `${GOOD.short.ja}『${formal}』のセリフだよ。${GOOD_PARTS.comment.ja}`);
   assert.equal(row.explanation_searches, 2);
   assert.equal(row.explanation_sources.webSearches, 2);
   assert.deepEqual(row.explanation_sources.origin.works[0].verification, {
@@ -749,7 +756,7 @@ test("報告の通知のボタンから、ヒント付きで作り直して結�
   assert.equal(kept.explanation_review.hint, "喜びの歌");
 });
 
-test("作り直しのヒントは検索と元ネタの特定にだけ渡り、公開したら新しい通知が届く", { skip: !testUrl }, async () => {
+test("作り直しのヒントは運営の書いた元ネタとして必ず本文に入り、公開したら新しい通知が届く", { skip: !testUrl }, async () => {
   const uri = await emoji("regen-ok", { explanation: {} });
   await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "wrongOrigin" });
   const old = notices[0].subject;
@@ -757,11 +764,19 @@ test("作り直しのヒントは検索と元ネタの特定にだけ渡り、�
   assert.equal(await explainPendingEmojis(), 1);
   // ヒント付きでは、1回目に言葉へ触れても2回目まで引く。
   assert.deepEqual(webQueries, ["うれしい 喜びの歌", "うれしい 元ネタ"]);
-  assert.equal(ollamaPrompts.filter((prompt) => prompt.includes("未検証")).length, 1);
-  assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ...GOOD }]);
+  // 言葉を決める段には渡さない。
+  const told = ollamaPrompts.map((prompt) => prompt.includes("喜びの歌"));
+  assert.deepEqual([told.slice(0, -2).some(Boolean), ...told.slice(-2)], [false, true, true]);
+  // 検索では裏が取れていないが、本文に入る。
+  const [{ short, long }] = (await getEmojiExplanations([uri])).explanations;
+  const origin = { ja: "元ネタは、喜びの歌だよ。", en: 'It comes from "喜びの歌".' };
+  assert.deepEqual(short, { ja: `${GOOD.short.ja}${origin.ja}`, en: `${GOOD.short.en} ${origin.en}` });
+  assert.deepEqual(long, {
+    ja: `${short.ja}${GOOD_PARTS.comment.ja}`, en: `${short.en} ${GOOD_PARTS.comment.en}`,
+  });
   assert.match(notices[1].content, /作り直して公開しました/);
   assert.match(notices[1].embed.fields[0].value, /喜びの歌/);
-  assert.equal(notices[1].subject.v, explanationVersion(GOOD));
+  assert.equal(notices[1].subject.v, explanationVersion({ short, long }));
   // 古い通知のボタンは、作り直した後の解説には効かない。
   assert.equal(await act(old, "withdraw"), "already");
   assert.equal((await getEmojiExplanations([uri])).explanations.length, 1);
@@ -933,13 +948,16 @@ test("既存の解説なしは通知を送らずに一覧へ出し、作り直�
   assert.equal(await explainPendingEmojis(), 0);
   assert.equal(notices.length, 0);
 
-  assert.equal(await review.regenerateUnexplainedEmoji(old, { hint: "「嬉しい」", phrase: "うれしい", description: "笑顔" }), "done");
+  assert.equal(await review.regenerateUnexplainedEmoji(old, { hint: "喜びの歌", phrase: "うれしい", description: "笑っている" }), "done");
   const { review: queued } = await stateOf(old);
-  assert.deepEqual([queued.hint, queued.phrase, queued.description], ["「嬉しい」", "うれしい", "笑顔"]);
+  assert.deepEqual([queued.hint, queued.phrase, queued.description], ["喜びの歌", "うれしい", "笑っている"]);
   assert.equal(await review.regenerateUnexplainedEmoji(old), "not-pending");
   assert.equal(await review.regenerateUnexplainedEmoji(hidden), "not-found");
   assert.equal(await explainPendingEmojis(), 1);
-  assert.deepEqual((await getEmojiExplanations([old])).explanations, [{ uri: old, ...GOOD }]);
+  // 運営の書いた3つの欄は、部品に書かれていなくても公開した解説に入る。
+  const [{ short }] = (await getEmojiExplanations([old])).explanations;
+  assert.equal(short.ja, `笑っているよ。${GOOD.short.ja}元ネタは、喜びの歌だよ。`);
+  assert.match(short.en, /"うれしい"/);
 });
 
 test("累計の上限で止まっている間は、解説なしとして数えず知らせない", { skip: !testUrl }, async () => {
@@ -954,6 +972,47 @@ test("累計の上限で止まっている間は、解説なしとして数え�
   }
   assert.equal(notices.length, 0);
   assert.deepEqual((await review.listUnexplainedEmojis()).map((item) => item.state), ["waiting"]);
+});
+
+test("書く段の材料に、意味の近い絵文字・同じシリーズ・使われ方の段階を、上限まで渡す", { skip: !testUrl }, async () => {
+  const { loadEmojiContext } = await import("../src/services/emojiExplanationContext.js");
+  const { EMOJI_CONTEXT_LIMITS } = await import("@bsky-affirmative-bot/bot-brain/emoji-explain");
+  const embed = (uri: string, near: number) =>
+    client.unsafe(
+      `update nagi.emojis set embedding = (select array_agg(case i when 1 then 1 when 2 then $1::real else 0 end order by i)
+         from generate_series(1, vector_dims($3::vector)) i)::vector where uri = $2`,
+      [near, uri, ZERO_VECTOR],
+    );
+  const target = await emoji("latte-yatta", { indexedAt: "2027-01-01T00:00:00Z" });
+  await embed(target, 0);
+  // 同じ名前の重複・表示しない絵文字は入れない。近い順に、上限まで。
+  for (let i = 0; i < 12; i++) await embed(await emoji(`near${i}`, { explanation: {} }), 0.01 * (i + 1));
+  await embed(await emoji("near0", { explanation: {} }), 0.01);
+  await embed(await emoji("hiddennear", { moderationLabels: ["sexual"], explanation: {} }), 0);
+  for (let i = 0; i < 15; i++) await emoji(`cafe_latte${i}`, { explanation: {} });
+  await emoji("unrelated", { explanation: {} });
+  await react(target, 7);
+
+  const context = await loadEmojiContext({ uri: target, name: ":latte-yatta:" });
+  assert.deepEqual(context.neighbors?.map(({ name }) => name), Array.from({ length: EMOJI_CONTEXT_LIMITS.neighbors }, (_, i) => `:near${i}:`));
+  assert.equal(context.neighbors?.[0].note, "うれしい");
+  assert.equal(context.series?.length, EMOJI_CONTEXT_LIMITS.series);
+  assert.ok(context.series?.every((name) => name.startsWith(":cafe_latte")));
+  assert.deepEqual(context.usage, { uses: 7, users: 7 });
+
+  assert.equal(await explainPendingEmojis(), 1);
+  const writing = ollamaPrompts.at(-1)!;
+  assert.match(writing, /意味の近い絵文字[^\n]*near0（うれしい）/);
+  assert.match(writing, /同じシリーズの絵文字: cafe_latte/);
+  assert.match(writing, /Nagiでの使われ方[^\n]*ときどき使われている/);
+  // 材料は書く段にだけ渡す（元ネタの根拠にしない）。
+  for (const prompt of ollamaPrompts.slice(0, -1)) assert.doesNotMatch(prompt, /near0|cafe_latte/);
+  assert.match((await getEmojiExplanations([target])).explanations[0].short.ja, /^ラテちゃんの絵文字だよ。/);
+
+  // 接頭辞が短い名前では、関係の無い絵文字が並ぶので探さない。埋め込みが無ければ近い絵文字は空。
+  const plain = await emoji("no_way", { explanation: {} });
+  await emoji("no_thanks", { explanation: {} });
+  assert.deepEqual(await loadEmojiContext({ uri: plain, name: ":no_way:" }), { neighbors: [], series: [], usage: { uses: 0, users: 0 } });
 });
 
 test("描写は運営が書いたものだけを持ち、書く段にだけ渡し、通知には中身を載せない", { skip: !testUrl }, async () => {
