@@ -25,7 +25,7 @@ test("気分の段で tier が決まる", () => {
   assert.equal(careTierForValence(-5), "heavy");
 });
 
-/** 重い話で助言・「できていること」の評価をさせない（CARE_TOPIC_RULES の禁止と同じ線）。 */
+/** 重い話で助言・「できていること」の評価をさせない（careRules.ts の禁止と同じ線）。 */
 test("heavy には解決策と「できていること」の札が入らない", () => {
   const heavy = careAnglesForTier("heavy").map((angle) => angle.id);
   assert.ok(!heavy.includes("small-step"));

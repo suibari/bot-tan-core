@@ -54,6 +54,8 @@ export * from './util.js';
 export * from './replyGuard.js';
 export * from './replyLength.js';
 export * from './urlGuard.js';
+export * from './careGuard.js';
+export * from './careRules.js';
 export * from './generationClient.js';
 export * from './grounding.js';
 export * from './liveResearch.js';

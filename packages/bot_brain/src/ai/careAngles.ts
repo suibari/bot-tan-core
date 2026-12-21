@@ -3,7 +3,7 @@ import { chaosSeedHash } from './chaosDirectives.js';
 /**
  * 落ち込んだ投稿へのリプライで使う「寄り添いの角度」。
  *
- * 以前は CARE_TOPIC_RULES が「お礼・受け止め・そばにいる」の3点を中心に据えるよう指定し、
+ * 以前は careRules.ts のルール が「お礼・受け止め・そばにいる」の3点を中心に据えるよう指定し、
  * 卑下や悩みには「よく考えていてえらいね」「そういう時もあるよね」と例文まで渡していた。
  * 26B / 12B は例文と指定をそのまま写すので、落ち込んだ投稿への返信が毎回
  * 「共感 → 無理しないで → 一緒にいるよ」の同じ形になっていた。
@@ -18,7 +18,7 @@ import { chaosSeedHash } from './chaosDirectives.js';
  *
  * tier:
  * - light … 気分 -1〜-2（疲れ・がっかり・日常のつまずき）
- * - heavy … 気分 -3 以下。CARE_TOPIC_RULES の「助言しない・分析して評価しない」と
+ * - heavy … 気分 -3 以下。careRules.ts のルール の「助言しない・分析して評価しない」と
  *           ぶつかる角度（small-step / already-doing）は入れない。
  */
 export type CareTier = 'light' | 'heavy';
