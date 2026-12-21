@@ -61,6 +61,7 @@ export const HEALTH_PART_IDS = {
   nagiAppviewIndexer: "nagi-appview-indexer",
   nagiAppviewApi: "nagi-appview-api",
   botReplyIndex: "bot-reply-index",
+  nagiPds: "nagi-pds",
   ollamaApi: "ollama-api",
   ollamaPlacement: "ollama-placement",
   searchGateway: "search-gateway",
@@ -105,7 +106,8 @@ const DISK_CRITICAL_PERCENT = 90;
 const JETSTREAM_FRESH_MS = 120_000;
 const JETSTREAM_DOWN_MS = 300_000;
 const RELAY_URL = "https://bsky.network";
-
+/** 利用者から見た Nagi PDS の公開URL。botたんの書き込み先を指す BOT_PDS_URL とは別物。 */
+const NAGI_PDS_URL = "https://pds.nagi.nexus";
 
 export interface ProbeResult {
   state: HealthState;
@@ -117,6 +119,7 @@ let localLlmProbe: ProbeResult = { state: "unknown" };
 let searxngProbe: ProbeResult = { state: "unknown" };
 let searchBudgetPart: HealthPart = { id: HEALTH_PART_IDS.searchBudget, name: "検索の無料枠", state: "unknown" };
 let repoRelayProbe: ProbeResult = { state: "unknown" };
+let nagiPdsProbe: ProbeResult = { state: "unknown" };
 let diskProbe: ProbeResult & { disk?: DiskUsage } = { state: "unknown" };
 
 export function classifyDiskUsage(usedPercent: number): HealthState {
@@ -262,6 +265,35 @@ async function probeRepoRelay(): Promise<ProbeResult> {
       lastOkAt: repoRelayProbe.lastOkAt,
       lastError: `PDS/Relay probe failed: ${message.slice(0, 240)}`,
     };
+  }
+}
+
+/**
+ * Nagi PDS そのものが公開URLで応答しているか。2xx だけを ok とする。
+ * pds-relay は Relay 側の問題でも down になるので、PDS の稼働はこちらで見る。
+ */
+export async function probeNagiPds({
+  fetchImpl = safeFetch,
+  previous = nagiPdsProbe,
+  timeoutMs = PROBE_TIMEOUT_MS,
+}: {
+  fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
+  previous?: ProbeResult;
+  timeoutMs?: number;
+} = {}): Promise<ProbeResult> {
+  try {
+    const response = await fetchImpl(`${NAGI_PDS_URL}/xrpc/_health`, {
+      // 別ページへ転送された先の 200 を、PDS の応答と取り違えない。
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    // 本文は使わない。読み残すと safeFetch の接続が閉じないので捨てる。
+    await response.body?.cancel().catch(() => {});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return { state: "ok", lastOkAt: new Date().toISOString() };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { state: "down", lastOkAt: previous.lastOkAt, lastError: message.slice(0, 300) };
   }
 }
 
@@ -756,6 +788,7 @@ export interface HealthProbes {
   searxng: ProbeResult;
   searchBudget: HealthPart;
   repoRelay: ProbeResult;
+  nagiPds: ProbeResult;
   disk: ProbeResult & { disk?: DiskUsage };
 }
 
@@ -785,6 +818,7 @@ export function composeHealthSnapshot(
       inGroup("bsky", servicePart(HEALTH_PART_IDS.bskyBot, "Bluesky botたん", get("bsky-bot"), get("jetstream-bsky"))),
       inGroup("nagi", servicePart(HEALTH_PART_IDS.nagiBot, "Nagi botたん", get("nagi-bot"), get("jetstream-nagi"))),
       ...appviewParts(get).map((part) => inGroup("nagi", part)),
+      inGroup("nagi", partFromProbe(HEALTH_PART_IDS.nagiPds, "Nagi PDS", probes.nagiPds)),
     ]),
     localLlm: tile([
       partFromProbe(HEALTH_PART_IDS.ollamaApi, "Ollama API", probes.localLlm),
@@ -809,6 +843,7 @@ export async function buildHealthSnapshot(): Promise<HealthSnapshot> {
     searxng: searxngProbe,
     searchBudget: searchBudgetPart,
     repoRelay: repoRelayProbe,
+    nagiPds: nagiPdsProbe,
     disk: diskProbe,
   });
   cached = snapshot;
@@ -872,12 +907,13 @@ let partsMissing = false;
 
 export function startHealthMonitor(): () => void {
   const runProbes = async () => {
-    [localLlmProbe, repoRelayProbe, searxngProbe, diskProbe, searchBudgetPart] = await Promise.all([
+    [localLlmProbe, repoRelayProbe, searxngProbe, diskProbe, searchBudgetPart, nagiPdsProbe] = await Promise.all([
       probeLocalLlm(),
       probeRepoRelay(),
       probeSearxng(),
       probeDiskUsage(),
       probeSearchBudget(),
+      probeNagiPds(),
     ]);
     const snapshot = await buildHealthSnapshot();
     const found = llmOutageParts(snapshot);

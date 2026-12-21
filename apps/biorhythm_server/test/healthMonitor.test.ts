@@ -13,6 +13,7 @@ import {
   jetstreamEndpointPart,
   llmOutageParts,
   ollamaPlacementPart,
+  probeNagiPds,
   searchBudgetHealthPart,
   servicePart,
   stepMissingPartsLog,
@@ -264,6 +265,7 @@ const probes = (): HealthProbes => ({
   searxng: { state: "down", lastError: "HTTP 502" },
   searchBudget: searchBudgetHealthPart(undefined),
   repoRelay: { state: "unknown" },
+  nagiPds: { state: "ok", lastOkAt: now() },
   disk: { state: "ok", lastOkAt: now(), disk: { totalBytes: 100, usedBytes: 10, availableBytes: 90, usedPercent: 10 } },
 });
 
@@ -339,11 +341,18 @@ test("部品の並びとIDの対応は公開済みの値から変わらない", 
   };
   assert.deepEqual(idsByTile(legacy), {
     ...common,
-    botServer: ["bsky-bot", "nagi-bot", "nagi-appview", "bot-reply-index"],
+    botServer: ["bsky-bot", "nagi-bot", "nagi-appview", "bot-reply-index", "nagi-pds"],
   });
   assert.deepEqual(idsByTile(split), {
     ...common,
-    botServer: ["bsky-bot", "nagi-bot", "nagi-appview-indexer", "nagi-appview-api", "bot-reply-index"],
+    botServer: [
+      "bsky-bot",
+      "nagi-bot",
+      "nagi-appview-indexer",
+      "nagi-appview-api",
+      "bot-reply-index",
+      "nagi-pds",
+    ],
   });
 
   // 表示名との対応も固定する（ID だけ入れ替わる取り違えを防ぐ）。
@@ -359,6 +368,7 @@ test("部品の並びとIDの対応は公開済みの値から変わらない", 
     "nagi-appview-indexer": "Nagi AppView indexer",
     "nagi-appview-api": "Nagi AppView API",
     "bot-reply-index": "botたん返信の反映",
+    "nagi-pds": "Nagi PDS",
     "ollama-api": "Ollama API",
     "ollama-placement": "Ollama モデル配置",
     "search-gateway": "検索 gateway",
@@ -393,12 +403,84 @@ test("状態が変わっても部品のIDは変わらない", () => {
     searxng: { state: "unconfigured" },
     searchBudget: { id: HEALTH_PART_IDS.searchBudget, name: "検索の無料枠", state: "unconfigured" },
     repoRelay: { state: "stale", lastError: "timeout" },
+    nagiPds: { state: "down", lastError: "HTTP 503" },
     disk: { state: "down", lastError: "Disk probe failed" },
   });
   // 全ハートビートが古い（= 分離後の行も「ある」）ので分離後の並びになる。
   assert.deepEqual(idsByTile(down), idsByTile(snapshots().split));
   const empty = composeHealthSnapshot(() => undefined, probes());
   assert.deepEqual(idsByTile(empty), idsByTile(snapshots().legacy));
+});
+
+test("Nagi PDS は公開URLの _health が2xxなら ok", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const result = await probeNagiPds({
+    previous: { state: "down", lastError: "HTTP 503" },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return new Response('{"version":"test"}', { status: 200 });
+    },
+  });
+  assert.equal(result.state, "ok");
+  assert.ok(Number.isFinite(Date.parse(result.lastOkAt ?? "")));
+  assert.equal(result.lastError, undefined);
+  assert.deepEqual(calls.map((call) => call.url), ["https://pds.nagi.nexus/xrpc/_health"]);
+  assert.ok(calls[0]!.init.signal);
+});
+
+test("Nagi PDS はHTTPエラー・接続失敗・タイムアウトで down になり、前回の lastOkAt を残す", async () => {
+  const lastOkAt = "2026-12-21T00:00:00.000Z";
+  const failures: [label: string, fetchImpl: (url: string, init: RequestInit) => Promise<Response>, error: RegExp][] = [
+    ["503", async () => new Response("unavailable", { status: 503 }), /^HTTP 503$/],
+    ["転送", async () => new Response(null, { status: 302, headers: { location: "/" } }), /^HTTP 302$/],
+    ["接続失敗", async () => { throw new TypeError("fetch failed"); }, /^fetch failed$/],
+    [
+      "タイムアウト",
+      // 応答しない相手。abort されなければ1秒後に 200 を返し、テストが落ちる。
+      (_url, init) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(new Response("late")), 1_000);
+        init.signal!.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(init.signal!.reason);
+        });
+      }),
+      /timeout/i,
+    ],
+  ];
+  for (const [label, fetchImpl, error] of failures) {
+    const result = await probeNagiPds({ fetchImpl, previous: { state: "ok", lastOkAt }, timeoutMs: 20 });
+    assert.equal(result.state, "down", label);
+    assert.match(result.lastError ?? "", error, label);
+    assert.equal(result.lastOkAt, lastOkAt, label);
+  }
+});
+
+test("Nagi PDS の状態で変わるのは、その部品と botServer タイルの集約だけ", () => {
+  const okAt = now();
+  const ok: HeartbeatRecord = { at: okAt, lastOkAt: okAt, detail: { unindexedBotReplies: 0 } };
+  const base = probes();
+  const compose = (nagiPds: HealthProbes["nagiPds"]) =>
+    composeHealthSnapshot(() => ok, { ...base, nagiPds }, okAt);
+  const up = compose({ state: "ok", lastOkAt: okAt });
+  const down = compose({ state: "down", lastOkAt: okAt, lastError: "HTTP 503" });
+
+  assert.equal(up.botServer.state, "ok");
+  assert.equal(down.botServer.state, "down");
+  assert.deepEqual(down.botServer.parts.at(-1), {
+    id: "nagi-pds",
+    name: "Nagi PDS",
+    group: "nagi",
+    state: "down",
+    lastOkAt: okAt,
+    lastError: "HTTP 503",
+  });
+  assert.deepEqual(down.botServer.parts.slice(0, -1), up.botServer.parts.slice(0, -1));
+  const { botServer: _up, ...upRest } = up;
+  const { botServer: _down, ...downRest } = down;
+  assert.deepEqual(downRest, upRest);
+
+  // 起動直後、最初のプローブが終わるまで。
+  assert.equal(compose({ state: "unknown" }).botServer.parts.at(-1)?.state, "unknown");
 });
 
 test("LLM停止通知の2部品は composeHealthSnapshot の出力から ID で取れる", () => {
