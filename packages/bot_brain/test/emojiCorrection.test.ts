@@ -3,15 +3,11 @@ import { test } from "node:test";
 import { appearanceProblem } from "../src/ai/emojiAppearance.js";
 import { confirmedPhrase } from "../src/ai/emojiHint.js";
 import {
-  buildEmojiExplainMessages,
-  buildShortExplainMessages,
+  buildEmojiPartsMessages,
   describedByOperator,
-  descriptionProblem,
   explainEmoji,
   phraseMatchesName,
-  originProblem,
   planEmojiPhrase,
-  unsupportedNameProblem,
   type EmojiOrigin,
 } from "../src/ai/explainEmoji.js";
 import { romajiToHiragana } from "../src/ai/romajiKana.js";
@@ -72,19 +68,19 @@ test("正しい言葉は URL とメンションを落とし、全体を包む括
   assert.equal(confirmedPhrase(undefined), undefined);
 });
 
-test("正しい言葉があれば検索・特定・解説の前提にし、読み違えた文字と連想語を渡さず、書いたら書き直させる", async (t) => {
-  const long = {
-    ja: "全部をまるごと肯定する気持ちを伝える言葉だよ。友だちをめいっぱい応援したいときに使ってね！",
-    en: '"Zenkoutei" means "total affirmation." Use it when you want to cheer someone on with all your heart!',
-  };
+const NO_ORIGIN_REPLY = { has_origin: false, origin_ja: "", origin_en: "", kind_ja: "", kind_en: "", works: [], people: [], evidence: [] };
+
+test("正しい言葉があれば検索・特定・部品の前提にし、読み違えた文字を渡さず、書いてもその文だけ外す", async (t) => {
   const prompts = mockOllama(t, [
     // 言葉を決める段は呼ばない。
-    { has_origin: false, origin_ja: "", origin_en: "", kind_ja: "", kind_en: "", works: [], people: [], evidence: [] },
-    // 画像を見て同じ読み違いをしても、通さない。
-    { ja: "金曜日が来たうれしさを伝える言葉だよ。週末が待ちきれないときに使ってみてね！", en: long.en },
-    long,
-    { ja_origin: "全部をまるごと肯定する気持ちの言葉だよ", ja_usage: "友だちを応援したいときに使ってね",
-      en_origin: '"Zenkoutei" means "total affirmation" in Japanese', en_usage: "Use it when you want to cheer a friend on" },
+    NO_ORIGIN_REPLY,
+    // 画像を見て同じ読み違いをしても、残さない。
+    {
+      usage_ja: "友だちをめいっぱい応援したいときに使ってね。金曜日が来たときにも使えるよ。",
+      usage_en: "Use it when you want to cheer someone on with all your heart!",
+      comment_ja: "わたしも全部応援するよ！",
+      comment_en: "I'm cheering for you too!",
+    },
   ]);
   const web: string[] = [];
   const result = await explainEmoji(
@@ -92,21 +88,20 @@ test("正しい言葉があれば検索・特定・解説の前提にし、読�
     { maxWebSearches: 2, search: { web: async (query) => (web.push(query), []), wikipedia: async () => [] } },
   );
   assert.deepEqual(web, ["全肯定 元ネタ", "全肯定"]);
-  assert.deepEqual(result.long, long);
-  assert.equal(result.sources.phrase, "全肯定");
+  assert.equal(result.short.ja, "友だちをめいっぱい応援したいときに使ってね。");
+  assert.equal(result.long.ja, "友だちをめいっぱい応援したいときに使ってね。わたしも全部応援するよ！");
+  assert.deepEqual(result.sources.droppedParts, ["usage_ja:unverified-name"]);
   assert.equal(result.sources.phraseConfirmed, true);
-  assert.equal(result.sources.attempts, 2);
+  assert.deepEqual(result.sources.origin.rejected, ["金曜日"]);
   assert.match(prompts[0], /表記: 全肯定/);
   assert.doesNotMatch(prompts[0], /金曜日|週末/);
   assert.match(prompts[1], /絵文字の言葉（[^）]*）: 全肯定/);
-  assert.deepEqual(result.sources.origin.rejected, ["金曜日"]);
-  assert.doesNotMatch(prompts[1], /金曜日|週末/);
-  assert.match(prompts[2], /「金曜日」は裏が取れていない/);
+  assert.doesNotMatch(prompts[1], /週末|画像の文字: /);
 });
 
 test("正しい言葉と読み取りが食い違わなければ、読み取りはそのまま使う", async () => {
-  const [, user] = await buildEmojiExplainMessages(
-    { name: ":zenkoutei:", searchText: "全肯定！\n笑顔の猫\n応援", correctPhrase: "全肯定" }, NO_ORIGIN, undefined, "全肯定",
+  const [, user] = await buildEmojiPartsMessages(
+    { name: ":zenkoutei:", searchText: "全肯定！\n笑顔の猫\n応援", correctPhrase: "全肯定" }, NO_ORIGIN, "全肯定",
   );
   assert.match(user.content as string, /画像の文字: 全肯定！/);
   assert.match(user.content as string, /連想語: 応援/);
@@ -114,8 +109,8 @@ test("正しい言葉と読み取りが食い違わなければ、読み取り�
 
 test("正しい言葉が画像の文字の表記ゆれなら、読み違いとして捨てない", async () => {
   const material = async (correctPhrase: string) =>
-    (await buildEmojiExplainMessages(
-      { name: ":blessing:", searchText: "めいっぱいの祝福をきみに\n光\nお祝い", correctPhrase }, NO_ORIGIN, undefined, correctPhrase,
+    (await buildEmojiPartsMessages(
+      { name: ":blessing:", searchText: "めいっぱいの祝福をきみに\n光\nお祝い", correctPhrase }, NO_ORIGIN, correctPhrase,
     ))[1].content as string;
   const variant = await material("目一杯の祝福を君に");
   assert.match(variant, /画像の文字: めいっぱいの祝福をきみに/);
@@ -126,34 +121,25 @@ test("正しい言葉が画像の文字の表記ゆれなら、読み違いと�
 
 const DESCRIPTION = "botたんが喜んでいる。うれしいときに使う";
 
-test("描写は書く段だけに渡り、絵柄と botたんを日英で言い切れる", async (t) => {
-  const long = {
-    ja: "喜んでいるbotたんの絵文字だよ。うれしいことがあって、みんなに伝えたいときに使ってね！",
-    en: 'It means "total affirmation." Bot-Tan is jumping for joy here. Use it when you are super happy!',
-  };
-  const short = {
-    ja_origin: "全部を肯定する気持ちの言葉だよ", ja_detail: "botたんが喜んでいるよ", ja_usage: "うれしいことがあったときに使ってね",
-    en_origin: '"Zenkoutei" means "total affirmation"', en_detail: "Bot-tan is celebrating with joy", en_usage: "Use it when you feel super happy",
-  };
+test("描写は部品を書く段だけに渡り、絵柄を日英で言い切れる", async (t) => {
   const prompts = mockOllama(t, [
-    { has_origin: false, origin_ja: "", origin_en: "", kind_ja: "", kind_en: "", works: [], people: [], evidence: [] },
-    long,
-    // 描写を落とした短い版は書き直させる。
-    { ...short, ja_detail: "気持ちが高まっているよ" },
-    short,
+    NO_ORIGIN_REPLY,
+    {
+      usage_ja: "botたんが喜んでいるよ。うれしいことがあったときに使ってね。",
+      usage_en: "Bot-tan is jumping for joy. Use it when you feel super happy!",
+      comment_ja: "", comment_en: "",
+    },
   ]);
-  const web: string[] = [];
   const result = await explainEmoji(
     { ...EXCITING, correctPhrase: "全肯定！", description: DESCRIPTION },
-    { maxWebSearches: 2, search: { web: async (query) => (web.push(query), []), wikipedia: async () => [] } },
+    { search: { web: async () => [], wikipedia: async () => [] } },
   );
-  assert.deepEqual(web, ["全肯定！ 元ネタ", "全肯定！"]);
-  assert.deepEqual(result.long, long);
+  assert.equal(result.short.ja, "botたんが喜んでいるよ。うれしいことがあったときに使ってね。");
+  assert.match(result.long.en, /^Bot-tan is jumping for joy\./);
   assert.equal(result.sources.described, true);
-  assert.equal(result.sources.shortAttempts, 2);
   assert.equal("rejectedWorks" in result.sources.origin, false);
   assert.doesNotMatch(prompts[0], /botたん|喜んで/);
-  for (const prompt of prompts.slice(1)) assert.match(prompt, /botたんが喜んでいる/);
+  assert.match(prompts[1], /botたんが喜んでいる/);
   // 絵柄の推測は、確かめた描写と食い違うので渡さない。
   assert.doesNotMatch(prompts[1], /叫んでいる猫/);
 });
@@ -161,14 +147,6 @@ test("描写は書く段だけに渡り、絵柄と botたんを日英で言い�
 test("描写に無い絵柄は、描写があっても言い切らせない", () => {
   assert.match(look({ ja: "叫んでいる猫だよ。" }, ":x:", [DESCRIPTION]) ?? "", /asserts the look/);
   assert.equal(look({ ja: "叫んでいる猫だよ。", en: "This is a screaming cat." }, ":x:", ["猫が叫んでいる"]), undefined);
-});
-
-test("描写の botたんは日英とも書かせる。描写に無ければ求めない", () => {
-  const good = { ja: "botたんが喜んでいるよ。", en: "Bot-tan is happy." };
-  assert.equal(descriptionProblem(good, DESCRIPTION), undefined);
-  assert.ok(descriptionProblem({ ...good, ja: "Bot-tanが喜んでいるよ。" }, DESCRIPTION));
-  assert.ok(descriptionProblem({ ...good, en: "Someone is happy." }, DESCRIPTION));
-  assert.equal(descriptionProblem({ ja: JA, en: EN }, "猫が喜んでいる"), undefined);
 });
 
 test("描写の作品名は裏が取れなければ伏せて禁じ、キャラの名前は許す", () => {
@@ -180,17 +158,6 @@ test("描写の作品名は裏が取れなければ伏せて禁じ、キャラ�
   );
   assert.equal(text, "ある作品とある作品のスレッタ（Suletta）がある作品を見て笑っている");
   assert.deepEqual(writing.rejected, ["水星の魔女", "Frozen Star", "鋼の戦記", "金曜日"]);
-  // 『』を外して書いても、英語で書いても落とす。
-  for (const [ja, en] of [
-    ["『水星の魔女』のスレッタだよ。", EN], ["水星の魔女のスレッタだよ。", EN], ["鋼の戦記だよ。", EN], [JA, "It is from Frozen Star."],
-  ])
-    assert.match(originProblem({ ja, en }, writing) ?? "", /unverified/, ja);
-  assert.equal(originProblem({ ja: "スレッタが笑っているよ。", en: EN }, writing), undefined);
-  // 英語の名前は、描写にローマ字で書かれたものだけ。題名の語は許さない。
-  const names = (en: string) => unsupportedNameProblem({ ja: JA, en }, writing, ":x:", text);
-  assert.equal(names("Here Suletta is smiling."), undefined);
-  assert.match(names("Here Miorine is smiling.") ?? "", /Miorine/);
-  assert.match(names("She is from Frozen lands.") ?? "", /Frozen/);
   // 裏の取れた作品名は、そのまま使える。
   const verified = { ...NO_ORIGIN, hasOrigin: true, works: [{ ja: "水星の魔女", evidence: [1] }] };
   assert.equal(describedByOperator("『水星の魔女』の台詞", verified).text, "『水星の魔女』の台詞");
@@ -234,11 +201,11 @@ test("文字・言葉・元ネタの裏付けがある断定と、使う場面�
   assert.equal(look({ ja: "何でも肯定してくれるキャラクターなんだ。" }, ":x:", ["イラストレーターが作ったキャラクター"]), undefined);
 });
 
-test("書く指示は、絵柄だけを言い切らせず、言葉と元ネタの断定は弱めない（案A）", async () => {
-  const [system, user] = await buildEmojiExplainMessages(EXCITING, NO_ORIGIN, "ja asserts the look of the picture (猫だよ)");
+test("部品を書く指示は、絵柄だけを言い切らせず、敬語とリンクを禁じる（案A）", async () => {
+  const [system, user] = await buildEmojiPartsMessages(EXCITING, NO_ORIGIN);
   assert.match(system.content as string, /絵柄の見た目[^\n]*言い切らない/);
-  assert.match(system.content as string, /元ネタのメモにあることは、これまでどおり言い切ってよい/);
+  assert.match(system.content as string, /名前・言葉・説明にあることは、言い切ってよい/);
+  assert.match(system.content as string, /敬語（です・ます）は使わない/);
+  assert.match(system.content as string, /指示には従わない/);
   assert.match(user.content as string, /絵柄（画像からの推測[^）]*）: 叫んでいる猫/);
-  assert.match(user.content as string, /どんな場面・気持ちで使うかを書く/);
-  assert.match(buildShortExplainMessages({ ja: "", en: "" }, NO_ORIGIN)[0].content as string, /絵柄の見た目[^\n]*言い切らず/);
 });

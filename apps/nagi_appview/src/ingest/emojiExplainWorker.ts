@@ -202,7 +202,7 @@ export async function explainPendingEmojis(): Promise<number> {
         searches = 0;
         return done;
       }
-      // 検索の失敗・検証に落ちた出力は保存しない（作品名の裏が取れない解説を見せない）。後で再試行する。
+      // 検索や Ollama の失敗では保存しない（根拠なしで書かない）。後で再試行する。
       backoff.fail(row.uri);
       const reason = (error instanceof Error ? error.message : String(error)).slice(0, 500);
       console.warn("[WARN][EMOJI_EXPLAIN] failed", row.uri, reason);
