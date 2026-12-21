@@ -9,7 +9,7 @@
  * --wikipedia gateway（共通の gateway）/ public（公開 API を直接。gateway の鍵が無い開発機用）
  *
  * Wikipedia の応答は検索語ごとに --cache へ溜め、繰り返しで同じ問い合わせをしない。
- * 検証に落ちて書けなかった回（生成不可）も数える。共有の Ollama なので1件ずつ直列にする。
+ * 失敗して書けなかった回（生成不可）も数える。共有の Ollama なので1件ずつ直列にする。
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";

@@ -90,7 +90,7 @@ function* claims(ja: string, en: string): Generator<{ lang: "ja" | "en"; text: s
 }
 
 /**
- * 裏付けの無い絵柄の決めつけがあれば、書き直しの理由を返す。
+ * 裏付けの無い絵柄の決めつけがあれば、その文を外す理由を返す。
  * backed は絵柄の読み取り以外の材料（alt・言葉・元ネタのメモ・裏の取れた名前）。
  */
 export function appearanceProblem(
