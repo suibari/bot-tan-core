@@ -149,7 +149,7 @@ internal.post("/emoji-explanations/action", async (req, res, next) => {
     const input = parseExplanationActionInput(req.body);
     const status = await applyExplanationAction(input);
     console.warn(
-      `[emoji-explanations] ${input.action}${input.hint ? " with hint" : ""} by ${input.actor}: ${input.uri} -> ${status}`,
+      `[emoji-explanations] ${input.action}${input.phrase ? " with phrase" : ""}${input.hint ? " with hint" : ""} by ${input.actor}: ${input.uri} -> ${status}`,
     );
     res.json({ status });
   } catch (e) {

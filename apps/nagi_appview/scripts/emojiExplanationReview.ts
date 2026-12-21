@@ -8,9 +8,10 @@
  *   pnpm --filter nagi-appview emoji:explanations --all                # 却下・作り直し・承認済みも含める
  *   pnpm --filter nagi-appview emoji:explanations --approve <uri>      # 公開する（止めた解説をそのまま出す）
  *   pnpm --filter nagi-appview emoji:explanations --reject <uri>       # 公開しない（解説なしのまま。同じ画像では作り直さない）
- *   pnpm --filter nagi-appview emoji:explanations --regenerate <uri> [--hint "元ネタ"]
+ *   pnpm --filter nagi-appview emoji:explanations --regenerate <uri> [--phrase "正しい言葉"] [--hint "元ネタ"]
  *                                                                      # 作り直す（Web 検索を最大2回使う）。公開中の解説なら、外して作り直す。
  *                                                                      # --hint は元ネタのヒント（500文字まで）。元の表記は「」で囲む
+ *                                                                      # --phrase は絵文字の正しい言葉（40文字まで）。画像の文字の読み違いを直す
  *
  * 利用者から報告が届いた解説（公開したまま）:
  *   pnpm --filter nagi-appview emoji:explanations --reported           # 報告の一覧（理由ごとの人数）
@@ -23,25 +24,39 @@ import {
   listHeldExplanations,
   regenerateHeldExplanation,
   rejectHeldExplanation,
+  type RegenerationNotes,
   type ReviewOutcome,
 } from "../src/services/emojiExplanationReview.js";
 import {
   dismissExplanationReports,
   listReportedExplanations,
   parseExplanationHint,
+  parseExplanationPhrase,
   regenerateReportedExplanation,
   withdrawReportedExplanation,
 } from "../src/services/emojiExplanationReports.js";
 
-const hintIndex = process.argv.indexOf("--hint");
-if (hintIndex >= 0 && !process.argv[hintIndex + 1]) throw new Error('Usage: --regenerate <at://...> --hint "元ネタ"');
-const hint = hintIndex >= 0 ? parseExplanationHint(process.argv[hintIndex + 1]) : undefined;
+const USAGE = 'Usage: --regenerate <at://...> [--phrase "正しい言葉"] [--hint "元ネタ"]';
+/** 値に「--approve」などと書かれていても操作と取り違えないよう、値の位置を覚えておく。 */
+const valueIndexes = new Set<number>();
+function optionValue(name: string): string | undefined {
+  const index = process.argv.indexOf(name);
+  if (index < 0) return undefined;
+  const value = process.argv[index + 1];
+  if (!value || value.startsWith("--") || !process.argv.includes("--regenerate")) throw new Error(USAGE);
+  valueIndexes.add(index + 1);
+  return value;
+}
+const notes: RegenerationNotes = {
+  hint: parseExplanationHint(optionValue("--hint")),
+  phrase: parseExplanationPhrase(optionValue("--phrase")),
+};
 
 /** 確認待ち・却下のものはそのまま、公開中のものは外して作り直す。 */
 async function regenerate(uri: string): Promise<ReviewOutcome> {
-  const outcome = await regenerateHeldExplanation(uri, hint);
+  const outcome = await regenerateHeldExplanation(uri, notes);
   if (outcome !== "not-pending") return outcome;
-  return (await regenerateReportedExplanation(uri, hint)) === "done" ? "done" : outcome;
+  return (await regenerateReportedExplanation(uri, notes)) === "done" ? "done" : outcome;
 }
 
 const ACTIONS = {
@@ -60,7 +75,7 @@ const MESSAGES: Record<ReviewOutcome, string> = {
 };
 
 try {
-  const args = process.argv.filter((_, index) => hintIndex < 0 || index !== hintIndex + 1);
+  const args = process.argv.filter((_, index) => !valueIndexes.has(index));
   const flag = Object.keys(ACTIONS).find((name) => args.includes(name)) as
     | keyof typeof ACTIONS
     | undefined;

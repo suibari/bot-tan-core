@@ -681,10 +681,10 @@ test("記入された元ネタは保存して通知に載せるが、それだ�
   assert.deepEqual(await explanationReports.listReportedExplanations(), []);
 });
 
-const act = (subject: { u: string; c: string; v: string }, action: string, hint?: string) =>
+const act = (subject: { u: string; c: string; v: string }, action: string, hint?: string, phrase?: string) =>
   actions.applyExplanationAction(
     actions.parseExplanationActionInput({
-      uri: subject.u, cid: subject.c, version: subject.v, action, actor: "op", hint,
+      uri: subject.u, cid: subject.c, version: subject.v, action, actor: "op", hint, phrase,
     }),
   );
 
@@ -760,10 +760,38 @@ test("確認待ちの通知のボタンで、承認・却下・ヒント付き�
   assert.equal(await act(notices[2].subject, "approve"), "not-found");
 });
 
+test("正しい言葉を添えた作り直しは、その言葉で検索して書き、記録と通知に残る", { skip: !testUrl }, async () => {
+  writeReply = HELD;
+  const uri = await emoji("regen-phrase", { explanation: {} });
+  // 利用者の記入（hint）は、正しい言葉として自動では使わない。
+  await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "wrongOrigin", hint: "全肯定" });
+  assert.deepEqual(notices[0].embed.fields.map((field: any) => field.name), ["ヒント：報告した人の記入（未確認）"]);
+  assert.equal(await act(notices[0].subject, "regenerate", undefined, "全肯定"), "done");
+  const phraseOf = async () =>
+    (await client`select explanation_review from nagi.emojis where uri = ${uri}`)[0].explanation_review.phrase;
+  assert.equal(await phraseOf(), "全肯定");
+  await explainPendingEmojis();
+  assert.deepEqual(webQueries, ["全肯定 元ネタ", "全肯定"]);
+  // 止まっても残り、通知の欄から続けて直せる。
+  assert.equal(await phraseOf(), "全肯定");
+  assert.equal(notices[1].embed.fields[0].name, "正しい言葉：作り直しに使ったもの");
+  assert.match(notices[1].embed.fields[0].value, /全肯定/);
+  // 確認待ちからも添えられ、公開したら作り直しの通知に載る。書かずに作り直せば引き継がない。
+  writeReply = GOOD;
+  assert.equal(await act(notices[1].subject, "regenerate", undefined, "うれしい"), "done");
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.match(notices[2].embed.fields[0].value, /うれしい/);
+  assert.equal(await act(notices[2].subject, "regenerate"), "done");
+  assert.equal(await phraseOf(), undefined);
+});
+
 test("内部 API の入力は、Bluemoji の URI・決まった操作・500文字までのヒントだけ", () => {
   const good = { uri: "at://did:plc:a/blue.moji.collection.item/x", cid: "c", version: "ab", action: "regenerate", actor: "op", hint: " h " };
   assert.equal(actions.parseExplanationActionInput(good).hint, "h");
+  assert.equal("phrase" in actions.parseExplanationActionInput({ ...good, phrase: "  " }), false);
+  assert.equal(actions.parseExplanationActionInput({ ...good, phrase: " 全\n肯定 " }).phrase, "全 肯定");
   for (const bad of [
+    { phrase: "あ".repeat(41) }, { phrase: 1 },
     { uri: "at://did:plc:a/app.bsky.feed.post/1" }, { cid: "" }, { version: undefined }, { action: "delete" },
     { actor: "" }, { hint: "あ".repeat(501) },
   ])

@@ -10,6 +10,7 @@ import {
   appendResult,
   EXPLANATION_HINT_INPUT_ID,
   EXPLANATION_MODAL_ID,
+  EXPLANATION_PHRASE_INPUT_ID,
   explanationAllows,
   explanationButtons,
   explanationCustomId,
@@ -18,6 +19,7 @@ import {
   explanationResultLine,
   normalizeExplanationSubject,
   noticeHint,
+  noticePhrase,
   parseExplanationCustomId,
   parseExplanationSubject,
   stillEnabled,
@@ -452,13 +454,16 @@ export async function handleExplanation(
   }
 
   let hint = '';
+  let phrase = '';
   if (action === 'regenerate') {
     if (interaction.isButton()) {
-      // 3秒の応答期限があるので、AppView には聞かず、通知に載せたヒントを初期値にする。
-      await interaction.showModal(explanationModal(noticeHint(message.embeds[0]?.fields)) as any);
+      // 3秒の応答期限があるので、AppView には聞かず、通知に載せたヒントと正しい言葉を初期値にする。
+      const fields = message.embeds[0]?.fields;
+      await interaction.showModal(explanationModal(noticeHint(fields), noticePhrase(fields)) as any);
       return;
     }
     hint = interaction.fields.getTextInputValue(EXPLANATION_HINT_INPUT_ID).trim();
+    phrase = interaction.fields.getTextInputValue(EXPLANATION_PHRASE_INPUT_ID).trim();
   }
 
   if (interaction.isButton()) await interaction.deferUpdate();
@@ -474,6 +479,7 @@ export async function handleExplanation(
       action,
       actor,
       ...(hint ? { hint } : {}),
+      ...(phrase ? { phrase } : {}),
     }),
     signal: AbortSignal.timeout(APPVIEW_TIMEOUT_MS),
   })) as unknown as JsonResponse;
@@ -488,7 +494,7 @@ export async function handleExplanation(
   await interaction.editReply({
     content: appendResult(
       message.content,
-      explanationResultLine(action, status, interaction.user.tag, Boolean(hint)),
+      explanationResultLine(action, status, interaction.user.tag, Boolean(hint), Boolean(phrase)),
     ),
     components: rowsJson(buttons) as any,
     allowedMentions: { parse: [] },
