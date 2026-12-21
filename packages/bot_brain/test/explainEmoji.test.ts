@@ -588,6 +588,43 @@ test("片方の版だけが確認待ちの語に当たっても、両方を止�
   assert.deepEqual(result.findings.map((finding) => [finding.where, finding.match]), [["ja", "下ネタ"]]);
 });
 
+test("検索の根拠に危険な語があっても、解説文と元ネタの説明に無ければ止めない", async (t) => {
+  process.env.OLLAMA_BASE_URL = "http://ollama.invalid";
+  process.env.OLLAMA_MODEL = "test-model";
+  let replies: string[] = [];
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify({ message: { content: replies.shift() } })),
+  );
+  // 蔑称と「女の子のように見える男の子」型。題名と抜粋の両方に置く。
+  const evidence = [
+    { title: "キチガイじみた名言集", snippet: "女の子のように見える男の子、男の娘、差別" },
+    { title: "Trap slang", snippet: "a boy who looks like a girl; a retarded joke" },
+  ].map((item, index) => ({
+    id: index + 1,
+    ...item,
+    query: "城之内ファイヤー 元ネタ",
+    url: `https://example.com/${index}`,
+    domain: "example.com",
+    kind: "web" as const,
+  }));
+  const write = (origin: typeof VERIFIED) => {
+    replies = [JSON.stringify(GOOD), SHORT_REPLY];
+    return writeEmojiExplanation({ name: ":jounouchi_fire:" }, origin, {
+      phrase: "城之内ファイヤー",
+      queries: [],
+      webSearches: 1,
+      evidence,
+    });
+  };
+  const passed = await write(VERIFIED);
+  assert.deepEqual(passed.findings, []);
+  // 根拠は、後から追えるように sources へ残す。
+  assert.equal(passed.sources.evidence.length, 2);
+  // 同じ根拠でも、元ネタの説明にその意味が出れば止める。
+  const held = await write({ ...VERIFIED, summaryJa: "女の子のように見える男の子を指すネットスラング。" });
+  assert.deepEqual(held.findings.map((finding) => [finding.where, finding.topic]), [["origin", "gender"]]);
+});
+
 test("短い版は元ネタ・中身・使う場面の欄をつなぐ（句点が無ければ補い、中身の欄が無くても受け取る）", () => {
   assert.deepEqual(parseShortExplanation(SHORT_REPLY), SHORT);
   assert.deepEqual(
