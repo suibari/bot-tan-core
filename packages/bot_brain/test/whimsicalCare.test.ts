@@ -103,6 +103,9 @@ test("つらい返信が全部外れたら、返信の無い日と同じ企画�
   const build = (userReplies: string[]) => buildWhimsicalPlanPrompt({
     params: params({ userReplies }), history: [], whatDay: "None", botFunction: "占い",
   });
+  // 返信の選び方は、返信がある回だけに載せる。
+  assert.match(build([REPLY]), /skip only replies that sound sad/);
+  assert.doesNotMatch(build([]), /skip only replies that sound sad/);
   assert.equal(build(["愛犬が虹の橋を渡りました", "I lost my job"].filter((text) => !isPainfulMaterial(text))), build([]));
 });
 

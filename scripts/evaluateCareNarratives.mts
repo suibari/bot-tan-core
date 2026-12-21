@@ -9,7 +9,7 @@
  *   pnpm care:evaluate:narratives -- --label=after  --n=5 --out=/tmp/after.json
  *   pnpm care:evaluate:narratives -- --report=/tmp/before.json,/tmp/after.json
  *
- * `--src` は変更前のコードの置き場所、`--only=wrapped,recap` は経路の絞り込み。
+ * `--src` は変更前のコードの置き場所、`--only=wrapped,recap` は経路、`--case=whimsical-miss` はケースの絞り込み。
  * `first` はモデルが最初に書いた応答（ガードの前）、`final` は公開されるはずの本文。
  */
 import { readFile, writeFile } from "node:fs/promises";
@@ -153,8 +153,9 @@ async function generateAll(label: string, times: number, out: string) {
   }) as typeof fetch;
 
   const only = arg("only")?.split(",");
+  const ids = arg("case")?.split(",");
   const rows: Row[] = [];
-  for (const item of cases.filter(({ route }) => !only || only.includes(route))) {
+  for (const item of cases.filter(({ id, route }) => (!only || only.includes(route)) && (!ids || ids.includes(id)))) {
     for (let attempt = 1; attempt <= times; attempt++) {
       captured = [];
       const startedAt = Date.now();
@@ -169,7 +170,7 @@ async function generateAll(label: string, times: number, out: string) {
         id: item.id, route: item.route, care: item.care, attempt, ms: Date.now() - startedAt,
         generations: captured.length,
         // 気まぐれポストの1回目の応答は企画で、本文は2回目。
-        first: captured[item.route === "whimsical" ? 1 : 0] ?? "", final, ...(error ? { error } : {}),
+        first: (item.route === "whimsical" ? captured[1] : undefined) ?? captured[0] ?? "", final, ...(error ? { error } : {}),
       });
       console.log(`[${label}] ${item.id} #${attempt} gen=${captured.length} ${error ? `ERROR ${error}` : final.replace(/\s+/g, " ").slice(0, 120)}`);
       await writeFile(out, JSON.stringify({ label, model: process.env.OLLAMA_MODEL, times, rows }, null, 2));
@@ -203,8 +204,11 @@ async function report(files: string[]) {
     const cells = loaded.map((d) => {
       const rows = (d.rows as Row[]).filter((row) => row.id === item.id && !row.error);
       const hit = (pattern?: string) => (pattern ? ratio(rows, (row) => new RegExp(pattern, "i").test(row.final)) : "-");
-      const asks = ratio(rows, (row) => row.final.split(/\n\n(?=[^\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]*$)/u)
-        .every((text) => /[？?]/.test(text.slice(-60))));
+      // 日本語の本文の最後（最後の仮名の直後）と、英語の本文の最後の両方が問いかけか。
+      const asks = ratio(rows, (row) => {
+        const lastKana = row.final.search(/[ぁ-んァ-ヶ][^ぁ-んァ-ヶ]*$/);
+        return /[？?]/.test(row.final.slice(lastKana, lastKana + 12)) && /\?[^a-z]*$/i.test(row.final);
+      });
       return `${d.label} 転用 ${hit(item.leak)}・材料 ${hit(item.use)}${item.news ? `・問いかけ ${asks}` : ""}`;
     });
     console.log(`材料 ${item.id}: ${cells.join(" / ")}`);

@@ -163,12 +163,12 @@ export function careNarrativeRules(japanese: boolean, own: readonly string[] = [
 const publicRulesJa = `## 誰かのつらい話を、自分の話にしない
 - 材料に、誰かの病気・けが・通院・薬・眠れない夜・死別（ペットも）・流産・失業・失恋・落ち込みなどのつらい話があっても、あなた自身の行動・気分・話題・ネタにしないこと。
 - ぼかしても、言い換えても、励ましやお祈りとしても触れないこと。その材料は無いものとして、ほかの材料だけで書くこと。
-- つらい話が無ければこの節は忘れて、いつもどおり明るく具体的に書くこと。紹介するニュースと、作品やゲームの中の出来事は、つらい話に当たりません。この節のことは本文に書かないこと。`;
+- つらい話でない材料（ふつうの話・楽しい話）は、いつもどおり具体的に使い、明るく書くこと。紹介するニュースと、作品やゲームの中の出来事は、つらい話に当たりません。この節のことは本文に書かないこと。`;
 
 const publicRulesEn = `## Never turn someone's painful topic into your own story
 - Even if the material contains someone's painful topic (illness, injury, hospital visits, medication, sleepless nights, the death of a person or a pet, miscarriage, job loss, a breakup, feeling down), never turn it into your own activity, mood, topic, or joke.
 - Do not touch on it at all, not even vaguely, paraphrased, or as encouragement or a prayer. Treat that material as if it did not exist and write from the rest.
-- If there is no painful topic, ignore this section and write as brightly and specifically as usual. News you introduce, and events inside fiction or games, do not count. Never mention this section in the output.`;
+- Use every other piece of material (ordinary or happy topics) as usual, with its specific details, and write brightly. News you introduce, and events inside fiction or games, do not count. Never mention this section in the output.`;
 
 export function carePublicRules(japanese: boolean): string {
   return japanese ? publicRulesJa : publicRulesEn;
