@@ -687,7 +687,8 @@ test("作り直しのヒントは検索と元ネタの特定にだけ渡り、�
   const old = notices[0].subject;
   assert.equal(await act(old, "regenerate", "喜びの歌"), "done");
   assert.equal(await explainPendingEmojis(), 1);
-  assert.deepEqual(webQueries, ["うれしい 喜びの歌"]);
+  // ヒント付きでは、1回目に言葉へ触れても2回目まで引く。
+  assert.deepEqual(webQueries, ["うれしい 喜びの歌", "うれしい 元ネタ"]);
   assert.equal(ollamaPrompts.filter((prompt) => prompt.includes("未検証")).length, 1);
   assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ...GOOD }]);
   assert.match(notices[1].content, /作り直して公開しました/);

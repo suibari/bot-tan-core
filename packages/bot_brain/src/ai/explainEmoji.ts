@@ -446,7 +446,11 @@ export async function gatherEmojiEvidence(
     push(hits, "web", query);
     const about = (text: string) =>
       mentionsPhrase(text, phrase) || (hinted.aliases ?? []).some((alias) => containsName(text, alias));
-    if (hits.some((hit) => about(`${hit.title} ${hit.snippet}`))) break;
+    // ヒント付きの作り直しでは、1回目に言葉へ触れた結果があっても2回目まで引く。
+    // 1回目（言葉＋ヒント）は歌詞ページのように言葉だけに触れて作品名の裏付けにならないことがあり、
+    // 2回目（別の書き方＋元ネタ）で辞典系の根拠を取りに行くのがヒントの狙いだから（:blessing:）。
+    // 最大回数は変わらないので、検索の枠は増えない。
+    if (!hinted.hint && hits.some((hit) => about(`${hit.title} ${hit.snippet}`))) break;
   }
   // Wikipedia は gateway の無料の口。失敗しても Web の根拠だけで続ける。
   const wikiQuery = `wikipedia:${spelled}`;
@@ -681,13 +685,17 @@ export function verifyOrigin(
 ): EmojiOrigin {
   const aliases = hinted.aliases ?? [];
   const rejected: string[] = [];
-  const check = (names: { ja: string; en?: string }[]): VerifiedName[] =>
+  const check = (names: { ja: string; en?: string }[], allowAfterSpace = false): VerifiedName[] =>
     names.flatMap((name) => {
       // 表記そのもの（「城之内ファイヤー」など）は作品名・人物名ではない。
       if ([phrase, ...aliases].some((text) => normalizeForMatch(name.ja) === normalizeForMatch(text))) return [];
       // 「ジョジョの奇妙な冒険 第五部 黄金の風」のような長い題名は、根拠の書き方と細部が違うことが多い。
       // 区切りの前の部分（「ジョジョの奇妙な冒険」）でも確かめる。
-      const variants = [name.ja, name.ja.split(/[\s　「『（(]|第/)[0]].filter(
+      // 作品名は空白の後ろの部分（「機動戦士ガンダム 水星の魔女」の「水星の魔女」）でも確かめる。
+      // 根拠が副題だけで書いていることがあり、前の部分だけでは裏が取れないため。
+      // 人物名は姓だけの一致を認めないので、空白の後ろは作品名だけに足す。
+      const afterSpace = allowAfterSpace ? name.ja.split(/[\s　]+/).slice(1).join(" ") : "";
+      const variants = [name.ja, name.ja.split(/[\s　「『（(]|第/)[0], afterSpace].filter(
         (value, index, all) => value && [...value].length >= 2 && all.indexOf(value) === index,
       );
       for (const variant of variants) {
@@ -704,7 +712,7 @@ export function verifyOrigin(
       rejected.push(name.ja, ...(name.en ? [name.en] : []));
       return [];
     });
-  const works = check(draft.works);
+  const works = check(draft.works, true);
   const people = check(draft.people);
   const own = [phrase, ...aliases, ...(hinted.ownTexts ?? [])];
   for (const name of hinted.hintNames ?? []) {
