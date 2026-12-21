@@ -1,20 +1,28 @@
 import { db, nagiEmojiExplanationReports, nagiEmojis } from "@bsky-affirmative-bot/database";
 import { BLUEMOJI_ITEM, type EmojiExplanationText } from "@bsky-affirmative-bot/nagi-lexicon";
+import { EMOJI_EXPLANATION_HINT_MAX } from "@bsky-affirmative-bot/shared-configs";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { reportRetryAfterMs, takeReportSlot } from "../queries/reports.js";
 import { suggestableEmoji } from "./emoji.js";
-import type { ExplanationReview } from "./emojiExplanationReview.js";
+import {
+  extraSearchAllowance,
+  REGENERATE_EXTRA_SEARCHES,
+  type ExplanationReview,
+} from "./emojiExplanationReview.js";
 import { notifyEmojiExplanationReported } from "./moderation/notify.js";
 
 /**
  * 利用者からの絵文字の解説の報告（nagi_client #480、2026-12-21 オーナー決定）。
  *
  * - 報告で解説は消さない。公開中の解説はそのまま返し、運営の確認の一覧（scripts/emojiExplanationReview.ts）に載せる。
- * - ログインが要る（requiredServiceAuth）。1人が同じ絵文字の同じ解説に送れるのは1件で、送り直すと理由だけを置き換える。
+ * - ログインが要る（requiredServiceAuth）。1人が同じ絵文字の同じ解説に送れるのは1件で、送り直すと理由と元ネタの記入を置き換える。
  *   運営が「そのまま」と決めた報告は、同じ人が送り直しても開き直さない。
  * - 送信の枠は通報（createReport）と共通で、1人1時間10件まで。
- * - Discord へは、その解説に最初の報告が届いたときだけ知らせる（同じ解説への2件目以降は一覧で数える）。
+ * - 正しい元ネタを任意で書ける（hint、500文字まで）。運営が見て、作り直しのヒントに使うかを決める。
+ *   記入だけでは何も作り直さない。
+ * - Discord へは、その解説に最初の報告が届いたときと、報告した人が初めて元ネタを書いたときだけ知らせる
+ *   （それ以外の2件目以降は一覧で数える）。
  */
 export const EXPLANATION_REPORT_REASONS = ["wrongOrigin", "hurtful", "other"] as const;
 export type ExplanationReportReason = (typeof EXPLANATION_REPORT_REASONS)[number];
@@ -22,15 +30,35 @@ export type ExplanationReportReason = (typeof EXPLANATION_REPORT_REASONS)[number
 export function parseExplanationReportInput(body: unknown): {
   emoji: string;
   reason: ExplanationReportReason;
+  hint?: string;
 } {
-  const value = (body ?? {}) as { emoji?: unknown; reason?: unknown };
+  const value = (body ?? {}) as { emoji?: unknown; reason?: unknown; hint?: unknown };
   const emoji = value.emoji;
   const match = typeof emoji === "string" ? /^at:\/\/(did:[^/]+)\/([^/]+)\/([^/]+)$/.exec(emoji) : null;
   if (match?.[2] !== BLUEMOJI_ITEM)
     throw new ApiError(400, "invalid_request", "emoji must be a Bluemoji URI");
   if (!EXPLANATION_REPORT_REASONS.includes(value.reason as ExplanationReportReason))
     throw new ApiError(400, "invalid_request", "reason is invalid");
-  return { emoji: emoji as string, reason: value.reason as ExplanationReportReason };
+  const hint = parseExplanationHint(value.hint);
+  return {
+    emoji: emoji as string,
+    reason: value.reason as ExplanationReportReason,
+    ...(hint ? { hint } : {}),
+  };
+}
+
+/** 元ネタのヒント。前後の空白を落とし、空なら無いものとして扱う。長すぎれば切らずに断る。 */
+export function parseExplanationHint(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new ApiError(400, "invalid_request", "hint must be a string");
+  const hint = value.trim();
+  if ([...hint].length > EMOJI_EXPLANATION_HINT_MAX)
+    throw new ApiError(
+      400,
+      "invalid_request",
+      `hint must be ${EMOJI_EXPLANATION_HINT_MAX} characters or fewer`,
+    );
+  return hint || undefined;
 }
 
 /** 公開中の解説（いまの画像について書いたもの）。報告できるのはこれだけ。 */
@@ -78,20 +106,31 @@ export async function reportEmojiExplanation(
     eq(nagiEmojiExplanationReports.explanationCid, explanation.cid),
     isNull(nagiEmojiExplanationReports.dismissedAt),
   );
-  const first = await db.transaction(async (tx) => {
+  const notify = await db.transaction(async (tx) => {
     // 同じ解説への報告を直列にし、「最初の1件」を1度だけ数える。
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${input.emoji} ${explanation.cid}`}))`);
     const [{ value: before }] = await tx
       .select({ value: sql<number>`count(*)::int` })
       .from(nagiEmojiExplanationReports)
       .where(open);
-    await tx
+    const [mine] = await tx
+      .select({ hint: nagiEmojiExplanationReports.hint })
+      .from(nagiEmojiExplanationReports)
+      .where(
+        and(
+          eq(nagiEmojiExplanationReports.emojiUri, input.emoji),
+          eq(nagiEmojiExplanationReports.explanationCid, explanation.cid),
+          eq(nagiEmojiExplanationReports.reporterDid, viewerDid),
+        ),
+      );
+    const written = await tx
       .insert(nagiEmojiExplanationReports)
       .values({
         emojiUri: input.emoji,
         reporterDid: viewerDid,
         explanationCid: explanation.cid,
         reason: input.reason,
+        hint: input.hint,
       })
       .onConflictDoUpdate({
         target: [
@@ -99,17 +138,22 @@ export async function reportEmojiExplanation(
           nagiEmojiExplanationReports.reporterDid,
           nagiEmojiExplanationReports.explanationCid,
         ],
-        set: { reason: input.reason, updatedAt: sql`now()` },
+        // 元ネタを書かずに送り直しても、前に書いたものは残す。
+        set: { reason: input.reason, ...(input.hint ? { hint: input.hint } : {}), updatedAt: sql`now()` },
         // 運営が「そのまま」と決めた報告は開き直さない。
         setWhere: isNull(nagiEmojiExplanationReports.dismissedAt),
-      });
-    return before === 0;
+      })
+      .returning({ uri: nagiEmojiExplanationReports.emojiUri });
+    // 閉じた報告への送り直しは書き込まれず、知らせもしない。
+    return written.length > 0 && (before === 0 || (!!input.hint && !mine?.hint));
   });
-  if (first) {
+  if (notify) {
     await notifyEmojiExplanationReported({
       uri: explanation.uri,
       name: explanation.name,
+      cid: explanation.cid,
       reason: input.reason,
+      hint: input.hint,
       short: { ja: explanation.shortJa!, en: explanation.shortEn! },
       long: { ja: explanation.longJa!, en: explanation.longEn! },
     }).catch((error) => console.error("[ERROR][emoji-explanation-report] notify failed", error));
@@ -125,6 +169,8 @@ export type ReportedExplanation = {
   long: EmojiExplanationText;
   /** 理由ごとの、報告した人の数。運営の確認用で、API には出さない。 */
   reasons: Partial<Record<ExplanationReportReason, number>>;
+  /** 報告した人が書いた元ネタ（重複は1つにまとめる）。 */
+  hints: string[];
   firstReportedAt: string;
 };
 
@@ -141,6 +187,7 @@ export async function listReportedExplanations(): Promise<ReportedExplanation[]>
       longEn: nagiEmojis.explanationLongEn,
       reason: nagiEmojiExplanationReports.reason,
       reporters: sql<number>`count(*)::int`,
+      hints: sql<string[] | null>`array_agg(distinct ${nagiEmojiExplanationReports.hint}) filter (where ${nagiEmojiExplanationReports.hint} is not null)`,
       firstReportedAt: sql<string>`min(${nagiEmojiExplanationReports.createdAt})::text`,
     })
     .from(nagiEmojiExplanationReports)
@@ -165,9 +212,11 @@ export async function listReportedExplanations(): Promise<ReportedExplanation[]>
       short: { ja: row.shortJa, en: row.shortEn },
       long: { ja: row.longJa, en: row.longEn },
       reasons: {},
+      hints: [],
       firstReportedAt: row.firstReportedAt,
     };
     entry.reasons[row.reason as ExplanationReportReason] = row.reporters;
+    entry.hints = [...new Set([...entry.hints, ...(row.hints ?? [])])];
     if (row.firstReportedAt < entry.firstReportedAt) entry.firstReportedAt = row.firstReportedAt;
     byUri.set(row.uri, entry);
   }
@@ -197,25 +246,25 @@ export async function dismissExplanationReports(uri: string): Promise<ReportOutc
   return "done";
 }
 
-/**
- * 取り下げ：公開中の解説を外し、却下（rejected）として確認の記録に残す。同じ画像では作り直さず、
- * 書き直すときは `--regenerate` を選ぶ。報告は閉じる。
- */
-export async function withdrawReportedExplanation(uri: string): Promise<ReportOutcome> {
+/** 公開中の解説を外し、確認の記録に status で残す。報告は閉じる。 */
+async function takeDown(
+  uri: string,
+  review: Pick<ExplanationReview, "status" | "reasons" | "hint">,
+  extraSearches: number,
+): Promise<ReportOutcome> {
   const explanation = await publishedExplanation(uri);
   if (!explanation) return "not-found";
   const now = new Date().toISOString();
-  const review: ExplanationReview = {
-    status: "rejected",
+  const record: Omit<ExplanationReview, "extraSearches"> = {
+    ...review,
     cid: explanation.cid,
     short: { ja: explanation.shortJa!, en: explanation.shortEn! },
     long: { ja: explanation.longJa!, en: explanation.longEn! },
-    reasons: ["利用者の報告を受けて運営が取り下げた"],
     sources: explanation.sources,
     heldAt: now,
     decidedAt: now,
   };
-  await db
+  const rows = await db
     .update(nagiEmojis)
     .set({
       explanationShortJa: null,
@@ -223,11 +272,40 @@ export async function withdrawReportedExplanation(uri: string): Promise<ReportOu
       explanationLongJa: null,
       explanationLongEn: null,
       // ワーカーは explanation_cid が cid と違う絵文字を拾う。却下の間は explanationOnHold が止め、
-      // `--regenerate` を選べば書き直す。
+      // 作り直し（regenerate）なら次の tick 以降に書き直す。
       explanationCid: null,
-      explanationReview: review,
+      // これまでの作り直しで足した検索の上限は引き継ぐ。
+      explanationReview: sql`${JSON.stringify(record)}::jsonb
+        || jsonb_build_object('extraSearches', ${extraSearchAllowance} + ${extraSearches}::int)`,
     })
-    .where(and(eq(nagiEmojis.uri, uri), eq(nagiEmojis.cid, explanation.cid)));
+    .where(
+      and(
+        eq(nagiEmojis.uri, uri),
+        eq(nagiEmojis.cid, explanation.cid),
+        // 同時に押されたら、先に外したほうだけを効かせる。
+        eq(nagiEmojis.explanationCid, explanation.cid),
+      ),
+    )
+    .returning({ uri: nagiEmojis.uri });
+  if (!rows.length) return "not-found";
   await closeReports(uri, explanation.cid);
   return "done";
 }
+
+/**
+ * 取り下げ：公開中の解説を外し、却下（rejected）として確認の記録に残す。同じ画像では作り直さず、
+ * 書き直すときは作り直し（`--regenerate`、Discord の「作り直す」）を選ぶ。報告は閉じる。
+ */
+export const withdrawReportedExplanation = (uri: string): Promise<ReportOutcome> =>
+  takeDown(uri, { status: "rejected", reasons: ["利用者の報告を受けて運営が取り下げた"] }, 0);
+
+/**
+ * 公開中の解説の作り直し：取り下げと作り直しを一度に行う。書き直せるまで解説は出ない
+ * （間違いと分かった解説を出し続けない）。hint は運営が確かめて添えた元ネタのヒント。
+ */
+export const regenerateReportedExplanation = (uri: string, hint?: string): Promise<ReportOutcome> =>
+  takeDown(
+    uri,
+    { status: "regenerate", reasons: ["運営が公開中の解説の作り直しを選んだ"], ...(hint ? { hint } : {}) },
+    REGENERATE_EXTRA_SEARCHES,
+  );

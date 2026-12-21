@@ -18,8 +18,9 @@ import {
   explanationOnHold,
   extraSearchAllowance,
   holdExplanation,
+  regenerationHint,
 } from "../services/emojiExplanationReview.js";
-import { notifyEmojiExplanationHeld } from "../services/moderation/notify.js";
+import { notifyEmojiExplanationHeld, notifyEmojiExplanationRegenerated } from "../services/moderation/notify.js";
 import { loadEmojiImage } from "./emojiCaptionWorker.js";
 
 /**
@@ -80,6 +81,7 @@ export async function explainPendingEmojis(): Promise<number> {
       alt: nagiEmojis.alt,
       formats: nagiEmojis.formats,
       searchText: nagiEmojis.searchText,
+      review: nagiEmojis.explanationReview,
     })
     .from(nagiEmojis)
     .where(
@@ -109,6 +111,7 @@ export async function explainPendingEmojis(): Promise<number> {
   let done = 0;
   for (const row of rows.filter((r) => !backoff.blocked(r.uri)).slice(0, BATCH_SIZE)) {
     let searches = 0;
+    const { regenerating, hint } = regenerationHint(row.review, row.cid);
     try {
       const explanation = await explainEmoji(
         {
@@ -116,6 +119,7 @@ export async function explainPendingEmojis(): Promise<number> {
           alt: row.alt,
           searchText: row.searchText,
           image: await loadEmojiImage(row),
+          ...(hint ? { hint } : {}),
         },
         {
           search: {
@@ -137,21 +141,24 @@ export async function explainPendingEmojis(): Promise<number> {
           long: explanation.long,
           reasons,
           sources: explanation.sources,
+          ...(hint ? { hint } : {}),
         });
         if (held) {
           console.info("[EMOJI_EXPLAIN] held for review", row.uri, reasons.join(" / "));
           await notifyEmojiExplanationHeld({
             uri: row.uri,
             name: row.name,
+            cid: row.cid,
             short: explanation.short,
             long: explanation.long,
             reasons,
+            hint,
           });
         }
         backoff.succeed(row.uri);
         continue;
       }
-      await db
+      const published = await db
         .update(nagiEmojis)
         .set({
           explanationShortJa: explanation.short.ja,
@@ -162,9 +169,21 @@ export async function explainPendingEmojis(): Promise<number> {
           explanationSources: explanation.sources,
         })
         // 書いている間に画像が差し替わっていたら書かない（次の回に新しい cid で書き直す）。
-        .where(and(eq(nagiEmojis.uri, row.uri), eq(nagiEmojis.cid, row.cid)));
+        .where(and(eq(nagiEmojis.uri, row.uri), eq(nagiEmojis.cid, row.cid)))
+        .returning({ uri: nagiEmojis.uri });
       backoff.succeed(row.uri);
       done++;
+      // 運営が選んだ作り直しは、書けた文を知らせる（ヒントが効いたかを Discord で見て、続けて直せる）。
+      if (regenerating && published.length)
+        await notifyEmojiExplanationRegenerated({
+          uri: row.uri,
+          name: row.name,
+          cid: row.cid,
+          short: explanation.short,
+          long: explanation.long,
+          hint,
+          works: explanation.sources.origin.works.map((work) => work.ja),
+        });
     } catch (error) {
       if (error instanceof EmojiSearchQuotaError) {
         // 無料枠が切れた・gateway の上限に達した。今日は止め、明日の0時（JST）から再開する。

@@ -33,6 +33,11 @@ export type ExplanationReview = {
   decidedAt?: string;
   /** 作り直しで足した、絵文字ごとの検索の上限。 */
   extraSearches?: number;
+  /**
+   * 作り直しに添えた元ネタのヒント（運営の入力。報告の記入を含む）。書き直しに失敗しても・再起動しても
+   * 残るよう、ここに持つ。公開した後・もう一度止めた後も、何を見て書いたかの記録として残す。
+   */
+  hint?: string;
 };
 
 /** 作り直し1回で足す検索の上限（1回の生成で使う最大の回数）。 */
@@ -51,6 +56,13 @@ export const explanationOnHold = sql`coalesce(
 /** 作り直しで足した検索の上限。 */
 export const extraSearchAllowance = sql<number>`coalesce((${nagiEmojis.explanationReview}->>'extraSearches')::int, 0)`;
 
+/** 作り直しに使うヒント。今の画像について作り直しを選んだときのものだけ。 */
+export function regenerationHint(review: unknown, cid: string): { regenerating: boolean; hint?: string } {
+  const value = review as ExplanationReview | null;
+  if (value?.status !== "regenerate" || value.cid !== cid) return { regenerating: false };
+  return { regenerating: true, ...(value.hint ? { hint: value.hint } : {}) };
+}
+
 /** 解説を確認待ちにする（公開しない）。画像が書いている間に差し替わっていたら書かない。 */
 export async function holdExplanation(
   uri: string,
@@ -68,7 +80,7 @@ export async function holdExplanation(
         'sources', ${JSON.stringify(review.sources ?? null)}::jsonb,
         'heldAt', now(),
         'extraSearches', ${extraSearchAllowance}
-      )`,
+      ) || jsonb_strip_nulls(jsonb_build_object('hint', ${review.hint ?? null}::text))`,
     })
     .where(and(eq(nagiEmojis.uri, uri), eq(nagiEmojis.cid, review.cid)))
     .returning({ uri: nagiEmojis.uri });
@@ -127,13 +139,18 @@ const decided = (review: ExplanationReview, status: ExplanationReviewStatus, ext
   ...extra,
 });
 
+/** 読んだときの状態のまま変わっていない（同時に押されたら、先のほうだけを効かせる）。 */
+const undecidedSince = (review: ExplanationReview) =>
+  sql`${nagiEmojis.explanationReview}->>'status' = ${review.status}
+    and ${nagiEmojis.explanationReview}->>'heldAt' = ${review.heldAt}`;
+
 /** 承認：止めた解説をそのまま公開する。画像が差し替わっていたら公開しない（stale）。 */
 export async function approveHeldExplanation(uri: string): Promise<ReviewOutcome> {
   const found = await pendingReview(uri);
   if (!found.review) return found.outcome;
   const { row, review } = found;
   if (review.cid !== row.cid) return "stale";
-  await db
+  const rows = await db
     .update(nagiEmojis)
     .set({
       explanationShortJa: review.short.ja,
@@ -144,26 +161,29 @@ export async function approveHeldExplanation(uri: string): Promise<ReviewOutcome
       explanationSources: review.sources,
       explanationReview: decided(review, "approved"),
     })
-    .where(and(eq(nagiEmojis.uri, uri), eq(nagiEmojis.cid, review.cid)));
-  return "done";
+    .where(and(eq(nagiEmojis.uri, uri), eq(nagiEmojis.cid, review.cid), undecidedSince(review)))
+    .returning({ uri: nagiEmojis.uri });
+  return rows.length ? "done" : "not-pending";
 }
 
 /** 却下：解説なしのまま。同じ画像では作り直さない。 */
 export async function rejectHeldExplanation(uri: string): Promise<ReviewOutcome> {
   const found = await pendingReview(uri);
   if (!found.review) return found.outcome;
-  await db
+  const rows = await db
     .update(nagiEmojis)
     .set({ explanationReview: decided(found.review, "rejected") })
-    .where(eq(nagiEmojis.uri, uri));
-  return "done";
+    .where(and(eq(nagiEmojis.uri, uri), undecidedSince(found.review)))
+    .returning({ uri: nagiEmojis.uri });
+  return rows.length ? "done" : "not-pending";
 }
 
 /**
  * 作り直し：次の tick 以降にワーカーがもう一度書く（検索も1回分使う）。却下したものも
  * 作り直せる。作り直した解説がまた止まれば、もう一度確認待ちになる。
+ * hint は元ネタのヒント。前回のヒントは引き継がない（使うなら添え直す）。
  */
-export async function regenerateHeldExplanation(uri: string): Promise<ReviewOutcome> {
+export async function regenerateHeldExplanation(uri: string, hint?: string): Promise<ReviewOutcome> {
   const [row] = await db
     .select({ review: nagiEmojis.explanationReview })
     .from(nagiEmojis)
@@ -171,13 +191,15 @@ export async function regenerateHeldExplanation(uri: string): Promise<ReviewOutc
   if (!row) return "not-found";
   const review = row.review as ExplanationReview | null;
   if (!review || (review.status !== "pending" && review.status !== "rejected")) return "not-pending";
-  await db
+  const rows = await db
     .update(nagiEmojis)
     .set({
       explanationReview: decided(review, "regenerate", {
         extraSearches: (review.extraSearches ?? 0) + REGENERATE_EXTRA_SEARCHES,
+        hint,
       }),
     })
-    .where(eq(nagiEmojis.uri, uri));
-  return "done";
+    .where(and(eq(nagiEmojis.uri, uri), undecidedSince(review)))
+    .returning({ uri: nagiEmojis.uri });
+  return rows.length ? "done" : "not-pending";
 }

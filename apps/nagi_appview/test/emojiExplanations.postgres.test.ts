@@ -14,6 +14,10 @@ process.env.OLLAMA_BASE_URL = "http://ollama.test/v1";
 process.env.OLLAMA_MODEL = "test-model";
 process.env.SEARXNG_BASE_URL = "http://gateway.test";
 process.env.NAGI_EMOJI_EXPLAIN_DAILY_SEARCHES = "100";
+process.env.OPENAI_API_KEY ??= "test-key";
+process.env.ALLOW_DEV_APPVIEW_NOTIFICATIONS = "true";
+process.env.NAGI_MODERATION_DISCORD_WEBHOOK_URL = "https://discord.example/webhook";
+process.env.DISCORD_BOT_INTERNAL_PORT = "3905";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
@@ -24,6 +28,8 @@ const { explainPendingEmojis } = await import("../src/ingest/emojiExplainWorker.
 const review = await import("../src/services/emojiExplanationReview.js");
 const explanationReports = await import("../src/services/emojiExplanationReports.js");
 const reports = await import("../src/queries/reports.js");
+const actions = await import("../src/services/emojiExplanationActions.js");
+const { explanationVersion } = await import("../src/services/emojiExplanationVersion.js");
 
 type Versions = { short: { ja: string; en: string }; long: { ja: string; en: string } };
 const GOOD: Versions = {
@@ -39,6 +45,8 @@ const GOOD: Versions = {
 /** Ollama と検索 gateway の呼び出しを記録し、決まった答えを返す。 */
 let ollamaPrompts: string[] = [];
 let webQueries: string[] = [];
+/** discord_bot へ送った通知。 */
+let notices: { content: string; embed: any; subject: any }[] = [];
 let searchReply: "ok" | "fail" | "quota" = "ok";
 /** 書く段の答え。既定は普通の解説。 */
 let writeReply: Versions = GOOD;
@@ -57,6 +65,17 @@ const HELD: Versions = {
 };
 const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, init: RequestInit) => {
   const url = new URL(String(input));
+  if (url.pathname === "/moderation/notices") {
+    const form = init.body as FormData;
+    const payload = JSON.parse(String(form.get("payload_json")));
+    assert.deepEqual(payload.allowed_mentions, { parse: [] });
+    notices.push({
+      content: payload.content,
+      embed: payload.embeds[0],
+      subject: JSON.parse(String(form.get("explanation_subject"))),
+    });
+    return new Response(null, { status: 204 });
+  }
   if (url.origin === "http://gateway.test") {
     assert.equal(new Headers(init.headers).get("X-Search-Source"), "emoji-explain");
     if (url.pathname.startsWith("/wikipedia/")) return Response.json({ query: { search: [] } });
@@ -106,11 +125,13 @@ before(async () => {
   }
   // 複合主キーと既定値が要るので、この表はマイグレーションの SQL で作る。
   await client.unsafe(`drop table if exists nagi.emoji_explanation_reports`);
-  const migration = readFileSync(
-    new URL("../../../packages/database/drizzle/0124_nagi_emoji_explanation_reports.sql", import.meta.url),
-    "utf8",
-  );
-  for (const statement of migration.split("--> statement-breakpoint")) await client.unsafe(statement);
+  for (const file of ["0124_nagi_emoji_explanation_reports.sql", "0125_nagi_emoji_explanation_report_hint.sql"]) {
+    const migration = readFileSync(
+      new URL(`../../../packages/database/drizzle/${file}`, import.meta.url),
+      "utf8",
+    );
+    for (const statement of migration.split("--> statement-breakpoint")) await client.unsafe(statement);
+  }
 });
 beforeEach(async () => {
   // 使われ方の集計はプロセスに持つので、試験ごとに捨てる。
@@ -120,6 +141,7 @@ beforeEach(async () => {
   reports.resetReportRateLimit();
   ollamaPrompts = [];
   webQueries = [];
+  notices = [];
   searchReply = "ok";
   writeReply = GOOD;
 });
@@ -577,4 +599,131 @@ test("報告された解説の取り下げで、解説なしにして却下と�
   webQueries = [];
   assert.equal(await explainPendingEmojis(), 0);
   assert.equal(await review.regenerateHeldExplanation(uri), "done");
+});
+
+test("ヒントは前後の空白を落として空なら無いものとし、500文字を超えたら断る", () => {
+  const emojiUri = "at://did:plc:a/blue.moji.collection.item/x";
+  const parse = (hint: unknown) =>
+    explanationReports.parseExplanationReportInput({ emoji: emojiUri, reason: "wrongOrigin", hint });
+  assert.deepEqual(parse(undefined), { emoji: emojiUri, reason: "wrongOrigin" });
+  assert.deepEqual(parse("  \n "), { emoji: emojiUri, reason: "wrongOrigin" });
+  assert.equal(parse("  水星の魔女 ").hint, "水星の魔女");
+  assert.equal(parse(` ${"あ".repeat(500)} `).hint?.length, 500);
+  assert.throws(() => parse("あ".repeat(501)), /500 characters or fewer/);
+  assert.throws(() => parse(1), /must be a string/);
+});
+
+test("記入された元ネタは保存して通知に載せるが、それだけでは作り直さない", { skip: !testUrl }, async () => {
+  const uri = await emoji("hinted", { explanation: {} });
+  const report = (did: string, hint?: string) =>
+    explanationReports.reportEmojiExplanation(did, { emoji: uri, reason: "wrongOrigin", hint });
+  await report("did:plc:a");
+  assert.equal(notices.length, 1);
+  assert.deepEqual(notices[0].embed.fields, []);
+  // 記入なしで報告した人が元ネタを書いて送り直したら、もう一度知らせる。同じ人の書き直しでは知らせない。
+  await report("did:plc:a", "@everyone ```水星の魔女```");
+  assert.equal(notices.length, 2);
+  assert.equal(notices[1].embed.fields[0].value, "```\n@everyone ˋˋˋ水星の魔女ˋˋˋ\n```");
+  assert.equal(notices[1].subject.k, "published");
+  await report("did:plc:a", "機動戦士ガンダム 水星の魔女");
+  await report("did:plc:b");
+  assert.equal(notices.length, 2);
+  // 書かずに送り直しても、前の記入は残る。
+  await report("did:plc:a");
+  assert.deepEqual((await explanationReports.listReportedExplanations())[0]?.hints, ["機動戦士ガンダム 水星の魔女"]);
+  assert.equal((await getEmojiExplanations([uri])).explanations.length, 1);
+  assert.equal(await explainPendingEmojis(), 0);
+  // 閉じた報告は、元ネタを書いて送り直しても開かず、知らせない。
+  await explanationReports.dismissExplanationReports(uri);
+  await report("did:plc:b", "別の記入");
+  assert.equal(notices.length, 2);
+  assert.deepEqual(await explanationReports.listReportedExplanations(), []);
+});
+
+const act = (subject: { u: string; c: string; v: string }, action: string, hint?: string) =>
+  actions.applyExplanationAction(
+    actions.parseExplanationActionInput({
+      uri: subject.u, cid: subject.c, version: subject.v, action, actor: "op", hint,
+    }),
+  );
+
+test("報告の通知のボタンから、ヒント付きで作り直して結果を知らせる", { skip: !testUrl }, async () => {
+  const uri = await emoji("regen-hint", { explanation: {} });
+  await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "wrongOrigin", hint: "喜びの歌" });
+  const { subject } = notices[0];
+  assert.equal(await act(subject, "regenerate", "喜びの歌"), "done");
+  // 二度押しは効かない（検索の上限も1回分しか足さない）。
+  assert.equal(await act(subject, "regenerate", "喜びの歌"), "already");
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, []);
+  assert.deepEqual(await explanationReports.listReportedExplanations(), []);
+  const [queued] = await client`select explanation_review from nagi.emojis where uri = ${uri}`;
+  assert.equal(queued.explanation_review.status, "regenerate");
+  assert.equal(queued.explanation_review.hint, "喜びの歌");
+  assert.equal(queued.explanation_review.extraSearches, 2);
+
+  // 検索に失敗しても、ヒントは DB に残る。
+  await client`update nagi.emojis set explanation_searches = 6 where uri = ${uri}`;
+  searchReply = "fail";
+  assert.equal(await explainPendingEmojis(), 0);
+  const [kept] = await client`select explanation_review from nagi.emojis where uri = ${uri}`;
+  assert.equal(kept.explanation_review.hint, "喜びの歌");
+});
+
+test("作り直しのヒントは検索と元ネタの特定にだけ渡り、公開したら新しい通知が届く", { skip: !testUrl }, async () => {
+  const uri = await emoji("regen-ok", { explanation: {} });
+  await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "wrongOrigin" });
+  const old = notices[0].subject;
+  assert.equal(await act(old, "regenerate", "喜びの歌"), "done");
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.deepEqual(webQueries, ["うれしい 喜びの歌"]);
+  assert.equal(ollamaPrompts.filter((prompt) => prompt.includes("未検証")).length, 1);
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ...GOOD }]);
+  assert.match(notices[1].content, /作り直して公開しました/);
+  assert.match(notices[1].embed.fields[0].value, /喜びの歌/);
+  assert.equal(notices[1].subject.v, explanationVersion(GOOD));
+  // 古い通知のボタンは、作り直した後の解説には効かない。
+  assert.equal(await act(old, "withdraw"), "already");
+  assert.equal((await getEmojiExplanations([uri])).explanations.length, 1);
+  // 新しい通知からは取り下げられ、続けて（ヒントなしで）作り直せる。
+  assert.equal(await act(notices[1].subject, "withdraw"), "done");
+  assert.equal(await act(notices[1].subject, "dismiss"), "already");
+  assert.equal(await act(notices[1].subject, "regenerate"), "done");
+  const [row] = await client`select explanation_review from nagi.emojis where uri = ${uri}`;
+  assert.equal(row.explanation_review.hint, undefined);
+  assert.equal(row.explanation_review.extraSearches, 4);
+});
+
+test("確認待ちの通知のボタンで、承認・却下・ヒント付きの作り直しができる", { skip: !testUrl }, async () => {
+  writeReply = HELD;
+  const uri = await emoji("held-buttons");
+  await explainPendingEmojis();
+  const { subject } = notices[0];
+  assert.equal(subject.k, "held");
+  assert.equal(await act({ ...subject, v: "0000" }, "approve"), "stale");
+  assert.equal(await act(subject, "regenerate", "罠カード"), "done");
+  // また止まったら、使ったヒントを添えて知らせる。
+  await explainPendingEmojis();
+  assert.match(notices[1].embed.fields[0].value, /罠カード/);
+  assert.equal(await act(notices[1].subject, "reject"), "done");
+  assert.equal(await act(notices[1].subject, "approve"), "already");
+  assert.equal(await act(notices[1].subject, "regenerate"), "done");
+  await explainPendingEmojis();
+  assert.equal(await act(notices[2].subject, "approve"), "done");
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, [{ uri, ...HELD }]);
+  assert.equal(await act(notices[2].subject, "approve"), "already");
+  // 画像が差し替わった・絵文字が無い。
+  await client`update nagi.emojis set cid = 'cid2' where uri = ${uri}`;
+  assert.equal(await act(notices[2].subject, "approve"), "stale");
+  await client`delete from nagi.emojis where uri = ${uri}`;
+  assert.equal(await act(notices[2].subject, "approve"), "not-found");
+});
+
+test("内部 API の入力は、Bluemoji の URI・決まった操作・500文字までのヒントだけ", () => {
+  const good = { uri: "at://did:plc:a/blue.moji.collection.item/x", cid: "c", version: "ab", action: "regenerate", actor: "op", hint: " h " };
+  assert.equal(actions.parseExplanationActionInput(good).hint, "h");
+  for (const bad of [
+    { uri: "at://did:plc:a/app.bsky.feed.post/1" }, { cid: "" }, { version: undefined }, { action: "delete" },
+    { actor: "" }, { hint: "あ".repeat(501) },
+  ])
+    assert.throws(() => actions.parseExplanationActionInput({ ...good, ...bad }));
 });

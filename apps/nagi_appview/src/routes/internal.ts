@@ -24,6 +24,10 @@ import {
   revertOperatorAction,
 } from "../queries/reportActions.js";
 import { countEmojisByAuthor } from "../services/emoji.js";
+import {
+  applyExplanationAction,
+  parseExplanationActionInput,
+} from "../services/emojiExplanationActions.js";
 import { dispatchPush } from "../services/pushDispatch.js";
 import { resolveEmojiAliases } from "../services/emoji.js";
 import {
@@ -130,6 +134,24 @@ internal.post("/moderation/report-action", async (req, res, next) => {
       `[moderation] report-action ${input.action} by ${input.actor}: ${input.targetType} ${input.targetKey}`,
     );
     res.json({ status: "applied" });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/**
+ * 絵文字の解説の確認・報告の処理（nagi_client #480）。discord_bot が通知のボタン・入力欄を受けて叩く。
+ * 押した人の権限確認は discord_bot 側（ロール）で済ませてある。作り直しは記録するだけで、
+ * 書き直すのは EmojiExplainWorker。
+ */
+internal.post("/emoji-explanations/action", async (req, res, next) => {
+  try {
+    const input = parseExplanationActionInput(req.body);
+    const status = await applyExplanationAction(input);
+    console.warn(
+      `[emoji-explanations] ${input.action}${input.hint ? " with hint" : ""} by ${input.actor}: ${input.uri} -> ${status}`,
+    );
+    res.json({ status });
   } catch (e) {
     next(e);
   }

@@ -686,7 +686,7 @@ export const nagiEmojis = nagiSchema.table(
 );
 /**
  * 利用者からの絵文字の解説の報告（nagi_client #480）。報告では解説を消さず、運営の確認の一覧に載せるだけ。
- * 1人が同じ絵文字の同じ解説（explanation_cid）に送れるのは1件で、送り直すと理由だけを置き換える。
+ * 1人が同じ絵文字の同じ解説（explanation_cid）に送れるのは1件で、送り直すと理由（と、書いてあれば元ネタの記入）を置き換える。
  * 運営が「そのまま」と決めた報告（dismissed_at）は、同じ人が送り直しても開き直さない。
  */
 export const nagiEmojiExplanationReports = nagiSchema.table(
@@ -698,6 +698,8 @@ export const nagiEmojiExplanationReports = nagiSchema.table(
     explanationCid: text("explanation_cid").notNull(),
     /** wrongOrigin | hurtful | other */
     reason: text("reason").notNull(),
+    /** 報告した人が書いた正しい元ネタ（任意、500文字まで）。運営が作り直しを選ぶときの材料で、根拠にはしない。 */
+    hint: text("hint"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
     dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
