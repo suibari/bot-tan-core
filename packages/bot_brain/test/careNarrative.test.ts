@@ -6,8 +6,9 @@ import {
   careNarrativeCorrection,
   dropNarrativeCareRisks,
   findNarrativeCareRisks,
+  isSeriousCare,
 } from "../src/ai/careGuard.js";
-import { careNarrativeRules } from "../src/ai/careRules.js";
+import { careNarrativeRules, careOmittedRule } from "../src/ai/careRules.js";
 import {
   buildAnniversaryPrompt,
   generateAnniversary,
@@ -18,6 +19,7 @@ import { buildRecapPrompt, generateRecapResult, withoutCarePosts } from "../src/
 import {
   buildWrappedReviewInstruction,
   generateWrappedReview,
+  withoutSeriousExcerpts,
   type WrappedReviewInput,
 } from "../src/ai/generateWrappedReview.js";
 
@@ -35,6 +37,10 @@ const DETECTED: [string, string][] = [
   ["You went through a hard time. You overcame it all!", "en-overcame"],
   ["Your strength through that illness was amazing.", "en-effort"],
   ["Those were painful days. You will get better soon.", "en-recover"],
+  // 改行や段落をまたいでも、隣の文は隣の文。
+  ["しんどい日もあったね。\nそれを乗り越えたのがすごいよ。", "ja-overcame"],
+  ["しんどい日もあったね。\n\nそれを乗り越えたのがすごいよ。", "ja-overcame"],
+  ["Those were painful days.\n\nYou overcame them all!", "en-overcame"],
 ];
 
 const NOT_DETECTED: string[] = [
@@ -135,10 +141,38 @@ test("お祝いに引用する1年前の投稿は、返信でないものを優�
   assert.equal(pickLastYearPost([], record), undefined);
 });
 
-test("1年のまとめの書き直しでは、つらい話の投稿と言葉だけを材料から外す", () => {
-  const cleaned = withoutCarePosts(info("日本語"));
+test("深刻な話の判定は、軽い痛みやふつうの愚痴を拾わない", () => {
+  for (const text of ["入院することになった", "母が亡くなった", "もう消えてしまいたい", "Back in the hospital again", "Grief comes in waves"])
+    assert.ok(isSeriousCare(text), text);
+  for (const text of ["ベースを買った！指が痛いけど楽しい", "仕事が限界", "My feet hurt after the hike", "システム障害で終電"])
+    assert.ok(!isSeriousCare(text), text);
+});
+
+test("1年のまとめと総評は、深刻な話を材料から外し、外したことだけを伝える", () => {
+  const cleaned = withoutCarePosts(info("日本語"), isSeriousCare);
   assert.deepEqual(cleaned.postOnMonth, [["本を借りた"], ["猫と昼寝"]]);
   assert.deepEqual(cleaned.topWords, ["本"]);
+
+  const input: WrappedReviewInput = {
+    ...wrapped(true), words: ["介護", "編み物"],
+    months: [
+      { month: "2026-03", excerpts: ["母が亡くなった"] },
+      { month: "2026-05", excerpts: ["入院することになった", "編み物をはじめた", "指が痛いけど楽しい", "お茶をいれた"] },
+    ],
+  };
+  const review = withoutSeriousExcerpts(input);
+  assert.deepEqual(review.words, ["編み物"]);
+  assert.deepEqual(review.months.map(({ month, excerpts }) => [month, excerpts.length]), [["2026-05", 3]]);
+  assert.equal(review.brief, false);
+  // 材料がほとんど残らないときは、推測で埋めさせずに短くする。
+  assert.equal(withoutSeriousExcerpts(wrapped(true)).brief, true);
+  for (const japanese of [true, false]) {
+    assert.ok(buildWrappedReviewInstruction({ ...review, japanese }).includes(careOmittedRule(japanese)));
+    assert.ok(!buildWrappedReviewInstruction(wrapped(japanese)).includes(careOmittedRule(japanese)));
+  }
+  // つらい話が無ければ、何も変えない。
+  const plain = { ...input, words: [], months: [{ month: "2026-05", excerpts: ["編み物をはじめた"] }] };
+  assert.equal(withoutSeriousExcerpts(plain), plain);
 });
 
 const GOOD = "春は編み物をしたね。\n来年もいっしょに過ごそうね！";
@@ -191,9 +225,9 @@ for (const [route, run] of Object.entries(GENERATORS)) {
     assert.equal(fixed.prompts.length, 2);
     assert.ok(fixed.prompts[1].includes(careNarrativeCorrection(true)));
     assert.match(fixed.logs[0], new RegExp(`route=${route} lang=ja patterns=ja-overcame outcome=regenerated`));
-    // 記念日・おみくじ・1年のまとめは、書き直しでつらい投稿を材料に残さない。
+    // 総評と1年のまとめは最初から、記念日とおみくじは書き直しで、つらい投稿を材料に残さない。
     if (route !== "wrapped") {
-      assert.ok(fixed.prompts[0].includes("うつがひどくて動けない"));
+      assert.equal(fixed.prompts[0].includes("うつがひどくて動けない"), route !== "recap");
       assert.ok(!fixed.prompts[1].includes("うつがひどくて動けない"));
     }
 

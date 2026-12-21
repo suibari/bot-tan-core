@@ -21,13 +21,19 @@ const NOT_CARE_CONTEXT = [
   /\bsick of\b|\bdied laughing\b|\bpain in the (?:neck|butt|ass)\b/gi,
 ];
 
-const CARE_CONTEXT = [
+/** 病気・障害・介護・死別・失職・深い落ち込み。本文に具体を書かせたくないもの。 */
+const SERIOUS_CONTEXT = [
   /病気|持病|難病|闘病|看病|急病|怪我|ケガ|(?:^|[をのはで\s、。])けが(?:を|し|が|で|の)|骨折|捻挫|治ら|治療|通院|入院|手術|後遺症|障害|障がい|退院|点滴|副作用|休職|失職|解雇|癌|抗がん|がん(?:検診|治療|が見つ|と診断)/,
-  /痛(?:い|く|み|む|め|かっ|すぎ)|[頭腰腹胃歯喉背膝首肩]痛|しびれ|発作|体調(?:不良|が悪|悪|を?崩)/,
   /介護|看取|余命|亡くな|死別|訃報|葬儀|葬式|お葬|お通夜|命日/,
-  /鬱|うつ(?:病|っぽ|状態|が(?:ひど|つら|辛|悪)|で(?:休|動け|寝込|通))|落ち込|限界|消えたい|消えてしまいたい|死にた|自傷|リストカット|(?<![ァ-ヶー])リスカ/,
-  /\b(?:ill|illness|sick|sickness|disease|injur\w+|pain(?:s|ful)?|hurts?|hurting|chronic|surgery|hospital\w*|treatment|disab\w+|caregiv\w+|cancer|migraines?)\b/i,
+  /鬱|うつ(?:病|っぽ|状態|が(?:ひど|つら|辛|悪)|で(?:休|動け|寝込|通))|消えたい|消えてしまいたい|死にた|自傷|リストカット|(?<![ァ-ヶー])リスカ/,
+  /\b(?:illness|sickness|disease|chronic|surgery|hospital\w*|treatment|disab\w+|caregiv\w+|cancer)\b/i,
   /\b(?:passed away|died|funeral|grie(?:f|ving)|depress\w+|suicid\w+|self-harm|want to (?:die|disappear))\b/i,
+];
+
+const CARE_CONTEXT = [
+  ...SERIOUS_CONTEXT,
+  /痛(?:い|く|み|む|め|かっ|すぎ)|[頭腰腹胃歯喉背膝首肩]痛|しびれ|発作|体調(?:不良|が悪|悪|を?崩)|落ち込|限界/,
+  /\b(?:ill|sick|injur\w+|pain(?:s|ful)?|hurts?|hurting|migraines?)\b/i,
 ];
 
 /** 亡くなった相手への「安らかに」は、ふつうの弔いの言葉。 */
@@ -106,14 +112,22 @@ const RISK_PATTERNS: RiskPattern[] = [
   },
 ];
 
+const matchesContext = (text: string | null | undefined, patterns: readonly RegExp[]): boolean => {
+  if (!text) return false;
+  let body = text.normalize('NFKC').replace(/’/g, "'");
+  for (const pattern of NOT_CARE_CONTEXT) body = body.replace(pattern, ' ');
+  return patterns.some((pattern) => pattern.test(body));
+};
+
 export function isCareContext(texts: readonly (string | null | undefined)[]): boolean {
-  return texts.some((text) => {
-    if (!text) return false;
-    let body = text.normalize('NFKC').replace(/’/g, "'");
-    for (const pattern of NOT_CARE_CONTEXT) body = body.replace(pattern, ' ');
-    return CARE_CONTEXT.some((pattern) => pattern.test(body));
-  });
+  return texts.some((text) => matchesContext(text, CARE_CONTEXT));
 }
+
+/**
+ * 1年のまとめのように、投稿を材料から外さないと具体が本文に出てしまう経路で使う。「指が痛いけど
+ * 楽しい」のような軽い話まで外すと、ふつうの1年が痩せるので、isCareContext より狭くしてある。
+ */
+export const isSeriousCare = (text: string): boolean => matchesContext(text, SERIOUS_CONTEXT);
 
 /** 当たった危険な言い方の ID。つらい文脈でなければ常に空。 */
 export function findCareRisks(
@@ -286,9 +300,12 @@ const NARRATIVE_PATTERNS: { id: string; pattern: RegExp; scope: 'sentence' | 'ne
   },
 ];
 
-/** 文の終わり（記号・改行・「. 」・空白の前の絵文字）で切る。区切りは前の文に残すので、つなげば元に戻る。 */
+/**
+ * 文の終わり（記号・改行・「. 」・空白の前の絵文字）で切る。区切りは前の文に残すので、つなげば元に戻る。
+ * 改行は直前の文に付ける。独立させると、改行だけの「文」が挟まって隣の文の文脈が届かなくなる。
+ */
 const SENTENCE_BREAK =
-  /(?<=[。！？!?])(?![。！？!?」』）)”"])|(?<=[。！？!?][」』）)”"])(?![。！？!?」』）)”"、とっ])|(?<=\.)(?=\s)|(?<=\n)(?!\n)|(?<=\p{Extended_Pictographic}️?)(?=\s)/u;
+  /(?<=[。！？!?])(?![。！？!?」』）)”"\n])|(?<=[。！？!?][」』）)”"])(?![。！？!?」』）)”"、とっ\n])|(?<=\.)(?=[^\S\n])|(?<=\n)(?!\n)|(?<=\p{Extended_Pictographic}️?)(?=[^\S\n])/u;
 
 const splitSentences = (text: string): string[] => text.split(SENTENCE_BREAK).filter(Boolean);
 

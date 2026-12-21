@@ -136,6 +136,15 @@ const NARRATIVE_CLOSING_JA =
 const NARRATIVE_CLOSING_EN =
   "- If the material has no painful topic, ignore this section and write as brightly as usual. Events inside fiction or games do not count. Never mention this section in the output.";
 
+/**
+ * つらい話の投稿を材料から外したときに、`own` へ足す1行。外しただけだと、つらかった1年を
+ * 「穏やかな1年だったね」と書いてしまう。
+ */
+export const careOmittedRule = (japanese: boolean): string =>
+  japanese
+    ? "材料から、本人のつらい話の投稿を外してあります。何があったかを推測せず、「穏やかだった」「楽しい日ばかりだった」とも決めつけないこと。触れるなら「しんどい日もあったね」のように、静かに一言だけにすること。"
+    : 'Some posts about the person\'s painful topics were left out of the material. Do not guess what happened, and do not claim the time was peaceful or all fun. If you touch on it, use one quiet phrase such as "there were hard days too."';
+
 export function careNarrativeRules(japanese: boolean, own: readonly string[] = []): string {
   return [
     japanese ? narrativeRulesJa : narrativeRulesEn,

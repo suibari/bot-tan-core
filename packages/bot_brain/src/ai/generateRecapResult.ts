@@ -1,8 +1,8 @@
 
 import { UserInfoGemini } from "@bsky-affirmative-bot/shared-configs";
 import { generateSingleResponse } from "./util.js";
-import { isCareContext, withNarrativeCareGuard } from "./careGuard.js";
-import { careNarrativeRules } from "./careRules.js";
+import { isCareContext, isSeriousCare, withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules, careOmittedRule } from "./careRules.js";
 
 export async function generateRecapResult(userinfo: UserInfoGemini) {
   const japanese = userinfo.langStr === "日本語";
@@ -10,24 +10,26 @@ export async function generateRecapResult(userinfo: UserInfoGemini) {
     route: "recap",
     japanese,
     generate: async (correction) => {
-      const material = correction ? withoutCarePosts(userinfo) : userinfo;
-      return (await generateSingleResponse(buildRecapPrompt(material, correction), material, "BSKY_RECAP")) ?? "";
+      // 深刻な話は最初から渡さない。書き直しでは、痛みや落ち込みのような軽めの話も外す。
+      const material = withoutCarePosts(userinfo, correction ? (text) => isCareContext([text]) : isSeriousCare);
+      const omitted = JSON.stringify(material) !== JSON.stringify(userinfo);
+      return (await generateSingleResponse(buildRecapPrompt(material, correction, omitted), material, "BSKY_RECAP")) ?? "";
     },
     mapText: (text, fn) =>
       fn(text) || (text && (japanese ? "今年もいっしょに過ごしてくれてありがとう！来年もよろしくね" : "Thank you for spending this year with me! See you next year.")),
   });
 }
 
-/** 書き直し用。1年のまとめは投稿が無いと書けないので、つらい話の投稿と言葉だけを外す。 */
-export function withoutCarePosts(userinfo: UserInfoGemini): UserInfoGemini {
+/** 1年のまとめは投稿が無いと書けないので、つらい話の投稿と言葉だけを外す。 */
+export function withoutCarePosts(userinfo: UserInfoGemini, isCare: (text: string) => boolean): UserInfoGemini {
   return {
     ...userinfo,
-    postOnMonth: userinfo.postOnMonth?.map((posts) => posts.filter((post) => !isCareContext([post]))),
-    topWords: userinfo.topWords?.filter((word) => !isCareContext([word])),
+    postOnMonth: userinfo.postOnMonth?.map((posts) => posts.filter((post) => !isCare(post))),
+    topWords: userinfo.topWords?.filter((word) => !isCare(word)),
   };
 }
 
-export const buildRecapPrompt = (userinfo: UserInfoGemini, correction?: string) => {
+export const buildRecapPrompt = (userinfo: UserInfoGemini, correction?: string, omitted = false) => {
   const extra = correction ? `\n${correction}\n` : "";
   return userinfo.langStr === "日本語" ?
     `ユーザの今年の振り返りをしてください。
@@ -43,6 +45,7 @@ export const buildRecapPrompt = (userinfo: UserInfoGemini, correction?: string) 
 ${careNarrativeRules(true, [
   "つらい話が多い月は、その月のほかの話題を選ぶこと。無ければその月は書かなくてよい。",
   "病気や症状を表す言葉を「よく使う言葉」に選ばないこと。来年の抱負に、治すことや、つらさに耐えることを掲げないこと。",
+  ...(omitted ? [careOmittedRule(true)] : []),
 ])}
 ${extra}
 以下がユーザ名およびポスト、いいねしたポストです。
@@ -76,6 +79,7 @@ Generate the review results based on the following elements:
 ${careNarrativeRules(false, [
   "For a month that was mostly painful, choose another topic from that month, or leave the month out.",
   "Never pick a word for an illness or symptom as a frequently used word. Never make healing or enduring pain a resolution for next year.",
+  ...(omitted ? [careOmittedRule(false)] : []),
 ])}
 ${extra}
 Below are the user name, posts, and posts they liked.

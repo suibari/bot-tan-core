@@ -5,8 +5,8 @@ import {
 import { assertSourcedUrls, createUrlAllowance } from "./urlGuard.js";
 import { rejectChronicleTone } from "./generateChronicleMonth.js";
 import { generateContentWithRetry } from "./util.js";
-import { withNarrativeCareGuard } from "./careGuard.js";
-import { careNarrativeRules } from "./careRules.js";
+import { isSeriousCare, withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules, careOmittedRule } from "./careRules.js";
 
 /**
  * ふりかえりの botたんの総評（nagi_client openspec SEASON-05）。
@@ -41,6 +41,8 @@ export interface WrappedReviewInput {
   peakTime: string;
   /** 投稿が少なく、短い一言にするとき。 */
   brief: boolean;
+  /** つらい話の投稿を外した（withoutSeriousExcerpts）。 */
+  careOmitted?: boolean;
 }
 
 export function buildWrappedReviewInstruction(input: WrappedReviewInput): string {
@@ -77,7 +79,10 @@ ${input.displayName} さんの、${input.year}年の Nagi での1年をふりか
 * URL・ハッシュタグ・メンションを書かない。
 ${TONE_RULES_JA}
 
-${careNarrativeRules(input.japanese, WRAPPED_CARE_RULES[input.japanese ? "ja" : "en"])}
+${careNarrativeRules(input.japanese, [
+  ...WRAPPED_CARE_RULES[input.japanese ? "ja" : "en"],
+  ...(input.careOmitted ? [careOmittedRule(input.japanese)] : []),
+])}
 `;
 }
 
@@ -99,6 +104,26 @@ const WRAPPED_CARE_FALLBACK = {
   en: "Thank you for sharing this year with me. Let's spend the next one together too.",
 };
 
+/** 残った抜粋がこれ未満なら、短い一言にする。少ない材料で長く書かせると、推測で埋めてしまう。 */
+const MIN_EXCERPTS_AFTER_OMIT = 3;
+
+/**
+ * つらい話の抜粋と言葉を外す。総評は本人がシェアすると公開される。書かないよう指示するだけでは、
+ * 葬儀や入院の様子を月の流れとして書き写すことが多かった（#366 の評価で、つらい話のあるケースの12/15件）。
+ */
+export function withoutSeriousExcerpts(input: WrappedReviewInput): WrappedReviewInput {
+  const count = (months: WrappedReviewMonth[]) => months.reduce((sum, { excerpts }) => sum + excerpts.length, 0);
+  const months = input.months
+    .map((month) => ({ ...month, excerpts: month.excerpts.filter((text) => !isSeriousCare(text)) }))
+    .filter(({ excerpts }) => excerpts.length > 0);
+  const words = input.words.filter((word) => !isSeriousCare(word));
+  if (count(months) === count(input.months) && words.length === input.words.length) return input;
+  return {
+    ...input, months, words, careOmitted: true,
+    brief: input.brief || count(months) < MIN_EXCERPTS_AFTER_OMIT,
+  };
+}
+
 export function buildWrappedReviewMaterial(input: WrappedReviewInput): string {
   const months = input.months
     .map((m) => {
@@ -118,7 +143,8 @@ ${months}
 </year>`;
 }
 
-export async function generateWrappedReview(input: WrappedReviewInput): Promise<string> {
+export async function generateWrappedReview(original: WrappedReviewInput): Promise<string> {
+  const input = withoutSeriousExcerpts(original);
   return withNarrativeCareGuard({
     route: "wrapped",
     japanese: input.japanese,
