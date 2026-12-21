@@ -1,14 +1,13 @@
 /**
- * 絵文字の解説に添えるヒント（運営・報告者の記入）の扱い（nagi_client #480）。
+ * 運営が作り直しで書いた元ネタ（ヒント）の扱い（nagi_client #480）。
  *
- * ヒントは根拠ではない。使うのは次の4つだけ。
- *   1. 検索語に足す（hintQueryTerms）。
- *   2. 元ネタを特定する指示に「未検証のヒント」として見せる（explainEmoji.ts）。
- *   3. 絵文字の言葉の別の書き方を、裏取りの照合に使う（hintAliases）。
- *      「めいっぱいの祝福をきみに」と「目一杯の祝福を君に」のような表記ゆれだけを認め、作品名は認めない。
- *   4. ヒントに書かれた作品名を、裏取りで調べる候補に加える（namesInHint）。最初の検索の根拠に作品名が
- *      出てこなくても調べられるようにするためで、裏が取れなければ捨てる。
- * ヒントにだけ書かれた名前は、裏が取れるまで「書いてはいけない名前」に入れる（hintNameCandidates）。
+ * 運営が確かめたものとして信じ、検索で裏が取れなくても必ず本文に入れる（2026-12-22 オーナー決定）。使い方は次の4つ。
+ *   1. 書かれた作品名・人物名と種類で、元ネタの文を作る（namesInHint・titlesInHint、explainEmoji.ts）。
+ *      名前を取り出せなければ、書かれた文をそのまま入れる（emojiParts.ts の statedOrigin）。
+ *   2. 検索語に足す（hintQueryTerms）。英語名や正式名を調べるため。
+ *   3. 絵文字の言葉の別の書き方を、照合に使う（hintAliases）。「めいっぱいの祝福をきみに」と「目一杯の祝福を君に」の
+ *      ような表記ゆれだけを認め、作品名は認めない。
+ *   4. 「元ネタなし」と書かれていれば、検索せず、元ネタを書かない（deniesOrigin）。
  */
 
 import { EMOJI_EXPLANATION_PHRASE_MAX } from "@bsky-affirmative-bot/shared-configs";
@@ -130,6 +129,10 @@ const GENERIC =
 
 const isGeneric = (value: string) => length(value.replace(GENERIC, "").replace(/[ぁ-んー\s]/g, "")) < 2;
 
+/** 名前のすぐ後ろで否定されているか（「遊戯王ではなくジョジョ」）。 */
+const denied = (hint: string, name: string) =>
+  new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[』」》]?(?:では|じゃ|とは)(?:な[いく]|ありません|違)`).test(hint);
+
 /** モデルがヒントから抜き出した名前のうち、ヒントにそのまま書かれているもの。 */
 export function namesInHint(
   hint: string,
@@ -137,42 +140,20 @@ export function namesInHint(
   normalize: (value: string) => string,
 ): string[] {
   const whole = normalize(plain(hint));
-  return named.filter((name) => length(normalize(name)) >= 2 && whole.includes(normalize(name)) && !isGeneric(name));
+  return named.filter(
+    (name) =>
+      length(normalize(name)) >= 2 && whole.includes(normalize(name)) && !isGeneric(name) && !denied(plain(hint), name),
+  );
 }
 
-/**
- * ヒントに書かれた、名前かもしれない言葉。裏が取れるまで解説に書かせない。
- * named はモデルがヒントから抜き出した名前（ヒントにそのまま書かれているものだけを採る）。
- */
-export function hintNameCandidates(
-  hint: string,
-  named: readonly string[],
-  normalize: (value: string) => string,
-): string[] {
-  const fromModel = namesInHint(hint, named, normalize);
-  const fromText = hintSegments(hint).filter((segment) => length(normalize(segment)) >= 3);
-  const seen = new Set<string>();
-  return [...fromModel, ...fromText].filter((name) => {
-    const key = normalize(name);
-    if (seen.has(key) || isGeneric(name)) return false;
-    seen.add(key);
-    return true;
-  });
-}
+/** ヒントに『』《》で書かれた題名。モデルが作品名を挙げなかったときに使う。 */
+export const titlesInHint = (hint: string): string[] =>
+  [...plain(hint).matchAll(/『([^『』]+)』|《([^《》]+)》/g)]
+    .map((match) => (match[1] ?? match[2]).trim())
+    .filter((title) => title && !denied(plain(hint), title));
 
-/**
- * 言葉が、裏の取れた名前とふつうの語だけでできているか（「水星の魔女の最終話」）。
- * 裏の取れた題名に続けて書ける言い方まで禁じないために見る。
- */
-export function coveredByNames(value: string, verified: readonly string[]): boolean {
-  let rest = value.normalize("NFKC");
-  for (const name of verified) {
-    const target = name.normalize("NFKC");
-    let common = "";
-    for (let i = 0; i < rest.length; i++)
-      for (let j = i + common.length + 1; j <= rest.length && target.includes(rest.slice(i, j)); j++)
-        common = rest.slice(i, j);
-    if (length(common) >= 3) rest = rest.replace(common, "");
-  }
-  return rest !== value.normalize("NFKC") && isGeneric(rest);
-}
+/** 「元ネタなし」「特になし」とだけ書かれているか。 */
+export const deniesOrigin = (hint: string): boolean =>
+  /^(?:元ネタ|由来)?(?:は|[:：])?(?:特に|とくに)?(?:な[しい]|無[しい]|ありません|不明|none)$/i.test(
+    plain(hint).replace(/[\s。.、,!?]+/g, ""),
+  );

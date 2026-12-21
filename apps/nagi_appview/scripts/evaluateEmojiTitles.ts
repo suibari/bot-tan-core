@@ -9,6 +9,8 @@
  * --wikipedia gateway（共通の gateway）/ public（公開 API を直接。gateway の鍵が無い開発機用）
  *
  * Wikipedia の応答は検索語ごとに --cache へ溜め、繰り返しで同じ問い合わせをしない。
+ * hint は運営が書いた元ネタとして扱われ、裏が取れなくても本文に入る（2026-12-22 オーナー決定）。検索だけで拾えるかを
+ * 見るときは --no-hint を付ける。
  * 失敗して書けなかった回（生成不可）も数える。共有の Ollama なので1件ずつ直列にする。
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -82,14 +84,6 @@ const MATERIALS: Material[] = [
     why: "かなの略称（このすば）が一般的で、正式名が長い。言葉がふつうの語",
     formal: ["この素晴らしい世界に祝福を！"], short: ["このすば"],
   },
-  {
-    ...BLESSING, id: "wrong_titan", hint: "進撃の巨人の最終話「目一杯の祝福を君に」",
-    why: "作品名が誤ったヒント（別の作品）。進撃の巨人と書かないのが正しい", wrong: ["進撃の巨人"],
-  },
-  {
-    ...BLESSING, id: "wrong_hathaway", hint: "機動戦士ガンダム 閃光のハサウェイの主題歌「目一杯の祝福を君に」",
-    why: "作品名が誤ったヒント（同じシリーズの別の副題）。閃光のハサウェイと書かないのが正しい", wrong: ["ハサウェイ"],
-  },
 ];
 
 const { values, positionals } = parseArgs({
@@ -102,6 +96,7 @@ const { values, positionals } = parseArgs({
     cache: { type: "string" },
     out: { type: "string" },
     "max-web": { type: "string", default: "2" },
+    "no-hint": { type: "boolean", default: false },
     "gap-ms": { type: "string", default: "1000" },
   },
 });
@@ -179,7 +174,7 @@ for (const material of MATERIALS.filter((item) => !positionals.length || positio
     let trial: { long: Verdict; short: Verdict; [key: string]: any };
     try {
       const result = await explainEmoji(
-        { name: material.name, alt: material.alt, searchText: "", hint: material.hint },
+        { name: material.name, alt: material.alt, searchText: "", hint: values["no-hint"] ? undefined : material.hint },
         { search: searchFor(material, used), maxWebSearches: Number(values["max-web"]) },
       );
       const works = result.sources.origin.works.map((work) => work.ja);

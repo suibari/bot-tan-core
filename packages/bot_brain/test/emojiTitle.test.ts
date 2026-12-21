@@ -36,8 +36,8 @@ const DRAFT = {
   works: [{ ja: FORMAL, en: "Mobile Suit Gundam: The Witch from Mercury" }],
   people: [],
 };
-const verify = (evidence: EmojiEvidence[], works = DRAFT.works, hintNames: string[] = []) =>
-  verifyOrigin({ ...DRAFT, works }, PHRASE, evidence, { aliases: [ALIAS], hintNames });
+const verify = (evidence: EmojiEvidence[], works = DRAFT.works) =>
+  verifyOrigin({ ...DRAFT, works }, PHRASE, evidence, { aliases: [ALIAS] });
 /** 解説に入る元ネタの文。 */
 const said = (title: string) => `『${title}』のエピソードのタイトルだよ。`;
 
@@ -78,21 +78,21 @@ test("第2段階も、信頼できる辞典1件か別々のサイト2件が要�
   // 裏付けの足りない正式名が根拠にあっても、書いてはいけない。
   assert.equal(originSentence(verify([SAID, blog], [{ ja: SHORT, en: "" }])).ja, said(SHORT));
   assert.equal(verify([SAID, blog, other]).works[0].ja, FORMAL);
-  // 第1段階の片方だけに正式名があっても、別の根拠にはならない。
+  // 言葉と同じページに正式名が書かれていれば、そのまま正式名を使える。
   const a = item(1, "https://a.example/1", "最終回", `『${FORMAL}』の「${ALIAS}」`);
   const b = item(2, "https://b.example.net/1", "最終回", `水星の魔女の「${ALIAS}」`);
-  assert.equal(verify([a, b]).works[0].ja, SHORT);
+  assert.equal(verify([a, b]).works[0].ja, FORMAL);
 });
 
-test("ヒントに正式名があっても、根拠が無ければ書けない", () => {
+test("モデルの挙げた正式名は、根拠が無ければ書けない", () => {
   // 短い題名までの裏は取れているとき。
-  const partial = verify([SAID], [{ ja: SHORT, en: "" }], [FORMAL]);
+  const partial = verify([SAID]);
   assert.deepEqual(partial.works.map((work) => work.ja), [SHORT]);
   assert.ok(partial.rejected.includes(FORMAL));
   // 第1段階も通らないとき。正式名の記事があるだけでは、作品名に触れない。
-  const none = verify([ARTICLE], DRAFT.works, [FORMAL, SHORT]);
+  const none = verify([ARTICLE]);
   assert.deepEqual(none.works, []);
-  assert.ok(none.rejected.includes(FORMAL) && none.rejected.includes(SHORT));
+  assert.ok(none.rejected.includes(FORMAL));
   assert.doesNotMatch(originSentence(none).ja, /水星/);
 });
 
@@ -101,7 +101,7 @@ test("無関係な正式名へは広げない", () => {
     item(id, `https://ja.wikipedia.org/wiki/${id}`, title, snippet);
   // 短い題名を後ろに持たない題名、続編・派生作品。
   for (const title of ["機動戦士ガンダム 閃光のハサウェイ", `${FORMAL} Season2`, `${SHORT}展`, `ガンダム${SHORT}たち`]) {
-    const origin = verify([SAID, wiki(2, title, `『${title}』は、作品である。`)], [{ ja: SHORT, en: "" }], [title]);
+    const origin = verify([SAID, wiki(2, title, `『${title}』は、作品である。`)], [{ ja: SHORT, en: "" }]);
     assert.deepEqual(origin.works.map((work) => work.ja), [SHORT], title);
     assert.equal(originSentence(origin).ja, said(SHORT), title);
   }
@@ -248,7 +248,7 @@ test("言葉の照合は、離れた所にある断片を合わせて一致に�
   assert.equal(mentionsPhrase("ジョジョの「スゴ味」があるッ！という台詞", "スゴ味があるッ！"), true);
 });
 
-test("運営がヒントで示して裏の取れた作品名は、別の裏の取れた題名より優先して書く", () => {
+test("運営が元ネタとして書いた作品名は、別の裏の取れた題名より優先して書く", () => {
   const origin = verify([SAID, ARTICLE]);
   const song = { ja: "祝福", evidence: [1] };
   const formal = origin.works[0];
@@ -263,7 +263,7 @@ test("別の長い題名の一部としてだけ書かれた名前は、裏が�
     item(2, "https://news.example/1", "最終回", `『${FORMAL}』Season2の「${ALIAS}」が放送されました`),
   ];
   const wrong = "機動戦士ガンダム 閃光のハサウェイ";
-  const origin = verify(evidence, [{ ja: wrong, en: "" }, { ja: FORMAL, en: "" }], [wrong]);
+  const origin = verify(evidence, [{ ja: wrong, en: "" }, { ja: FORMAL, en: "" }]);
   assert.deepEqual(origin.works.map((work) => work.ja), [FORMAL]);
   assert.deepEqual(verify(evidence, [{ ja: "機動戦士ガンダム", en: "" }]).works, []);
   assert.ok(origin.rejected.includes(wrong));

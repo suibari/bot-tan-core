@@ -37,7 +37,7 @@ export function normalizeForMatch(value: string): string {
     .toLowerCase()
     .replace(/[ァ-ヶ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60))
     .replace(/[ぁぃぅぇぉっゃゅょゎ]/g, (ch) => LARGE_KANA[SMALL_KANA.indexOf(ch)])
-    .replace(/[\s・☆★!?、。,.:;"'“”‘’「」『』()\[\]【】〜~ー―‐\-_/]/g, "");
+    .replace(/[\s・☆★♪♫♡♥※*!?、。,.:;"'“”‘’「」『』()\[\]【】〜~ー―‐\-_/]/g, "");
 }
 
 const bigrams = (value: string): Set<string> => {
@@ -62,7 +62,7 @@ export const overlap = (text: string, phrase: string): number => {
  * 2文字組の6割以上がまとまってあるとき。文章全体で数えると、「スターバースト・ストリーム」が、別々の所に
  * 「バースト」「エクストリーム」「スタジアム」を含むベイブレードの記事に当たってしまう。
  */
-export function mentionsPhrase(text: string, phrase: string): boolean {
+export function mentionsPhrase(text: string, phrase: string, threshold = 0.6): boolean {
   const target = normalizeForMatch(phrase);
   if (!target) return false;
   const haystack = [...normalizeForMatch(text)];
@@ -71,8 +71,34 @@ export function mentionsPhrase(text: string, phrase: string): boolean {
   if (size < 3) return false;
   const width = Math.ceil(size * 1.5) + 2;
   for (let start = 0; start === 0 || start + width <= haystack.length; start++)
-    if (overlap(haystack.slice(start, start + width).join(""), phrase) >= 0.6) return true;
+    if (overlap(haystack.slice(start, start + width).join(""), phrase) >= threshold) return true;
   return false;
+}
+
+/** これより短い言葉は、別の長い言葉の一部として偶然出てくる（正規化後の字数）。 */
+const SPECIFIC_LENGTH = 7;
+const DELIMITER = /[\s「」『』"“”'‘’()（）\[\]【】《》〈〉、。,.!?…・|｜/:;~〜\-–—]+/;
+/** 言葉の後ろに続いてよいもの（正規化後）。「大丈夫だ、問題ない」の「だ」や「おけまる」の「まる」は別の言葉。 */
+const AFTER_WORD = /^(?:とは|という|つて|は|が|を|も|構文|の(?:もとねた|元ねた|意味|由来|語源|使い方|せりふ|台詞|名言|略))/;
+
+/** 言葉が、別の長い言葉の一部ではなく、それだけで書かれているか。 */
+function standsAlone(text: string, target: string): boolean {
+  const parts = text.normalize("NFKC").split(DELIMITER).map(normalizeForMatch).filter(Boolean);
+  return parts.some((_, start) => {
+    let joined = "";
+    for (let i = start; i < parts.length && joined.length < target.length; i++) joined += parts[i];
+    return joined === target || (joined.startsWith(target) && AFTER_WORD.test(joined.slice(target.length)));
+  });
+}
+
+/**
+ * このページの題名か抜粋に、絵文字の言葉が書かれているか。元ネタを1ページで認める条件なので、mentionsPhrase より厳しい。
+ * 短い言葉（「大丈夫」「おけ」）はそれだけで書かれているとき、長い言葉はそのままか、ほぼ同じ（8割以上）形であるとき。
+ */
+export function quotesPhrase(text: string, phrase: string): boolean {
+  const target = normalizeForMatch(phrase);
+  if (target.length < 2) return false;
+  return target.length < SPECIFIC_LENGTH ? standsAlone(text, target) : mentionsPhrase(text, phrase, 0.8);
 }
 
 export const containsName = (text: string, name: string): boolean => {

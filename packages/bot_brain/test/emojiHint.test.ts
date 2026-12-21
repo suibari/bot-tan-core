@@ -9,7 +9,7 @@ import {
   type EmojiEvidence,
   type EmojiSearchHit,
 } from "../src/ai/explainEmoji.js";
-import { coveredByNames, hintAliases, hintNameCandidates, hintQueryTerms } from "../src/ai/emojiHint.js";
+import { deniesOrigin, hintAliases, hintQueryTerms, namesInHint, titlesInHint } from "../src/ai/emojiHint.js";
 
 const PHRASE = "めいっぱいの祝福をきみに";
 const ALIAS = "目一杯の祝福を君に";
@@ -45,19 +45,13 @@ test("検索に足す言葉は記号・URL・メンションを落とし、短�
   assert.equal([...hintQueryTerms("あ".repeat(500))].length, 80);
 });
 
-test("ヒントの名前らしい言葉だけを拾い、ふつうの語は拾わない", () => {
-  const names = hintNameCandidates("アニメの名言。銀魂のセリフ", ["銀魂", "ヒントに無い名前"], normalizeForMatch);
-  assert.deepEqual(names, ["銀魂", "銀魂のセリフ"]);
-  assert.deepEqual(hintNameCandidates("ネットスラングの絵文字です", [], normalizeForMatch), []);
-});
-
-test("裏の取れた題名とふつうの語だけの言い方は禁じない", () => {
-  const verified = ["機動戦士ガンダム 水星の魔女"];
-  assert.equal(coveredByNames("水星の魔女の最終話", verified), true);
-  assert.equal(coveredByNames("機動戦士ガンダム", verified), true);
-  assert.equal(coveredByNames("水星の魔女のスレッタ", verified), false);
-  assert.equal(coveredByNames("YOASOBI", verified), false);
-  assert.equal(coveredByNames("最終話", verified), false);
+test("運営の記入からは、そのまま書かれている名前だけを採り、ふつうの語と否定された名前は採らない", () => {
+  const names = (hint: string, named: string[]) => namesInHint(hint, named, normalizeForMatch);
+  assert.deepEqual(names("アニメの名言。銀魂のセリフ", ["銀魂", "ヒントに無い名前", "アニメ"]), ["銀魂"]);
+  assert.deepEqual(names("遊戯王ではなくジョジョの奇妙な冒険", ["遊戯王", "ジョジョの奇妙な冒険"]), ["ジョジョの奇妙な冒険"]);
+  assert.deepEqual(titlesInHint("『鋼の絆物語』の決めゼリフ。『遊戯王』ではない"), ["鋼の絆物語"]);
+  for (const none of ["元ネタなし", "特になし。", "元ネタはありません", "なし"]) assert.equal(deniesOrigin(none), true, none);
+  for (const some of ["名無しの権兵衛", "『なし』という曲", HINT]) assert.equal(deniesOrigin(some), false, some);
 });
 
 test("ヒント付きでは2回目検索を打ち切らない。Web 検索は最大2回のまま", async () => {
@@ -93,14 +87,12 @@ test("ヒント付きでは2回目検索を打ち切らない。Web 検索は最
   assert.equal(plain.webSearches, 1);
 });
 
-test("別の書き方で照合しても、必要な根拠の数は変わらない", () => {
+test("別の書き方でも、名前が同じページに無ければ裏が取れたことにしない", () => {
   const blog = item(1, "https://blog.example/1", "水星の魔女 感想", `最終話「${ALIAS}」を見た`);
-  const other = item(2, "https://other.example.net/1", "水星の魔女 考察", `「${ALIAS}」の意味`);
   const wiki = item(3, "https://ja.wikipedia.org/wiki/x", "機動戦士ガンダム 水星の魔女", `第24話「${ALIAS}」`);
   assert.equal(verifyName("水星の魔女", PHRASE, [wiki]), undefined);
   assert.deepEqual(verifyName("水星の魔女", PHRASE, [wiki], [ALIAS]), [3]);
-  assert.equal(verifyName("水星の魔女", PHRASE, [blog], [ALIAS]), undefined);
-  assert.deepEqual(verifyName("水星の魔女", PHRASE, [blog, other], [ALIAS]), [1, 2]);
+  assert.deepEqual(verifyName("水星の魔女", PHRASE, [blog], [ALIAS]), [1]);
   // 言葉の一部と同じ名前（祝福）は、言葉の外にも書かれていなければ裏が取れたことにしない。
   assert.equal(verifyName("祝福", PHRASE, [wiki], [ALIAS]), undefined);
 });
@@ -108,22 +100,6 @@ test("別の書き方で照合しても、必要な根拠の数は変わらな�
 const DRAFT = {
   hasOrigin: true, summaryEn: "", kindJa: "アニメの最終話の題名", kindEn: "", people: [],
 };
-
-test("ヒントにしか無い作品名は、モデルが作品名として挙げても、説明にだけ書いても捨てる", () => {
-  const unrelated = [item(1, "https://ja.wikipedia.org/wiki/y", "祝福", "祝福とは、幸福を祈ること。")];
-  const names = hintNameCandidates("水星の魔女", [], normalizeForMatch);
-  for (const works of [[{ ja: "水星の魔女" }], []]) {
-    const origin = verifyOrigin(
-      { ...DRAFT, summaryJa: "水星の魔女の最終話の題名。祝福とは幸福を祈ること。", works },
-      PHRASE,
-      unrelated,
-      { aliases: [ALIAS], hintNames: names },
-    );
-    assert.deepEqual(origin.works, []);
-    assert.deepEqual(origin.rejected, ["水星の魔女"]);
-    assert.equal(origin.summaryJa, "");
-  }
-});
 
 /** 段階をつないで流し、Ollama へ送った内容を返す。 */
 async function run(
@@ -161,12 +137,14 @@ const BLESSING_ORIGIN = {
   works: [{ ja: "機動戦士ガンダム 水星の魔女" }], people: [], evidence: [1],
 };
 /** 部品には、裏の取れていないかもしれない作品名をわざと書かせる。 */
+const MEANING = { characters: [], meaning_ja: "たくさん祝う気持ちの言葉だよ。", meaning_en: "It means many blessings to you." };
 const PARTS = {
+  ...MEANING,
   usage_ja: "機動戦士ガンダム 水星の魔女が好きなときに使ってね。門出や記念日を祝いたいときに使ってね。",
   usage_en: "Use it to celebrate a new start or a special day.",
   comment_ja: "", comment_en: "",
 };
-const GENERAL = "門出や記念日を祝いたいときに使ってね。";
+const GENERAL = `${MEANING.meaning_ja}門出や記念日を祝いたいときに使ってね。`;
 
 test(":blessing: の表記ゆれは、ヒントが無ければ作品名を書けず、ヒントで照合できれば書ける", async (t) => {
   // ヒントなし：根拠は「目一杯の…」と書いているので、言葉と結び付かない。
@@ -176,20 +154,21 @@ test(":blessing: の表記ゆれは、ヒントが無ければ作品名を書け
   assert.deepEqual(general.sources.droppedParts, ["usage_ja:unverified-name"]);
   t.mock.restoreAll();
 
-  const hinted = await run(t, { hint: HINT, hits: BLESSING_HITS, origin: { ...BLESSING_ORIGIN, hint_names: ["機動戦士ガンダム 水星の魔女", "YOASOBI", "祝福"] } });
+  const hinted = await run(t, {
+    hint: HINT, hits: BLESSING_HITS,
+    origin: { ...BLESSING_ORIGIN, hint_works: ["機動戦士ガンダム 水星の魔女"], hint_people: [], hint_en: "It comes from the finale." },
+  });
   const result = await hinted.result;
   assert.deepEqual(result.sources.origin.works.map((work) => work.ja), ["機動戦士ガンダム 水星の魔女"]);
-  assert.match(result.short.ja, /^『機動戦士ガンダム 水星の魔女』のエピソードのタイトルだよ。/);
+  assert.match(result.short.ja, /『機動戦士ガンダム 水星の魔女』のエピソードのタイトルだよ。$/);
   assert.deepEqual(result.sources.aliases, [ALIAS]);
-  // 裏の取れない YOASOBI は、ヒントにあっても書かせない。
-  assert.ok(result.sources.origin.rejected.includes("YOASOBI"));
   assert.equal(result.sources.webSearches, 2);
-  const [phrase, origin, ...writing] = hinted.bodies.map((body) => body.messages.map((m: any) => m.content).join("\n"));
-  // 言葉を決める段と書く段には、ヒントを渡さない。
-  assert.doesNotMatch(phrase, /ヒント/);
-  for (const body of writing) assert.doesNotMatch(body, /ヒント/);
-  assert.match(origin, /運営\/報告者からのヒント（未検証。根拠で確かめられた場合だけ採用）: 機動戦士ガンダム/);
+  const [phrase, origin, writing] = hinted.bodies.map((body) => body.messages.map((m: any) => m.content).join("\n"));
+  // 言葉を決める段には渡さない（言葉が作品名に置き換わる）。
+  assert.doesNotMatch(phrase, /水星の魔女/);
+  assert.match(origin, /運営が書いた元ネタ: 機動戦士ガンダム/);
   assert.match(origin, new RegExp(`表記の別の書き方: ${ALIAS}`));
+  assert.match(writing, /元ネタ（運営が確かめた事実/);
 });
 
 test("作品名は空白の後ろの部分でも裏を取る（機動戦士ガンダム 水星の魔女）", () => {
@@ -232,41 +211,49 @@ test(":blessing: ヒント付きで、根拠が副題だけでも解説まで通
   const hinted = await run(t, {
     hint: HINT,
     hits,
-    origin: { ...BLESSING_ORIGIN, hint_names: ["機動戦士ガンダム 水星の魔女", "YOASOBI", "祝福"] },
+    origin: { ...BLESSING_ORIGIN, hint_works: ["機動戦士ガンダム 水星の魔女"], hint_people: [], hint_en: "" },
   });
   const result = await hinted.result;
-  assert.deepEqual(result.sources.origin.works.map((work) => work.ja), ["水星の魔女"]);
+  // 根拠は短い題名だけでも、運営の書いた題名のまま書く。
+  assert.deepEqual(result.sources.origin.works.map((work) => work.ja), ["機動戦士ガンダム 水星の魔女"]);
   assert.equal(result.sources.webSearches, 2);
-  assert.match(result.long.ja, /『水星の魔女』/);
+  assert.match(result.long.ja, /『機動戦士ガンダム 水星の魔女』/);
 });
 
-test("ヒントが誤っていれば、その作品名は外れ、残りの部品で公開する", async (t) => {
-  const wrong = "進撃の巨人のセリフ";
-  const hits = [{ title: "祝福の意味", url: "https://kotobank.jp/w", snippet: "祝福は、幸福を祈ること。" }];
-  const origin = {
-    has_origin: true, origin_ja: "進撃の巨人のセリフ", origin_en: "", kind_ja: "漫画のセリフ", kind_en: "",
-    works: [], people: [], evidence: [], hint_names: ["進撃の巨人"],
-  };
-  const parts = { ...PARTS, usage_ja: `進撃の巨人のセリフを言いたいときに使ってね。${GENERAL}` };
-  const result = await (await run(t, { hint: wrong, hits, origin, parts })).result;
-  assert.equal(result.long.ja, GENERAL);
-  assert.deepEqual(result.sources.origin.works, []);
-  assert.equal(result.sources.webSearches, 2);
+/** 運営の記入だけがあり、検索では何も見つからないとき。 */
+const FOUND_NOTHING = {
+  has_origin: false, origin_ja: "", origin_en: "", kind_ja: "", kind_en: "", works: [], people: [], evidence: [],
+  hint_works: [], hint_people: [], hint_en: "",
+};
+
+test("運営が書いた元ネタは、検索で裏が取れなくても本文に入る", async (t) => {
+  const origin = { ...FOUND_NOTHING, works: [{ ja: "検索で拾った別作品" }], hint_works: ["鋼の絆物語", "記入に無い作品"], hint_people: ["ナギ"] };
+  const { result } = await run(t, { hint: "鋼の絆物語のナギの決めゼリフ", hits: [], origin });
+  const { short, long, sources } = await result;
+  for (const text of [short.ja, long.ja]) assert.match(text, /『鋼の絆物語』のナギの決めゼリフだよ。/);
+  for (const text of [short.en, long.en]) assert.match(text, /It's a signature line from "鋼の絆物語"\./);
+  assert.doesNotMatch(JSON.stringify([short, long]), /別作品|記入に無い/);
+  assert.equal(sources.webSearches, 2);
 });
 
-test("最初の根拠に作品名が無くても、ヒントの作品名を候補として調べ、記事で裏が取れたときだけ書く", async (t) => {
-  // 曲の記事だけが見つかり、モデルは作品名を挙げられなかった（2026-12-21 の試行）。
-  const hits = [{ title: "祝福", url: "https://ja.wikipedia.org/wiki/s", snippet: `末尾のフレーズ「${ALIAS}」` }];
-  const formal = "機動戦士ガンダム 水星の魔女";
-  const origin = { ...BLESSING_ORIGIN, origin_ja: "曲の末尾のフレーズ", works: [], hint_names: [formal], hint_works: [formal, "ヒントに無い作品"] };
-  const wiki = {
-    [`${ALIAS} 水星の魔女`]: [{ title: formal, url: "https://ja.wikipedia.org/wiki/g", snippet: `最終回「${ALIAS}」『${formal}』公式サイト` }],
-  };
-  const found = await (await run(t, { hint: HINT, hits, wiki, origin })).result;
-  assert.deepEqual(found.sources.origin.works.map((work) => work.ja), [formal]);
-  assert.equal(found.sources.webSearches, 2);
-  t.mock.restoreAll();
-  // 記事が見つからなければ、ヒントに書いてあっても書けない。
-  const missing = await (await run(t, { hint: HINT, hits, origin })).result;
-  assert.doesNotMatch(JSON.stringify([missing.short, missing.long]), /水星の魔女/);
+test("運営の元ネタから名前を取り出せなければ、書かれた文をそのまま入れる", async (t) => {
+  const { result } = await run(t, {
+    hint: "昔の手書き掲示板で流行ったあいさつ", hits: [],
+    origin: { ...FOUND_NOTHING, hint_en: "It comes from a greeting on old hand-drawn boards." },
+  });
+  const { short } = await result;
+  assert.match(short.ja, /元ネタは、昔の手書き掲示板で流行ったあいさつだよ。/);
+  assert.match(short.en, /It comes from a greeting on old hand-drawn boards\./);
+});
+
+test("運営が「元ネタなし」と書けば、検索も特定もせず、元ネタを書かない", async (t) => {
+  const { result, bodies, queries } = await run(t, { hint: "元ネタなし", hits: BLESSING_HITS, origin: BLESSING_ORIGIN, parts: { ...PARTS, usage_ja: "祝いたいときに使ってね。" } });
+  assert.equal((await result).short.ja, `${MEANING.meaning_ja}祝いたいときに使ってね。`);
+  assert.deepEqual(queries, []);
+  assert.equal(bodies.length, 2);
+});
+
+test("運営が書いた元ネタでも、安全判定は通す", async (t) => {
+  const { result } = await run(t, { hint: "下ネタのセリフ", hits: [], origin: FOUND_NOTHING });
+  assert.ok((await result).findings.length > 0);
 });
