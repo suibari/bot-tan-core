@@ -8,15 +8,15 @@
  *   pnpm --filter nagi-appview emoji:explanations --all                # 却下・作り直し・承認済みも含める
  *   pnpm --filter nagi-appview emoji:explanations --approve <uri>      # 公開する（止めた解説をそのまま出す）
  *   pnpm --filter nagi-appview emoji:explanations --reject <uri>       # 公開しない（解説なしのまま。同じ画像では作り直さない）
- *   pnpm --filter nagi-appview emoji:explanations --regenerate <uri> [--hint "元ネタ"]
+ *   pnpm --filter nagi-appview emoji:explanations --regenerate <uri> [--phrase "正しい言葉"] [--hint "元ネタ"]
  *                                                                      # 作り直す（Web 検索を最大2回使う）。公開中の解説なら、外して作り直す。
- *                                                                      # --hint は元ネタのヒント（言葉と合わせて500文字まで）
- *                                                                      # --words は絵文字の言葉の元の表記（40文字まで）。表記ゆれとして照合に使う
+ *                                                                      # --hint は元ネタのヒント（500文字まで）。元の表記は「」で囲む
+ *                                                                      # --phrase は絵文字の正しい言葉（40文字まで）。画像の文字の読み違いを直す・別の表記を使う
  *
  * 解説を書けなかった絵文字（解説なし）:
  *   pnpm --filter nagi-appview emoji:explanations --unexplained        # 自動ではもう書かないものの一覧（通知より前に打ち切ったものも出る）
  *   pnpm --filter nagi-appview emoji:explanations --unexplained --all  # 順番待ち・再試行待ち・画像の読み取り待ちも含める
- *   pnpm --filter nagi-appview emoji:explanations --regenerate <uri> [--words "元の表記"] [--hint "元ネタ"]
+ *   作り直しは上と同じ --regenerate（--phrase・--hint も使える）
  *
  * 利用者から報告が届いた解説（公開したまま）:
  *   pnpm --filter nagi-appview emoji:explanations --reported           # 報告の一覧（理由ごとの人数）
@@ -24,7 +24,6 @@
  *   pnpm --filter nagi-appview emoji:explanations --withdraw <uri>     # 取り下げる（解説なしにし、却下として残す。書き直すなら続けて --regenerate）
  */
 import { client } from "@bsky-affirmative-bot/database";
-import { composeExplanationHint, EMOJI_EXPLANATION_WORDS_MAX } from "@bsky-affirmative-bot/shared-configs";
 import {
   approveHeldExplanation,
   listHeldExplanations,
@@ -33,29 +32,33 @@ import {
   regenerateUnexplainedEmoji,
   rejectHeldExplanation,
   totalSearchBudget,
+  type RegenerationNotes,
   type ReviewOutcome,
 } from "../src/services/emojiExplanationReview.js";
 import {
   dismissExplanationReports,
   listReportedExplanations,
   parseExplanationHint,
+  parseExplanationPhrase,
   regenerateReportedExplanation,
   withdrawReportedExplanation,
 } from "../src/services/emojiExplanationReports.js";
 
-/** 値を取るフラグを args から抜き取る（値がほかのフラグや URI と混ざらないように）。 */
-const args = process.argv.slice(2);
-function option(name: string): string | undefined {
-  const index = args.indexOf(name);
+const USAGE = 'Usage: --regenerate <at://...> [--phrase "正しい言葉"] [--hint "元ネタ"]';
+/** 値に「--approve」などと書かれていても操作と取り違えないよう、値の位置を覚えておく。 */
+const valueIndexes = new Set<number>();
+function optionValue(name: string): string | undefined {
+  const index = process.argv.indexOf(name);
   if (index < 0) return undefined;
-  const [, value] = args.splice(index, 2);
-  if (!value) throw new Error('Usage: --regenerate <at://...> [--words "元の表記"] [--hint "元ネタ"]');
+  const value = process.argv[index + 1];
+  if (!value || value.startsWith("--") || !process.argv.includes("--regenerate")) throw new Error(USAGE);
+  valueIndexes.add(index + 1);
   return value;
 }
-const words = option("--words");
-if (words && words.length > EMOJI_EXPLANATION_WORDS_MAX)
-  throw new Error(`--words は${EMOJI_EXPLANATION_WORDS_MAX}文字までです`);
-const hint = parseExplanationHint(composeExplanationHint({ words, origin: option("--hint") }));
+const notes: RegenerationNotes = {
+  hint: parseExplanationHint(optionValue("--hint")),
+  phrase: parseExplanationPhrase(optionValue("--phrase")),
+};
 
 async function warnIfSearchesExhausted(): Promise<void> {
   const { used, limit, exhausted } = await totalSearchBudget();
@@ -67,10 +70,10 @@ async function warnIfSearchesExhausted(): Promise<void> {
 
 /** 解説なし・確認待ち・却下のものはそのまま、公開中のものは外して作り直す。 */
 async function regenerate(uri: string): Promise<ReviewOutcome> {
-  if ((await regenerateUnexplainedEmoji(uri, hint)) === "done") return "done";
-  const outcome = await regenerateHeldExplanation(uri, hint);
+  if ((await regenerateUnexplainedEmoji(uri, notes)) === "done") return "done";
+  const outcome = await regenerateHeldExplanation(uri, notes);
   if (outcome !== "not-pending") return outcome;
-  return (await regenerateReportedExplanation(uri, hint)) === "done" ? "done" : outcome;
+  return (await regenerateReportedExplanation(uri, notes)) === "done" ? "done" : outcome;
 }
 
 const ACTIONS = {
@@ -89,6 +92,7 @@ const MESSAGES: Record<ReviewOutcome, string> = {
 };
 
 try {
+  const args = process.argv.filter((_, index) => !valueIndexes.has(index));
   const flag = Object.keys(ACTIONS).find((name) => args.includes(name)) as
     | keyof typeof ACTIONS
     | undefined;
@@ -109,6 +113,7 @@ try {
         [
           `${STATES[row.state]}\t${row.name}\t${row.uri}\t検索 ${row.searches}回${row.failedAt ? `\t${row.failedAt}` : ""}`,
           ...row.reasons.map((reason) => `  理由: ${reason}`),
+          ...(row.phrase ? [`  添えた正しい言葉: ${row.phrase}`] : []),
           ...(row.hint ? [`  添えたヒント: ${row.hint.replace(/\s+/g, " ")}`] : []),
         ].join("\n"),
       );

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { composeExplanationHint, splitExplanationHint } from "@bsky-affirmative-bot/shared-configs";
 import {
   explainEmoji,
   gatherEmojiEvidence,
@@ -289,16 +288,4 @@ test("最初の根拠に作品名が無くても、ヒントの作品名を候�
   // 記事が見つからなければ、ヒントに書いてあっても書けない。
   const missing = await run(t, { hint: HINT, hits, origin, ...NAMED });
   await assert.rejects(missing.result, /unverified name 機動戦士ガンダム 水星の魔女/);
-});
-
-test("「言葉」の欄は表記ゆれとして照合に使えるが、作品名や無関係な語は別の書き方にしない", () => {
-  const hint = composeExplanationHint({ words: ALIAS, origin: "水星の魔女" });
-  assert.deepEqual(aliases(hint), [ALIAS]);
-  assert.deepEqual(splitExplanationHint(hint), { words: ALIAS, origin: "水星の魔女" });
-  // 空白や読点を含む言葉・囲みを付けて書いた言葉も、ひとまとまりのまま渡る。
-  const spaced = composeExplanationHint({ words: "『目一杯の 祝福を、君に』", origin: "" });
-  assert.equal(aliases(spaced)[0], "目一杯の 祝福を、君に");
-  assert.deepEqual(aliases(composeExplanationHint({ words: "機動戦士ガンダム" })), []);
-  assert.equal(composeExplanationHint({ words: " ", origin: " " }), "");
-  assert.deepEqual(splitExplanationHint("水星の魔女"), { words: "", origin: "水星の魔女" });
 });

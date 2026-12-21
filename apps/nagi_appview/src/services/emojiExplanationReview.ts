@@ -42,7 +42,12 @@ export type ExplanationReview = {
    * 残るよう、ここに持つ。公開した後・もう一度止めた後も、何を見て書いたかの記録として残す。
    */
   hint?: string;
+  /** 作り直しで運営が書いた正しい言葉（画像の文字の読み違いを直す）。ヒントと同じく記録として残す。 */
+  phrase?: string;
 };
+
+/** 作り直しに運営が添えるもの。どちらも任意。 */
+export type RegenerationNotes = Pick<ExplanationReview, "hint" | "phrase">;
 
 /** 1回の生成で使う Web 検索の最大の回数。 */
 export const SEARCHES_PER_ATTEMPT = 2;
@@ -87,11 +92,15 @@ export async function totalSearchBudget(): Promise<{ used: number; limit: number
   return { used, limit, exhausted: used + SEARCHES_PER_ATTEMPT > limit };
 }
 
-/** 作り直しに使うヒント。今の画像について作り直しを選んだときのものだけ。 */
-export function regenerationHint(review: unknown, cid: string): { regenerating: boolean; hint?: string } {
+/** 作り直しに使うヒントと正しい言葉。今の画像について作り直しを選んだときのものだけ。 */
+export function regenerationNotes(review: unknown, cid: string): { regenerating: boolean } & RegenerationNotes {
   const value = review as ExplanationReview | null;
   if (value?.status !== "regenerate" || value.cid !== cid) return { regenerating: false };
-  return { regenerating: true, ...(value.hint ? { hint: value.hint } : {}) };
+  return {
+    regenerating: true,
+    ...(value.hint ? { hint: value.hint } : {}),
+    ...(value.phrase ? { phrase: value.phrase } : {}),
+  };
 }
 
 /** 解説を確認待ちにする（公開しない）。画像が書いている間に差し替わっていたら書かない。 */
@@ -111,7 +120,7 @@ export async function holdExplanation(
         'sources', ${JSON.stringify(review.sources ?? null)}::jsonb,
         'heldAt', now(),
         'extraSearches', ${extraSearchAllowance}
-      ) || jsonb_strip_nulls(jsonb_build_object('hint', ${review.hint ?? null}::text))`,
+      ) || jsonb_strip_nulls(jsonb_build_object('hint', ${review.hint ?? null}::text, 'phrase', ${review.phrase ?? null}::text))`,
     })
     .where(and(eq(nagiEmojis.uri, uri), eq(nagiEmojis.cid, review.cid)))
     .returning({ uri: nagiEmojis.uri });
@@ -213,9 +222,9 @@ export async function rejectHeldExplanation(uri: string): Promise<ReviewOutcome>
 /**
  * 作り直し：次の tick 以降にワーカーがもう一度書く（検索も1回分使う）。却下したものも
  * 作り直せる。作り直した解説がまた止まれば、もう一度確認待ちになる。
- * hint は元ネタのヒント。前回のヒントは引き継がない（使うなら添え直す）。
+ * notes は元ネタのヒントと正しい言葉。前回のものは引き継がない（使うなら添え直す）。
  */
-export async function regenerateHeldExplanation(uri: string, hint?: string): Promise<ReviewOutcome> {
+export async function regenerateHeldExplanation(uri: string, notes: RegenerationNotes = {}): Promise<ReviewOutcome> {
   const [row] = await db
     .select({ review: nagiEmojis.explanationReview })
     .from(nagiEmojis)
@@ -228,7 +237,8 @@ export async function regenerateHeldExplanation(uri: string, hint?: string): Pro
     .set({
       explanationReview: decided(review, "regenerate", {
         extraSearches: (review.extraSearches ?? 0) + REGENERATE_EXTRA_SEARCHES,
-        hint,
+        hint: notes.hint,
+        phrase: notes.phrase,
       }),
     })
     .where(and(eq(nagiEmojis.uri, uri), undecidedSince(review)))
@@ -244,7 +254,7 @@ export async function regenerateHeldExplanation(uri: string, hint?: string): Pro
  */
 export async function recordExplanationFailure(
   uri: string,
-  failure: { cid: string; searches: number; reason: string; hint?: string },
+  failure: { cid: string; searches: number; reason: string } & RegenerationNotes,
 ): Promise<ExplanationReview | undefined> {
   const [row] = await db
     .update(nagiEmojis)
@@ -261,7 +271,7 @@ export async function recordExplanationFailure(
           'reasons', ${JSON.stringify([failure.reason])}::jsonb,
           'heldAt', now(),
           'extraSearches', ${extraSearchAllowance}
-        ) || jsonb_strip_nulls(jsonb_build_object('hint', ${failure.hint ?? null}::text))
+        ) || jsonb_strip_nulls(jsonb_build_object('hint', ${failure.hint ?? null}::text, 'phrase', ${failure.phrase ?? null}::text))
         else ${nagiEmojis.explanationReview}
       end`,
     })
@@ -304,8 +314,7 @@ export type UnexplainedEmoji = {
   /** failed の記録があるときだけ。 */
   failedAt?: string;
   reasons: string[];
-  hint?: string;
-};
+} & RegenerationNotes;
 
 /** 解説なしの一覧（運営用）。通知を送らずに打ち切ったものも、いまの状態から拾う。 */
 export async function listUnexplainedEmojis(): Promise<UnexplainedEmoji[]> {
@@ -331,6 +340,7 @@ export async function listUnexplainedEmojis(): Promise<UnexplainedEmoji[]> {
       reasons: recorded?.status === "failed" ? recorded.reasons : [],
       ...(recorded?.status === "failed" ? { failedAt: recorded.heldAt } : {}),
       ...(recorded?.hint ? { hint: recorded.hint } : {}),
+      ...(recorded?.phrase ? { phrase: recorded.phrase } : {}),
     };
   });
 }
@@ -339,7 +349,7 @@ export async function listUnexplainedEmojis(): Promise<UnexplainedEmoji[]> {
  * 解説なし（最終失敗）の作り直し。検索の上限に1回分を足し、次の tick 以降にワーカーがもう一度書く。
  * まだ自動で書き直す途中のものには効かない（not-pending）。1つの UPDATE で確かめるので、二度押しでも1回分だけ。
  */
-export async function regenerateUnexplainedEmoji(uri: string, hint?: string): Promise<ReviewOutcome> {
+export async function regenerateUnexplainedEmoji(uri: string, notes: RegenerationNotes = {}): Promise<ReviewOutcome> {
   const now = new Date().toISOString();
   const failed = reviewedAs("failed");
   const rows = await db
@@ -353,7 +363,7 @@ export async function regenerateUnexplainedEmoji(uri: string, hint?: string): Pr
         'heldAt', case when ${failed} then ${nagiEmojis.explanationReview}->>'heldAt' else ${now}::text end,
         'decidedAt', ${now}::text,
         'extraSearches', ${extraSearchAllowance} + ${REGENERATE_EXTRA_SEARCHES}::int
-      ) || jsonb_strip_nulls(jsonb_build_object('hint', ${hint ?? null}::text))`,
+      ) || jsonb_strip_nulls(jsonb_build_object('hint', ${notes.hint ?? null}::text, 'phrase', ${notes.phrase ?? null}::text))`,
     })
     .where(and(eq(nagiEmojis.uri, uri), unexplained, givenUp))
     .returning({ uri: nagiEmojis.uri });

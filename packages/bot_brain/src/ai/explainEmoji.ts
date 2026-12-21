@@ -5,7 +5,8 @@ import {
 } from "./emojiExplanationSafety.js";
 import { ollamaChat, type OllamaMessage } from "../ollamaChat.js";
 import { emojiDisplayName } from "./captionEmoji.js";
-import { coveredByNames, hintAliases, hintNameCandidates, hintQueryTerms, namesInHint } from "./emojiHint.js";
+import { appearanceProblem } from "./emojiAppearance.js";
+import { confirmedPhrase, coveredByNames, hintAliases, hintNameCandidates, hintQueryTerms, isSpellingVariant, namesInHint } from "./emojiHint.js";
 import { prepareModelImages } from "./imagePreprocess.js";
 import {
   containsName,
@@ -49,12 +50,14 @@ export {
  *
  * 段階:
  *   1. 表記の復元（LLM）: 名前のローマ字と画像の文字から、検索に使う日本語の表記を決める。
+ *      運営が作り直しで正しい言葉を書いたときは、それを使う。
  *   2. 検索: Web 検索（gateway 経由、回数に上限）と Wikipedia（gateway の無料の口）で根拠を集める。
  *   3. 元ネタの特定（LLM、構造化出力）: 根拠から元ネタ・作品名・人物名を選ぶ。
  *   4. 裏取り（コード）: 作品名・人物名が、表記について書いた根拠の中にあるかを確かめ、取れないものは捨てる。
  *      作品名は「言葉→短い題名」「短い題名→正式名」を別々の根拠で確かめ（emojiTitle.ts）、両方通れば正式名、
  *      前だけなら短い題名を書かせる。足りない根拠だけを追加で検索する（researchTitles）。
- *   5. 解説（LLM）: 裏の取れた事実だけを渡して書かせ、元ネタの欠落・裏の無い固有名詞を検証で落とす。
+ *   5. 解説（LLM）: 裏の取れた事実だけを渡して書かせ、元ネタの欠落・裏の無い固有名詞・絵柄の決めつけ
+ *      （emojiAppearance.ts）を検証で落とす。
  *      長い版（えもじずかん）を書いてから、同じ元ネタのメモと長い版を渡して短い版（ホバー・長押し）を書く。
  *      検索は増やさない。検証と確認待ちの判定は両方の版に掛ける。
  */
@@ -71,6 +74,12 @@ export type EmojiExplainInput = {
    * その作品のどの記事でも裏が取れたことになってしまう。
    */
   hint?: string;
+  /**
+   * 運営が作り直しで書いた「正しい言葉」。画像の文字の読み違い（「全肯定！」→「金曜日」）を直す。
+   * 言葉を決める段を飛ばしてこれを使い、読み違えた画像の文字と、そこから付いた連想語は材料から外す。
+   * 作品名・人物名の裏取りの基準は変わらない（言葉が確かでも、由来は検索で確かめる）。
+   */
+  correctPhrase?: string;
 };
 
 export type EmojiSearchHit = { title: string; url: string; snippet: string; provider?: string };
@@ -135,6 +144,8 @@ export type EmojiExplanationPair = Record<EmojiExplanationVersion, EmojiExplanat
 
 export type EmojiExplainSources = {
   phrase: string;
+  /** 言葉を運営が書いた（モデルに決めさせていない）。 */
+  phraseConfirmed?: true;
   /** ヒントから認めた、言葉の別の書き方。裏取りの照合に使った。 */
   aliases?: string[];
   queries: string[];
@@ -276,17 +287,36 @@ function searchTextLines(searchText: string | null | undefined): string[] {
   const [text = "", description = "", ...keywords] = (searchText ?? "").split("\n");
   const lines: string[] = [];
   if (text.trim()) lines.push(`画像の文字: ${text.trim()}`);
-  if (description.trim()) lines.push(`絵柄: ${description.trim()}`);
+  if (description.trim())
+    lines.push(`絵柄（画像からの推測。読み違いを含むので、見た目を言い切らない）: ${description.trim()}`);
   const words = keywords.map((word) => word.trim()).filter(Boolean);
   if (words.length) lines.push(`連想語: ${words.join("、")}`);
   return lines;
+}
+
+/** 画像の文字の読み取り。運営が正しい言葉を書いていて、それと食い違うなら misread に回す。 */
+function imageText(input: EmojiExplainInput): { text: string; misread?: string } {
+  const text = (input.searchText ?? "").split("\n")[0]?.trim() ?? "";
+  const phrase = confirmedPhrase(input.correctPhrase);
+  if (!phrase || !normalizeForMatch(text) || containsName(text, phrase) || containsName(phrase, text)) return { text };
+  // 「めいっぱいの祝福をきみに」と「目一杯の祝福を君に」のような表記ゆれは、読み違いではない。
+  if (isSpellingVariant(normalizeForMatch(phrase), normalizeForMatch(text))) return { text };
+  return { text: "", misread: text };
+}
+
+/** 材料に使う読み取り。読み違えた文字と、それに引きずられた説明・連想語は渡さない。 */
+function trustedSearchText(input: EmojiExplainInput): string | null | undefined {
+  const { misread } = imageText(input);
+  if (!misread) return input.searchText;
+  const description = (input.searchText ?? "").split("\n")[1] ?? "";
+  return `\n${containsName(description, misread) ? "" : description}`;
 }
 
 const materialLines = (input: EmojiExplainInput) => {
   const lines = [`名前: ${emojiDisplayName(input.name)}`];
   const alt = input.alt?.trim();
   if (alt) lines.push(`説明: ${alt}`);
-  lines.push(...searchTextLines(input.searchText));
+  lines.push(...searchTextLines(trustedSearchText(input)));
   return lines;
 };
 
@@ -320,6 +350,9 @@ export function phraseMatchesName(kana: string, name: string): boolean {
 export async function planEmojiPhrase(
   input: EmojiExplainInput,
 ): Promise<{ phrase: string; reading: string }> {
+  // 運営が書いた言葉は確かめてあるので、名前の読みとも突き合わせない（名前が絵柄を指すことがある）。
+  const confirmed = confirmedPhrase(input.correctPhrase);
+  if (confirmed) return { phrase: confirmed, reading: "" };
   const reading = nameKana(input.name);
   const lines = [...materialLines(input)];
   if (reading) lines.splice(1, 0, `名前の読み: ${romajiToHiragana(emojiDisplayName(input.name).replace(/^:|:$/g, ""))}`);
@@ -378,7 +411,7 @@ export const emojiHintAliases = (input: EmojiExplainInput, phrase: string): stri
     ? hintAliases(
         input.hint,
         phrase,
-        [input.alt ?? "", (input.searchText ?? "").split("\n")[0] ?? ""],
+        [input.alt ?? "", imageText(input).text],
         normalizeForMatch,
       )
     : [];
@@ -611,6 +644,7 @@ export async function identifyEmojiOrigin(
     aliases,
     hintNames,
     ownTexts: materialLines(input),
+    misread: imageText(input).misread,
   });
   return { ...researched, origin: search ? await withEnglishTitles(origin, search) : origin };
 }
@@ -852,6 +886,8 @@ export function verifyOrigin(
     hintNames?: readonly string[];
     /** 絵文字自身の名前・alt・読み取り。ここにある言葉は、ヒントに無くても書ける。 */
     ownTexts?: readonly string[];
+    /** 運営が直した、画像の文字の読み違い。画像を見て同じ読み違いをしても、解説に書かせない。 */
+    misread?: string;
   } = {},
 ): EmojiOrigin {
   const aliases = hinted.aliases ?? [];
@@ -915,6 +951,8 @@ export function verifyOrigin(
     if (coveredByNames(name, [...works, ...people].map((item) => item.ja))) continue;
     if (!verifyName(name, phrase, evidence, aliases)) rejected.push(name);
   }
+  if (hinted.misread && ![...works, ...people].some((item) => containsName(item.ja, hinted.misread!)))
+    rejected.push(hinted.misread);
   // 説明に裏の取れない名前が入っていたら、その説明は渡さない。
   const verifiedNames = [...works, ...people].map((item) => item.ja);
   const forbidden = [
@@ -966,6 +1004,8 @@ const WRITE_INSTRUCTIONS = `あなたは「全肯定botたん」。やさしいS
 3. botたんのひとこと（字数に余裕があるときだけ。無くてよい）。
 長さ: ja は1〜2文で70〜100字、en は1〜3文で180〜300文字。長くなるときは、まずbotたんのひとことを削る（元ネタは削らない）。
 守ること:
+- 絵柄の見た目（何が描かれているか・表情・動き・色）は読み違えていることがあるので、「叫んでいる猫だよ」「ピンクのハートがかわいい」のように言い切らない。見た目の説明の代わりに、使う場面や気持ちを書く。en も同じ（"This is a screaming cat" と書かない）。
+- 絵文字の名前・言葉・説明・元ネタのメモにあることは、これまでどおり言い切ってよい（ぼかさない）。
 - 作品名・キャラ名・人名は「元ネタのメモ」にあるものだけを書く。それ以外の名前は、知っていても書かない。作品名が無いときは、元ネタの種類（例: ネット掲示板の顔文字）として書く。
 - 元ネタがあるときは、名前の言い換えや使う場面だけで終わらせない。
 - botたんの口調（〜だよ、〜だね）。一人称は「わたし」（英語は I）。敬語（です・ます）は使わない。英語はフレンドリーな10代の口語。
@@ -985,6 +1025,7 @@ const SHORT_INSTRUCTIONS = `あなたは「全肯定botたん」。やさしいS
 - 元ネタのメモがあれば、元ネタは必ず残す。作品名は長い解説と同じもの。ja の作品名は『』で囲み、en は長い解説の en と同じ書き方にする。
 - 「元ネタ:」「Source:」のような見出しは付けず、ふつうの文で書く。
 - botたんのひとこと・感想（「わたしも〜」「I love〜」など）は、字数に余裕があっても書かない。
+- 絵柄の見た目（描かれているもの・表情・色）は言い切らず、使う場面や気持ちで書く。言葉の意味と元ネタは言い切ってよい。
 - 長い解説と元ネタのメモに無い名前は書かない。
 - 口調は「〜だよ」「〜だね」。敬語（です・ます）は使わない。en に日本語の文字を書かない。
 - URL、ハッシュタグ、@、絵文字記号、Markdownは書かない。
@@ -1028,6 +1069,8 @@ function feedbackHint(problem: string): string {
   if (name && /^en /.test(problem))
     return `en から「${name}」を消し、「the main character」「a manga series」のように種類で言う。`;
   if (name) return `「${name}」は裏が取れていないので、ja にも en にも書かない。`;
+  if (/look of the picture/.test(problem))
+    return "絵柄の見た目（描かれているもの・表情・色）は書かず、どんな場面・気持ちで使うかを書く。言葉の意味と元ネタは残す。";
   if (/repeats the reading/.test(problem))
     return "en で「〜 means 〜」に名前をそのまま繰り返さない。固有名詞の技名・台詞なら、意味ではなく何の名前・台詞かを書く。";
   return "";
@@ -1409,7 +1452,18 @@ export async function writeEmojiExplanation(
   context: { phrase: string; aliases?: readonly string[]; queries: string[]; webSearches: number; evidence: readonly EmojiEvidence[] },
 ): Promise<EmojiExplainResult> {
   const common = (explanation: EmojiExplanation) =>
-    originProblem(explanation, origin) ?? unsupportedNameProblem(explanation, origin, input.name);
+    originProblem(explanation, origin) ??
+    unsupportedNameProblem(explanation, origin, input.name) ??
+    appearanceProblem(explanation, input.name, [
+      input.alt,
+      context.phrase,
+      imageText(input).text,
+      origin.summaryJa,
+      origin.summaryEn,
+      origin.kindJa,
+      origin.kindEn,
+      ...[...origin.works, ...origin.people].flatMap((item) => [item.ja, item.en]),
+    ]);
   const long = await writeVersion(
     "long",
     (feedback) => buildEmojiExplainMessages(input, origin, feedback, context.phrase),
@@ -1433,6 +1487,7 @@ export async function writeEmojiExplanation(
     }),
     sources: {
       phrase: context.phrase,
+      ...(confirmedPhrase(input.correctPhrase) === context.phrase ? { phraseConfirmed: true as const } : {}),
       ...(context.aliases?.length ? { aliases: [...context.aliases] } : {}),
       queries: context.queries,
       webSearches: context.webSearches,

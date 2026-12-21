@@ -11,6 +11,8 @@
  * ヒントにだけ書かれた名前は、裏が取れるまで「書いてはいけない名前」に入れる（hintNameCandidates）。
  */
 
+import { EMOJI_EXPLANATION_PHRASE_MAX } from "@bsky-affirmative-bot/shared-configs";
+
 /** 検索に足す長さ。長い文をそのまま検索に出さない。 */
 const QUERY_TERMS_MAX = 80;
 const MAX_ALIASES = 3;
@@ -26,6 +28,21 @@ const plain = (hint: string) =>
     .normalize("NFKC")
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/(?:^|\s)@\S+/g, " ");
+
+/**
+ * 運営が書いた「正しい言葉」。検索語にも使うので、ヒントと同じく URL と @メンションは落とす。
+ * 何も残らなければ、書かれなかったものとして扱う。
+ */
+export function confirmedPhrase(value: string | undefined): string | undefined {
+  const text = (value ?? "")
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/(?:^|\s)[@＠]\S+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^「([^「」]+)」$/, "$1")
+    .trim();
+  return [...text].slice(0, EMOJI_EXPLANATION_PHRASE_MAX).join("") || undefined;
+}
 
 /** ヒントを括弧・句読点・空白・区切り記号で切った部分。 */
 export function hintSegments(hint: string): string[] {
@@ -79,6 +96,12 @@ export function alignSpelling(left: string, right: string): number {
   return best[a.length][b.length];
 }
 
+/** 漢字とかなの書き分けだけが違う、同じ言葉か（同じ字が3つ以上・candidate の4割以上）。引数は正規化した文字列。 */
+export function isSpellingVariant(candidate: string, text: string): boolean {
+  const same = alignSpelling(candidate, text);
+  return same >= 3 && same / length(candidate) >= 0.4;
+}
+
 /**
  * ヒントのうち、絵文字の言葉の別の書き方とみなせる部分。絵文字自身の言葉（表記・alt・画像の文字）と
  * 漢字とかなの書き分けだけが違い、同じ字が3つ以上・全体の4割以上あるものだけを認める。
@@ -96,11 +119,7 @@ export function hintAliases(
   for (const segment of hintSegments(hint)) {
     const candidate = normalize(segment);
     if (!candidate || candidate === target || aliases.has(candidate)) continue;
-    const variant = own.some((text) => {
-      const same = alignSpelling(candidate, text);
-      return same >= 3 && same / length(candidate) >= 0.4;
-    });
-    if (variant) aliases.set(candidate, segment);
+    if (own.some((text) => isSpellingVariant(candidate, text))) aliases.set(candidate, segment);
   }
   return [...aliases.values()].slice(0, MAX_ALIASES);
 }

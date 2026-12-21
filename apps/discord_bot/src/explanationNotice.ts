@@ -2,12 +2,7 @@
  * 絵文字の解説の通知（確認待ち・利用者の報告・作り直しの結果・解説なし）のボタンと入力欄の純粋関数（nagi_client #480）。
  * discord.js に触れないのでそのままテストできる。
  */
-import {
-  composeExplanationHint,
-  EMOJI_EXPLANATION_HINT_MAX,
-  EMOJI_EXPLANATION_WORDS_MAX,
-  splitExplanationHint,
-} from '@bsky-affirmative-bot/shared-configs';
+import { EMOJI_EXPLANATION_HINT_MAX, EMOJI_EXPLANATION_PHRASE_MAX } from '@bsky-affirmative-bot/shared-configs';
 import type { ButtonSpec } from './reportNotice.js';
 
 /**
@@ -47,7 +42,7 @@ export function parseExplanationSubject(footer: string | null | undefined): Expl
 export const explanationCustomId = (action: ExplanationAction) => `exp:${action}`;
 export const EXPLANATION_MODAL_ID = 'expm:regenerate';
 export const EXPLANATION_HINT_INPUT_ID = 'hint';
-export const EXPLANATION_WORDS_INPUT_ID = 'words';
+export const EXPLANATION_PHRASE_INPUT_ID = 'phrase';
 
 export function parseExplanationCustomId(customId: string): ExplanationAction | null {
   const match = /^exp:(approve|reject|dismiss|withdraw|regenerate)$/.exec(customId);
@@ -59,7 +54,7 @@ const LABELS: Record<ExplanationAction, ButtonSpec> = {
   reject: { customId: explanationCustomId('reject'), label: '却下（公開しない）', style: 'danger' },
   dismiss: { customId: explanationCustomId('dismiss'), label: 'そのままにする', style: 'secondary' },
   withdraw: { customId: explanationCustomId('withdraw'), label: '取り下げる', style: 'danger' },
-  regenerate: { customId: explanationCustomId('regenerate'), label: '作り直す（元ネタを書く）…', style: 'secondary' },
+  regenerate: { customId: explanationCustomId('regenerate'), label: '作り直す（言葉・元ネタを書く）…', style: 'secondary' },
 };
 
 const ACTIONS: Record<ExplanationSubject['k'], ExplanationAction[]> = {
@@ -89,12 +84,24 @@ export const stillEnabled = (action: ExplanationAction, status: ExplanationStatu
 /** AppView が付けるヒントの欄の名前の先頭（nagi_appview の services/moderation/notify.ts の hintFields）。 */
 const HINT_FIELD_PREFIX = 'ヒント：';
 
-/** 通知に載せたヒント（報告した人の記入・前回使ったもの）。入力欄の初期値にする。 */
-export function noticeHint(fields: readonly { name: string; value: string }[] | undefined): string {
-  const field = fields?.find((item) => item.name.startsWith(HINT_FIELD_PREFIX));
+/** 同じく、正しい言葉の欄（phraseFields）。運営が前回書いたものだけで、利用者の報告には付かない。 */
+const PHRASE_FIELD_PREFIX = '正しい言葉：';
+
+type NoticeFields = readonly { name: string; value: string }[] | undefined;
+
+function noticeField(fields: NoticeFields, prefix: string, max: number): string {
+  const field = fields?.find((item) => item.name.startsWith(prefix));
   const match = field && /^```\n([\s\S]*)\n```$/.exec(field.value);
-  return match ? clip(match[1].trim(), EMOJI_EXPLANATION_HINT_MAX) : '';
+  return match ? clip(match[1].trim(), max) : '';
 }
+
+/** 通知に載せたヒント（報告した人の記入・前回使ったもの）。入力欄の初期値にする。 */
+export const noticeHint = (fields: NoticeFields) =>
+  noticeField(fields, HINT_FIELD_PREFIX, EMOJI_EXPLANATION_HINT_MAX);
+
+/** 通知に載せた、前回の作り直しで運営が書いた正しい言葉。入力欄の初期値にする。 */
+export const noticePhrase = (fields: NoticeFields) =>
+  noticeField(fields, PHRASE_FIELD_PREFIX, EMOJI_EXPLANATION_PHRASE_MAX);
 
 /** Discord は UTF-16 の長さで数えるので、文字の途中で切らずに収める。 */
 function clip(value: string, max: number): string {
@@ -111,11 +118,26 @@ const COMPONENT_TEXT_INPUT = 4;
 const TEXT_INPUT_SHORT = 1;
 const TEXT_INPUT_PARAGRAPH = 2;
 
-/** 作り直しの入力欄。ヒントは任意で、空のまま送ればヒントなしで作り直す。 */
-export const explanationModal = (hint: string) => ({
+/** 作り直しの入力欄。どちらも任意で、空のまま送れば添えずに作り直す。 */
+export const explanationModal = (hint: string, phrase = '') => ({
   title: '絵文字の解説を作り直す',
   custom_id: EXPLANATION_MODAL_ID,
   components: [
+    {
+      type: COMPONENT_ACTION_ROW,
+      components: [
+        {
+          type: COMPONENT_TEXT_INPUT,
+          custom_id: EXPLANATION_PHRASE_INPUT_ID,
+          style: TEXT_INPUT_SHORT,
+          label: '正しい言葉（任意。文字の読み違い・別の表記を直す）',
+          placeholder: '絵文字が表す言葉だけを書く（作品名は下の欄へ）。例: 全肯定',
+          required: false,
+          max_length: EMOJI_EXPLANATION_PHRASE_MAX,
+          ...(phrase ? { value: phrase } : {}),
+        },
+      ],
+    },
     {
       type: COMPONENT_ACTION_ROW,
       components: [
@@ -134,57 +156,6 @@ export const explanationModal = (hint: string) => ({
   ],
 });
 
-/** 言葉を「」で囲んでヒントに足すので、その分を空けておく。 */
-const ORIGIN_MAX = EMOJI_EXPLANATION_HINT_MAX - EMOJI_EXPLANATION_WORDS_MAX - 2;
-
-/**
- * 解説なしの通知から作り直す入力欄。「言葉」は絵文字の言葉の元の表記で、表記ゆれとして照合に使う。
- * どちらも任意で、送ると1本のヒントにまとめる（submittedHint）。
- */
-export function failedExplanationModal(hint: string) {
-  const { words, origin } = splitExplanationHint(hint);
-  const row = (input: Record<string, unknown>, value: string) => ({
-    type: COMPONENT_ACTION_ROW,
-    components: [{ type: COMPONENT_TEXT_INPUT, required: false, ...input, ...(value ? { value } : {}) }],
-  });
-  return {
-    title: '絵文字の解説を作り直す',
-    custom_id: EXPLANATION_MODAL_ID,
-    components: [
-      row(
-        {
-          custom_id: EXPLANATION_WORDS_INPUT_ID,
-          style: TEXT_INPUT_SHORT,
-          label: '言葉（任意。絵文字の言葉の元の表記・別表記）',
-          placeholder: '例: 目一杯の祝福を君に',
-          max_length: EMOJI_EXPLANATION_WORDS_MAX,
-        },
-        clip(words, EMOJI_EXPLANATION_WORDS_MAX),
-      ),
-      row(
-        {
-          custom_id: EXPLANATION_HINT_INPUT_ID,
-          style: TEXT_INPUT_PARAGRAPH,
-          label: '元ネタ（任意。検索で裏が取れた分だけ使います）',
-          placeholder: '作品名や由来。例: 機動戦士ガンダム 水星の魔女',
-          max_length: ORIGIN_MAX,
-        },
-        clip(origin, ORIGIN_MAX),
-      ),
-    ],
-  };
-}
-
-/** 作り直しの入力欄。解説なしの通知は2欄、ほかは1欄。 */
-export const regenerateModal = (subject: ExplanationSubject, hint: string) =>
-  subject.k === 'failed' ? failedExplanationModal(hint) : explanationModal(hint);
-
-/** 送られた入力欄から、AppView に渡すヒントを作る。 */
-export const submittedHint = (subject: ExplanationSubject, read: (inputId: string) => string): string =>
-  subject.k === 'failed'
-    ? composeExplanationHint({ words: read(EXPLANATION_WORDS_INPUT_ID), origin: read(EXPLANATION_HINT_INPUT_ID) })
-    : read(EXPLANATION_HINT_INPUT_ID).trim();
-
 export type ExplanationStatus = 'done' | 'already' | 'stale' | 'not-found';
 
 const DONE: Record<ExplanationAction, string> = {
@@ -195,17 +166,19 @@ const DONE: Record<ExplanationAction, string> = {
   regenerate: '作り直しを頼みました（書けるまで解説は出ません。公開できたときも書けなかったときも、新しい通知が届きます）',
 };
 
-/** 結果の1行。ヒントは利用者の記入を含むので、ここには書かず、付けたかどうかだけを示す。 */
+/** 結果の1行。ヒントは利用者の記入を含むので、中身は書かず、付けたかどうかだけを示す（正しい言葉も同じ）。 */
 export function explanationResultLine(
   action: ExplanationAction,
   status: ExplanationStatus,
   actor: string,
   hinted = false,
+  corrected = false,
 ): string {
   const who = `（${actor}）`;
+  const notes = `${corrected ? '。正しい言葉あり' : ''}${hinted ? '。ヒントあり' : '。ヒントなし'}`;
   switch (status) {
     case 'done':
-      return `✅ ${DONE[action]}${action === 'regenerate' ? (hinted ? '。ヒントあり' : '。ヒントなし') : ''}${who}。`;
+      return `✅ ${DONE[action]}${action === 'regenerate' ? notes : ''}${who}。`;
     case 'already':
       return `ℹ️ もう処理されています${who}。`;
     case 'stale':

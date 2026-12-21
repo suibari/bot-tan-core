@@ -5,8 +5,8 @@ import {
   explanationButtons,
   explanationFooter,
   explanationModal,
-  failedExplanationModal,
   noticeHint,
+  noticePhrase,
   parseExplanationCustomId,
   parseExplanationSubject,
   stillEnabled,
@@ -18,6 +18,8 @@ const REPORTED = { k: 'published' as const, u: URI, c: 'bafycid', v: '0123abcd' 
 const HELD = { ...REPORTED, k: 'held' as const };
 const FAILED = { ...REPORTED, k: 'failed' as const };
 const HINT_FIELD = { name: 'ヒント：報告した人の記入（未確認）', value: '```\n水星の魔女「目一杯の祝福を君に」\n```' };
+
+const PHRASE_FIELD = { name: '正しい言葉：作り直しに使ったもの', value: '```\n全肯定\n```' };
 
 test('the footer round-trips and rejects malformed subjects', () => {
   for (const subject of [REPORTED, HELD, FAILED])
@@ -46,12 +48,22 @@ test('the modal is prefilled from the notice and stays within the Discord limits
   // 絵文字は UTF-16 で2つと数えるので、500を超えないように切る。
   const long = noticeHint([{ ...HINT_FIELD, value: `\`\`\`\n${'😀'.repeat(400)}\n\`\`\`` }]);
   assert.equal(long.length, 500);
-  const input = explanationModal('h').components[0].components[0];
+  const modal = explanationModal('h', '全肯定');
+  assert.deepEqual(modal.components.map((row) => row.components[0].custom_id), ['phrase', 'hint']);
+  const phrase = modal.components[0].components[0];
+  assert.equal(phrase.value, '全肯定');
+  assert.equal(phrase.max_length, 40);
+  assert.equal(phrase.required, false);
+  assert.ok(phrase.label.length <= 45 && phrase.placeholder.length <= 100);
+  const input = modal.components[1].components[0];
   assert.equal(input.value, 'h');
   assert.equal(input.max_length, 500);
   assert.equal(input.required, false);
   assert.ok(input.label.length <= 45 && input.placeholder.length <= 100);
-  assert.equal('value' in explanationModal('').components[0].components[0], false);
+  for (const row of explanationModal('').components) assert.equal('value' in row.components[0], false);
+  assert.equal(noticePhrase([HINT_FIELD, PHRASE_FIELD]), '全肯定');
+  // 利用者の記入は、正しい言葉の欄に入れない。
+  assert.equal(noticePhrase([HINT_FIELD]), '');
 });
 
 test('the result line survives a long notice', () => {
@@ -67,7 +79,7 @@ const CONFIG = {
 } satisfies ModerationConfig;
 
 function interaction(opts: {
-  modal?: string; words?: string; subject?: object; channelId?: string; roles?: string[]; author?: string; fields?: object[];
+  modal?: string; phrase?: string; subject?: object; channelId?: string; roles?: string[]; author?: string; fields?: object[];
 }) {
   const calls: { reply: any[]; modal: any[]; edit: any[]; deferred: number } = { reply: [], modal: [], edit: [], deferred: 0 };
   return {
@@ -86,14 +98,7 @@ function interaction(opts: {
         content: '通知',
         embeds: [{ footer: { text: explanationFooter((opts.subject ?? REPORTED) as any) }, fields: opts.fields ?? [HINT_FIELD] }],
       },
-      fields: {
-        // 無い欄を読むと discord.js は例外を投げる。
-        getTextInputValue: (id: string) => {
-          if (id === 'hint') return opts.modal;
-          if (id === 'words' && opts.words !== undefined) return opts.words;
-          throw new Error(`no such field: ${id}`);
-        },
-      },
+      fields: { getTextInputValue: (id: string) => (id === 'phrase' ? opts.phrase ?? '' : opts.modal) },
       reply: async (v: any) => void calls.reply.push(v),
       showModal: async (v: any) => void calls.modal.push(v),
       deferUpdate: async () => void calls.deferred++,
@@ -122,7 +127,8 @@ test('regenerate opens a prefilled modal without calling AppView', async () => {
   const sent = await withAppView('done', () => handleExplanation(it.value, CONFIG, 'regenerate'));
   assert.equal(sent.length, 0);
   assert.equal(it.calls.deferred, 0);
-  assert.equal(it.calls.modal[0].components[0].components[0].value, '水星の魔女「目一杯の祝福を君に」');
+  assert.equal('value' in it.calls.modal[0].components[0].components[0], false);
+  assert.equal(it.calls.modal[0].components[1].components[0].value, '水星の魔女「目一杯の祝福を君に」');
 });
 
 test('submitting the modal sends the hint and closes the buttons', async () => {
@@ -136,35 +142,32 @@ test('submitting the modal sends the hint and closes the buttons', async () => {
   // 空で送ればヒントなし。
   const blank = interaction({ modal: ' ' });
   const [body] = await withAppView('done', () => handleExplanation(blank.value, CONFIG, 'regenerate'));
-  assert.equal('hint' in body, false);
+  assert.equal('hint' in body || 'phrase' in body, false);
+  // 正しい言葉だけでも送れる。中身は結果の行に書かない。
+  const corrected = interaction({ modal: '', phrase: ' 全肯定 ' });
+  const [fixed] = await withAppView('done', () => handleExplanation(corrected.value, CONFIG, 'regenerate'));
+  assert.equal(fixed.phrase, '全肯定');
+  assert.equal('hint' in fixed, false);
+  assert.match(corrected.calls.edit[0].content, /正しい言葉あり。ヒントなし（op）/);
+  assert.doesNotMatch(corrected.calls.edit[0].content, /全肯定/);
 });
 
-test('the no-explanation notice asks for the words and the origin separately', async () => {
-  const fields = failedExplanationModal('').components.map((row) => row.components[0] as any);
-  assert.deepEqual(fields.map((f) => f.custom_id), ['words', 'hint']);
-  // 2欄をまとめても、ヒントの上限（500）に収まる。
-  assert.equal(fields[0].max_length + fields[1].max_length + 2, 500);
-  for (const f of fields) {
-    assert.ok(f.label.length <= 45 && f.placeholder.length <= 100);
-    assert.equal('value' in f, false);
-  }
-  // 前回のヒントは2欄に分けて初期値にする。
-  const open = interaction({ subject: FAILED });
+test('the no-explanation notice regenerates with the word and the origin', async () => {
+  const open = interaction({ subject: FAILED, fields: [PHRASE_FIELD, HINT_FIELD] });
   await withAppView('done', () => handleExplanation(open.value, CONFIG, 'regenerate'));
-  assert.deepEqual(open.calls.modal[0].components.map((row: any) => row.components[0].value), [
-    '目一杯の祝福を君に', '水星の魔女',
+  assert.deepEqual(open.calls.modal[0].components.map((row: any) => [row.components[0].custom_id, row.components[0].value]), [
+    ['phrase', '全肯定'], ['hint', '水星の魔女「目一杯の祝福を君に」'],
   ]);
-
-  const send = async (words: string, modal: string) => {
-    const it = interaction({ subject: FAILED, words, modal });
-    const [body] = await withAppView('done', () => handleExplanation(it.value, CONFIG, 'regenerate'));
-    assert.ok(it.calls.edit[0].components[0].components.every((b: any) => b.disabled));
-    return body.hint;
-  };
-  assert.equal(await send(' 目一杯の祝福を君に ', ' 水星の魔女 '), '水星の魔女「目一杯の祝福を君に」');
-  assert.equal(await send('「目一杯の祝福を君に」', ''), '「目一杯の祝福を君に」');
-  assert.equal(await send('', '水星の魔女'), '水星の魔女');
-  assert.equal(await send(' ', ''), undefined);
+  const it = interaction({ subject: FAILED, phrase: '目一杯の祝福を君に', modal: '水星の魔女' });
+  const sent = await withAppView('done', () => handleExplanation(it.value, CONFIG, 'regenerate'));
+  assert.deepEqual(sent, [{
+    uri: URI, cid: 'bafycid', version: '0123abcd', action: 'regenerate', actor: 'op (1)',
+    hint: '水星の魔女', phrase: '目一杯の祝福を君に',
+  }]);
+  assert.ok(it.calls.edit[0].components[0].components.every((b: any) => b.disabled));
+  // 解説が無いので、取り下げは受けない。
+  const wrong = interaction({ subject: FAILED });
+  assert.equal((await withAppView('done', () => handleExplanation(wrong.value, CONFIG, 'withdraw'))).length, 0);
 });
 
 test('withdraw leaves only regenerate, and a stale notice closes every button', async () => {
