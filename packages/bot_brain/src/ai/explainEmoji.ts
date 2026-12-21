@@ -96,7 +96,7 @@ export type EmojiExplainResult = EmojiExplanationPair & {
   sources: EmojiExplainSources;
   /**
    * 自動で公開せず運営の確認に回す理由（emojiExplanationSafety）。空なら公開してよい。
-   * 解説文（短い版・長い版の両方）だけでなく、元ネタの説明と検索の根拠も見る。
+   * 解説文（短い版・長い版の両方）と元ネタの説明を見る。検索の根拠は見ない。
    * どちらかの版で当たれば両方を止める（同じ根拠から書いたので、片方だけ出すと止めた意味が残る）。
    */
   findings: SensitiveFinding[];
@@ -1093,7 +1093,6 @@ export async function writeEmojiExplanation(
         en: `${long.explanation.en}\n${short.explanation.en}`,
       },
       originTexts: [origin.summaryJa, origin.summaryEn, origin.kindJa, origin.kindEn],
-      evidence: context.evidence,
     }),
     sources: {
       phrase: context.phrase,

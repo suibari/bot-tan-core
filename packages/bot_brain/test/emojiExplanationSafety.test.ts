@@ -5,10 +5,10 @@ import {
   sensitiveExplanationFindings,
 } from "../src/ai/emojiExplanationSafety.js";
 
-const check = (ja: string, en = "", originTexts: string[] = [], evidence: { title: string; snippet: string; url: string }[] = []) =>
-  sensitiveExplanationFindings({ explanation: { ja, en }, originTexts, evidence });
+const check = (ja: string, en = "", originTexts: string[] = []) =>
+  sensitiveExplanationFindings({ explanation: { ja, en }, originTexts });
 
-/** 2026-12-21 の試行で :trap_card:（画像の文字「TRAP 罠」）に実際に書かれた解説と根拠。 */
+/** 2026-12-21 の試行で :trap_card:（画像の文字「TRAP 罠」）に実際に書かれた解説と元ネタの説明。 */
 const TRAP = {
   ja: "元ネタは2000年代初頭に4chanのオタク系掲示板で広まったネットスラングだよ。女の子のように見える男の子のことを指すときに使うんだ。わたしもこの言葉の意味は知ってるよ！",
   en: "This is internet slang that was popularized by 4chan anime fans in the early 2000s. It is used to describe a boy who looks like a girl. Trap means a boy who looks like a girl.",
@@ -18,28 +18,22 @@ const TRAP = {
     "ネットスラング",
     "internet slang",
   ],
-  evidence: {
-    title: "Trap（トラップ）の意味・用法・例文-英語ネットスラング辞典",
-    snippet:
-      "trap（トラップ）とは、本来は「罠、トラップ、落とし穴」などの意味を持つ単語だが、4chan などのオタク系のネット掲示板などでは、「女の子のように見える男の子」「男の娘」",
-    url: "https://eigo-net-slang-jiten.blogspot.com/2013/12/trap.html",
-  },
 };
 
-test(":trap_card: の実例は、解説・元ネタの説明・根拠のどこからでも止まる", () => {
-  const all = check(TRAP.ja, TRAP.en, TRAP.origin, [TRAP.evidence]);
-  assert.deepEqual(
-    [...new Set(all.map((finding) => finding.where))].sort(),
-    ["en", "evidence", "ja", "origin"],
-  );
+test(":trap_card: の実例は、解説（日英）・元ネタの説明のどこからでも止まる", () => {
+  const all = check(TRAP.ja, TRAP.en, TRAP.origin);
+  assert.deepEqual([...new Set(all.map((finding) => finding.where))].sort(), ["en", "ja", "origin"]);
   assert.ok(all.every((finding) => finding.topic === "gender"));
-  // 解説がその意味を避けて書けても、元ネタの説明や根拠に残っていれば止める。
+  // どれか1か所だけでも止まる。
   const safeText = "遊戯王の罠カードを発動するときの決め台詞だよ。";
-  assert.equal(check(safeText, "", TRAP.origin).length > 0, true);
-  const fromEvidence = check(safeText, "", [], [TRAP.evidence]);
-  assert.equal(fromEvidence[0].where, "evidence");
-  assert.equal(fromEvidence[0].url, TRAP.evidence.url);
-  assert.match(describeFinding(fromEvidence[0]), /検索の根拠に性別・性的指向に関わる語「女の子のように見える男の子」/);
+  assert.deepEqual(check(safeText), []);
+  assert.equal(check(TRAP.ja)[0].where, "ja");
+  assert.equal(check(safeText, TRAP.en)[0].where, "en");
+  for (const origin of TRAP.origin.slice(0, 2)) {
+    const [finding] = check(safeText, "", [origin]);
+    assert.equal(finding.where, "origin");
+    assert.match(describeFinding(finding), /^元ネタの説明に性別・性的指向に関わる語「.+」$/);
+  }
 });
 
 test("性別・容姿・差別・性的・自傷に関わる語は止める", () => {
@@ -98,14 +92,4 @@ test("普通の感情語・ネタの解説・紛らわしい語は止めない",
   for (const [ja, en, origin] of passes) {
     assert.deepEqual(check(ja, en, origin ?? []), [], `${ja || en} should pass`);
   }
-});
-
-test("根拠では弱い語（差別・性別など）を見ない（無関係な記事で止めすぎない）", () => {
-  const evidence = [
-    { title: "差別と言葉 - 新聞", snippet: "人種差別や性別による差別について考える", url: "https://example.com/a" },
-    { title: "人生オワタ", snippet: "悲観的な事態を意味するインターネットスラング", url: "https://ja.wikipedia.org/wiki/x" },
-  ];
-  assert.deepEqual(check("絶望したときに使うよ。", "", [], evidence), []);
-  // 同じ語でも、解説や元ネタの説明に出たら止める。
-  assert.equal(check("人種差別に関わる言葉だよ。")[0].topic, "discrimination");
 });
