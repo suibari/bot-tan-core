@@ -1,11 +1,13 @@
 /**
  * 絵文字の解説に添えるヒント（運営・報告者の記入）の扱い（nagi_client #480）。
  *
- * ヒントは根拠ではない。使うのは次の3つだけ。
+ * ヒントは根拠ではない。使うのは次の4つだけ。
  *   1. 検索語に足す（hintQueryTerms）。
  *   2. 元ネタを特定する指示に「未検証のヒント」として見せる（explainEmoji.ts）。
  *   3. 絵文字の言葉の別の書き方を、裏取りの照合に使う（hintAliases）。
  *      「めいっぱいの祝福をきみに」と「目一杯の祝福を君に」のような表記ゆれだけを認め、作品名は認めない。
+ *   4. ヒントに書かれた作品名を、裏取りで調べる候補に加える（namesInHint）。最初の検索の根拠に作品名が
+ *      出てこなくても調べられるようにするためで、裏が取れなければ捨てる。
  * ヒントにだけ書かれた名前は、裏が取れるまで「書いてはいけない名前」に入れる（hintNameCandidates）。
  */
 
@@ -109,6 +111,16 @@ const GENERIC =
 
 const isGeneric = (value: string) => length(value.replace(GENERIC, "").replace(/[ぁ-んー\s]/g, "")) < 2;
 
+/** モデルがヒントから抜き出した名前のうち、ヒントにそのまま書かれているもの。 */
+export function namesInHint(
+  hint: string,
+  named: readonly string[],
+  normalize: (value: string) => string,
+): string[] {
+  const whole = normalize(plain(hint));
+  return named.filter((name) => length(normalize(name)) >= 2 && whole.includes(normalize(name)) && !isGeneric(name));
+}
+
 /**
  * ヒントに書かれた、名前かもしれない言葉。裏が取れるまで解説に書かせない。
  * named はモデルがヒントから抜き出した名前（ヒントにそのまま書かれているものだけを採る）。
@@ -118,8 +130,7 @@ export function hintNameCandidates(
   named: readonly string[],
   normalize: (value: string) => string,
 ): string[] {
-  const whole = normalize(plain(hint));
-  const fromModel = named.filter((name) => length(normalize(name)) >= 2 && whole.includes(normalize(name)));
+  const fromModel = namesInHint(hint, named, normalize);
   const fromText = hintSegments(hint).filter((segment) => length(normalize(segment)) >= 3);
   const seen = new Set<string>();
   return [...fromModel, ...fromText].filter((name) => {

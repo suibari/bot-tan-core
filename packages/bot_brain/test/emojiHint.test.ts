@@ -128,7 +128,7 @@ test("ヒントにしか無い作品名は、モデルが作品名として挙�
 /** 段階をつないで流し、Ollama へ送った内容を返す。 */
 async function run(
   t: { mock: typeof import("node:test").mock },
-  opts: { hint?: string; hits: EmojiSearchHit[]; origin: object; long: object; short: object },
+  opts: { hint?: string; hits: EmojiSearchHit[]; wiki?: Record<string, EmojiSearchHit[]>; origin: object; long: object; short: object },
 ) {
   process.env.OLLAMA_BASE_URL = "http://ollama.invalid";
   process.env.OLLAMA_MODEL = "test-model";
@@ -149,7 +149,7 @@ async function run(
   const queries: string[] = [];
   const result = explainEmoji(
     { name: ":blessing:", alt: PHRASE, searchText: "", hint: opts.hint },
-    { search: { web: async (query) => (queries.push(query), opts.hits), wikipedia: async () => [] }, maxWebSearches: 2 },
+    { search: { web: async (query) => (queries.push(query), opts.hits), wikipedia: async (query) => opts.wiki?.[query] ?? [] }, maxWebSearches: 2 },
   );
   return { result, bodies, queries };
 }
@@ -212,7 +212,8 @@ test("作品名は空白の後ろの部分でも裏を取る（機動戦士ガ�
     { aliases: [ALIAS] },
   );
   assert.deepEqual(origin.works.map((work) => work.ja), ["水星の魔女"]);
-  assert.deepEqual(origin.rejected, []);
+  // 正式名は、短い題名と結び付ける別の根拠が無いので書かせない（emojiTitle.test.ts）。
+  assert.deepEqual(origin.rejected, ["機動戦士ガンダム 水星の魔女"]);
   assert.match(origin.summaryJa, /水星の魔女/);
   // 人物名は空白の後ろだけでは裏を取らない（姓だけの一致を認めない）。
   const person = verifyOrigin(
@@ -270,4 +271,21 @@ test("ヒントが誤っていれば、作品名を書いた解説は保存さ�
   const result = await ok.result;
   assert.deepEqual(result.sources.origin.works, []);
   assert.equal(result.sources.webSearches, 2);
+});
+
+test("最初の根拠に作品名が無くても、ヒントの作品名を候補として調べ、記事で裏が取れたときだけ書く", async (t) => {
+  // 曲の記事だけが見つかり、モデルは作品名を挙げられなかった（2026-12-21 の試行）。
+  const hits = [{ title: "祝福", url: "https://ja.wikipedia.org/wiki/s", snippet: `末尾のフレーズ「${ALIAS}」` }];
+  const formal = "機動戦士ガンダム 水星の魔女";
+  const origin = { ...BLESSING_ORIGIN, origin_ja: "曲の末尾のフレーズ", works: [], hint_names: [formal], hint_works: [formal, "ヒントに無い作品"] };
+  const wiki = {
+    [`${ALIAS} 水星の魔女`]: [{ title: formal, url: "https://ja.wikipedia.org/wiki/g", snippet: `最終回「${ALIAS}」『${formal}』公式サイト` }],
+  };
+  const found = await (await run(t, { hint: HINT, hits, wiki, origin, ...NAMED })).result;
+  assert.deepEqual(found.sources.origin.works.map((work) => work.ja), [formal]);
+  assert.equal(found.sources.webSearches, 2);
+  t.mock.restoreAll();
+  // 記事が見つからなければ、ヒントに書いてあっても書けない。
+  const missing = await run(t, { hint: HINT, hits, origin, ...NAMED });
+  await assert.rejects(missing.result, /unverified name 機動戦士ガンダム 水星の魔女/);
 });

@@ -163,9 +163,10 @@ if (command === "caption") {
         results[name] = { phrase, reading, ms: Date.now() - started };
       } else {
         const searchStarted = Date.now();
-        const gathered = await gatherEmojiEvidence(phrase, search!, Number(values["max-web"]));
+        const maxWebSearches = Number(values["max-web"]);
+        const first = await gatherEmojiEvidence(phrase, search!, maxWebSearches);
         const searchMs = Date.now() - searchStarted;
-        const origin = await identifyEmojiOrigin(input, phrase, gathered.evidence, search);
+        const { origin, ...gathered } = await identifyEmojiOrigin(input, phrase, first, { search, maxWebSearches });
         const written = await writeEmojiExplanation(input, origin, { phrase, ...gathered });
         results[name] = {
           name: entry.name,
