@@ -17,9 +17,8 @@ process.env.NAGI_EMOJI_EXPLAIN_DAILY_SEARCHES = "100";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
-const { getEmojiExplanations, getEmojiGuide, parseGuideLimits } = await import(
-  "../src/services/emojiExplanations.js"
-);
+const { getEmojiExplanations, getEmojiGuide, parseGuideLimits, emojiUsage, loadEmojiUsage, rankEmojiUsage,
+  EMOJI_USAGE_REFRESH_MS } = await import("../src/services/emojiExplanations.js");
 const { EMOJI_REJECTED_LABEL } = await import("../src/services/emoji.js");
 const { explainPendingEmojis } = await import("../src/ingest/emojiExplainWorker.js");
 const review = await import("../src/services/emojiExplanationReview.js");
@@ -114,6 +113,8 @@ before(async () => {
   for (const statement of migration.split("--> statement-breakpoint")) await client.unsafe(statement);
 });
 beforeEach(async () => {
+  // 使われ方の集計はプロセスに持つので、試験ごとに捨てる。
+  emojiUsage.reset();
   if (!testUrl) return;
   await client`truncate nagi.emojis, nagi.operator_actions, nagi.reactions, nagi.emoji_explanation_reports`;
   reports.resetReportRateLimit();
@@ -208,7 +209,7 @@ async function react(emojiUri: string, users: number, daysAgo = 1) {
   for (let i = 0; i < users; i++)
     await client`insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_uri, emoji_key, created_at, indexed_at)
       values (${`at://did:plc:r${i}/com.suibari.nagi.reaction/${++seq}`}, 'cid', ${`did:plc:r${i}`},
-        'at://did:plc:author/com.suibari.nagi.post/1', ':x:', ${emojiUri}, ${emojiUri}, ${at}, ${at})`;
+        ${`at://did:plc:author/com.suibari.nagi.post/${seq}`}, ':x:', ${emojiUri}, ${emojiUri}, ${at}, ${at})`;
 }
 
 test("ずかんの新着は allow だけを新しい順に、解説のある絵文字を先に選ぶ（#481）", { skip: !testUrl }, async () => {
@@ -270,6 +271,108 @@ test("ずかんのよく使われている絵文字は、直近に使った人�
   for (let i = 0; i < 20; i++)
     orders.add((await getEmojiGuide({ recent: 1, popular: 30 })).popular.map((item) => item.emoji.uri).join(","));
   assert.ok(orders.size > 1);
+});
+
+test("集計は直近90日の絵文字ごとに使った人の数と回数を数え、絵文字でないリアクションは数えない", { skip: !testUrl }, async () => {
+  const a = await emoji("a");
+  const b = await emoji("b");
+  await react(a, 3);
+  await react(a, 2); // 同じ人がもう一度（別の投稿へ）付けた分は回数だけ増える。
+  await react(b, 1);
+  await react(b, 4, 120);
+  await client`insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_uri, emoji_key, created_at, indexed_at)
+    values ('at://did:plc:u/com.suibari.nagi.reaction/unicode', 'cid', 'did:plc:u', 'at://did:plc:author/com.suibari.nagi.post/1',
+      '👍', null, '👍', now(), now())`;
+  const usage = await loadEmojiUsage();
+  assert.deepEqual(
+    usage.sort((x, y) => x.uri.localeCompare(y.uri)),
+    [{ uri: a, users: 3, uses: 5 }, { uri: b, users: 1, uses: 1 }].sort((x, y) => x.uri.localeCompare(y.uri)),
+  );
+});
+
+test("集計は持ち回し、期限内は数え直さず、期限後は前の結果で返してから裏で数え直す（#481）", { skip: !testUrl }, async () => {
+  const t0 = Date.now();
+  await emoji("newest", { createdAt: "2030-01-01T00:00:00Z", indexedAt: new Date(t0).toISOString() });
+  const first = await emoji("first");
+  await react(first, 2);
+  assert.deepEqual((await getEmojiGuide({ recent: 1, popular: 30 }, t0)).popular.map((item) => item.emoji.uri), [first]);
+
+  const later = await emoji("later");
+  await react(later, 5);
+  // 期限内は前の集計のまま（表示のたびには数えない）。
+  const within = await getEmojiGuide({ recent: 1, popular: 30 }, t0 + EMOJI_USAGE_REFRESH_MS - 1);
+  assert.deepEqual(within.popular.map((item) => item.emoji.uri), [first]);
+  // 期限を過ぎた最初の呼び出しは、待たせずに前の集計で返す。
+  const stale = await getEmojiGuide({ recent: 1, popular: 30 }, t0 + EMOJI_USAGE_REFRESH_MS);
+  assert.deepEqual(stale.popular.map((item) => item.emoji.uri), [first]);
+  await emojiUsage.settled();
+  const fresh = await getEmojiGuide({ recent: 1, popular: 30 }, t0 + EMOJI_USAGE_REFRESH_MS + 1);
+  assert.deepEqual(fresh.popular.map((item) => item.emoji.uri).sort(), [first, later].sort());
+});
+
+test("集計を持っていても、判定や全体非表示で外れた絵文字はすぐに出なくなる（#481）", { skip: !testUrl }, async () => {
+  const t0 = Date.now();
+  const kept = await emoji("kept");
+  const hidden = await emoji("hidden");
+  const relabeled = await emoji("relabeled");
+  const byAuthor = await emoji("byauthor", { did: "did:plc:hiddenauthor" });
+  for (const uri of [kept, hidden, relabeled, byAuthor]) await react(uri, 2);
+  const before = await getEmojiGuide({ recent: 1, popular: 30 }, t0);
+  assert.equal(before.recent.length + before.popular.length, 4);
+
+  await client`insert into nagi.operator_actions (target_type, target_key) values
+    ('emoji', ${hidden}), ('emoji_author', 'did:plc:hiddenauthor')`;
+  await client`update nagi.emojis set moderation_labels = ${["sexual"]} where uri = ${relabeled}`;
+  const after = await getEmojiGuide({ recent: 1, popular: 30 }, t0 + 1);
+  assert.deepEqual([...after.recent, ...after.popular].map((item) => item.emoji.uri), [kept]);
+});
+
+test("よく使われている側は、出せない絵文字が上位に並んでいても件数まで埋める", { skip: !testUrl }, async () => {
+  // 一度に確かめる候補（200件）より多い、出せない絵文字を上位に置く。
+  for (let i = 0; i < 205; i++) await react(await emoji(`labeled${i}`, { moderationLabels: ["sexual"] }), 3);
+  const visible = [];
+  for (let i = 0; i < 3; i++) {
+    const uri = await emoji(`visible${i}`);
+    await react(uri, 1);
+    visible.push(uri);
+  }
+  const guide = await getEmojiGuide({ recent: 1, popular: 2 });
+  const recentUri = guide.recent[0]!.emoji.uri;
+  assert.equal(guide.popular.length, 2);
+  for (const item of guide.popular) {
+    assert.ok(visible.includes(item.emoji.uri));
+    assert.notEqual(item.emoji.uri, recentUri);
+  }
+});
+
+test("リアクションが1件も無ければ、よく使われている側は空", { skip: !testUrl }, async () => {
+  await emoji("lonely", { explanation: {} });
+  const guide = await getEmojiGuide();
+  assert.equal(guide.recent.length, 1);
+  assert.deepEqual(guide.popular, []);
+});
+
+test("順位付けは使った人の数、同じなら回数の多い順で、それも同じなら無作為にし、新着を除く", () => {
+  const usage = [
+    { uri: "c", users: 1, uses: 9 },
+    { uri: "a", users: 5, uses: 1 },
+    { uri: "t1", users: 2, uses: 2 },
+    { uri: "t2", users: 2, uses: 2 },
+    { uri: "t3", users: 2, uses: 2 },
+    { uri: "b", users: 2, uses: 3 },
+    { uri: "recent", users: 9, uses: 9 },
+  ];
+  const seen = new Set<string>();
+  for (let i = 0; i < 50; i++) {
+    const ranked = rankEmojiUsage(usage, new Set(["recent"]));
+    assert.deepEqual([ranked[0], ranked[1], ranked[5]], ["a", "b", "c"]);
+    assert.deepEqual(ranked.slice(2, 5).sort(), ["t1", "t2", "t3"]);
+    seen.add(ranked.slice(2, 5).join(","));
+  }
+  // 同点の並びは毎回変わる（境目で同点のどれが選ばれるかを固定しない）。
+  assert.ok(seen.size > 1);
+  // 持っている集計そのものは並べ替えない。
+  assert.deepEqual(usage.map((item) => item.uri), ["c", "a", "t1", "t2", "t3", "b", "recent"]);
 });
 
 test("ずかんの件数は新着が既定6・上限12、よく使われている絵文字が既定30・上限60", () => {
