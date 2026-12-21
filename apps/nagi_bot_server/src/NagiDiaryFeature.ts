@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   claimDiaryJobs,
   db,
@@ -10,6 +10,7 @@ import {
   MemoryService,
   nagiActors,
   nagiDiaries,
+  nagiPostMoods,
   nagiProfiles,
 } from "@bsky-affirmative-bot/database";
 import {
@@ -93,6 +94,26 @@ async function getDisplayName(did: string): Promise<string> {
 }
 
 /**
+ * その日の投稿の気分の採点のうち、いちばん低いもの（本人の修正を優先）。言葉では拾えない
+ * つらい日を見つけるために使う。採点が無い・読めないときは null で、日記は止めない。
+ */
+async function lowestValenceOf(uris: string[]): Promise<number | null> {
+  try {
+    const rows = await db
+      .select({
+        valence: sql<number | null>`coalesce(${nagiPostMoods.userValence}, case when ${nagiPostMoods.expressive} then ${nagiPostMoods.valence} end)`,
+      })
+      .from(nagiPostMoods)
+      .where(inArray(nagiPostMoods.postUri, uris));
+    const values = rows.flatMap(({ valence }) => (valence === null ? [] : [Number(valence)]));
+    return values.length ? Math.min(...values) : null;
+  } catch (error) {
+    console.warn("[WARN][NAGI][DIARY] Failed to load post moods. Using post text only:", error);
+    return null;
+  }
+}
+
+/**
  * 1ユーザー分の日記を書く。
  * ポストではなく com.suibari.nagi.diary レコードを AppView にだけ作るので、
  * グローバルタイムラインには出ない。日記は本人だけが読むもので、PDS には書かない。
@@ -167,6 +188,8 @@ export async function processNagiDiary(
     );
     const mediaReference = await selectUserDiaryMediaReference(userDid, date);
 
+    const lowestValence = await lowestValenceOf(recentPosts.map((post) => post.uri));
+
     const displayName = await getDisplayName(userDid);
     // generateUserDiary が見るのは displayName だけだが、型は Bluesky の ProfileView。
     const follower: AppBskyActorDefs.ProfileView = {
@@ -191,6 +214,7 @@ export async function processNagiDiary(
           dayContext,
           mediaReference,
           surface: "nagi",
+          lowestValence,
           label: `[NAGI][${userDid}][DIARY]`,
         },
       );

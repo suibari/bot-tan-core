@@ -18,6 +18,7 @@ import {
   type ReservedMoodSong,
   selectWhimsicalFocus,
   WhimsicalPostGenerator,
+  isPainfulText,
 } from "@bsky-affirmative-bot/bot-brain";
 import retry from "async-retry";
 import {
@@ -573,6 +574,11 @@ export function nightVideoPickedPost(
 ): GoodNightPickedPost | undefined {
   const displayName = goodNightPickedName(video?.source_display_name);
   if (!video || !displayName) return undefined;
+  // 誰かのつらい話を、名前を出して全員に紹介しない（#366）。動画の RP・添付は続ける。
+  if (isPainfulText(`${video.caption ?? ""}\n${video.hook ?? ""}`)) {
+    console.info("[INFO][GOOD_NIGHT] Night video post looks painful. Leaving it out of the text.");
+    return undefined;
+  }
   return {
     displayName,
     ...(video.caption?.trim() ? { caption: video.caption.trim() } : {}),

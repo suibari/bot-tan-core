@@ -9,6 +9,10 @@ type GeminiJudgeResult = {
   comment: string;
 }
 
+/**
+ * 拡散してよい投稿か。つらい話の告白を拡散すると、本人が思っていたより遠くの人にまで届いてしまう。
+ * 断るときは無反応のまま（本人には何も返さない）。
+ */
 export async function judgeCheerSubject(userinfo: UserInfoGemini) {
   const SCHEMA_CHECKCHEER = {
     type: Type.ARRAY,
@@ -36,6 +40,8 @@ commentには、そう判断した理由を出力してください。
 * 上記内容（創作活動・チーム活動・コミュニティの紹介など）のないポストはNG
 * イラストで、あまりに直接的なR-18はNG(微エロくらいはOK)
 * 政治宗教などの活動はNG
+* 病気・障害・死別などのつらい題材を扱った**作品**（闘病記の漫画、体験をもとにした曲やエッセイなど）はOK。題材が重いことを理由にNGにしない
+* 作品や活動の紹介ではなく、本人のつらい気持ちや体調の**告白そのものが主題**のポストはNG。作品の告知の中で、つらかったことに触れているだけならOK
 -----この下がユーザのポストです-----
 ユーザ名: ${userinfo.follower.displayName}
 文章: ${userinfo.posts?.[0] || ""}`;

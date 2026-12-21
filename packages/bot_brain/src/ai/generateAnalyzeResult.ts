@@ -1,5 +1,4 @@
 import { Type } from "@google/genai";
-import { gemini } from "./index.js";
 import { generateContentWithRetry } from "./util.js";
 import {
   UserInfoGemini,
@@ -7,7 +6,9 @@ import {
   BOT_ANALYSIS_BRIEF_JA,
   safeFetch,
 } from "@bsky-affirmative-bot/shared-configs";
-import { bulletList, limitLikedMaterial } from "./analysisMaterials.js";
+import { ANALYSIS_CARE_FALLBACK, ANALYSIS_CARE_RULES, ANALYSIS_FORBIDDEN, bulletList, limitLikedMaterial, withoutHealthPosts } from "./analysisMaterials.js";
+import { withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules } from "./careRules.js";
 import { findTitleViolation } from "./validateTitle.js";
 
 export interface AnalyzeResult {
@@ -16,8 +17,32 @@ export interface AnalyzeResult {
   title_en: string;
 }
 
-export async function generateAnalyzeResult(userinfo: UserInfoGemini): Promise<AnalyzeResult> {
-  const prompt = buildAnalyzePrompt(userinfo);
+export async function generateAnalyzeResult(original: UserInfoGemini): Promise<AnalyzeResult> {
+  const japanese = original.langStr === "日本語";
+  const userinfo = { ...original, posts: withoutHealthPosts(original.posts ?? []) };
+  if (original.posts?.length && !userinfo.posts.length) {
+    return { analysis: ANALYSIS_CARE_FALLBACK[japanese ? "ja" : "en"], title_ja: "全肯定の賢者", title_en: "Affirmative Sage" };
+  }
+  return withNarrativeCareGuard<AnalyzeResult>({
+    route: "analyze",
+    japanese,
+    forbidden: ANALYSIS_FORBIDDEN,
+    generate: (correction) => writeAnalyzeResult(userinfo, correction),
+    mapText: (result, fn) => {
+      const titleKept = [result.title_ja, result.title_en].map((title) => fn(title) === title).every(Boolean);
+      return {
+        analysis: result.analysis
+          ? fn(result.analysis) || ANALYSIS_CARE_FALLBACK[japanese ? "ja" : "en"]
+          : result.analysis,
+        title_ja: titleKept ? result.title_ja : "全肯定の賢者",
+        title_en: titleKept ? result.title_en : "Affirmative Sage",
+      };
+    },
+  });
+}
+
+async function writeAnalyzeResult(userinfo: UserInfoGemini, correction?: string): Promise<AnalyzeResult> {
+  const prompt = buildAnalyzePrompt(userinfo, correction);
   const contents: any[] = [prompt];
 
   if (userinfo?.image) {
@@ -60,7 +85,7 @@ export async function generateAnalyzeResult(userinfo: UserInfoGemini): Promise<A
         properties: {
           analysis: {
             type: Type.STRING,
-            description: "性格分析の本文（空の行は含めないこと。**本人の投稿にある内容だけ**に言及し、全肯定のスタンスで分析すること。いいね先の投稿は他人の文章なので、そこにある趣味や作品名を本人のものとして書かないこと）"
+            description: "性格分析の本文（空の行は含めないこと。**本人の投稿にある内容だけ**に言及し、全肯定のスタンスで分析すること。いいね先の投稿は他人の文章なので、そこにある趣味や作品名を本人のものとして書かないこと。病気・障害・体調のことは、本人が公言していても書かないこと）"
           },
           title_ja: {
             type: Type.STRING,
@@ -117,7 +142,7 @@ export async function generateAnalyzeResult(userinfo: UserInfoGemini): Promise<A
  * そのまま本人の趣味として出る。Bluesky 側は配列をテンプレートへ直接埋めていたので、
  * 材料が "a,b,c" のカンマ区切りになり、1件の境界すら消えていた。
  */
-export const buildAnalyzePrompt = (userinfo: UserInfoGemini) => {
+export const buildAnalyzePrompt = (userinfo: UserInfoGemini, correction?: string) => {
   const ownPosts = bulletList(userinfo.posts ?? []);
   const likedPosts = bulletList(limitLikedMaterial(userinfo.likedByFollower ?? []));
 
@@ -151,6 +176,8 @@ ${likeRules}* 趣味・好きなもの・仕事・していることは、**本�
 # ルール
 * 悪い内容は含まず、全肯定のスタンスで分析してください。
 
+${careNarrativeRules(true, ANALYSIS_CARE_RULES.ja)}
+${correction ? `\n${correction}\n` : ""}
 また、本人の性格や投稿の様子から、本人にふさわしい「称号」を考えてください。
 称号も、本人の投稿から読み取れることを元にしてください。
 称号は、日本語（20字以内）と、その英語訳（30字以内）の両方を考えてください。
@@ -206,6 +233,8 @@ ${likeRules}* Hobbies, favourite things, work, and activities may be written **o
 Rules:
 * Keep the tone fully positive and affirming. Do **not** include anything negative or critical.
 
+${careNarrativeRules(false, ANALYSIS_CARE_RULES.en)}
+${correction ? `\n${correction}\n` : ""}
 Also, based on their personality and posts, award them a fitting "title".
 The title must also be grounded in what their own posts show.
 Provide the title in both Japanese (within 20 characters) and English (within 30 characters).

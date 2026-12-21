@@ -111,4 +111,7 @@ test("答えが無い日・質問が無い日は触れない", () => {
   assert.equal(summarizeQuestionAnswers("猫派？ 犬派？", ["https://example.com"]), undefined);
   assert.equal(summarizeQuestionAnswers(null, ["猫派"]), undefined);
   assert.equal(summarizeQuestionAnswers("猫派？ 犬派？", null), undefined);
+  // つらい答えは材料に入れない。それしか無ければ、質問コーナーに触れない（#366）。
+  assert.deepEqual(summarizeQuestionAnswers("今年の漢字は？", ["休", "うつ病で休職", "休"])?.answers, [{ summary: "休", count: 2 }]);
+  assert.equal(summarizeQuestionAnswers("今年の漢字は？", ["うつ病で休職"]), undefined);
 });

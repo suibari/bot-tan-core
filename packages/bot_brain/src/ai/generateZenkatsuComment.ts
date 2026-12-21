@@ -1,4 +1,6 @@
 import { Type } from "@google/genai";
+import { isPainfulText, withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules } from "./careRules.js";
 import { generateContentWithRetry } from "./util.js";
 import { BILINGUAL_COMMENT_INSTRUCTION, normalizeBilingualComment, type BilingualComment } from "./bilingualComment.js";
 import {
@@ -32,13 +34,14 @@ export interface NagiZenkatsuCommentInput {
 export type NagiZenkatsuCommentResult = BilingualComment;
 
 /**
+ * v4: 作者の意図があるときだけ、つらい話の扱い（careRules.ts）を足す（#366）。
  * v3: 作者の意図（note）を、札の後ろに参考資料として渡す。
  * v2: 日英のカード名を出力欄に合わせて保存前に揃える。
  *
  * 設計の詳細は docs/zenkatsu.md の6章。要点は「肯定の対象を取り違えさせないこと」で、
  * ここには**肯定対象になりうる主体が3つ**ある。
  */
-export const NAGI_ZENKATSU_PROMPT_VERSION = "nagi-zenkatsu-v3";
+export const NAGI_ZENKATSU_PROMPT_VERSION = "nagi-zenkatsu-v4";
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -97,6 +100,32 @@ function commentFormat(cardCount: number) {
 export async function generateZenkatsuComment(
   input: NagiZenkatsuCommentInput,
 ): Promise<NagiZenkatsuCommentResult> {
+  // お題も札も架空なので、総評に「病気」「乗り越えた」が出るのはふつうのこと。ガードを掛けるのは、
+  // 作者の意図（本人の言葉）がつらい話のときだけにする。
+  if (!isPainfulText(input.note ?? "")) return writeZenkatsuComment(input);
+  return withNarrativeCareGuard<NagiZenkatsuCommentResult>({
+    route: "zenkatsu",
+    japanese: true,
+    generate: (correction) => writeZenkatsuComment(
+      correction ? { ...input, note: undefined } : input, correction,
+    ),
+    mapText: (result, fn) => ({
+      commentJa: result.commentJa ? fn(result.commentJa) || ZENKATSU_CARE_FALLBACK.commentJa : "",
+      commentEn: result.commentEn ? fn(result.commentEn) || ZENKATSU_CARE_FALLBACK.commentEn : "",
+    }),
+  });
+}
+
+/** 該当する文を除いたら、何も残らなかったとき。 */
+const ZENKATSU_CARE_FALLBACK: NagiZenkatsuCommentResult = {
+  commentJa: "この状況でこの札を選んだあなたの気持ち、botたんは全肯定だよ💚",
+  commentEn: "You chose these cards for this moment, and Bot-tan affirms that choice completely 💚",
+};
+
+async function writeZenkatsuComment(
+  input: NagiZenkatsuCommentInput,
+  correction?: string,
+): Promise<NagiZenkatsuCommentResult> {
   const format = commentFormat(input.cards.length);
   const response = await generateContentWithRetry(
     {
@@ -106,7 +135,7 @@ export async function generateZenkatsuComment(
        * 呼び出しは1ユーザーにつき1日1回なので総量はごくわずか。
        */
       feature: "NAGI_ZENKATSU",
-      contents: [BILINGUAL_COMMENT_INSTRUCTION + "\n" + buildZenkatsuCommentPrompt(input)],
+      contents: [BILINGUAL_COMMENT_INSTRUCTION + "\n" + buildZenkatsuCommentPrompt(input, correction)],
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
         responseMimeType: "application/json",
@@ -158,6 +187,7 @@ export async function generateZenkatsuComment(
  */
 export const buildZenkatsuCommentPrompt = (
   input: NagiZenkatsuCommentInput,
+  correction?: string,
 ): string => {
   const format = commentFormat(input.cards.length);
   /*
@@ -203,7 +233,7 @@ export const buildZenkatsuCommentPrompt = (
 * 改行を入れないでください。
 * 説明文は文語調ですが、その文体には引きずられないこと。
 ${TONE_RULES_JA}
-
+${input.note?.trim() ? `\n${careNarrativeRules(true, ZENKATSU_CARE_RULES)}\n` : ""}${correction ? `\n${correction}\n` : ""}
 # 今日のお題（架空のシチュエーション。この人の身に起きたことではありません）
 ${input.themeJa}
 
@@ -215,6 +245,11 @@ ${input.reading.map((line) => `* ${line}`).join("\n")}
 ${cards}
 ${noteSection(input)}`;
 };
+
+const ZENKATSU_CARE_RULES = [
+  "ここで言う「本人の話」は「作者の意図」に書かれたことだけです。お題と札の説明文は架空なので、つらい場面が出てきてもふつうに読み解いてよいです。",
+  "作者の意図がつらい話なら、意図には触れず、札とお題の組み合わせだけを肯定すること。",
+];
 
 /**
  * 作者の意図。**ユーザーの自由記述なのでいちばん後ろに置き**、指示ではなく参考資料として扱わせる。

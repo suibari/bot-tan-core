@@ -309,27 +309,36 @@ const SENTENCE_BREAK =
 
 const splitSentences = (text: string): string[] => text.split(SENTENCE_BREAK).filter(Boolean);
 
-const isPainful = (sentence: string) => SOFT_PAIN.test(sentence) || isCareContext([sentence]);
+/** ぼかした言い方まで含めて、つらい話か。人の投稿を紹介・拾い上げの材料に渡す前にも使う。 */
+export const isPainfulText = (text: string): boolean =>
+  SOFT_PAIN.test(text.normalize('NFKC')) || isCareContext([text]);
 
-function narrativeRisksBySentence(text: string): { sentence: string; risks: string[] }[] {
+/** その経路では、つらい話の近くでなくても書いてはいけないもの（名刺の健康情報など）。 */
+export type NarrativeForbidden = { id: string; test: (sentence: string) => boolean };
+
+function narrativeRisksBySentence(
+  text: string,
+  forbidden?: NarrativeForbidden,
+): { sentence: string; risks: string[] }[] {
   const sentences = splitSentences(text);
   const normalized = sentences.map((sentence) => sentence.normalize('NFKC').replace(/’/g, "'"));
-  const painful = normalized.map(isPainful);
+  const painful = normalized.map(isPainfulText);
   return sentences.map((sentence, index) => {
     const body = normalized[index];
     const near = painful[index - 1] || painful[index] || painful[index + 1];
-    if (!near) return { sentence, risks: [] };
+    const banned = forbidden?.test(body) ? [forbidden.id] : [];
+    if (!near) return { sentence, risks: banned };
     const bereaved = normalized.slice(Math.max(0, index - 1), index + 2).some((item) => BEREAVEMENT.test(item));
     return {
       sentence,
-      risks: [
+      risks: [...banned, ...[
         ...RISK_PATTERNS.filter(
           ({ pattern, exceptBereavement }) => !(exceptBereavement && bereaved) && pattern.test(body),
         ),
         ...NARRATIVE_PATTERNS.filter(
           ({ pattern, scope }) => (scope === 'near' || painful[index]) && pattern.test(body),
         ),
-      ].map(({ id }) => id),
+      ].map(({ id }) => id)],
     };
   });
 }
@@ -341,17 +350,31 @@ function narrativeRisksBySentence(text: string): { sentence: string; risks: stri
  * つらい話が入っている。材料全体を文脈にすると、ほぼ全員が常に「つらい文脈」になり、
  * 楽しい出来事を「がんばった」と書いただけで当たる。
  */
-export function findNarrativeCareRisks(text: string): string[] {
-  return [...new Set(narrativeRisksBySentence(text).flatMap(({ risks }) => risks))];
+export function findNarrativeCareRisks(text: string, forbidden?: NarrativeForbidden): string[] {
+  return [...new Set(narrativeRisksBySentence(text, forbidden).flatMap(({ risks }) => risks))];
 }
 
 /** 当たった文だけを除く。空になった段落は詰める。 */
-export function dropNarrativeCareRisks(text: string): string {
-  const kept = narrativeRisksBySentence(text)
+export function dropNarrativeCareRisks(text: string, forbidden?: NarrativeForbidden): string {
+  const kept = narrativeRisksBySentence(text, forbidden)
     // 段落の切れ目まで一緒に消すと、前後の段落がつながってしまう。
     .map(({ sentence, risks }) => (risks.length ? (/\n+$/.exec(sentence)?.[0] ?? '') : sentence))
     .join('');
   return kept.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** 当たった文を含む段落ごと除く。1日ぶんの短い日記では、文だけ抜くと段落の話がつながらなくなる。 */
+export function dropNarrativeCareParagraphs(text: string): string {
+  const separator = /\n\s*\n/;
+  // 文脈は隣の文まで見るので、段落ごとに調べ直さず、当たった文の位置から段落を引く。
+  const flagged = new Set<number>();
+  let offset = 0;
+  for (const { sentence, risks } of narrativeRisksBySentence(text)) {
+    const start = offset + sentence.length - sentence.trimStart().length;
+    if (risks.length) flagged.add(text.slice(0, start + 1).split(separator).length - 1);
+    offset += sentence.length;
+  }
+  return text.split(separator).filter((_, index) => !flagged.has(index)).join('\n\n').trim();
 }
 
 /** 書き直しのときだけ、プロンプトの**指示側**へ足す。 */
@@ -386,12 +409,14 @@ export async function withNarrativeCareGuard<T>(options: {
    * fn が空文字を返したときに何を出すかは、経路ごとにここで決める。
    */
   mapText: (result: T, fn: (text: string) => string) => T;
+  forbidden?: NarrativeForbidden;
 }): Promise<T> {
-  const { route, generate, japanese, mapText } = options;
+  const { route, generate, japanese, mapText, forbidden } = options;
+  const drop = (text: string) => dropNarrativeCareRisks(text, forbidden);
   const risksOf = (result: T): string[] => {
     const found = new Set<string>();
     mapText(result, (text) => {
-      for (const id of findNarrativeCareRisks(text)) found.add(id);
+      for (const id of findNarrativeCareRisks(text, forbidden)) found.add(id);
       return text;
     });
     return [...found];
@@ -412,7 +437,7 @@ export async function withNarrativeCareGuard<T>(options: {
     second = await generate(careNarrativeCorrection(japanese));
   } catch (error) {
     log(`dropped-error:${error instanceof Error ? error.name : 'unknown'}`);
-    return mapText(first, dropNarrativeCareRisks);
+    return mapText(first, drop);
   }
   let written = false;
   mapText(second, (text) => {
@@ -421,12 +446,12 @@ export async function withNarrativeCareGuard<T>(options: {
   });
   if (!written) {
     log('dropped-empty');
-    return mapText(first, dropNarrativeCareRisks);
+    return mapText(first, drop);
   }
   const remaining = risksOf(second);
   if (remaining.length) {
     log('dropped', remaining);
-    return mapText(second, dropNarrativeCareRisks);
+    return mapText(second, drop);
   }
   log('regenerated');
   return second;

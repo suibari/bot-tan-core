@@ -1,6 +1,8 @@
 import { Type } from "@google/genai";
 import { generateContentWithRetry } from "./util.js";
-import { bulletList, limitLikedMaterial } from "./analysisMaterials.js";
+import { ANALYSIS_CARE_FALLBACK, ANALYSIS_CARE_RULES, ANALYSIS_FORBIDDEN, bulletList, limitLikedMaterial, withoutHealthPosts } from "./analysisMaterials.js";
+import { withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules } from "./careRules.js";
 import { BOT_ANALYSIS_BRIEF_JA, TONE_RULES_JA } from "@bsky-affirmative-bot/shared-configs";
 
 /** 自動分析（プロフィールの「botたんのひとこと」）の入力。 */
@@ -34,7 +36,7 @@ export interface NagiAnalysisResult {
   tagsEn: string[];
 }
 
-export const NAGI_ANALYSIS_PROMPT_VERSION = "nagi-analysis-v4";
+export const NAGI_ANALYSIS_PROMPT_VERSION = "nagi-analysis-v5";
 
 /** 名刺タグは3つちょうど。多すぎ/少なすぎはレイアウトが崩れるのでここで揃える。 */
 const TAG_COUNT = 3;
@@ -48,9 +50,54 @@ const TAG_COUNT = 3;
  * 出力に混ざるため、ここでは使わない。
  */
 export async function generateNagiAnalysis(
-  input: NagiAnalysisInput,
+  original: NagiAnalysisInput,
 ): Promise<NagiAnalysisResult> {
-  const prompt = buildNagiAnalysisPrompt(input);
+  const input = { ...original, posts: withoutHealthPosts(original.posts) };
+  if (original.posts.length && !input.posts.length) {
+    // 残りが無いのに書かせると、性格を推測で作る。名刺の項目は欠けたままにする。
+    return {
+      analysisJa: ANALYSIS_CARE_FALLBACK.ja, analysisEn: ANALYSIS_CARE_FALLBACK.en,
+      taglineJa: "", taglineEn: "", tagsJa: [], tagsEn: [],
+    };
+  }
+  return withNarrativeCareGuard<NagiAnalysisResult>({
+    route: "nagi_analysis",
+    japanese: true,
+    forbidden: ANALYSIS_FORBIDDEN,
+    generate: (correction) => writeNagiAnalysis(input, correction),
+    mapText: mapNagiAnalysisText,
+  });
+}
+
+/**
+ * 本文は当たった文だけを除き、名刺の紹介文とタグは、当たったら日英の対で落とす。片方の言語だけ
+ * 残すと、もう一方の表示から健康情報が見える。名刺の側は、欠けた項目を表示しない。
+ */
+function mapNagiAnalysisText(
+  result: NagiAnalysisResult,
+  fn: (text: string) => string,
+): NagiAnalysisResult {
+  const body = (value: string, fallback: string) => (value ? fn(value) || fallback : value);
+  const kept = (value: string | undefined) => !value || fn(value) === value;
+  const taglineKept = [kept(result.taglineJa), kept(result.taglineEn)].every(Boolean);
+  const count = Math.max(result.tagsJa.length, result.tagsEn.length);
+  const tagKept = Array.from({ length: count }, (_, i) =>
+    [kept(result.tagsJa[i]), kept(result.tagsEn[i])].every(Boolean));
+  return {
+    analysisJa: body(result.analysisJa, ANALYSIS_CARE_FALLBACK.ja),
+    analysisEn: body(result.analysisEn, ANALYSIS_CARE_FALLBACK.en),
+    taglineJa: taglineKept ? result.taglineJa : "",
+    taglineEn: taglineKept ? result.taglineEn : "",
+    tagsJa: result.tagsJa.filter((_, i) => tagKept[i]),
+    tagsEn: result.tagsEn.filter((_, i) => tagKept[i]),
+  };
+}
+
+async function writeNagiAnalysis(
+  input: NagiAnalysisInput,
+  correction?: string,
+): Promise<NagiAnalysisResult> {
+  const prompt = buildNagiAnalysisPrompt(input, correction);
 
   const response = await generateContentWithRetry({
     feature: "NAGI_ANALYSIS",
@@ -64,7 +111,7 @@ export async function generateNagiAnalysis(
           analysisJa: {
             type: Type.STRING,
             description:
-              "性格分析の本文（日本語・最大500文字・空行を含めない）。**本人の投稿にある内容だけ**に言及し、全肯定のスタンスで分析すること。リアクション先の投稿は他人の文章なので、そこにある趣味や作品名を本人のものとして書かないこと。**敬語は使わず、botたんの口調（〜だよ/〜だね）で書くこと。**",
+              "性格分析の本文（日本語・最大500文字・空行を含めない）。**本人の投稿にある内容だけ**に言及し、全肯定のスタンスで分析すること。リアクション先の投稿は他人の文章なので、そこにある趣味や作品名を本人のものとして書かないこと。病気・障害・体調のことは、本人が投稿で公言していても書かないこと。**敬語は使わず、botたんの口調（〜だよ/〜だね）で書くこと。**",
           },
           analysisEn: {
             type: Type.STRING,
@@ -75,7 +122,7 @@ export async function generateNagiAnalysis(
           taglineJa: {
             type: Type.STRING,
             description:
-              "名刺に載せる紹介文（日本語・80〜120文字・改行なし）。このユーザーを第三者に紹介する言い回しで、人となりが伝わる具体的な内容を書くこと。内容は**本人の投稿から読み取れることだけ**にすること。",
+              "名刺に載せる紹介文（日本語・80〜120文字・改行なし）。このユーザーを第三者に紹介する言い回しで、人となりが伝わる具体的な内容を書くこと。内容は**本人の投稿から読み取れることだけ**にすること。病気・障害・体調のことは書かないこと。",
           },
           taglineEn: {
             type: Type.STRING,
@@ -88,7 +135,7 @@ export async function generateNagiAnalysis(
             minItems: String(TAG_COUNT),
             maxItems: String(TAG_COUNT),
             description:
-              "このユーザーを表すハッシュタグ3つ（日本語）。'#' や空白を含めず、各12文字以内の単語にすること。**本人の投稿から読み取れる特徴だけ**をタグにし、リアクション先の話題やあなた自身の趣味をタグにしないこと。",
+              "このユーザーを表すハッシュタグ3つ（日本語）。'#' や空白を含めず、各12文字以内の単語にすること。**本人の投稿から読み取れる特徴だけ**をタグにし、リアクション先の話題やあなた自身の趣味、病気・障害・体調のことをタグにしないこと。",
           },
           tagsEn: {
             type: Type.ARRAY,
@@ -176,8 +223,10 @@ const normalizeTags = (value: unknown): string[] => {
  * 趣味・作品名が、そのまま本人の趣味として名刺に載った。電子工作もアニメもゲームも
  * していない人の名刺が「#技術愛好家 #アニメ好き #戦略ゲーム」になっている。
  * 趣味の根拠は本人の投稿だけに限り、リアクションは「どんな話題に反応するか」にだけ使わせる。
+ *
+ * v5: つらい話の扱い（careRules.ts）と、公言していても健康情報を書かない決まりを足した（#366）。
  */
-export const buildNagiAnalysisPrompt = (input: NagiAnalysisInput) => {
+export const buildNagiAnalysisPrompt = (input: NagiAnalysisInput, correction?: string) => {
   const ownPosts = bulletList(input.posts);
   const likedPosts = bulletList(limitLikedMaterial(input.liked ?? []));
   // リアクションが1件も無いなら、リアクションの話はプロンプトから消す。
@@ -218,6 +267,8 @@ ${reactionRules}* 趣味・好きなもの・仕事・していることは、**
 * 悪い内容は含まず、全肯定のスタンスで分析してください。
 * 称号は考えなくてよいです（本文のみ）。
 
+${careNarrativeRules(true, ANALYSIS_CARE_RULES.ja)}
+${correction ? `\n${correction}\n` : ""}
 # 口調
 分析対象の投稿がどんな文体でも、**analysisJa** は必ずbotたんの口調にしてください。
 （taglineJa / tagsJa は名刺のデザインに合わせた現状の文体のままでよく、この口調ルールの対象外です。）
