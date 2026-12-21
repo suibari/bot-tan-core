@@ -60,7 +60,7 @@ test("裏の取れた題名とふつうの語だけの言い方は禁じない",
   assert.equal(coveredByNames("最終話", verified), false);
 });
 
-test("ヒントがあっても Web 検索は最大2回のまま。別の書き方に触れた結果があれば1回で止める", async () => {
+test("ヒント付きでは2回目検索を打ち切らない。Web 検索は最大2回のまま", async () => {
   const run = async (hits: EmojiSearchHit[]) => {
     const wiki: string[] = [];
     const result = await gatherEmojiEvidence(
@@ -76,8 +76,21 @@ test("ヒントがあっても Web 検索は最大2回のまま。別の書き�
   assert.equal(missed.webSearches, 2);
   assert.match(missed.queries[0], /水星の魔女/);
   assert.equal(missed.queries[1], `${ALIAS} 元ネタ`);
+  // 1回目に別の書き方へ触れた結果があっても、ヒント付きでは2回目まで引く
+  // （1回目は言葉だけに触れて作品名の裏付けにならないことがあるため）。
   const found = await run([{ title: ALIAS, url: "https://a.example/1", snippet: "最終話" }]);
-  assert.equal(found.webSearches, 1);
+  assert.equal(found.webSearches, 2);
+  assert.equal(found.queries[1], `${ALIAS} 元ネタ`);
+  // ヒントが無ければ従来どおり、言葉に触れた結果があれば1回で止める。
+  const plain = await gatherEmojiEvidence(
+    PHRASE,
+    {
+      web: async () => [{ title: PHRASE, url: "https://a.example/2", snippet: "最終話" }],
+      wikipedia: async () => [],
+    },
+    2,
+  );
+  assert.equal(plain.webSearches, 1);
 });
 
 test("別の書き方で照合しても、必要な根拠の数は変わらない", () => {
@@ -174,13 +187,64 @@ test(":blessing: の表記ゆれは、ヒントが無ければ作品名を書け
   assert.deepEqual(result.sources.aliases, [ALIAS]);
   // 裏の取れない YOASOBI は、ヒントにあっても書かせない。
   assert.ok(result.sources.origin.rejected.includes("YOASOBI"));
-  assert.equal(result.sources.webSearches, 1);
+  assert.equal(result.sources.webSearches, 2);
   const [phrase, origin, ...writing] = hinted.bodies.map((body) => body.messages.map((m: any) => m.content).join("\n"));
   // 言葉を決める段と書く段には、ヒントを渡さない。
   assert.doesNotMatch(phrase, /ヒント/);
   for (const body of writing) assert.doesNotMatch(body, /ヒント/);
   assert.match(origin, /運営\/報告者からのヒント（未検証。根拠で確かめられた場合だけ採用）: 機動戦士ガンダム/);
   assert.match(origin, new RegExp(`表記の別の書き方: ${ALIAS}`));
+});
+
+test("作品名は空白の後ろの部分でも裏を取る（機動戦士ガンダム 水星の魔女）", () => {
+  // 根拠が副題「水星の魔女」だけで書いている場合。信頼できる辞典1件＋別の書き方で通る。
+  const evidence = [
+    item(1, "https://dic.pixiv.net/a/x", ALIAS, `水星の魔女の最終話の題名「${ALIAS}」。`),
+  ];
+  const origin = verifyOrigin(
+    {
+      ...DRAFT,
+      summaryJa: `『機動戦士ガンダム 水星の魔女』の最終話の題名「${ALIAS}」。`,
+      works: [{ ja: "機動戦士ガンダム 水星の魔女" }],
+    },
+    PHRASE,
+    evidence,
+    { aliases: [ALIAS] },
+  );
+  assert.deepEqual(origin.works.map((work) => work.ja), ["水星の魔女"]);
+  assert.deepEqual(origin.rejected, []);
+  assert.match(origin.summaryJa, /水星の魔女/);
+  // 人物名は空白の後ろだけでは裏を取らない（姓だけの一致を認めない）。
+  const person = verifyOrigin(
+    { ...DRAFT, summaryJa: "水星の魔女の話。", works: [], people: [{ ja: "機動戦士ガンダム 水星の魔女" }] },
+    PHRASE,
+    evidence,
+    { aliases: [ALIAS] },
+  );
+  assert.deepEqual(person.people, []);
+});
+
+test(":blessing: ヒント付きで、根拠が副題だけでも解説まで通る", async (t) => {
+  const hits = [
+    {
+      title: ALIAS,
+      url: "https://dic.pixiv.net/a/x",
+      snippet: `水星の魔女の最終話の題名「${ALIAS}」。`,
+    },
+  ];
+  const named = JSON.parse(
+    JSON.stringify(NAMED).replaceAll("機動戦士ガンダム 水星の魔女", "水星の魔女"),
+  );
+  const hinted = await run(t, {
+    hint: HINT,
+    hits,
+    origin: { ...BLESSING_ORIGIN, hint_names: ["機動戦士ガンダム 水星の魔女", "YOASOBI", "祝福"] },
+    ...named,
+  });
+  const result = await hinted.result;
+  assert.deepEqual(result.sources.origin.works.map((work) => work.ja), ["水星の魔女"]);
+  assert.equal(result.sources.webSearches, 2);
+  assert.match(result.long.ja, /『水星の魔女』/);
 });
 
 test("ヒントが誤っていれば、作品名を書いた解説は保存されず、一般論なら通る", async (t) => {
