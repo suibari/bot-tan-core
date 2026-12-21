@@ -11,6 +11,8 @@
  * ヒントにだけ書かれた名前は、裏が取れるまで「書いてはいけない名前」に入れる（hintNameCandidates）。
  */
 
+import { EMOJI_EXPLANATION_PHRASE_MAX } from "@bsky-affirmative-bot/shared-configs";
+
 /** 検索に足す長さ。長い文をそのまま検索に出さない。 */
 const QUERY_TERMS_MAX = 80;
 const MAX_ALIASES = 3;
@@ -26,6 +28,21 @@ const plain = (hint: string) =>
     .normalize("NFKC")
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/(?:^|\s)@\S+/g, " ");
+
+/**
+ * 運営が書いた「正しい言葉」。検索語にも使うので、ヒントと同じく URL と @メンションは落とす。
+ * 何も残らなければ、書かれなかったものとして扱う。
+ */
+export function confirmedPhrase(value: string | undefined): string | undefined {
+  const text = (value ?? "")
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/(?:^|\s)[@＠]\S+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^「([^「」]+)」$/, "$1")
+    .trim();
+  return [...text].slice(0, EMOJI_EXPLANATION_PHRASE_MAX).join("") || undefined;
+}
 
 /** ヒントを括弧・句読点・空白・区切り記号で切った部分。 */
 export function hintSegments(hint: string): string[] {

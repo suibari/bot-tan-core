@@ -1,6 +1,6 @@
 import { db, nagiEmojiExplanationReports, nagiEmojis } from "@bsky-affirmative-bot/database";
 import { BLUEMOJI_ITEM, type EmojiExplanationText } from "@bsky-affirmative-bot/nagi-lexicon";
-import { EMOJI_EXPLANATION_HINT_MAX } from "@bsky-affirmative-bot/shared-configs";
+import { EMOJI_EXPLANATION_HINT_MAX, EMOJI_EXPLANATION_PHRASE_MAX } from "@bsky-affirmative-bot/shared-configs";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { reportRetryAfterMs, takeReportSlot } from "../queries/reports.js";
@@ -9,6 +9,7 @@ import {
   extraSearchAllowance,
   REGENERATE_EXTRA_SEARCHES,
   type ExplanationReview,
+  type RegenerationNotes,
 } from "./emojiExplanationReview.js";
 import { notifyEmojiExplanationReported } from "./moderation/notify.js";
 
@@ -48,17 +49,22 @@ export function parseExplanationReportInput(body: unknown): {
 }
 
 /** 元ネタのヒント。前後の空白を落とし、空なら無いものとして扱う。長すぎれば切らずに断る。 */
-export function parseExplanationHint(value: unknown): string | undefined {
+export const parseExplanationHint = (value: unknown) => optionalText("hint", value, EMOJI_EXPLANATION_HINT_MAX);
+
+/**
+ * 作り直しで運営が書く正しい言葉。利用者の報告には無い欄で、報告の記入（hint）から自動で入れない。
+ * 1行の言葉なので、改行は空白にする。
+ */
+export const parseExplanationPhrase = (value: unknown) =>
+  optionalText("phrase", value, EMOJI_EXPLANATION_PHRASE_MAX)?.replace(/\s+/g, " ");
+
+function optionalText(name: string, value: unknown, max: number): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "string") throw new ApiError(400, "invalid_request", "hint must be a string");
-  const hint = value.trim();
-  if ([...hint].length > EMOJI_EXPLANATION_HINT_MAX)
-    throw new ApiError(
-      400,
-      "invalid_request",
-      `hint must be ${EMOJI_EXPLANATION_HINT_MAX} characters or fewer`,
-    );
-  return hint || undefined;
+  if (typeof value !== "string") throw new ApiError(400, "invalid_request", `${name} must be a string`);
+  const text = value.trim();
+  if ([...text].length > max)
+    throw new ApiError(400, "invalid_request", `${name} must be ${max} characters or fewer`);
+  return text || undefined;
 }
 
 /** 全角半角・大小・空白だけの違いは同じ内容とみなす。 */
@@ -247,7 +253,7 @@ export async function dismissExplanationReports(uri: string): Promise<ReportOutc
 /** 公開中の解説を外し、確認の記録に status で残す。報告は閉じる。 */
 async function takeDown(
   uri: string,
-  review: Pick<ExplanationReview, "status" | "reasons" | "hint">,
+  review: Pick<ExplanationReview, "status" | "reasons" | "hint" | "phrase">,
   extraSearches: number,
 ): Promise<ReportOutcome> {
   const explanation = await publishedExplanation(uri);
@@ -299,11 +305,16 @@ export const withdrawReportedExplanation = (uri: string): Promise<ReportOutcome>
 
 /**
  * 公開中の解説の作り直し：取り下げと作り直しを一度に行う。書き直せるまで解説は出ない
- * （間違いと分かった解説を出し続けない）。hint は運営が確かめて添えた元ネタのヒント。
+ * （間違いと分かった解説を出し続けない）。notes は運営が確かめて添えた元ネタのヒントと正しい言葉。
  */
-export const regenerateReportedExplanation = (uri: string, hint?: string): Promise<ReportOutcome> =>
+export const regenerateReportedExplanation = (uri: string, notes: RegenerationNotes = {}): Promise<ReportOutcome> =>
   takeDown(
     uri,
-    { status: "regenerate", reasons: ["運営が公開中の解説の作り直しを選んだ"], ...(hint ? { hint } : {}) },
+    {
+      status: "regenerate",
+      reasons: ["運営が公開中の解説の作り直しを選んだ"],
+      ...(notes.hint ? { hint: notes.hint } : {}),
+      ...(notes.phrase ? { phrase: notes.phrase } : {}),
+    },
     REGENERATE_EXTRA_SEARCHES,
   );

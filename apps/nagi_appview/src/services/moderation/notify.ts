@@ -295,6 +295,8 @@ type ExplanationNotice = {
   long: { ja: string; en: string };
   /** 元ネタのヒント（報告した人の記入、または作り直しに運営が添えたもの）。 */
   hint?: string;
+  /** 作り直しに運営が書いた正しい言葉。 */
+  phrase?: string;
 };
 
 const EXPLANATION_COMMAND = "pnpm --filter nagi-appview emoji:explanations";
@@ -312,6 +314,12 @@ const explanationSubject = (
 const hintFields = (label: string, hint: string | undefined) =>
   hint
     ? [{ name: `ヒント：${label}`, value: `\`\`\`\n${truncate(hint.replaceAll("```", "ˋˋˋ"), 1_000)}\n\`\`\`` }]
+    : [];
+
+/** 正しい言葉の欄。名前は discord_bot の PHRASE_FIELD_PREFIX と合わせる（続けて作り直すときの初期値）。 */
+const phraseFields = (phrase: string | undefined) =>
+  phrase
+    ? [{ name: "正しい言葉：作り直しに使ったもの", value: `\`\`\`\n${phrase.replaceAll("```", "ˋˋˋ")}\n\`\`\`` }]
     : [];
 
 const explanationTexts = (notice: ExplanationNotice) => [
@@ -346,7 +354,7 @@ export async function notifyEmojiExplanationHeld(
           4_096,
         ),
         color: 0xf39c12,
-        fields: hintFields("作り直しに使ったもの", notice.hint),
+        fields: [...phraseFields(notice.phrase), ...hintFields("作り直しに使ったもの", notice.hint)],
       },
     ],
     [],
@@ -413,7 +421,7 @@ export async function notifyEmojiExplanationRegenerated(
         title: "公開中の解説",
         description: truncate(explanationTexts(notice).join("\n"), 4_096),
         color: 0x2ecc71,
-        fields: hintFields("作り直しに使ったもの", notice.hint),
+        fields: [...phraseFields(notice.phrase), ...hintFields("作り直しに使ったもの", notice.hint)],
       },
     ],
     [],

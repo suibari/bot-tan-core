@@ -18,7 +18,7 @@ import {
   explanationOnHold,
   extraSearchAllowance,
   holdExplanation,
-  regenerationHint,
+  regenerationNotes,
 } from "../services/emojiExplanationReview.js";
 import { notifyEmojiExplanationHeld, notifyEmojiExplanationRegenerated } from "../services/moderation/notify.js";
 import { loadEmojiImage } from "./emojiCaptionWorker.js";
@@ -111,7 +111,7 @@ export async function explainPendingEmojis(): Promise<number> {
   let done = 0;
   for (const row of rows.filter((r) => !backoff.blocked(r.uri)).slice(0, BATCH_SIZE)) {
     let searches = 0;
-    const { regenerating, hint } = regenerationHint(row.review, row.cid);
+    const { regenerating, hint, phrase } = regenerationNotes(row.review, row.cid);
     try {
       const explanation = await explainEmoji(
         {
@@ -120,6 +120,7 @@ export async function explainPendingEmojis(): Promise<number> {
           searchText: row.searchText,
           image: await loadEmojiImage(row),
           ...(hint ? { hint } : {}),
+          ...(phrase ? { correctPhrase: phrase } : {}),
         },
         {
           search: {
@@ -142,6 +143,7 @@ export async function explainPendingEmojis(): Promise<number> {
           reasons,
           sources: explanation.sources,
           ...(hint ? { hint } : {}),
+          ...(phrase ? { phrase } : {}),
         });
         if (held) {
           console.info("[EMOJI_EXPLAIN] held for review", row.uri, reasons.join(" / "));
@@ -153,6 +155,7 @@ export async function explainPendingEmojis(): Promise<number> {
             long: explanation.long,
             reasons,
             hint,
+            phrase,
           });
         }
         backoff.succeed(row.uri);
@@ -182,6 +185,7 @@ export async function explainPendingEmojis(): Promise<number> {
           short: explanation.short,
           long: explanation.long,
           hint,
+          phrase,
           works: explanation.sources.origin.works.map((work) => work.ja),
         });
     } catch (error) {
