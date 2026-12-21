@@ -343,7 +343,7 @@ async function captureVram(arm: Arm): Promise<VramInfo | null> {
 // 機械チェック
 //
 // 判定条件は TONE_RULES_JA / SELF_DISCLOSURE_RULES_JA / NAME_RULES_JA /
-// CARE_TOPIC_RULES_JA をそのまま落としたもの。誤検知は必ず出るので severity を
+// careTopicRules をそのまま落としたもの。誤検知は必ず出るので severity を
 // hard/warn に分け、最終判断は人手採点に委ねる。
 // ---------------------------------------------------------------------------
 type Violation = { code: string; detail: string; severity: "hard" | "warn" };

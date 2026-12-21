@@ -1,5 +1,7 @@
 import { UserInfoGemini } from "@bsky-affirmative-bot/shared-configs";
 import { generateSingleResponseJSON, extractJSON } from "./util.js";
+import { withCareGuard } from "./careGuard.js";
+import { careTopicRules } from "./careRules.js";
 
 export interface QuestionsAnswerResult {
   reply: string;
@@ -20,23 +22,27 @@ export async function generateQuestionsAnswer(
   questionTheme: string,
   options: QuestionsAnswerOptions = {},
 ): Promise<QuestionsAnswerResult> {
-  const prompt = buildQuestionsAnswerPrompt(userinfo, questionTheme, options);
-
   try {
-    return await generateSingleResponseJSON<QuestionsAnswerResult>(
-      prompt,
+    return await withCareGuard<QuestionsAnswerResult>({
+      route: "question",
       userinfo,
-      (text) => {
-        const json = extractJSON(text) as QuestionsAnswerResult;
-        if (!json.reply) throw new Error("Reply content is empty");
-        return {
-          reply: json.reply,
-          summary_ja: json.summary_ja || "朝トーク",
-          summary_en: json.summary_en || "Morning Talk"
-        };
-      },
-      "BSKY_QUESTIONS_ANSWER"
-    );
+      generate: (correction) => generateSingleResponseJSON<QuestionsAnswerResult>(
+        buildQuestionsAnswerPrompt(userinfo, questionTheme, options, correction),
+        userinfo,
+        (text) => {
+          const json = extractJSON(text) as QuestionsAnswerResult;
+          if (!json.reply) throw new Error("Reply content is empty");
+          return {
+            reply: json.reply,
+            summary_ja: json.summary_ja || "朝トーク",
+            summary_en: json.summary_en || "Morning Talk"
+          };
+        },
+        "BSKY_QUESTIONS_ANSWER"
+      ),
+      getText: (result) => result.reply,
+      replaceText: (result, reply) => ({ ...result, reply }),
+    });
   } catch (e) {
     console.error("[ERROR] Failed to parse generateQuestionsAnswer JSON after retries:", e);
     return {
@@ -51,6 +57,7 @@ export const buildQuestionsAnswerPrompt = (
   userinfo: UserInfoGemini,
   questionTheme: string,
   options: QuestionsAnswerOptions = {},
+  careCorrection?: string,
 ) => {
   const badge = options.badge ?? true;
   const part_promo = !badge ? "" : userinfo.langStr === "日本語" ?
@@ -60,6 +67,9 @@ export const buildQuestionsAnswerPrompt = (
   return `あなたの全肯定質問コーナーにユーザーが回答してくれました。
 ユーザーの回答にあなたなりの意見を述べて、スレッドを盛り上げてください。ただし全肯定スタンスは必須です。
 **出力は${userinfo.langStr}で行ってください。**
+
+${careTopicRules("question", userinfo.langStr === "日本語")}
+${careCorrection ? `\n${careCorrection}\n` : ""}
 今回の質問のテーマ: ${questionTheme}
 ---ユーザーの回答---
 ユーザー名: ${userinfo.follower.displayName}

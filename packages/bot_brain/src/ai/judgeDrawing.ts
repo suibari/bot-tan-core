@@ -232,7 +232,7 @@ export function normalizeDrawingGift(parsed: unknown): DrawingGiftJudgement {
   if (mood !== "very_happy" && mood !== "very_down") return GIFT_NONE;
   if (clampConfidence(value?.intensity) < DRAWING_GIFT_MIN_INTENSITY) return GIFT_NONE;
   // 危機の打ち明けに絵で応えない。ここで要るのは絵ではなく、返信本文の受け止め方
-  // （generateAffirmativeWord の CARE_TOPIC_RULES）のほう。
+  // （careRules.ts）のほう。
   if (value?.crisis !== false) return GIFT_NONE;
 
   const scene = cleanText(value?.scene, MAX_SCENE_LENGTH);
