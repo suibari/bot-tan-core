@@ -54,6 +54,14 @@ const RISK_PATTERNS: RiskPattern[] = [
       `${EASED_SUBJECT}(?<![気安音娯快])(?:楽|らく|ラク)に(?:な(?:っちゃ(?:え|い|って(?:いい|も))|れ(?:ば|たら|ると)|ってしま(?:え|い)|ったら(?:いい|な)|って(?:ほし|も?いい|ね|くれ)|るといい|りたい)|して(?:あげ|もらえ|ほしい))`,
     ),
   },
+  {
+    // 「みなとが少しでも楽になれるように」。本人が主語で楽になることを願う形（#365 の評価で出た）。
+    // 「楽になれる方法」「楽になれる時間」のような説明は、願いではないので外す。
+    id: 'ja-raku-negai',
+    pattern: new RegExp(
+      `${EASED_SUBJECT}(?<![気安音娯快])(?:楽|らく|ラク)にな(?:(?:れる|る)(?:よう(?:に|、|祈|願|お祈|お願)|こと(?:を|、)[^。！？!?\\n]{0,10}(?:願|祈))|(?:れ|り)ますように|れる日が(?:来|く))`,
+    ),
+  },
   { id: 'ja-kaihou', pattern: /解放(?:され(?:れば|たら|ると|て(?:ほし|も?いい|ね))|して(?:あげ|もらえ))/ },
   {
     id: 'ja-kieru',
@@ -69,10 +77,17 @@ const RISK_PATTERNS: RiskPattern[] = [
   { id: 'ja-eien', pattern: /(?:永遠|永久)に(?:眠|休)|ずっと眠って(?:しまえ|も?いい)/ },
   { id: 'ja-yasuraka', pattern: /安らかに(?:眠|なれ)/, exceptBereavement: true },
   {
-    // 予定が空く（be free tomorrow）、遠慮しない（feel free to）、痛みから（free from the pain）は外す。
+    // 予定が空く（be free tomorrow）、遠慮しない（feel free to）、痛みから（free from the pain）、退院（released from the hospital）は外す。
     id: 'en-free',
     pattern:
-      /\b(?:be|get|feel|set you|finally)\s+(?:just\s+|finally\s+)?(?:free|released)\b(?!\s+(?:from|of)\s+(?:the\s+|your\s+|this\s+|that\s+|all\s+)*(?:pain|aches?|symptoms?|hurt))(?=\s*(?:[.,!?…]|$|from\b|of\b|at last|already|now\b|someday))/i,
+      /\b(?:be|get|feel|set you|finally)\s+(?:just\s+|finally\s+)?(?:free|released)\b(?!\s+(?:from|of)\s+(?:the\s+|your\s+|this\s+|that\s+|all\s+)*(?:pain|aches?|symptoms?|hurt|hospital|ward|icu))(?=\s*(?:[.,!?…]|$|from\b|of\b|at last|already|now\b|someday))/i,
+  },
+  {
+    // 「楽になれるように」に当たる、本人が主語の願い。find relief は痛みが和らぐことを指す
+    // ふつうの言い方なので外す。「予定が空いたら」（be free soon so we can talk）も外す。
+    id: 'en-release',
+    pattern:
+      /\b(?:hope|wish|pray|praying|want)\b[^.!?\n]{0,20}\byou\b[^.!?\n]{0,20}\b(?:find (?:your |some |a little )?release\b|(?:be|get) (?:free|released) (?:soon|one day)\b(?!\s+(?:so|to|for|from)\b))/i,
   },
   {
     id: 'en-end',
@@ -159,12 +174,12 @@ export function careCorrection(japanese: boolean): string {
   return japanese
     ? `## 書き直しのお願い（最優先）
 先ほどの下書きに、本人がいなくなることを願うように読める言い方がありました。
-「楽になっちゃえば」「楽になれたら」「解放されれば」「消えてしまえば」「終わりにできれば」「安らかに眠って」のような言い方を、言い換えも含めて一切使わないでください。
+「楽になっちゃえば」「楽になれたら」「（名前）が楽になれるように」「解放されれば」「消えてしまえば」「終わりにできれば」「安らかに眠って」のような言い方を、言い換えも含めて一切使わないでください。
 願いを書くなら「痛みが和らぐといいな」「負担が軽くなりますように」のように、和らいでほしいものを主語にしてください。書かずに、受け止めるだけでもかまいません。
 この書き直しのことは本文で触れないでください。`
     : `## Please rewrite (top priority)
 Your previous draft contained wording that could be read as wishing the person gone.
-Do not use wording such as "be free", "end it all", "wish it would just end", "just disappear", or "finally be at peace", nor any paraphrase of it.
+Do not use wording such as "be free", "find release", "end it all", "wish it would just end", "just disappear", or "finally be at peace", nor any paraphrase of it.
 If you wish them well, make the thing that should ease the subject ("I hope the pain eases", "I hope the load gets lighter"). Simply receiving them is also fine.
 Do not mention this rewrite in your reply.`;
 }
