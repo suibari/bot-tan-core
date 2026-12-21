@@ -381,6 +381,27 @@ test("よく使われている側は、出せない絵文字が上位に並ん�
   }
 });
 
+test("よく使われている側は100件・120件まで、使った人の多い順に選んで返す（#481）", { skip: !testUrl }, async () => {
+  await emoji("newest", { createdAt: "2030-01-01T00:00:00Z", indexedAt: "2030-01-01T00:00:00Z" });
+  // 上位120件（3人・2人）と、その下の10件（1人）。境目が 100件・120件になるように人数を分ける。
+  const tiers = [[100, 3], [20, 2], [10, 1]] as const;
+  const uris: string[] = [];
+  for (const [count, users] of tiers)
+    for (let i = 0; i < count; i++) {
+      const uri = await emoji(`tier${users}x${i}`);
+      await react(uri, users);
+      uris.push(uri);
+    }
+  for (const limit of [100, 120]) {
+    const guide = await getEmojiGuide({ recent: 1, popular: limit });
+    const got = guide.popular.map((item) => item.emoji.uri);
+    assert.equal(got.length, limit);
+    assert.deepEqual([...got].sort(), uris.slice(0, limit).sort());
+  }
+  // 既定の件数は変えない。
+  assert.equal((await getEmojiGuide()).popular.length, 30);
+});
+
 test("リアクションが1件も無ければ、よく使われている側は空", { skip: !testUrl }, async () => {
   await emoji("lonely", { explanation: {} });
   const guide = await getEmojiGuide();
@@ -411,11 +432,22 @@ test("順位付けは使った人の数、同じなら回数の多い順で、�
   assert.deepEqual(usage.map((item) => item.uri), ["c", "a", "t1", "t2", "t3", "b", "recent"]);
 });
 
-test("ずかんの件数は新着が既定6・上限12、よく使われている絵文字が既定30・上限60", () => {
+test("ずかんの件数は新着が既定6・上限12、よく使われている絵文字が既定30・上限120（超えたら丸めず 400）", () => {
   assert.deepEqual(parseGuideLimits({}), { recent: 6, popular: 30 });
   assert.deepEqual(parseGuideLimits({ recentLimit: "4", popularLimit: "40" }), { recent: 4, popular: 40 });
   for (const bad of ["0", "13", "abc", "1.5"]) assert.throws(() => parseGuideLimits({ recentLimit: bad }), /recentLimit must be 1-12/);
-  for (const bad of ["0", "61", "abc", "1.5"]) assert.throws(() => parseGuideLimits({ popularLimit: bad }), /popularLimit must be 1-60/);
+  for (const ok of [61, 100, 120]) assert.equal(parseGuideLimits({ popularLimit: String(ok) }).popular, ok);
+  for (const bad of ["0", "121", "abc", "1.5"])
+    assert.throws(
+      () => parseGuideLimits({ popularLimit: bad }),
+      (error: { status?: number; message?: string }) =>
+        error.status === 400 && error.message === "popularLimit must be 1-120",
+    );
+  // lexicon に書いた範囲・既定値と、サーバーの検証を揃える。
+  const { popularLimit } = JSON.parse(
+    readFileSync(new URL("../../../packages/nagi-lexicon/lexicons/com/suibari/nagi/getEmojiGuide.json", import.meta.url), "utf8"),
+  ).defs.main.parameters.properties;
+  assert.deepEqual(popularLimit, { type: "integer", minimum: 1, maximum: 120, default: 30 });
 });
 
 test("ワーカーは allow で読み取り済みの絵文字にだけ、検索の根拠を添えて1件ずつ解説を書く", { skip: !testUrl }, async () => {

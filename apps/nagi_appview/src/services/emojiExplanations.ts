@@ -14,7 +14,12 @@ import { emojiColumns, emojiView, suggestableEmoji, type EmojiRow } from "./emoj
 /** lexicon の maxLength と同じ。 */
 export const EMOJI_EXPLANATION_QUERY_LIMIT = 50;
 export const EMOJI_GUIDE_DEFAULT_LIMIT = 30;
-export const EMOJI_GUIDE_MAX_LIMIT = 60;
+/**
+ * lexicon の popularLimit の maximum と同じ。クライアントは100件を求める（nagi_client #481）。
+ * 残りはミュートと新着との重複で減る分の余裕。集計と順位付けの量は件数で変わらない。
+ * POPULAR_VISIBILITY_BATCH 以下に保つと、出せるかの確認はふつう1回の問い合わせで済む。
+ */
+export const EMOJI_GUIDE_MAX_LIMIT = 120;
 export const EMOJI_GUIDE_RECENT_DEFAULT = 6;
 export const EMOJI_GUIDE_RECENT_MAX = 12;
 /** 新着から解説のある絵文字を先に選ぶため、新しい順に件数の何倍まで見るか。 */
