@@ -11,10 +11,13 @@ import {
   HEALTH_PART_IDS,
   jetstreamActivityPart,
   jetstreamEndpointPart,
+  llmOutageParts,
   ollamaPlacementPart,
   searchBudgetHealthPart,
   servicePart,
+  stepMissingPartsLog,
   upstreamPart,
+  type HealthPart,
   type HealthProbes,
   type HealthSnapshot,
   type HealthTile,
@@ -396,4 +399,64 @@ test("状態が変わっても部品のIDは変わらない", () => {
   assert.deepEqual(idsByTile(down), idsByTile(snapshots().split));
   const empty = composeHealthSnapshot(() => undefined, probes());
   assert.deepEqual(idsByTile(empty), idsByTile(snapshots().legacy));
+});
+
+test("LLM停止通知の2部品は composeHealthSnapshot の出力から ID で取れる", () => {
+  const snapshot = composeHealthSnapshot(() => undefined, probes());
+  const found = llmOutageParts(snapshot);
+  assert.ok(found.ok);
+  assert.equal(found.api.id, "ollama-api");
+  assert.equal(found.placement.id, "ollama-placement");
+  assert.equal(found.api, snapshot.localLlm.parts.find((part) => part.id === "ollama-api"));
+  assert.equal(found.placement, snapshot.localLlm.parts.find((part) => part.id === "ollama-placement"));
+});
+
+const llmTile = (parts: HealthPart[]) => ({ localLlm: { state: "ok" as const, parts } });
+const apiPart: HealthPart = { id: HEALTH_PART_IDS.ollamaApi, name: "Ollama API", state: "down" };
+const placementPart: HealthPart = { id: HEALTH_PART_IDS.ollamaPlacement, name: "Ollama 配置", state: "ok" };
+const dummyPart: HealthPart = { id: HEALTH_PART_IDS.disk, name: "ダミー", state: "ok" };
+
+test("LLM停止通知の部品は、並び順やダミー部品に左右されない", () => {
+  for (const parts of [
+    [apiPart, placementPart],
+    [placementPart, apiPart],
+    [dummyPart, placementPart, apiPart],
+    [placementPart, dummyPart, apiPart, dummyPart],
+  ]) {
+    const found = llmOutageParts(llmTile(parts));
+    assert.ok(found.ok);
+    assert.equal(found.api, apiPart);
+    assert.equal(found.placement, placementPart);
+  }
+});
+
+test("LLM停止通知の部品が無いときは、足りないIDを返す", () => {
+  assert.deepEqual(llmOutageParts(llmTile([apiPart, dummyPart])), { ok: false, missing: ["ollama-placement"] });
+  assert.deepEqual(llmOutageParts(llmTile([placementPart])), { ok: false, missing: ["ollama-api"] });
+  assert.deepEqual(llmOutageParts(llmTile([dummyPart])), { ok: false, missing: ["ollama-api", "ollama-placement"] });
+  assert.deepEqual(llmOutageParts(llmTile([])), { ok: false, missing: ["ollama-api", "ollama-placement"] });
+});
+
+test("LLM停止通知の部品は localLlm タイルの外からは拾わない", () => {
+  const snapshot = composeHealthSnapshot(() => undefined, probes());
+  const moved = {
+    ...snapshot,
+    localLlm: { ...snapshot.localLlm, parts: [] },
+    storage: { ...snapshot.storage, parts: [...snapshot.storage.parts, ...snapshot.localLlm.parts] },
+  };
+  assert.deepEqual(llmOutageParts(moved), { ok: false, missing: ["ollama-api", "ollama-placement"] });
+});
+
+test("部品が見つからないログは、入ったとき1回と復帰の1行だけ", () => {
+  const missing = [HEALTH_PART_IDS.ollamaPlacement];
+  let wasMissing = false;
+  const logs: { level: string; message: string }[] = [];
+  for (const current of [[], missing, missing, missing, [], [], missing, []] as (typeof missing)[]) {
+    const step = stepMissingPartsLog(wasMissing, current);
+    wasMissing = step.missing;
+    if (step.log) logs.push(step.log);
+  }
+  assert.deepEqual(logs.map((log) => log.level), ["warn", "info", "warn", "info"]);
+  assert.match(logs[0]!.message, /^\[WARN\]\[LLM_OUTAGE\].*ollama-placement/);
+  assert.match(logs[1]!.message, /^\[INFO\]\[LLM_OUTAGE\]/);
 });
