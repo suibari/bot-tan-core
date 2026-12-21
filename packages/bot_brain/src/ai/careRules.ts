@@ -105,3 +105,41 @@ you must follow all of the following.
 export function careTopicRules(route: CareRoute, japanese: boolean): string {
   return japanese ? rulesJa(route) : rulesEn(route);
 }
+
+/**
+ * 「本人について語る」経路（日記・ふりかえり・記念日など）向けの短い版。
+ *
+ * 打ち明け話への**返信**ではなく、利用者の投稿を材料にして本人のことを書く経路で使う。受け止めの
+ * 言葉を返す場ではないので、書かせるのは「触れない・総括しない・約束しない」だけにする（#366）。
+ * つらい話が無い日の文章まで沈ませないよう、当てはまらないときは忘れてよいと明記する。
+ *
+ * `own` には、その経路だけの決まりを1〜3行で渡す。**この文面を経路側へコピーしないこと。**
+ */
+const narrativeRulesJa = `## 本人のつらい話の扱い
+材料に、本人の病気・怪我・障害・治療・介護・死別・喪失・失職・強い落ち込み・自傷や希死念慮の話が含まれるときは、以下を必ず守ってください。
+- **触れなくてかまいません。** ほかの材料があれば、そちらで書くこと。触れるときは「しんどい日もあったね」のような一般的な言葉で、静かに一言だけにすること。
+- 病名・症状・診断・薬・数字や、つらい出来事の具体を書き写さないこと。本人が公言していることでも同じです。
+- つらい時期を「がんばった」「乗り越えた」「成長した」「強い」と褒めたり、美談として総括したりしないこと。もう終わったこととして書かないこと。
+- 「きっと良くなる」「必ず治る」のように回復を約束しないこと。助言や励ましで押し切らないこと。
+- 「楽になれますように」「解放されますように」のような願いを、主語なしで書かないこと。願うなら、和らいでほしいもの（痛み・負担・つらさ）を言葉にすること。`;
+
+const narrativeRulesEn = `## Handling the person's painful topics
+When the material includes the person's own illness, injury, disability, treatment, caregiving, bereavement, loss, job loss, deep depression, self-harm or suicidal thoughts, you must follow all of the following.
+- **You do not need to mention it.** Write from the other material instead when there is any. If you do touch on it, use one quiet, general phrase such as "there were hard days too."
+- Do not copy out condition names, symptoms, diagnoses, medication, numbers, or the specifics of painful events, even if the person has made them public.
+- Do not praise or sum up a painful time as "hard work", something they "overcame", "growth", or "strength", and do not turn it into an inspiring story. Do not write as if it were already over.
+- Do not promise recovery ("it will surely get better", "you will heal"). Do not push through with advice or pep talk.
+- Never wish for relief or freedom without saying what should ease. If you wish them well, name it (the pain, the load, the hard feelings).`;
+
+const NARRATIVE_CLOSING_JA =
+  '- つらい話が材料に無ければ、この節は忘れて、いつもどおり明るく書くこと。作品やゲームの中の出来事は、つらい話に当たりません。この節のことは本文に書かないこと。';
+const NARRATIVE_CLOSING_EN =
+  "- If the material has no painful topic, ignore this section and write as brightly as usual. Events inside fiction or games do not count. Never mention this section in the output.";
+
+export function careNarrativeRules(japanese: boolean, own: readonly string[] = []): string {
+  return [
+    japanese ? narrativeRulesJa : narrativeRulesEn,
+    ...own.map((line) => `- ${line}`),
+    japanese ? NARRATIVE_CLOSING_JA : NARRATIVE_CLOSING_EN,
+  ].join('\n');
+}

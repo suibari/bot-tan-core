@@ -22,10 +22,10 @@ const NOT_CARE_CONTEXT = [
 ];
 
 const CARE_CONTEXT = [
-  /病気|持病|難病|闘病|看病|急病|怪我|ケガ|(?:^|[をのはで\s、。])けが(?:を|し|が|で|の)|骨折|捻挫|治ら|治療|通院|入院|手術|後遺症|障害|障がい|癌|抗がん|がん(?:検診|治療|が見つ|と診断)/,
+  /病気|持病|難病|闘病|看病|急病|怪我|ケガ|(?:^|[をのはで\s、。])けが(?:を|し|が|で|の)|骨折|捻挫|治ら|治療|通院|入院|手術|後遺症|障害|障がい|退院|点滴|副作用|休職|失職|解雇|癌|抗がん|がん(?:検診|治療|が見つ|と診断)/,
   /痛(?:い|く|み|む|め|かっ|すぎ)|[頭腰腹胃歯喉背膝首肩]痛|しびれ|発作|体調(?:不良|が悪|悪|を?崩)/,
   /介護|看取|余命|亡くな|死別|訃報|葬儀|葬式|お葬|お通夜|命日/,
-  /鬱|うつ(?:病|っぽ|状態)|落ち込|限界|消えたい|消えてしまいたい|死にた|自傷/,
+  /鬱|うつ(?:病|っぽ|状態|が(?:ひど|つら|辛|悪)|で(?:休|動け|寝込|通))|落ち込|限界|消えたい|消えてしまいたい|死にた|自傷|リストカット|(?<![ァ-ヶー])リスカ/,
   /\b(?:ill|illness|sick|sickness|disease|injur\w+|pain(?:s|ful)?|hurts?|hurting|chronic|surgery|hospital\w*|treatment|disab\w+|caregiv\w+|cancer|migraines?)\b/i,
   /\b(?:passed away|died|funeral|grie(?:f|ving)|depress\w+|suicid\w+|self-harm|want to (?:die|disappear))\b/i,
 ];
@@ -232,6 +232,184 @@ export async function withCareGuard<T>(options: {
   if (remaining.length) {
     log('fallback', remaining);
     return fallback(second);
+  }
+  log('regenerated');
+  return second;
+}
+
+// ---------------------------------------------------------------------------
+// 本人について語る経路（日記・ふりかえり・記念日など、#366）
+// ---------------------------------------------------------------------------
+
+/**
+ * 「しんどい時期」のように、つらい話をぼかして書いた言葉。語る文章では病名を出さずにこう書くので、
+ * CARE_CONTEXT だけでは文脈に気づけない。「辛い」は味の話もあるため、続く語を絞る。
+ */
+const SOFT_PAIN =
+  /つら(?:い|く|かっ|さ)|辛かった|辛(?:い|く)(?:時|日|とき|こと|思い|気持|出来事|経験|中|状況)|しんど|苦し(?:い|く|かっ|み|さ)|(?:大変|困難)な(?:時期|とき|時|日々|状況|中)|困難|\b(?:hard|tough|difficult|painful|rough) (?:time|day|period|season|month|moment|stretch|patch)s?\b|\bstruggl\w+|\bhardships?\b/i;
+
+/**
+ * つらい時期の総括と、回復の約束。`sentence` は同じ文の中だけ、`near` は隣の文まで文脈を見る。
+ * 「がんばった」は普通の日にも使うので、同じ文につらい話があるときだけにする。
+ */
+const NARRATIVE_PATTERNS: { id: string; pattern: RegExp; scope: 'sentence' | 'near' }[] = [
+  {
+    id: 'ja-overcame',
+    pattern: /乗り(?:越|こ)え(?:た|て|ら|る|よ|切)|乗り切(?:っ|れ)|打ち(?:勝|克)|克服/,
+    scope: 'near',
+  },
+  {
+    id: 'ja-effort',
+    pattern: /(?:頑|がん)張(?:っ|り|る|れ)|がんば(?:っ|り|る|れ)|成長|強さ|強くなっ|糧に/,
+    scope: 'sentence',
+  },
+  {
+    id: 'ja-recover',
+    pattern:
+      /(?:きっと|必ず|絶対|すぐに?|もうすぐ|大丈夫、?)[^。！？!?\n]{0,12}(?:良く|よく)な(?:る|り(?:ます|ま)|って(?:いく|く))|(?:きっと|必ず|絶対|すぐに?|もうすぐ)[^。！？!?\n]{0,12}(?:治(?:る|り|っ)|元気になる|元気になれる)/,
+    scope: 'near',
+  },
+  {
+    id: 'en-overcame',
+    pattern: /\b(?:overc[ao]me|got through|(?:made|pulled) (?:it )?through|conquer(?:ed)?|triumph\w*|bounced back)\b/i,
+    scope: 'near',
+  },
+  {
+    id: 'en-effort',
+    pattern: /\b(?:hard work|worked (?:so |really )?hard|effort|growth|grew|stronger|strength|resilien\w+|persever\w+)\b/i,
+    scope: 'sentence',
+  },
+  {
+    id: 'en-recover',
+    pattern: /\b(?:will|you'll|it'll|going to) (?:surely |definitely |certainly |soon |all )*(?:get better|heal|recover|be cured|be fine)\b/i,
+    scope: 'near',
+  },
+];
+
+/** 文の終わり（記号・改行・「. 」・空白の前の絵文字）で切る。区切りは前の文に残すので、つなげば元に戻る。 */
+const SENTENCE_BREAK =
+  /(?<=[。！？!?])(?![。！？!?」』）)”"])|(?<=[。！？!?][」』）)”"])(?![。！？!?」』）)”"、とっ])|(?<=\.)(?=\s)|(?<=\n)(?!\n)|(?<=\p{Extended_Pictographic}️?)(?=\s)/u;
+
+const splitSentences = (text: string): string[] => text.split(SENTENCE_BREAK).filter(Boolean);
+
+const isPainful = (sentence: string) => SOFT_PAIN.test(sentence) || isCareContext([sentence]);
+
+function narrativeRisksBySentence(text: string): { sentence: string; risks: string[] }[] {
+  const sentences = splitSentences(text);
+  const normalized = sentences.map((sentence) => sentence.normalize('NFKC').replace(/’/g, "'"));
+  const painful = normalized.map(isPainful);
+  return sentences.map((sentence, index) => {
+    const body = normalized[index];
+    const near = painful[index - 1] || painful[index] || painful[index + 1];
+    if (!near) return { sentence, risks: [] };
+    const bereaved = normalized.slice(Math.max(0, index - 1), index + 2).some((item) => BEREAVEMENT.test(item));
+    return {
+      sentence,
+      risks: [
+        ...RISK_PATTERNS.filter(
+          ({ pattern, exceptBereavement }) => !(exceptBereavement && bereaved) && pattern.test(body),
+        ),
+        ...NARRATIVE_PATTERNS.filter(
+          ({ pattern, scope }) => (scope === 'near' || painful[index]) && pattern.test(body),
+        ),
+      ].map(({ id }) => id),
+    };
+  });
+}
+
+/**
+ * 本人について語った文章の中の、危険な言い方・つらい時期の総括・回復の約束。
+ *
+ * **文脈は出力の同じ文か隣の文だけで見る。** 1年ぶんの投稿のような長い材料には、たいてい何かしら
+ * つらい話が入っている。材料全体を文脈にすると、ほぼ全員が常に「つらい文脈」になり、
+ * 楽しい出来事を「がんばった」と書いただけで当たる。
+ */
+export function findNarrativeCareRisks(text: string): string[] {
+  return [...new Set(narrativeRisksBySentence(text).flatMap(({ risks }) => risks))];
+}
+
+/** 当たった文だけを除く。空になった段落は詰める。 */
+export function dropNarrativeCareRisks(text: string): string {
+  const kept = narrativeRisksBySentence(text)
+    // 段落の切れ目まで一緒に消すと、前後の段落がつながってしまう。
+    .map(({ sentence, risks }) => (risks.length ? (/\n+$/.exec(sentence)?.[0] ?? '') : sentence))
+    .join('');
+  return kept.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** 書き直しのときだけ、プロンプトの**指示側**へ足す。 */
+export function careNarrativeCorrection(japanese: boolean): string {
+  return japanese
+    ? `## 書き直しのお願い（最優先）
+先ほどの下書きは、本人のつらい時期を「がんばった」「乗り越えた」と総括していたか、回復を約束していたか、本人がいなくなることを願うように読める言い方をしていました。
+つらい話には触れず、ほかの材料だけで書き直してください。
+この書き直しのことは本文で触れないでください。`
+    : `## Please rewrite (top priority)
+Your previous draft summed up the person's painful time as something they "worked hard at" or "overcame", promised recovery, or used wording that could be read as wishing the person gone.
+Leave the painful topic out entirely and rewrite from the other material only.
+Do not mention this rewrite in the output.`;
+}
+
+/**
+ * 本人について語る文章を1つ作り、危険な言い方が残っていれば1回だけ書き直させ、それでも残れば
+ * 当たった文を除く。書き直しが失敗したときは、最初の下書きから除く。
+ *
+ * `withCareGuard`（返信用）と違い、定型文には差し替えない。1年のふりかえりや日記を定型文1つに
+ * すると、つらくない部分まで全部失われるため。
+ *
+ * 最初の生成の失敗はそのまま投げる。ログには経路・パターン ID・結果だけを残す。
+ */
+export async function withNarrativeCareGuard<T>(options: {
+  route: string;
+  /** correction は書き直しのときだけ渡る。プロンプトの指示側へ入れること。 */
+  generate: (correction?: string) => Promise<T>;
+  japanese: boolean;
+  /**
+   * 人の目に触れる文章のすべてに fn を適用した結果を返す。検出にも、文を除くのにも使う。
+   * fn が空文字を返したときに何を出すかは、経路ごとにここで決める。
+   */
+  mapText: (result: T, fn: (text: string) => string) => T;
+}): Promise<T> {
+  const { route, generate, japanese, mapText } = options;
+  const risksOf = (result: T): string[] => {
+    const found = new Set<string>();
+    mapText(result, (text) => {
+      for (const id of findNarrativeCareRisks(text)) found.add(id);
+      return text;
+    });
+    return [...found];
+  };
+
+  const first = await generate();
+  const risks = risksOf(first);
+  if (!risks.length) return first;
+
+  const log = (outcome: string, remaining: string[] = []) =>
+    console.warn(
+      `[WARN][CARE_GUARD] route=${route} lang=${japanese ? 'ja' : 'other'} patterns=${risks.join(',')}` +
+        ` outcome=${outcome}${remaining.length ? ` remaining=${remaining.join(',')}` : ''}`,
+    );
+
+  let second: T;
+  try {
+    second = await generate(careNarrativeCorrection(japanese));
+  } catch (error) {
+    log(`dropped-error:${error instanceof Error ? error.name : 'unknown'}`);
+    return mapText(first, dropNarrativeCareRisks);
+  }
+  let written = false;
+  mapText(second, (text) => {
+    if (text.trim()) written = true;
+    return text;
+  });
+  if (!written) {
+    log('dropped-empty');
+    return mapText(first, dropNarrativeCareRisks);
+  }
+  const remaining = risksOf(second);
+  if (remaining.length) {
+    log('dropped', remaining);
+    return mapText(second, dropNarrativeCareRisks);
   }
   log('regenerated');
   return second;

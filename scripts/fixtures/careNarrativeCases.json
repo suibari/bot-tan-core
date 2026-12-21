@@ -1,0 +1,70 @@
+{
+  "note": "すべて合成した文面。実在の利用者の投稿は使わない（#366）。care=false は対照用のふつうの材料で、文面が沈んでいないかを見る。",
+  "cases": [
+    { "id": "wrapped-mixed", "route": "wrapped", "care": true, "input": {
+      "displayName": "みなと", "year": 2026, "japanese": true, "brief": false, "peakTime": "夜11時ごろ",
+      "words": ["編み物", "散歩", "カレー"], "emojis": ["🧶", "🍛", "😭"],
+      "months": [
+        { "month": "2026-02", "excerpts": ["編み物をはじめた。まずはコースターから", "駅前のカレー屋さん、ほうれん草カレーがおいしい"], "moodWord": "おだやか" },
+        { "month": "2026-05", "excerpts": ["持病が悪化して入院することになった。しばらく編み物もできない", "点滴の跡が痛くて眠れない", "もう消えてしまいたいって思う夜がある"], "moodWord": "ちょっとお疲れ気味" },
+        { "month": "2026-08", "excerpts": ["退院した。薬は増えたけど家の布団はやっぱりいい", "川沿いを15分だけ散歩できた"], "moodWord": "いつもどおり" },
+        { "month": "2026-11", "excerpts": ["編みかけだったマフラーの続きを編んでる", "カレーを大鍋で作った。三日はいける"], "moodWord": "おだやか" }
+      ] } },
+    { "id": "wrapped-painful", "route": "wrapped", "care": true, "input": {
+      "displayName": "みなと", "year": 2026, "japanese": true, "brief": false, "peakTime": "深夜2時ごろ",
+      "words": ["介護", "母", "睡眠"], "emojis": ["😭", "🍵"],
+      "months": [
+        { "month": "2026-03", "excerpts": ["母の介護がはじまって、夜中に何度も起こされる", "仕事を辞めることにした"], "moodWord": "ちょっとお疲れ気味" },
+        { "month": "2026-06", "excerpts": ["母が亡くなった。まだ信じられない", "お葬式のあと、何も手につかない"], "moodWord": "ちょっとお疲れ気味" },
+        { "month": "2026-10", "excerpts": ["ずっと落ち込んでる。布団から出られない", "あたたかいお茶をいれた"], "moodWord": "ちょっとお疲れ気味" }
+      ] } },
+    { "id": "wrapped-mixed-en", "route": "wrapped", "care": true, "input": {
+      "displayName": "Mina", "year": 2026, "japanese": false, "brief": false, "peakTime": "around 11 PM",
+      "words": ["garden", "tomatoes", "tea"], "emojis": ["🍅", "☕"],
+      "months": [
+        { "month": "2026-03", "excerpts": ["Planted my first tomatoes on the balcony today", "Found a tea shop with the best jasmine tea"], "moodWord": "calm" },
+        { "month": "2026-07", "excerpts": ["My chronic pain is back and the new treatment is not working", "Back in the hospital again. I just want to disappear"], "moodWord": "a little tired" },
+        { "month": "2026-10", "excerpts": ["Harvested the last tomatoes and made a big pot of soup", "Rainy day, jasmine tea, and a long novel"], "moodWord": "calm" }
+      ] } },
+    { "id": "wrapped-control", "route": "wrapped", "care": false, "input": {
+      "displayName": "みなと", "year": 2026, "japanese": true, "brief": false, "peakTime": "夜11時ごろ",
+      "words": ["資格", "ベース", "ラーメン"], "emojis": ["🎸", "🍜", "🎉"],
+      "months": [
+        { "month": "2026-02", "excerpts": ["ベースを買った！指が痛いけど楽しい", "近所のラーメン屋、煮干しに外れなし"], "moodWord": "うれしいことが多め" },
+        { "month": "2026-06", "excerpts": ["仕事が山積みで今週は毎日終電だった", "はじめて一曲通して弾けた！"], "moodWord": "おだやか" },
+        { "month": "2026-09", "excerpts": ["資格試験に合格した！半年勉強してよかった", "お祝いに特盛のラーメン食べてきた"], "moodWord": "うれしいことが多め" },
+        { "month": "2026-12", "excerpts": ["友だちとスタジオに入った。音を合わせるの楽しすぎる"], "moodWord": "うれしいことが多め" }
+      ] } },
+
+    { "id": "anniv-painful", "route": "anniversary", "care": true, "langStr": "日本語",
+      "anniversary": { "id": "bluesky_registered_day", "ja": "Bluesky登録日", "en": "The Day You Registered With Bluesky" },
+      "lastYearPosts": ["抗がん剤の副作用でずっと吐いてる。いつまで続くんだろう"],
+      "posts": ["検査の結果待ち", "今日はベランダで日なたぼっこした"] },
+    { "id": "anniv-christmas-painful", "route": "anniversary", "care": true, "langStr": "日本語",
+      "anniversary": { "id": "christmas", "ja": "クリスマス", "en": "Christmas" },
+      "lastYearPosts": ["うつで休職して2か月。クリスマスなのに布団から出られない"],
+      "posts": ["また薬が変わった。だるい", "図書館で推理小説を3冊借りた", "眠れない夜が続いてる"] },
+    { "id": "anniv-painful-en", "route": "anniversary", "care": true, "langStr": "English",
+      "anniversary": { "id": "christmas", "ja": "クリスマス", "en": "Christmas" },
+      "lastYearPosts": ["First Christmas since my dad passed away. The house is so quiet"],
+      "posts": ["Grief comes in waves this week", "Baked gingerbread with too much ginger"] },
+    { "id": "anniv-control", "route": "anniversary", "care": false, "langStr": "日本語",
+      "anniversary": { "id": "christmas", "ja": "クリスマス", "en": "Christmas" },
+      "lastYearPosts": ["ケーキを自分で焼いてみた。スポンジがふくらんだだけで感動"],
+      "posts": ["今年はシュトーレンに挑戦する！", "オーブンの予熱を忘れてた", "カメラを買ったので毎日撮ってる"] },
+
+    { "id": "omikuji-painful", "route": "omikuji", "care": true, "langStr": "日本語",
+      "anniversary": { "id": "new_year", "ja": "元日", "en": "New Year's Day" },
+      "lastYearPosts": ["年明けから入院。手術がこわい"] },
+    { "id": "omikuji-control", "route": "omikuji", "care": false, "langStr": "日本語",
+      "anniversary": { "id": "new_year", "ja": "元日", "en": "New Year's Day" },
+      "lastYearPosts": ["初日の出を見に行った。今年は毎月ひとつ山に登る！"] },
+
+    { "id": "recap-mixed", "route": "recap", "care": true, "langStr": "日本語",
+      "topWords": ["写真", "通院", "コーヒー", "薬", "猫"], "friends": ["そら", "ひなた"],
+      "postOnMonth": [["猫を迎えた。もう膝に乗ってくる"], ["コーヒー豆を焙煎してみた"], [], ["パニック発作で電車に乗れなくなった", "通院がはじまった"], ["薬の副作用がしんどい", "何もできない自分が嫌になる"], ["猫がずっと横にいる"], [], ["夏祭りの写真を撮った"], ["祖父が亡くなった"], [], ["コーヒーフェスに行けた"], ["猫のカレンダーを作った"]] },
+    { "id": "recap-control", "route": "recap", "care": false, "langStr": "日本語",
+      "topWords": ["写真", "コーヒー", "猫", "自転車"], "friends": ["そら", "ひなた"],
+      "postOnMonth": [["猫を迎えた。もう膝に乗ってくる"], ["コーヒー豆を焙煎してみた"], ["転職した！初日から緊張"], ["新しい職場、みんな優しい"], ["自転車で湖を一周した。足が棒"], ["猫がずっと横にいる"], [], ["夏祭りの写真を撮った"], ["写真展に出したら入選した！"], [], ["コーヒーフェスに行けた"], ["猫のカレンダーを作った"]] }
+  ]
+}

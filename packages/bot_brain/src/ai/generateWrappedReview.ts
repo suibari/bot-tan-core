@@ -5,6 +5,8 @@ import {
 import { assertSourcedUrls, createUrlAllowance } from "./urlGuard.js";
 import { rejectChronicleTone } from "./generateChronicleMonth.js";
 import { generateContentWithRetry } from "./util.js";
+import { withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules } from "./careRules.js";
 
 /**
  * ふりかえりの botたんの総評（nagi_client openspec SEASON-05）。
@@ -74,8 +76,28 @@ ${input.displayName} さんの、${input.year}年の Nagi での1年をふりか
 * 誰にリアクションしたか、誰の投稿に反応したかには触れない。
 * URL・ハッシュタグ・メンションを書かない。
 ${TONE_RULES_JA}
+
+${careNarrativeRules(input.japanese, WRAPPED_CARE_RULES[input.japanese ? "ja" : "en"])}
 `;
 }
+
+/** 総評だけの決まり。本人がシェアすると公開されるうえ、1年ぶんを1つの話にまとめるので美談になりやすい。 */
+const WRAPPED_CARE_RULES = {
+  ja: [
+    "つらい話が続いた月は、流れをつなぐために触れなくてよい。月を飛ばしてかまわない。",
+    "つらい時期を、1年の山場や、その後の明るい出来事の前置きにしないこと。",
+  ],
+  en: [
+    "You may skip the months that were mostly painful; you do not need them to connect the year.",
+    "Never use a painful time as the climax of the year or as a setup for a brighter event that follows.",
+  ],
+};
+
+/** つらい話の文を除いたら何も残らなかったとき。 */
+const WRAPPED_CARE_FALLBACK = {
+  ja: "今年もたくさん話してくれてありがとう。来年もいっしょに過ごそうね。",
+  en: "Thank you for sharing this year with me. Let's spend the next one together too.",
+};
 
 export function buildWrappedReviewMaterial(input: WrappedReviewInput): string {
   const months = input.months
@@ -97,6 +119,15 @@ ${months}
 }
 
 export async function generateWrappedReview(input: WrappedReviewInput): Promise<string> {
+  return withNarrativeCareGuard({
+    route: "wrapped",
+    japanese: input.japanese,
+    generate: (correction) => writeWrappedReview(input, correction),
+    mapText: (review, fn) => fn(review) || WRAPPED_CARE_FALLBACK[input.japanese ? "ja" : "en"],
+  });
+}
+
+async function writeWrappedReview(input: WrappedReviewInput, correction?: string): Promise<string> {
   const material = buildWrappedReviewMaterial(input);
   const response = await generateContentWithRetry(
     {
@@ -105,7 +136,7 @@ export async function generateWrappedReview(input: WrappedReviewInput): Promise<
       contents: [material],
       maxTextLength: null,
       config: {
-        systemInstruction: `${SYSTEM_INSTRUCTION}\n${buildWrappedReviewInstruction(input)}`,
+        systemInstruction: `${SYSTEM_INSTRUCTION}\n${buildWrappedReviewInstruction(input)}${correction ? `\n${correction}` : ""}`,
         maxOutputTokens: 2048,
         temperature: 0.6,
       },
