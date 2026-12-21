@@ -438,7 +438,7 @@ export async function notifyEmojiExplanationRegenerated(
 
 /**
  * 解説を書けないまま打ち切った（最終失敗、解説なし）通知。途中の失敗と検索の枠切れでは送らない。
- * 作り直しのボタンは「正しい言葉」「描写・使う場面」「正しい元ネタ」の入力欄を開く。
+ * 作り直しのボタンは「書いてある文字」「絵柄・使う場面」「元ネタ」の入力欄を開く。
  */
 export async function notifyEmojiExplanationFailed(
   notice: Pick<ExplanationNotice, "uri" | "name" | "cid" | "hint" | "phrase" | "described"> & {

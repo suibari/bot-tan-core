@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
+import { Client, ModalBuilder, ModalSubmitInteraction } from 'discord.js';
 import {
   appendResult,
   explanationButtons,
@@ -20,6 +21,9 @@ const FAILED = { ...REPORTED, k: 'failed' as const };
 const HINT_FIELD = { name: 'ヒント：報告した人の記入（未確認）', value: '```\n水星の魔女「目一杯の祝福を君に」\n```' };
 
 const PHRASE_FIELD = { name: '正しい言葉：作り直しに使ったもの', value: '```\n全肯定\n```' };
+
+/** モーダルの入力欄（注意書きの Text Display を除く）。 */
+const inputs = (modal: any): any[] => modal.components.filter((c: any) => c.type === 18);
 
 test('the footer round-trips and rejects malformed subjects', () => {
   for (const subject of [REPORTED, HELD, FAILED])
@@ -49,26 +53,46 @@ test('the modal is prefilled from the notice and stays within the Discord limits
   const long = noticeHint([{ ...HINT_FIELD, value: `\`\`\`\n${'😀'.repeat(400)}\n\`\`\`` }]);
   assert.equal(long.length, 500);
   const modal = explanationModal('h', '全肯定');
-  assert.deepEqual(modal.components.map((row) => row.components[0].custom_id), ['phrase', 'description', 'hint']);
-  const phrase = modal.components[0].components[0];
-  assert.equal(phrase.value, '全肯定');
-  assert.equal(phrase.max_length, 40);
-  assert.equal(phrase.required, false);
-  assert.ok(phrase.label.length <= 45 && phrase.placeholder.length <= 100);
-  const description = modal.components[1].components[0];
-  assert.equal(description.max_length, 200);
-  assert.equal(description.required, false);
-  assert.match(description.placeholder, /作品名は下の欄へ/);
-  assert.ok(description.label.length <= 45 && description.placeholder.length <= 100);
-  const input = modal.components[2].components[0];
-  assert.equal(input.value, 'h');
-  assert.equal(input.max_length, 500);
-  assert.equal(input.required, false);
-  assert.ok(input.label.length <= 45 && input.placeholder.length <= 100);
-  for (const row of explanationModal('').components) assert.equal('value' in row.components[0], false);
+  // 内部の扱い（承認済みか、裏取りするか）は画面に書かない。注意書きは1つだけ。
+  assert.equal(modal.title, '絵文字の解説を作り直す');
+  assert.deepEqual(modal.components[0], { type: 10, content: '分からなければ空欄でよいです' });
+  assert.deepEqual(
+    inputs(modal).map(({ label, component: c }) => [c.custom_id, label, c.placeholder, c.max_length, c.required, c.value]),
+    [
+      ['phrase', '書いてある文字（任意）', '例: 全肯定！', 40, false, '全肯定'],
+      ['description', '絵柄・使う場面（任意）', '例: botたんが喜んでいる。うれしいときに使う', 200, false, undefined],
+      ['hint', '元ネタ（任意）', '例: 機動戦士ガンダム 水星の魔女', 500, false, 'h'],
+    ],
+  );
+  // 空の初期値は送らない。
+  for (const { component } of inputs(explanationModal(''))) assert.equal('value' in component, false);
   assert.equal(noticePhrase([HINT_FIELD, PHRASE_FIELD]), '全肯定');
   // 利用者の記入は、正しい言葉の欄に入れない。
   assert.equal(noticePhrase([HINT_FIELD]), '');
+});
+
+test('discord.js accepts the modal and reads the submitted values past the note', async () => {
+  const modal = explanationModal('');
+  // 文字数・必須項目・部品の組み合わせの検証は builders に任せる。
+  assert.doesNotThrow(() => new ModalBuilder(modal as any).toJSON());
+  const client = new Client({ intents: [] });
+  const values: Record<string, string> = { phrase: '全肯定！', description: 'botたんが喜んでいる', hint: '' };
+  // Discord が返す形。Text Display は中身も custom_id も無い。
+  const components = modal.components.map((c: any, i) =>
+    c.type === 18
+      ? { type: 18, id: i + 1, component: { type: 4, id: i + 10, custom_id: c.component.custom_id, value: values[c.component.custom_id] } }
+      : { type: 10, id: i + 1 },
+  );
+  try {
+    const submitted = new (ModalSubmitInteraction as any)(client, {
+      id: '1', application_id: '2', type: 5, token: 't', version: 1, entitlements: [], authorizing_integration_owners: {},
+      user: { id: '3', username: 'op', discriminator: '0' },
+      data: { custom_id: modal.custom_id, components },
+    }) as ModalSubmitInteraction;
+    for (const [id, value] of Object.entries(values)) assert.equal(submitted.fields.getTextInputValue(id), value);
+  } finally {
+    await client.destroy();
+  }
 });
 
 test('the result line survives a long notice', () => {
@@ -139,8 +163,8 @@ test('regenerate opens a prefilled modal without calling AppView', async () => {
   const sent = await withAppView('done', () => handleExplanation(it.value, CONFIG, 'regenerate'));
   assert.equal(sent.length, 0);
   assert.equal(it.calls.deferred, 0);
-  assert.equal('value' in it.calls.modal[0].components[0].components[0], false);
-  assert.equal(it.calls.modal[0].components[2].components[0].value, '水星の魔女「目一杯の祝福を君に」');
+  assert.equal('value' in inputs(it.calls.modal[0])[0].component, false);
+  assert.equal(inputs(it.calls.modal[0])[2].component.value, '水星の魔女「目一杯の祝福を君に」');
 });
 
 test('submitting the modal sends the hint and closes the buttons', async () => {
@@ -167,7 +191,7 @@ test('submitting the modal sends the hint and closes the buttons', async () => {
 test('the no-explanation notice regenerates with the word and the origin', async () => {
   const open = interaction({ subject: FAILED, fields: [PHRASE_FIELD, HINT_FIELD] });
   await withAppView('done', () => handleExplanation(open.value, CONFIG, 'regenerate'));
-  assert.deepEqual(open.calls.modal[0].components.map((row: any) => [row.components[0].custom_id, row.components[0].value]), [
+  assert.deepEqual(inputs(open.calls.modal[0]).map((row) => [row.component.custom_id, row.component.value]), [
     ['phrase', '全肯定'], ['description', undefined], ['hint', '水星の魔女「目一杯の祝福を君に」'],
   ]);
   const it = interaction({ subject: FAILED, phrase: '目一杯の祝福を君に', modal: '水星の魔女' });
@@ -183,7 +207,7 @@ test('the no-explanation notice regenerates with the word and the origin', async
 });
 
 const modalValues = (it: ReturnType<typeof interaction>) =>
-  Object.fromEntries(it.calls.modal[0].components.map((row: any) => [row.components[0].custom_id, row.components[0].value]));
+  Object.fromEntries(inputs(it.calls.modal[0]).map((row) => [row.component.custom_id, row.component.value]));
 
 test('a report only prefills the origin; the word and the description come from the operator', async () => {
   // 利用者の報告の通知（HINT_FIELD だけ）では、言葉と描写は空。

@@ -118,64 +118,68 @@ function clip(value: string, max: number): string {
   return out;
 }
 
-const COMPONENT_ACTION_ROW = 1;
+// Discord の部品の種類。入力欄は Label に入れる（モーダルの Action Row は非推奨）。
 const COMPONENT_TEXT_INPUT = 4;
+const COMPONENT_TEXT_DISPLAY = 10;
+const COMPONENT_LABEL = 18;
 const TEXT_INPUT_SHORT = 1;
 const TEXT_INPUT_PARAGRAPH = 2;
+
+const textField = (
+  label: string,
+  input: { custom_id: string; style: number; placeholder: string; max_length: number },
+  value: string,
+) => ({
+  type: COMPONENT_LABEL as typeof COMPONENT_LABEL,
+  label,
+  component: {
+    type: COMPONENT_TEXT_INPUT,
+    ...input,
+    required: false,
+    ...(value ? { value: clip(value, input.max_length) } : {}),
+  },
+});
 
 /**
  * 作り直しの入力欄。どれも任意で、空のまま送れば添えずに作り直す。
  * 言葉と描写は運営が確かめたものとして使うので、初期値は運営が前回書いたものだけ。報告の記入は元ネタの欄にだけ入れる。
+ * こうした内部の扱いは画面に書かない（2026-12-21 オーナー決定）。
  */
 export const explanationModal = (hint: string, phrase = '', description = '') => ({
   title: '絵文字の解説を作り直す',
   custom_id: EXPLANATION_MODAL_ID,
   components: [
-    {
-      type: COMPONENT_ACTION_ROW,
-      components: [
-        {
-          type: COMPONENT_TEXT_INPUT,
-          custom_id: EXPLANATION_PHRASE_INPUT_ID,
-          style: TEXT_INPUT_SHORT,
-          label: '正しい言葉（任意。文字の読み違い・別の表記を直す）',
-          placeholder: '絵文字が表す言葉だけを書く（作品名は元ネタの欄へ）。例: 全肯定',
-          required: false,
-          max_length: EMOJI_EXPLANATION_PHRASE_MAX,
-          ...(phrase ? { value: phrase } : {}),
-        },
-      ],
-    },
-    {
-      type: COMPONENT_ACTION_ROW,
-      components: [
-        {
-          type: COMPONENT_TEXT_INPUT,
-          custom_id: EXPLANATION_DESCRIPTION_INPUT_ID,
-          style: TEXT_INPUT_PARAGRAPH,
-          label: '描写・使う場面（任意。確かめたことだけを書く）',
-          placeholder: '作品名は下の欄へ。例: botたんが喜んでいる。うれしいときに使う（英語名があれば添える）',
-          required: false,
-          max_length: EMOJI_EXPLANATION_DESCRIPTION_MAX,
-          ...(description ? { value: clip(description, EMOJI_EXPLANATION_DESCRIPTION_MAX) } : {}),
-        },
-      ],
-    },
-    {
-      type: COMPONENT_ACTION_ROW,
-      components: [
-        {
-          type: COMPONENT_TEXT_INPUT,
-          custom_id: EXPLANATION_HINT_INPUT_ID,
-          style: TEXT_INPUT_PARAGRAPH,
-          label: '正しい元ネタ（任意。検索で裏が取れた分だけ使います）',
-          placeholder: '作品名・人物名・曲名・話の題名・元の表記など。元の表記は「」で囲む。例: 作品名「元の台詞」',
-          required: false,
-          max_length: EMOJI_EXPLANATION_HINT_MAX,
-          ...(hint ? { value: hint } : {}),
-        },
-      ],
-    },
+    { type: COMPONENT_TEXT_DISPLAY as typeof COMPONENT_TEXT_DISPLAY, content: '分からなければ空欄でよいです' },
+    textField(
+      '書いてある文字（任意）',
+      {
+        custom_id: EXPLANATION_PHRASE_INPUT_ID,
+        style: TEXT_INPUT_SHORT,
+        placeholder: '例: 全肯定！',
+        max_length: EMOJI_EXPLANATION_PHRASE_MAX,
+      },
+      phrase,
+    ),
+    textField(
+      '絵柄・使う場面（任意）',
+      {
+        custom_id: EXPLANATION_DESCRIPTION_INPUT_ID,
+        style: TEXT_INPUT_PARAGRAPH,
+        placeholder: '例: botたんが喜んでいる。うれしいときに使う',
+        max_length: EMOJI_EXPLANATION_DESCRIPTION_MAX,
+      },
+      description,
+    ),
+    textField(
+      '元ネタ（任意）',
+      {
+        custom_id: EXPLANATION_HINT_INPUT_ID,
+        style: TEXT_INPUT_PARAGRAPH,
+        placeholder: '例: 機動戦士ガンダム 水星の魔女',
+        max_length: EMOJI_EXPLANATION_HINT_MAX,
+      },
+      hint,
+    ),
   ],
 });
 
