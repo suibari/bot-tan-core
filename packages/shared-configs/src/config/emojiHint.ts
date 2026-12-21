@@ -9,3 +9,6 @@ export const EMOJI_EXPLANATION_HINT_MAX = 500;
  * （モデルに決めさせる言葉の上限と同じ）。
  */
 export const EMOJI_EXPLANATION_PHRASE_MAX = 40;
+
+/** 作り直しで運営が書く「描写・使う場面」の上限（文字）。解説を書く段にだけ渡す。 */
+export const EMOJI_EXPLANATION_DESCRIPTION_MAX = 200;

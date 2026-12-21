@@ -1,12 +1,17 @@
 import { db, nagiEmojiExplanationReports, nagiEmojis } from "@bsky-affirmative-bot/database";
 import { BLUEMOJI_ITEM, type EmojiExplanationText } from "@bsky-affirmative-bot/nagi-lexicon";
-import { EMOJI_EXPLANATION_HINT_MAX, EMOJI_EXPLANATION_PHRASE_MAX } from "@bsky-affirmative-bot/shared-configs";
+import {
+  EMOJI_EXPLANATION_DESCRIPTION_MAX,
+  EMOJI_EXPLANATION_HINT_MAX,
+  EMOJI_EXPLANATION_PHRASE_MAX,
+} from "@bsky-affirmative-bot/shared-configs";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { reportRetryAfterMs, takeReportSlot } from "../queries/reports.js";
 import { suggestableEmoji } from "./emoji.js";
 import {
   extraSearchAllowance,
+  previousDescription,
   REGENERATE_EXTRA_SEARCHES,
   type ExplanationReview,
   type RegenerationNotes,
@@ -57,6 +62,10 @@ export const parseExplanationHint = (value: unknown) => optionalText("hint", val
  */
 export const parseExplanationPhrase = (value: unknown) =>
   optionalText("phrase", value, EMOJI_EXPLANATION_PHRASE_MAX)?.replace(/\s+/g, " ");
+
+/** 作り直しで運営が書く描写・使う場面。正しい言葉と同じく、報告の記入から自動で入れない。 */
+export const parseExplanationDescription = (value: unknown) =>
+  optionalText("description", value, EMOJI_EXPLANATION_DESCRIPTION_MAX)?.replace(/\s+/g, " ");
 
 function optionalText(name: string, value: unknown, max: number): string | undefined {
   if (value === undefined) return undefined;
@@ -253,7 +262,7 @@ export async function dismissExplanationReports(uri: string): Promise<ReportOutc
 /** 公開中の解説を外し、確認の記録に status で残す。報告は閉じる。 */
 async function takeDown(
   uri: string,
-  review: Pick<ExplanationReview, "status" | "reasons" | "hint" | "phrase">,
+  review: Pick<ExplanationReview, "status" | "reasons" | "hint" | "phrase" | "description">,
   extraSearches: number,
 ): Promise<ReportOutcome> {
   const explanation = await publishedExplanation(uri);
@@ -300,8 +309,20 @@ async function takeDown(
  * 取り下げ：公開中の解説を外し、却下（rejected）として確認の記録に残す。同じ画像では作り直さず、
  * 書き直すときは作り直し（`--regenerate`、Discord の「作り直す」）を選ぶ。報告は閉じる。
  */
-export const withdrawReportedExplanation = (uri: string): Promise<ReportOutcome> =>
-  takeDown(uri, { status: "rejected", reasons: ["利用者の報告を受けて運営が取り下げた"] }, 0);
+export async function withdrawReportedExplanation(uri: string): Promise<ReportOutcome> {
+  const explanation = await publishedExplanation(uri);
+  // 取り下げてから作り直すときの初期値にするため、前回の描写は残す（通知には中身が無い）。
+  const description = explanation && (await previousDescription(uri, explanation.cid));
+  return takeDown(
+    uri,
+    {
+      status: "rejected",
+      reasons: ["利用者の報告を受けて運営が取り下げた"],
+      ...(description ? { description } : {}),
+    },
+    0,
+  );
+}
 
 /**
  * 公開中の解説の作り直し：取り下げと作り直しを一度に行う。書き直せるまで解説は出ない
@@ -315,6 +336,7 @@ export const regenerateReportedExplanation = (uri: string, notes: RegenerationNo
       reasons: ["運営が公開中の解説の作り直しを選んだ"],
       ...(notes.hint ? { hint: notes.hint } : {}),
       ...(notes.phrase ? { phrase: notes.phrase } : {}),
+      ...(notes.description ? { description: notes.description } : {}),
     },
     REGENERATE_EXTRA_SEARCHES,
   );

@@ -47,7 +47,9 @@ let ollamaPrompts: string[] = [];
 let webQueries: string[] = [];
 /** discord_bot へ送った通知。 */
 let notices: { content: string; embed: any; subject: any }[] = [];
-let searchReply: "ok" | "fail" | "quota" = "ok";
+let searchReply: "ok" | "fail" = "ok";
+/** この回数を超えた Web 検索を 429 で断る。 */
+let quotaAfter: number | undefined;
 /** 検索語ごとの検索結果と、元ネタの特定の答え（既定は「うれしい」の辞典と、元ネタなし）。 */
 let webResults: Record<string, { title: string; url: string; content: string }[]> = {};
 let originReply: Record<string, unknown> = {};
@@ -86,7 +88,7 @@ const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, i
     // 既定の順（tavily → exa）ではなく、比較で間違いの無かった Exa を先に頼む。
     assert.equal(url.searchParams.get("engines"), "exa,tavily");
     if (searchReply === "fail") return new Response("down", { status: 502 });
-    if (searchReply === "quota") return new Response("quota", { status: 429 });
+    if (quotaAfter !== undefined && webQueries.length > quotaAfter) return new Response("quota", { status: 429 });
     return Response.json({
       results: webResults[url.searchParams.get("q") ?? ""] ?? [
         { title: "うれしい", url: "https://dic.nicovideo.jp/a/ureshii", content: "うれしいは喜びを表す言葉。" },
@@ -147,6 +149,7 @@ beforeEach(async () => {
   notices = [];
   searchReply = "ok";
   writeReply = GOOD;
+  quotaAfter = undefined;
   webResults = {};
   originReply = {};
 });
@@ -681,10 +684,10 @@ test("記入された元ネタは保存して通知に載せるが、それだ�
   assert.deepEqual(await explanationReports.listReportedExplanations(), []);
 });
 
-const act = (subject: { u: string; c: string; v: string }, action: string, hint?: string, phrase?: string) =>
+const act = (subject: { u: string; c: string; v: string }, action: string, hint?: string, phrase?: string, description?: string) =>
   actions.applyExplanationAction(
     actions.parseExplanationActionInput({
-      uri: subject.u, cid: subject.c, version: subject.v, action, actor: "op", hint, phrase,
+      uri: subject.u, cid: subject.c, version: subject.v, action, actor: "op", hint, phrase, description,
     }),
   );
 
@@ -785,6 +788,195 @@ test("正しい言葉を添えた作り直しは、その言葉で検索して�
   assert.equal(await phraseOf(), undefined);
 });
 
+/** 検証に必ず落ちる解説（短すぎる）。 */
+const BAD: Versions = { short: { ja: "短い", en: "x" }, long: { ja: "短い", en: "x" } };
+/** 失敗の待ち時間はワーカーのメモリに URI ごとに持つので、URI を変えて待ちが明けたことにする。 */
+async function skipBackoff(uri: string) {
+  const next = `${uri}x`;
+  await client`update nagi.emojis set uri = ${next} where uri = ${uri}`;
+  return next;
+}
+const stateOf = async (uri: string) =>
+  (await client`select explanation_searches as searches, explanation_review as review from nagi.emojis where uri = ${uri}`)[0];
+
+test("書けないまま絵文字ごとの上限に達したときだけ、解説なしの通知を1回送る", { skip: !testUrl }, async () => {
+  let uri = await emoji("nothing");
+  writeReply = BAD;
+  // 1回の生成で検索1回。5回目で、もう1回分（2回）が上限の6回に入らなくなる。
+  for (let i = 0; i < 4; i++) {
+    await explainPendingEmojis();
+    assert.deepEqual(await stateOf(uri), { searches: i + 1, review: null });
+    assert.equal(notices.length, 0);
+    uri = await skipBackoff(uri);
+  }
+  await explainPendingEmojis();
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].content, /書けませんでした（解説なし/);
+  assert.match(notices[0].content, /--regenerate at:.*--phrase/);
+  assert.match(notices[0].embed.description, /invalid output/);
+  assert.equal(notices[0].subject.k, "failed");
+  const { searches, review: record } = await stateOf(uri);
+  assert.equal(searches, 5);
+  assert.equal(record.status, "failed");
+  // 打ち切った後は拾わず、もう知らせない。確認待ちの一覧にも出ない。
+  webQueries = [];
+  uri = await skipBackoff(uri);
+  await explainPendingEmojis();
+  assert.deepEqual(webQueries, []);
+  assert.equal(notices.length, 1);
+  assert.deepEqual(await review.listHeldExplanations(), []);
+  const [listed] = await review.listUnexplainedEmojis();
+  assert.equal(listed.state, "failed");
+  assert.match(listed.reasons[0], /invalid output/);
+});
+
+test("解説なしの通知から言葉と元ネタで作り直し、また書けなければもう一度だけ知らせる", { skip: !testUrl }, async () => {
+  const uri = await emoji("retry");
+  await client`update nagi.emojis set explanation_searches = 4 where uri = ${uri}`;
+  writeReply = BAD;
+  await explainPendingEmojis();
+  const first = notices[0].subject;
+  const hint = "喜びの歌「嬉しい」";
+  assert.equal(await act(first, "approve"), "already");
+  assert.equal(await act(first, "regenerate", hint, "うれしいね"), "done");
+  assert.equal(await act(first, "regenerate", hint), "already");
+  assert.equal((await stateOf(uri)).review.extraSearches, 2);
+
+  webQueries = [];
+  await explainPendingEmojis();
+  assert.deepEqual(webQueries, ["うれしいね 喜びの歌 嬉しい", "うれしいね 元ネタ"]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].content, /作り直しましたが/);
+  assert.match(notices[1].embed.fields[0].value, /うれしいね/);
+  assert.match(notices[1].embed.fields[1].value, /喜びの歌「嬉しい」/);
+  const { review: failedAgain } = await stateOf(uri);
+  assert.deepEqual([failedAgain.hint, failedAgain.phrase], [hint, "うれしいね"]);
+  // 前の失敗の通知は、新しい失敗には効かない。
+  assert.notEqual(notices[1].subject.v, first.v);
+  assert.equal(await act(first, "regenerate"), "stale");
+  assert.equal(await act(notices[1].subject, "regenerate"), "done");
+  writeReply = GOOD;
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.match(notices[2].content, /作り直して公開しました/);
+  assert.deepEqual(await review.listUnexplainedEmojis(), []);
+  // 表示の対象から外れた・消えた絵文字は作り直さない。
+  assert.equal(await review.regenerateUnexplainedEmoji("at://did:plc:none/blue.moji.collection.item/x"), "not-found");
+});
+
+test("危険語で確認待ちにしたものは、上限に達していても解説なしとして知らせない", { skip: !testUrl }, async () => {
+  const uri = await emoji("held-last");
+  await client`update nagi.emojis set explanation_searches = 4 where uri = ${uri}`;
+  writeReply = HELD;
+  await explainPendingEmojis();
+  assert.deepEqual(notices.map((notice) => notice.subject.k), ["held"]);
+  assert.equal((await stateOf(uri)).review.status, "pending");
+  assert.deepEqual(await review.listUnexplainedEmojis(), []);
+  assert.equal(await review.regenerateUnexplainedEmoji(uri), "not-pending");
+});
+
+test("公開まで済んだ後の失敗と、差し替わった画像の失敗は、解説なしにしない", { skip: !testUrl }, async () => {
+  const published = await emoji("published", { explanation: {} });
+  const replaced = await emoji("replaced");
+  for (const [uri, cid] of [[published, "cid"], [replaced, "old-cid"]] as const) {
+    assert.equal(await review.recordExplanationFailure(uri, { cid, searches: 6, reason: "x" }), undefined);
+    assert.deepEqual(await stateOf(uri), { searches: 6, review: null });
+  }
+});
+
+test("既存の解説なしは通知を送らずに一覧へ出し、作り直せる", { skip: !testUrl }, async () => {
+  const old = await emoji("old-failure");
+  await client`update nagi.emojis set explanation_searches = 5 where uri = ${old}`;
+  await emoji("waiting");
+  await emoji("uncaptioned", { searchTextCid: null });
+  await emoji("explained", { explanation: {} });
+  const hidden = await emoji("labeled", { moderationLabels: ["sexual"] });
+  await client`update nagi.emojis set explanation_searches = 6 where uri = ${hidden}`;
+  assert.deepEqual(
+    (await review.listUnexplainedEmojis()).map((item) => [item.name, item.state, item.searches ?? 0]),
+    [[":old-failure:", "failed", 5], [":uncaptioned:", "uncaptioned", 0], [":waiting:", "waiting", 0]],
+  );
+  await explainPendingEmojis();
+  assert.equal(await explainPendingEmojis(), 0);
+  assert.equal(notices.length, 0);
+
+  assert.equal(await review.regenerateUnexplainedEmoji(old, { hint: "「嬉しい」", phrase: "うれしい", description: "笑顔" }), "done");
+  const { review: queued } = await stateOf(old);
+  assert.deepEqual([queued.hint, queued.phrase, queued.description], ["「嬉しい」", "うれしい", "笑顔"]);
+  assert.equal(await review.regenerateUnexplainedEmoji(old), "not-pending");
+  assert.equal(await review.regenerateUnexplainedEmoji(hidden), "not-found");
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.deepEqual((await getEmojiExplanations([old])).explanations, [{ uri: old, ...GOOD }]);
+});
+
+test("累計の上限で止まっている間は、解説なしとして数えず知らせない", { skip: !testUrl }, async () => {
+  const uri = await emoji("capped");
+  await client`update nagi.emojis set explanation_searches = 4 where uri = ${uri}`;
+  process.env.NAGI_EMOJI_EXPLAIN_TOTAL_SEARCHES = "5";
+  try {
+    assert.equal(await explainPendingEmojis(), 0);
+    assert.deepEqual(await review.totalSearchBudget(), { used: 4, limit: 5, exhausted: true });
+  } finally {
+    delete process.env.NAGI_EMOJI_EXPLAIN_TOTAL_SEARCHES;
+  }
+  assert.equal(notices.length, 0);
+  assert.deepEqual((await review.listUnexplainedEmojis()).map((item) => item.state), ["waiting"]);
+});
+
+test("描写は運営が書いたものだけを持ち、書く段にだけ渡し、通知には中身を載せない", { skip: !testUrl }, async () => {
+  const uri = await emoji("described", { explanation: {} });
+  await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "wrongOrigin", hint: "botたんの絵文字" });
+  // 報告の記入は、描写にも言葉にも入らない。
+  assert.equal(await review.previousDescription(uri, "cid"), undefined);
+  assert.deepEqual(notices[0].embed.fields.map((field: any) => field.name), ["ヒント：報告した人の記入（未確認）"]);
+
+  const description = "botたんが喜んでいる。うれしいときに使う";
+  assert.equal(await act(notices[0].subject, "regenerate", undefined, undefined, description), "done");
+  assert.equal((await stateOf(uri)).review.description, description);
+  // botたんに触れていない解説は通らない。描写は書く段の1回だけでなく、書き直しにも渡る。
+  ollamaPrompts = [];
+  await explainPendingEmojis();
+  assert.deepEqual(webQueries, ["うれしい 元ネタ"]);
+  assert.equal((await stateOf(uri)).review.description, description);
+  const [phrasePrompt, originPrompt, ...writePrompts] = ollamaPrompts;
+  assert.doesNotMatch(phrasePrompt + originPrompt, /botたんが喜んでいる/);
+  assert.ok(writePrompts.length > 0 && writePrompts.every((prompt) => prompt.includes(description)));
+
+  const next = await skipBackoff(uri);
+  const ja = "うれしい気持ちを伝える言葉だよ。botたんが喜んでいるよ。うれしいことがあったときに使ってね。";
+  const en = '"Ureshii" means "happy." Bot-tan is jumping for joy here. Use it when something makes you smile and you want to share it.';
+  writeReply = { short: { ja, en }, long: { ja, en } };
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.deepEqual(notices[1].embed.fields, [{ name: "描写・使う場面", value: "描写あり" }]);
+  assert.doesNotMatch(notices[1].content, /喜んでいる/);
+  // 続けて作り直す・取り下げてから作り直すときの初期値になる。画像が変われば使わない。
+  assert.equal(await review.previousDescription(next, "cid"), description);
+  assert.equal(await review.previousDescription(next, "other"), undefined);
+  assert.equal(await act(notices[1].subject, "withdraw"), "done");
+  assert.equal(await review.previousDescription(next, "cid"), description);
+  // 空にして送れば、前の描写は使わない。
+  assert.equal(await act(notices[1].subject, "regenerate"), "done");
+  assert.equal(await review.previousDescription(next, "cid"), undefined);
+});
+
+// 枠切れは翌日までワーカーを止める（プロセスに持つ）ので、ワーカーを動かす試験の最後に置く。
+test("検索の枠切れ（429）は最終失敗にせず、絵文字ごとの上限も減らさない", { skip: !testUrl }, async (t) => {
+  const uri = await emoji("quota");
+  await client`update nagi.emojis set explanation_searches = 4 where uri = ${uri}`;
+  // 1回目の検索は通り、言葉に触れた結果が無いので2回目を引いて、そこで枠が切れる。
+  webResults = { "うれしい 元ネタ": [] };
+  quotaAfter = 1;
+  await explainPendingEmojis();
+  assert.equal(webQueries.length, 2);
+  assert.equal(notices.length, 0);
+  assert.deepEqual(await stateOf(uri), { searches: 5, review: { extraSearches: 1 } });
+  assert.deepEqual((await review.listUnexplainedEmojis()).map((item) => item.state), ["waiting"]);
+  // 枠が戻った翌日に書き直す。
+  quotaAfter = undefined;
+  webResults = {};
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 24 * 3_600_000 });
+  assert.equal(await explainPendingEmojis(), 1);
+});
+
 test("内部 API の入力は、Bluemoji の URI・決まった操作・500文字までのヒントだけ", () => {
   const good = { uri: "at://did:plc:a/blue.moji.collection.item/x", cid: "c", version: "ab", action: "regenerate", actor: "op", hint: " h " };
   assert.equal(actions.parseExplanationActionInput(good).hint, "h");
@@ -793,7 +985,7 @@ test("内部 API の入力は、Bluemoji の URI・決まった操作・500文�
   for (const bad of [
     { phrase: "あ".repeat(41) }, { phrase: 1 },
     { uri: "at://did:plc:a/app.bsky.feed.post/1" }, { cid: "" }, { version: undefined }, { action: "delete" },
-    { actor: "" }, { hint: "あ".repeat(501) },
+    { actor: "" }, { hint: "あ".repeat(501) }, { description: "あ".repeat(201) },
   ])
     assert.throws(() => actions.parseExplanationActionInput({ ...good, ...bad }));
 });

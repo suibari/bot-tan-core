@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 import {
   dismissExplanationReports,
+  parseExplanationDescription,
   parseExplanationHint,
   parseExplanationPhrase,
   regenerateReportedExplanation,
@@ -12,10 +13,11 @@ import {
 import {
   approveHeldExplanation,
   regenerateHeldExplanation,
+  regenerateUnexplainedEmoji,
   rejectHeldExplanation,
   type ExplanationReview,
 } from "./emojiExplanationReview.js";
-import { explanationVersion } from "./emojiExplanationVersion.js";
+import { explanationFailureVersion, explanationVersion } from "./emojiExplanationVersion.js";
 
 /**
  * Discord の通知のボタンから、絵文字の解説の確認・報告を処理する（nagi_client #480）。
@@ -38,6 +40,8 @@ export type ExplanationActionInput = {
   hint?: string;
   /** 作り直しで運営が書いた正しい言葉。 */
   phrase?: string;
+  /** 作り直しで運営が書いた描写・使う場面。 */
+  description?: string;
 };
 
 export function parseExplanationActionInput(body: unknown): ExplanationActionInput {
@@ -52,6 +56,7 @@ export function parseExplanationActionInput(body: unknown): ExplanationActionInp
   if (typeof actor !== "string" || !actor) throw invalid("actor is required");
   const hint = parseExplanationHint(value.hint);
   const phrase = parseExplanationPhrase(value.phrase);
+  const description = parseExplanationDescription(value.description);
   return {
     uri,
     cid,
@@ -60,8 +65,13 @@ export function parseExplanationActionInput(body: unknown): ExplanationActionInp
     actor,
     ...(hint ? { hint } : {}),
     ...(phrase ? { phrase } : {}),
+    ...(description ? { description } : {}),
   };
 }
+
+/** 止めた解説は文、解説なし（最終失敗）とその作り直しは失敗の記録で見分ける。 */
+const reviewVersion = ({ short, long, cid, heldAt }: ExplanationReview) =>
+  short && long ? explanationVersion({ short, long }) : explanationFailureVersion({ cid, heldAt });
 
 /** 通知に載せた解説が、いまどの状態か。 */
 async function currentState(input: ExplanationActionInput) {
@@ -89,23 +99,24 @@ async function currentState(input: ExplanationActionInput) {
   )
     return "published" as const;
   const review = row.review as ExplanationReview | null;
-  if (!review || review.cid !== input.cid || explanationVersion(review) !== input.version) return "stale" as const;
-  if (review.status === "pending" || review.status === "rejected") return review.status;
+  if (!review || review.cid !== input.cid || reviewVersion(review) !== input.version) return "stale" as const;
+  if (review.status === "pending" || review.status === "rejected" || review.status === "failed") return review.status;
   return "decided" as const;
 }
 
 export async function applyExplanationAction(input: ExplanationActionInput): Promise<ExplanationActionStatus> {
-  const { uri, action, hint, phrase } = input;
+  const { uri, action, hint, phrase, description } = input;
   const state = await currentState(input);
   if (state === "not-found" || state === "stale") return state;
   if (state === "published") {
     if (action === "dismiss") return dismissExplanationReports(uri);
     if (action === "withdraw") return withdrawReportedExplanation(uri);
-    if (action === "regenerate") return regenerateReportedExplanation(uri, { hint, phrase });
+    if (action === "regenerate") return regenerateReportedExplanation(uri, { hint, phrase, description });
     return "already";
   }
   let outcome: "done" | "not-found" | "not-pending" | "stale" | undefined;
-  if (action === "regenerate" && state !== "decided") outcome = await regenerateHeldExplanation(uri, { hint, phrase });
+  if (action === "regenerate" && state === "failed") outcome = await regenerateUnexplainedEmoji(uri, { hint, phrase, description });
+  else if (action === "regenerate" && state !== "decided") outcome = await regenerateHeldExplanation(uri, { hint, phrase, description });
   else if (action === "approve" && state === "pending") outcome = await approveHeldExplanation(uri);
   else if (action === "reject" && state === "pending") outcome = await rejectHeldExplanation(uri);
   return outcome === undefined || outcome === "not-pending" ? "already" : outcome;

@@ -1,15 +1,20 @@
 /**
- * 絵文字の解説の通知（確認待ち・利用者の報告・作り直しの結果）のボタンと入力欄の純粋関数（nagi_client #480）。
+ * 絵文字の解説の通知（確認待ち・利用者の報告・作り直しの結果・解説なし）のボタンと入力欄の純粋関数（nagi_client #480）。
  * discord.js に触れないのでそのままテストできる。
  */
-import { EMOJI_EXPLANATION_HINT_MAX, EMOJI_EXPLANATION_PHRASE_MAX } from '@bsky-affirmative-bot/shared-configs';
+import {
+  EMOJI_EXPLANATION_DESCRIPTION_MAX,
+  EMOJI_EXPLANATION_HINT_MAX,
+  EMOJI_EXPLANATION_PHRASE_MAX,
+} from '@bsky-affirmative-bot/shared-configs';
 import type { ButtonSpec } from './reportNotice.js';
 
 /**
  * AppView が送ってくる、ボタンの対象。embed のフッターに書いて押下時に読み戻す。
- * k: 確認待ち（held）か公開中（published）か、u: 絵文字の URI、c: 画像の cid、v: 通知に載せた文のハッシュ。
+ * k: 確認待ち（held）・公開中（published）・解説なし（failed）のどれか、u: 絵文字の URI、c: 画像の cid、
+ * v: 通知に載せた文（failed は失敗の記録）のハッシュ。
  */
-export type ExplanationSubject = { k: 'held' | 'published'; u: string; c: string; v: string };
+export type ExplanationSubject = { k: 'held' | 'published' | 'failed'; u: string; c: string; v: string };
 
 export type ExplanationAction = 'approve' | 'reject' | 'dismiss' | 'withdraw' | 'regenerate';
 
@@ -20,7 +25,7 @@ export const explanationFooter = (subject: ExplanationSubject) =>
 
 export function normalizeExplanationSubject(value: unknown): ExplanationSubject | null {
   const v = value as Partial<ExplanationSubject> | null;
-  if (!v || (v.k !== 'held' && v.k !== 'published')) return null;
+  if (!v || (v.k !== 'held' && v.k !== 'published' && v.k !== 'failed')) return null;
   if (typeof v.u !== 'string' || !/^at:\/\/did:[^/\s]+\/blue\.moji\.collection\.item\/[^/\s]+$/.test(v.u)) return null;
   if (typeof v.c !== 'string' || !/^[A-Za-z0-9]+$/.test(v.c)) return null;
   if (typeof v.v !== 'string' || !/^[0-9a-f]+$/.test(v.v)) return null;
@@ -42,6 +47,7 @@ export const explanationCustomId = (action: ExplanationAction) => `exp:${action}
 export const EXPLANATION_MODAL_ID = 'expm:regenerate';
 export const EXPLANATION_HINT_INPUT_ID = 'hint';
 export const EXPLANATION_PHRASE_INPUT_ID = 'phrase';
+export const EXPLANATION_DESCRIPTION_INPUT_ID = 'description';
 
 export function parseExplanationCustomId(customId: string): ExplanationAction | null {
   const match = /^exp:(approve|reject|dismiss|withdraw|regenerate)$/.exec(customId);
@@ -59,6 +65,7 @@ const LABELS: Record<ExplanationAction, ButtonSpec> = {
 const ACTIONS: Record<ExplanationSubject['k'], ExplanationAction[]> = {
   held: ['approve', 'reject', 'regenerate'],
   published: ['dismiss', 'withdraw', 'regenerate'],
+  failed: ['regenerate'],
 };
 
 export const explanationButtons = (subject: ExplanationSubject): ButtonSpec[] =>
@@ -111,46 +118,68 @@ function clip(value: string, max: number): string {
   return out;
 }
 
-const COMPONENT_ACTION_ROW = 1;
+// Discord の部品の種類。入力欄は Label に入れる（モーダルの Action Row は非推奨）。
 const COMPONENT_TEXT_INPUT = 4;
+const COMPONENT_TEXT_DISPLAY = 10;
+const COMPONENT_LABEL = 18;
 const TEXT_INPUT_SHORT = 1;
 const TEXT_INPUT_PARAGRAPH = 2;
 
-/** 作り直しの入力欄。どちらも任意で、空のまま送れば添えずに作り直す。 */
-export const explanationModal = (hint: string, phrase = '') => ({
+const textField = (
+  label: string,
+  input: { custom_id: string; style: number; placeholder: string; max_length: number },
+  value: string,
+) => ({
+  type: COMPONENT_LABEL as typeof COMPONENT_LABEL,
+  label,
+  component: {
+    type: COMPONENT_TEXT_INPUT,
+    ...input,
+    required: false,
+    ...(value ? { value: clip(value, input.max_length) } : {}),
+  },
+});
+
+/**
+ * 作り直しの入力欄。どれも任意で、空のまま送れば添えずに作り直す。
+ * 言葉と描写は運営が確かめたものとして使うので、初期値は運営が前回書いたものだけ。報告の記入は元ネタの欄にだけ入れる。
+ * こうした内部の扱いは画面に書かない（2026-12-21 オーナー決定）。
+ */
+export const explanationModal = (hint: string, phrase = '', description = '') => ({
   title: '絵文字の解説を作り直す',
   custom_id: EXPLANATION_MODAL_ID,
   components: [
-    {
-      type: COMPONENT_ACTION_ROW,
-      components: [
-        {
-          type: COMPONENT_TEXT_INPUT,
-          custom_id: EXPLANATION_PHRASE_INPUT_ID,
-          style: TEXT_INPUT_SHORT,
-          label: '正しい言葉（任意。文字の読み違いを直すとき）',
-          placeholder: '絵文字が表す言葉だけを書く（作品名は下の欄へ）。例: 全肯定',
-          required: false,
-          max_length: EMOJI_EXPLANATION_PHRASE_MAX,
-          ...(phrase ? { value: phrase } : {}),
-        },
-      ],
-    },
-    {
-      type: COMPONENT_ACTION_ROW,
-      components: [
-        {
-          type: COMPONENT_TEXT_INPUT,
-          custom_id: EXPLANATION_HINT_INPUT_ID,
-          style: TEXT_INPUT_PARAGRAPH,
-          label: '正しい元ネタ（任意。検索で裏が取れた分だけ使います）',
-          placeholder: '作品名と、元の表記を「」で囲んで書く。例: 作品名「元の台詞」',
-          required: false,
-          max_length: EMOJI_EXPLANATION_HINT_MAX,
-          ...(hint ? { value: hint } : {}),
-        },
-      ],
-    },
+    { type: COMPONENT_TEXT_DISPLAY as typeof COMPONENT_TEXT_DISPLAY, content: '分からなければ空欄でよいです' },
+    textField(
+      '書いてある文字（任意）',
+      {
+        custom_id: EXPLANATION_PHRASE_INPUT_ID,
+        style: TEXT_INPUT_SHORT,
+        placeholder: '例: 全肯定！',
+        max_length: EMOJI_EXPLANATION_PHRASE_MAX,
+      },
+      phrase,
+    ),
+    textField(
+      '絵柄・使う場面（任意）',
+      {
+        custom_id: EXPLANATION_DESCRIPTION_INPUT_ID,
+        style: TEXT_INPUT_PARAGRAPH,
+        placeholder: '例: botたんが喜んでいる。うれしいときに使う',
+        max_length: EMOJI_EXPLANATION_DESCRIPTION_MAX,
+      },
+      description,
+    ),
+    textField(
+      '元ネタ（任意）',
+      {
+        custom_id: EXPLANATION_HINT_INPUT_ID,
+        style: TEXT_INPUT_PARAGRAPH,
+        placeholder: '例: 機動戦士ガンダム 水星の魔女',
+        max_length: EMOJI_EXPLANATION_HINT_MAX,
+      },
+      hint,
+    ),
   ],
 });
 
@@ -161,19 +190,20 @@ const DONE: Record<ExplanationAction, string> = {
   reject: '却下しました（公開しません）',
   dismiss: 'そのままにしました（報告を閉じました）',
   withdraw: '取り下げました（解説を外しました）',
-  regenerate: '作り直しを頼みました（書けるまで解説は出ません。公開できたら新しい通知が届きます）',
+  regenerate: '作り直しを頼みました（書けるまで解説は出ません。公開できたときも書けなかったときも、新しい通知が届きます）',
 };
 
-/** 結果の1行。ヒントは利用者の記入を含むので、中身は書かず、付けたかどうかだけを示す（正しい言葉も同じ）。 */
+/** 結果の1行。ヒントは利用者の記入を含むので、中身は書かず、付けたかどうかだけを示す（正しい言葉・描写も同じ）。 */
 export function explanationResultLine(
   action: ExplanationAction,
   status: ExplanationStatus,
   actor: string,
   hinted = false,
   corrected = false,
+  described = false,
 ): string {
   const who = `（${actor}）`;
-  const notes = `${corrected ? '。正しい言葉あり' : ''}${hinted ? '。ヒントあり' : '。ヒントなし'}`;
+  const notes = `${corrected ? '。正しい言葉あり' : ''}${described ? '。描写あり' : ''}${hinted ? '。ヒントあり' : '。ヒントなし'}`;
   switch (status) {
     case 'done':
       return `✅ ${DONE[action]}${action === 'regenerate' ? notes : ''}${who}。`;

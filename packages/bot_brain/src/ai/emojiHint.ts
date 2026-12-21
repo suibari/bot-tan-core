@@ -96,6 +96,12 @@ export function alignSpelling(left: string, right: string): number {
   return best[a.length][b.length];
 }
 
+/** 漢字とかなの書き分けだけが違う、同じ言葉か（同じ字が3つ以上・candidate の4割以上）。引数は正規化した文字列。 */
+export function isSpellingVariant(candidate: string, text: string): boolean {
+  const same = alignSpelling(candidate, text);
+  return same >= 3 && same / length(candidate) >= 0.4;
+}
+
 /**
  * ヒントのうち、絵文字の言葉の別の書き方とみなせる部分。絵文字自身の言葉（表記・alt・画像の文字）と
  * 漢字とかなの書き分けだけが違い、同じ字が3つ以上・全体の4割以上あるものだけを認める。
@@ -113,11 +119,7 @@ export function hintAliases(
   for (const segment of hintSegments(hint)) {
     const candidate = normalize(segment);
     if (!candidate || candidate === target || aliases.has(candidate)) continue;
-    const variant = own.some((text) => {
-      const same = alignSpelling(candidate, text);
-      return same >= 3 && same / length(candidate) >= 0.4;
-    });
-    if (variant) aliases.set(candidate, segment);
+    if (own.some((text) => isSpellingVariant(candidate, text))) aliases.set(candidate, segment);
   }
   return [...aliases.values()].slice(0, MAX_ALIASES);
 }
