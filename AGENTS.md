@@ -227,13 +227,26 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
   キーを足したら必ずここにも書く（書かないと型検査で落ちる）。
 - 定型文（`affirmativeword_negative*.json`）に「必ずよくなる」「きっと大丈夫」のような約束を足さない。
 
+### 人の言葉を材料に、botたん自身のことを書く経路
+
+気まぐれポストと状況文は、フォロワーの返信を botたん自身の行動や話題として書く。つらい話を渡すと、
+それが「きょうのわたし」として全員に公開される（#372）。
+
+- 材料は**渡す前にコードで外す**。未読返信は `loadUnreadRepliesForPrompt`（`apps/biorhythm_server/src/unreadReplies.ts`）
+  で読み、`MemoryService.getUnreadReplies` を直に呼ばない。記憶の候補は `selectBotMemoryTopics` が順位づけの前に外す。
+- 判定は広めの `isPainfulMaterial`。この2つの経路だけで使う。ほかの経路で要る語が見つかっても、
+  ここの語を `isPainfulText` へ移さない（日記や総評の文面まで変わる）。
+- プロンプトの決まりは全員向けの `carePublicRules`。`careNarrativeRules` は「静かに一言なら触れてよい」なので使わない。
+- 書き直しは返信と記憶を外して企画からやり直す。必須 URL の補完と投稿履歴の保存は、ガードの後に行う。
+- 企画の中身（返信の言い換え）をログに出さない。出すのは件数だけ。
+
 ### レビューとテスト
 
 - 生成経路を足すと `careRouteInventory.test.ts` が落ちる。配慮が要るかを考えて分類すること。
   既に載っているファイルへ同じ機能キーで関数を足した場合は検出できないので、レビューで見る。
 - 検出パターンを足すときは、当たる例と当たってはいけない例の両方を `careGuard.test.ts` へ足す。
   例文は合成し、利用者の投稿を写さない。
-- ルールの文面を変えたら、返信は `pnpm care:evaluate`、語る経路は `pnpm care:evaluate:narratives` で
+- ルールの文面を変えたら、返信は `pnpm care:evaluate`、語る経路と気まぐれポスト・状況文は `pnpm care:evaluate:narratives` で
   変更前後を比べる（開発機の Ollama。CI では回さない）。
 
 ## 定期ワーカーの回し方

@@ -52,8 +52,8 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
   BIORHYTHM_GOOD_NIGHT: required("おやすみ。その日の投稿を名前付きで紹介する"),
   COMMON_MOOD_SONG_LOCAL: required("ラジオの紹介文。同じキーの選曲とタグ付けは文章を書かない"),
   BSKY_RECOMMENDED_SONG: required("DJ の曲紹介"),
-  BIORHYTHM_WHIMSICAL_POST_PLAN: required("気まぐれポストの企画。フォロワーの返信が材料（未対応、#372）"),
-  BIORHYTHM_WHIMSICAL_POST_WRITE: required("気まぐれポストの執筆。フォロワーの返信が材料（未対応、#372）"),
+  BIORHYTHM_WHIMSICAL_POST_PLAN: required("気まぐれポストの企画。フォロワーの返信と記憶が材料"),
+  BIORHYTHM_WHIMSICAL_POST_WRITE: required("気まぐれポストの執筆。フォロワーの返信と記憶が材料"),
 
   // ── 目的に合った配慮を別に持つ ──
   NAGI_WRAPPED_BUZZWORD: partial("流行語大賞。センシティブな話題を選ばない指示がある"),
@@ -62,6 +62,7 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
   OLLAMA_POST_ASSIST: partial("投稿アシストと3行日記アシスト。本人が書くのを助ける場で、寄り添いを優先する指示がある"),
   NAGI_ZENKATSU_AWARD: partial("ナギカツ部長の選出。お題は架空の場面で、本人の打ち明け話を材料にしない"),
   NAGI_WELCOME: partial("初投稿への歓迎。返信に続くお礼のひと言で、投稿の中身に触れない指示がある"),
+  BIORHYTHM_STATUS: partial("botたん自身の様子。フォロワーの未読返信も材料なので、つらい話を渡す前に除く"),
 
   // ── 本人に向けた文章を書かない、または利用者の投稿を材料にしない ──
   BSKY_FORTUNE: exempt("占い。利用者の投稿を材料にしない"),
@@ -69,7 +70,6 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
   NAGI_OMIKUJI: exempt("初凪のおみくじ。利用者の情報を渡さない"),
   BSKY_BOT_DIARY: exempt("botたん自身の日記"),
   BIORHYTHM_DAILY_PLAN: exempt("botたん自身の予定"),
-  BIORHYTHM_STATUS: exempt("botたん自身の様子"),
   BIORHYTHM_MONOLOGUE: exempt("botたん自身のひとりごと"),
   BIORHYTHM_QUESTION: exempt("全員への質問。利用者の投稿を材料にしない"),
   BIORHYTHM_SEASONAL_WORKS: exempt("今期の作品の一覧"),
