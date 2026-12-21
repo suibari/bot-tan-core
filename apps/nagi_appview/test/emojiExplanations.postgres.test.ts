@@ -48,6 +48,9 @@ let webQueries: string[] = [];
 /** discord_bot へ送った通知。 */
 let notices: { content: string; embed: any; subject: any }[] = [];
 let searchReply: "ok" | "fail" | "quota" = "ok";
+/** 検索語ごとの検索結果と、元ネタの特定の答え（既定は「うれしい」の辞典と、元ネタなし）。 */
+let webResults: Record<string, { title: string; url: string; content: string }[]> = {};
+let originReply: Record<string, unknown> = {};
 /** 書く段の答え。既定は普通の解説。 */
 let writeReply: Versions = GOOD;
 /**
@@ -85,7 +88,7 @@ const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, i
     if (searchReply === "fail") return new Response("down", { status: 502 });
     if (searchReply === "quota") return new Response("quota", { status: 429 });
     return Response.json({
-      results: [
+      results: webResults[url.searchParams.get("q") ?? ""] ?? [
         { title: "うれしい", url: "https://dic.nicovideo.jp/a/ureshii", content: "うれしいは喜びを表す言葉。" },
       ],
     });
@@ -98,7 +101,7 @@ const fetchMock = mock.method(globalThis, "fetch", async (input: string | URL, i
     ? { phrase: "うれしい", kana: "うれしい" }
     : fields.includes("has_origin")
       ? { has_origin: false, candidates: [], origin_ja: "", origin_en: "", kind_ja: "", kind_en: "",
-          works: [], people: [], evidence: [] }
+          works: [], people: [], evidence: [], ...originReply }
       : body.messages[0].content.includes("短い解説")
         ? { ja_origin: writeReply.short.ja, ja_usage: "", en_origin: writeReply.short.en, en_usage: "" }
         : writeReply.long;
@@ -144,6 +147,8 @@ beforeEach(async () => {
   notices = [];
   searchReply = "ok";
   writeReply = GOOD;
+  webResults = {};
+  originReply = {};
 });
 after(async () => {
   fetchMock.mock.restore();
@@ -430,6 +435,30 @@ test("ワーカーは allow で読み取り済みの絵文字にだけ、検索�
   }
   // 読み取り（search_text）を材料に渡す。
   assert.ok(ollamaPrompts.some((prompt) => /画像の文字: うれしい/.test(prompt)));
+});
+
+test("正式名の裏取りに使った追加の Web 検索も回数に数え、2段階の根拠を残す（#480）", { skip: !testUrl }, async () => {
+  const uri = await emoji("titled");
+  const formal = "星のシリーズ 月の物語";
+  webResults = {
+    "うれしい 元ネタ": [
+      { title: "うれしい", url: "https://dic.nicovideo.jp/a/ureshii", content: "月の物語の台詞「うれしい」。" },
+    ],
+    [formal]: [{ title: formal, url: "https://dic.pixiv.net/a/tsuki", content: `『${formal}』は、日本の漫画。` }],
+  };
+  originReply = { has_origin: true, origin_ja: "月の物語の台詞", kind_ja: "漫画の台詞", works: [{ ja: formal }] };
+  const ja = `元ネタは『${formal}』の台詞だよ。うれしい気持ちをそのまま届けたいときに使ってね。`;
+  writeReply = { short: { ...GOOD.short, ja }, long: { ...GOOD.long, ja } };
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.deepEqual(webQueries, ["うれしい 元ネタ", formal]);
+  const [row] = await client`select explanation_long_ja, explanation_sources, explanation_searches from nagi.emojis where uri = ${uri}`;
+  assert.equal(row.explanation_long_ja, ja);
+  assert.equal(row.explanation_searches, 2);
+  assert.equal(row.explanation_sources.webSearches, 2);
+  assert.deepEqual(row.explanation_sources.origin.works[0].verification, {
+    route: "two-stage", short: "月の物語", phraseEvidence: [1], formalEvidence: [2],
+  });
+  assert.deepEqual(row.explanation_sources.evidence.map((item: any) => item.domain), ["dic.nicovideo.jp", "dic.pixiv.net"]);
 });
 
 test("検索に失敗したら保存せず、使った回数だけは数え、累計の上限で止まる", { skip: !testUrl }, async () => {
