@@ -684,10 +684,10 @@ test("記入された元ネタは保存して通知に載せるが、それだ�
   assert.deepEqual(await explanationReports.listReportedExplanations(), []);
 });
 
-const act = (subject: { u: string; c: string; v: string }, action: string, hint?: string, phrase?: string) =>
+const act = (subject: { u: string; c: string; v: string }, action: string, hint?: string, phrase?: string, description?: string) =>
   actions.applyExplanationAction(
     actions.parseExplanationActionInput({
-      uri: subject.u, cid: subject.c, version: subject.v, action, actor: "op", hint, phrase,
+      uri: subject.u, cid: subject.c, version: subject.v, action, actor: "op", hint, phrase, description,
     }),
   );
 
@@ -899,7 +899,9 @@ test("既存の解説なしは通知を送らずに一覧へ出し、作り直�
   assert.equal(await explainPendingEmojis(), 0);
   assert.equal(notices.length, 0);
 
-  assert.equal(await review.regenerateUnexplainedEmoji(old, { hint: "「嬉しい」" }), "done");
+  assert.equal(await review.regenerateUnexplainedEmoji(old, { hint: "「嬉しい」", phrase: "うれしい", description: "笑顔" }), "done");
+  const { review: queued } = await stateOf(old);
+  assert.deepEqual([queued.hint, queued.phrase, queued.description], ["「嬉しい」", "うれしい", "笑顔"]);
   assert.equal(await review.regenerateUnexplainedEmoji(old), "not-pending");
   assert.equal(await review.regenerateUnexplainedEmoji(hidden), "not-found");
   assert.equal(await explainPendingEmojis(), 1);
@@ -918,6 +920,42 @@ test("累計の上限で止まっている間は、解説なしとして数え�
   }
   assert.equal(notices.length, 0);
   assert.deepEqual((await review.listUnexplainedEmojis()).map((item) => item.state), ["waiting"]);
+});
+
+test("描写は運営が書いたものだけを持ち、書く段にだけ渡し、通知には中身を載せない", { skip: !testUrl }, async () => {
+  const uri = await emoji("described", { explanation: {} });
+  await explanationReports.reportEmojiExplanation("did:plc:a", { emoji: uri, reason: "wrongOrigin", hint: "botたんの絵文字" });
+  // 報告の記入は、描写にも言葉にも入らない。
+  assert.equal(await review.previousDescription(uri, "cid"), undefined);
+  assert.deepEqual(notices[0].embed.fields.map((field: any) => field.name), ["ヒント：報告した人の記入（未確認）"]);
+
+  const description = "botたんが喜んでいる。うれしいときに使う";
+  assert.equal(await act(notices[0].subject, "regenerate", undefined, undefined, description), "done");
+  assert.equal((await stateOf(uri)).review.description, description);
+  // botたんに触れていない解説は通らない。描写は書く段の1回だけでなく、書き直しにも渡る。
+  ollamaPrompts = [];
+  await explainPendingEmojis();
+  assert.deepEqual(webQueries, ["うれしい 元ネタ"]);
+  assert.equal((await stateOf(uri)).review.description, description);
+  const [phrasePrompt, originPrompt, ...writePrompts] = ollamaPrompts;
+  assert.doesNotMatch(phrasePrompt + originPrompt, /botたんが喜んでいる/);
+  assert.ok(writePrompts.length > 0 && writePrompts.every((prompt) => prompt.includes(description)));
+
+  const next = await skipBackoff(uri);
+  const ja = "うれしい気持ちを伝える言葉だよ。botたんが喜んでいるよ。うれしいことがあったときに使ってね。";
+  const en = '"Ureshii" means "happy." Bot-tan is jumping for joy here. Use it when something makes you smile and you want to share it.';
+  writeReply = { short: { ja, en }, long: { ja, en } };
+  assert.equal(await explainPendingEmojis(), 1);
+  assert.deepEqual(notices[1].embed.fields, [{ name: "描写・使う場面", value: "描写あり" }]);
+  assert.doesNotMatch(notices[1].content, /喜んでいる/);
+  // 続けて作り直す・取り下げてから作り直すときの初期値になる。画像が変われば使わない。
+  assert.equal(await review.previousDescription(next, "cid"), description);
+  assert.equal(await review.previousDescription(next, "other"), undefined);
+  assert.equal(await act(notices[1].subject, "withdraw"), "done");
+  assert.equal(await review.previousDescription(next, "cid"), description);
+  // 空にして送れば、前の描写は使わない。
+  assert.equal(await act(notices[1].subject, "regenerate"), "done");
+  assert.equal(await review.previousDescription(next, "cid"), undefined);
 });
 
 // 枠切れは翌日までワーカーを止める（プロセスに持つ）ので、ワーカーを動かす試験の最後に置く。
@@ -947,7 +985,7 @@ test("内部 API の入力は、Bluemoji の URI・決まった操作・500文�
   for (const bad of [
     { phrase: "あ".repeat(41) }, { phrase: 1 },
     { uri: "at://did:plc:a/app.bsky.feed.post/1" }, { cid: "" }, { version: undefined }, { action: "delete" },
-    { actor: "" }, { hint: "あ".repeat(501) },
+    { actor: "" }, { hint: "あ".repeat(501) }, { description: "あ".repeat(201) },
   ])
     assert.throws(() => actions.parseExplanationActionInput({ ...good, ...bad }));
 });

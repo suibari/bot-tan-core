@@ -44,10 +44,12 @@ export type ExplanationReview = {
   hint?: string;
   /** 作り直しで運営が書いた正しい言葉（画像の文字の読み違いを直す）。ヒントと同じく記録として残す。 */
   phrase?: string;
+  /** 作り直しで運営が書いた描写・使う場面（確かめてある）。解説を書く段にだけ使う。 */
+  description?: string;
 };
 
 /** 作り直しに運営が添えるもの。どちらも任意。 */
-export type RegenerationNotes = Pick<ExplanationReview, "hint" | "phrase">;
+export type RegenerationNotes = Pick<ExplanationReview, "hint" | "phrase" | "description">;
 
 /** 1回の生成で使う Web 検索の最大の回数。 */
 export const SEARCHES_PER_ATTEMPT = 2;
@@ -100,6 +102,7 @@ export function regenerationNotes(review: unknown, cid: string): { regenerating:
     regenerating: true,
     ...(value.hint ? { hint: value.hint } : {}),
     ...(value.phrase ? { phrase: value.phrase } : {}),
+    ...(value.description ? { description: value.description } : {}),
   };
 }
 
@@ -120,7 +123,7 @@ export async function holdExplanation(
         'sources', ${JSON.stringify(review.sources ?? null)}::jsonb,
         'heldAt', now(),
         'extraSearches', ${extraSearchAllowance}
-      ) || jsonb_strip_nulls(jsonb_build_object('hint', ${review.hint ?? null}::text, 'phrase', ${review.phrase ?? null}::text))`,
+      ) || jsonb_strip_nulls(jsonb_build_object('hint', ${review.hint ?? null}::text, 'phrase', ${review.phrase ?? null}::text, 'description', ${review.description ?? null}::text))`,
     })
     .where(and(eq(nagiEmojis.uri, uri), eq(nagiEmojis.cid, review.cid)))
     .returning({ uri: nagiEmojis.uri });
@@ -239,6 +242,7 @@ export async function regenerateHeldExplanation(uri: string, notes: Regeneration
         extraSearches: (review.extraSearches ?? 0) + REGENERATE_EXTRA_SEARCHES,
         hint: notes.hint,
         phrase: notes.phrase,
+        description: notes.description,
       }),
     })
     .where(and(eq(nagiEmojis.uri, uri), undecidedSince(review)))
@@ -271,7 +275,7 @@ export async function recordExplanationFailure(
           'reasons', ${JSON.stringify([failure.reason])}::jsonb,
           'heldAt', now(),
           'extraSearches', ${extraSearchAllowance}
-        ) || jsonb_strip_nulls(jsonb_build_object('hint', ${failure.hint ?? null}::text, 'phrase', ${failure.phrase ?? null}::text))
+        ) || jsonb_strip_nulls(jsonb_build_object('hint', ${failure.hint ?? null}::text, 'phrase', ${failure.phrase ?? null}::text, 'description', ${failure.description ?? null}::text))
         else ${nagiEmojis.explanationReview}
       end`,
     })
@@ -341,6 +345,7 @@ export async function listUnexplainedEmojis(): Promise<UnexplainedEmoji[]> {
       ...(recorded?.status === "failed" ? { failedAt: recorded.heldAt } : {}),
       ...(recorded?.hint ? { hint: recorded.hint } : {}),
       ...(recorded?.phrase ? { phrase: recorded.phrase } : {}),
+      ...(recorded?.description ? { description: recorded.description } : {}),
     };
   });
 }
@@ -363,7 +368,7 @@ export async function regenerateUnexplainedEmoji(uri: string, notes: Regeneratio
         'heldAt', case when ${failed} then ${nagiEmojis.explanationReview}->>'heldAt' else ${now}::text end,
         'decidedAt', ${now}::text,
         'extraSearches', ${extraSearchAllowance} + ${REGENERATE_EXTRA_SEARCHES}::int
-      ) || jsonb_strip_nulls(jsonb_build_object('hint', ${notes.hint ?? null}::text, 'phrase', ${notes.phrase ?? null}::text))`,
+      ) || jsonb_strip_nulls(jsonb_build_object('hint', ${notes.hint ?? null}::text, 'phrase', ${notes.phrase ?? null}::text, 'description', ${notes.description ?? null}::text))`,
     })
     .where(and(eq(nagiEmojis.uri, uri), unexplained, givenUp))
     .returning({ uri: nagiEmojis.uri });
@@ -373,4 +378,17 @@ export async function regenerateUnexplainedEmoji(uri: string, notes: Regeneratio
     .from(nagiEmojis)
     .where(and(eq(nagiEmojis.uri, uri), suggestableEmoji));
   return exists ? "not-pending" : "not-found";
+}
+
+/**
+ * 運営が前回書いた描写（Discord の作り直しの入力欄の初期値）。通知には中身を載せないので、ここから読む。
+ * 利用者の報告は別の表にあり、混ざらない。画像が差し替わっていれば返さない。
+ */
+export async function previousDescription(uri: string, cid: string): Promise<string | undefined> {
+  const [row] = await db
+    .select({ review: nagiEmojis.explanationReview })
+    .from(nagiEmojis)
+    .where(and(eq(nagiEmojis.uri, uri), eq(nagiEmojis.cid, cid)));
+  const review = row?.review as ExplanationReview | null | undefined;
+  return review?.cid === cid ? review.description : undefined;
 }

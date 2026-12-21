@@ -106,7 +106,7 @@ export async function explainPendingEmojis(): Promise<number> {
   let done = 0;
   for (const row of rows.filter((r) => !backoff.blocked(r.uri)).slice(0, BATCH_SIZE)) {
     let searches = 0;
-    const { regenerating, hint, phrase } = regenerationNotes(row.review, row.cid);
+    const { regenerating, hint, phrase, description } = regenerationNotes(row.review, row.cid);
     try {
       const explanation = await explainEmoji(
         {
@@ -116,6 +116,7 @@ export async function explainPendingEmojis(): Promise<number> {
           image: await loadEmojiImage(row),
           ...(hint ? { hint } : {}),
           ...(phrase ? { correctPhrase: phrase } : {}),
+          ...(description ? { description } : {}),
         },
         {
           search: {
@@ -145,6 +146,7 @@ export async function explainPendingEmojis(): Promise<number> {
           sources: explanation.sources,
           ...(hint ? { hint } : {}),
           ...(phrase ? { phrase } : {}),
+          ...(description ? { description } : {}),
         });
         if (held) {
           console.info("[EMOJI_EXPLAIN] held for review", row.uri, reasons.join(" / "));
@@ -157,6 +159,7 @@ export async function explainPendingEmojis(): Promise<number> {
             reasons,
             hint,
             phrase,
+            described: Boolean(description),
           });
         }
         backoff.succeed(row.uri);
@@ -187,6 +190,7 @@ export async function explainPendingEmojis(): Promise<number> {
           long: explanation.long,
           hint,
           phrase,
+          described: Boolean(description),
           works: explanation.sources.origin.works.map((work) => work.ja),
         });
     } catch (error) {
@@ -208,6 +212,7 @@ export async function explainPendingEmojis(): Promise<number> {
         reason,
         ...(hint ? { hint } : {}),
         ...(phrase ? { phrase } : {}),
+        ...(description ? { description } : {}),
       });
       searches = 0;
       if (failure) {
@@ -223,6 +228,7 @@ export async function explainPendingEmojis(): Promise<number> {
           regenerating,
           hint,
           phrase,
+          described: Boolean(description),
         });
       }
     } finally {

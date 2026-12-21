@@ -49,13 +49,18 @@ test('the modal is prefilled from the notice and stays within the Discord limits
   const long = noticeHint([{ ...HINT_FIELD, value: `\`\`\`\n${'😀'.repeat(400)}\n\`\`\`` }]);
   assert.equal(long.length, 500);
   const modal = explanationModal('h', '全肯定');
-  assert.deepEqual(modal.components.map((row) => row.components[0].custom_id), ['phrase', 'hint']);
+  assert.deepEqual(modal.components.map((row) => row.components[0].custom_id), ['phrase', 'description', 'hint']);
   const phrase = modal.components[0].components[0];
   assert.equal(phrase.value, '全肯定');
   assert.equal(phrase.max_length, 40);
   assert.equal(phrase.required, false);
   assert.ok(phrase.label.length <= 45 && phrase.placeholder.length <= 100);
-  const input = modal.components[1].components[0];
+  const description = modal.components[1].components[0];
+  assert.equal(description.max_length, 200);
+  assert.equal(description.required, false);
+  assert.match(description.placeholder, /作品名は下の欄へ/);
+  assert.ok(description.label.length <= 45 && description.placeholder.length <= 100);
+  const input = modal.components[2].components[0];
   assert.equal(input.value, 'h');
   assert.equal(input.max_length, 500);
   assert.equal(input.required, false);
@@ -76,10 +81,11 @@ const CONFIG = {
   channelId: 'mod', moderatorRoleId: 'role', port: 0,
   appviewOverrideUrl: '', appviewReportActionUrl: '', appviewEmojiAuthorUrl: '',
   appviewExplanationActionUrl: 'http://127.0.0.1:3004/internal/emoji-explanations/action',
+  appviewExplanationDescriptionUrl: 'http://127.0.0.1:3004/internal/emoji-explanations/description',
 } satisfies ModerationConfig;
 
 function interaction(opts: {
-  modal?: string; phrase?: string; subject?: object; channelId?: string; roles?: string[]; author?: string; fields?: object[];
+  modal?: string; phrase?: string; description?: string; subject?: object; channelId?: string; roles?: string[]; author?: string; fields?: object[];
 }) {
   const calls: { reply: any[]; modal: any[]; edit: any[]; deferred: number } = { reply: [], modal: [], edit: [], deferred: 0 };
   return {
@@ -98,7 +104,7 @@ function interaction(opts: {
         content: '通知',
         embeds: [{ footer: { text: explanationFooter((opts.subject ?? REPORTED) as any) }, fields: opts.fields ?? [HINT_FIELD] }],
       },
-      fields: { getTextInputValue: (id: string) => (id === 'phrase' ? opts.phrase ?? '' : opts.modal) },
+      fields: { getTextInputValue: (id: string) => (id === 'phrase' ? opts.phrase ?? '' : id === 'description' ? opts.description ?? '' : opts.modal) },
       reply: async (v: any) => void calls.reply.push(v),
       showModal: async (v: any) => void calls.modal.push(v),
       deferUpdate: async () => void calls.deferred++,
@@ -108,9 +114,15 @@ function interaction(opts: {
 }
 
 /** AppView への依頼を記録し、決まった結果を返す。 */
-async function withAppView(status: string, run: () => Promise<void>): Promise<any[]> {
+async function withAppView(status: string, run: () => Promise<void>, description?: string | Error): Promise<any[]> {
   const bodies: any[] = [];
-  const fetchMock = mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+  const fetchMock = mock.method(globalThis, 'fetch', async (url: string | URL, init: RequestInit) => {
+    if (String(url).startsWith(CONFIG.appviewExplanationDescriptionUrl)) {
+      const asked = new URL(String(url)).searchParams;
+      assert.deepEqual([asked.get('uri'), asked.get('cid')], [URI, 'bafycid']);
+      if (description instanceof Error) throw description;
+      return Response.json(description ? { description } : {});
+    }
     bodies.push(JSON.parse(String(init.body)));
     return Response.json({ status });
   });
@@ -128,7 +140,7 @@ test('regenerate opens a prefilled modal without calling AppView', async () => {
   assert.equal(sent.length, 0);
   assert.equal(it.calls.deferred, 0);
   assert.equal('value' in it.calls.modal[0].components[0].components[0], false);
-  assert.equal(it.calls.modal[0].components[1].components[0].value, '水星の魔女「目一杯の祝福を君に」');
+  assert.equal(it.calls.modal[0].components[2].components[0].value, '水星の魔女「目一杯の祝福を君に」');
 });
 
 test('submitting the modal sends the hint and closes the buttons', async () => {
@@ -156,7 +168,7 @@ test('the no-explanation notice regenerates with the word and the origin', async
   const open = interaction({ subject: FAILED, fields: [PHRASE_FIELD, HINT_FIELD] });
   await withAppView('done', () => handleExplanation(open.value, CONFIG, 'regenerate'));
   assert.deepEqual(open.calls.modal[0].components.map((row: any) => [row.components[0].custom_id, row.components[0].value]), [
-    ['phrase', '全肯定'], ['hint', '水星の魔女「目一杯の祝福を君に」'],
+    ['phrase', '全肯定'], ['description', undefined], ['hint', '水星の魔女「目一杯の祝福を君に」'],
   ]);
   const it = interaction({ subject: FAILED, phrase: '目一杯の祝福を君に', modal: '水星の魔女' });
   const sent = await withAppView('done', () => handleExplanation(it.value, CONFIG, 'regenerate'));
@@ -168,6 +180,35 @@ test('the no-explanation notice regenerates with the word and the origin', async
   // 解説が無いので、取り下げは受けない。
   const wrong = interaction({ subject: FAILED });
   assert.equal((await withAppView('done', () => handleExplanation(wrong.value, CONFIG, 'withdraw'))).length, 0);
+});
+
+const modalValues = (it: ReturnType<typeof interaction>) =>
+  Object.fromEntries(it.calls.modal[0].components.map((row: any) => [row.components[0].custom_id, row.components[0].value]));
+
+test('a report only prefills the origin; the word and the description come from the operator', async () => {
+  // 利用者の報告の通知（HINT_FIELD だけ）では、言葉と描写は空。
+  const reported = interaction({});
+  await withAppView('done', () => handleExplanation(reported.value, CONFIG, 'regenerate'));
+  assert.deepEqual(modalValues(reported), {
+    phrase: undefined, description: undefined, hint: '水星の魔女「目一杯の祝福を君に」',
+  });
+  // 前回運営が書いた描写は AppView から入る。
+  const again = interaction({ fields: [PHRASE_FIELD, { name: '描写・使う場面', value: '描写あり' }] });
+  await withAppView('done', () => handleExplanation(again.value, CONFIG, 'regenerate'), 'botたんが喜んでいる');
+  assert.deepEqual(modalValues(again), { phrase: '全肯定', description: 'botたんが喜んでいる', hint: undefined });
+  // 読めなくても入力欄は開く。
+  const down = interaction({});
+  await withAppView('done', () => handleExplanation(down.value, CONFIG, 'regenerate'), new Error('down'));
+  assert.equal(modalValues(down).description, undefined);
+});
+
+test('the description is sent but only its presence is shown', async () => {
+  const it = interaction({ modal: '', description: ' botたんが喜んでいる ' });
+  const [body] = await withAppView('done', () => handleExplanation(it.value, CONFIG, 'regenerate'));
+  assert.equal(body.description, 'botたんが喜んでいる');
+  assert.equal('hint' in body || 'phrase' in body, false);
+  assert.match(it.calls.edit[0].content, /描写あり。ヒントなし（op）/);
+  assert.doesNotMatch(it.calls.edit[0].content, /喜んでいる/);
 });
 
 test('withdraw leaves only regenerate, and a stale notice closes every button', async () => {

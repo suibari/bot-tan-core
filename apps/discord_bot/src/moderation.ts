@@ -9,6 +9,7 @@ import {
 import {
   appendResult,
   EXPLANATION_HINT_INPUT_ID,
+  EXPLANATION_DESCRIPTION_INPUT_ID,
   EXPLANATION_MODAL_ID,
   EXPLANATION_PHRASE_INPUT_ID,
   explanationAllows,
@@ -25,6 +26,7 @@ import {
   stillEnabled,
   type ExplanationAction,
   type ExplanationStatus,
+  type ExplanationSubject,
 } from './explanationNotice.js';
 import {
   canModerate,
@@ -79,6 +81,8 @@ type JsonResponse = { ok: boolean; status: number; json(): Promise<unknown> };
 
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
 const APPVIEW_TIMEOUT_MS = 60_000;
+/** 入力欄は3秒以内に開かないといけない。間に合わなければ描写の初期値は空にする。 */
+const DESCRIPTION_TIMEOUT_MS = 1_200;
 
 export type ModerationConfig = {
   channelId: string;
@@ -93,6 +97,8 @@ export type ModerationConfig = {
   appviewEmojiAuthorUrl: string;
   /** 絵文字の解説の確認・報告を処理する AppView の内部 API（nagi_client #480）。 */
   appviewExplanationActionUrl: string;
+  /** 運営が前回書いた描写を読む AppView の内部 API（入力欄の初期値）。 */
+  appviewExplanationDescriptionUrl: string;
 };
 
 function releaseRow(customId: string, disabled = false) {
@@ -429,6 +435,23 @@ async function handleReportButton(
   );
 }
 
+/** 運営が前回書いた描写。取れなければ空（入力欄を開くほうを優先する）。 */
+async function previousDescription(config: ModerationConfig, subject: ExplanationSubject): Promise<string> {
+  try {
+    const url = new URL(config.appviewExplanationDescriptionUrl);
+    url.searchParams.set('uri', subject.u);
+    url.searchParams.set('cid', subject.c);
+    const response = (await fetch(url, {
+      signal: AbortSignal.timeout(DESCRIPTION_TIMEOUT_MS),
+    })) as unknown as JsonResponse;
+    if (!response.ok) throw new Error(`AppView returned HTTP ${response.status}`);
+    return ((await response.json()) as { description?: string }).description ?? '';
+  } catch (err) {
+    console.warn('[WARN][DISCORD_MODERATION] previous description is unavailable:', err);
+    return '';
+  }
+}
+
 /**
  * 絵文字の解説の通知のボタン（nagi_client #480）。作り直しは入力欄を開き、送信で実行する。
  * 権限は送信のときにも確かめる。対象は bot 自身の投稿のフッターだけを信じる。
@@ -455,15 +478,18 @@ export async function handleExplanation(
 
   let hint = '';
   let phrase = '';
+  let description = '';
   if (action === 'regenerate') {
     if (interaction.isButton()) {
-      // 3秒の応答期限があるので、AppView には聞かず、通知に載せたヒントと正しい言葉を初期値にする。
+      // 3秒の応答期限があるので、通知に載せたヒントと正しい言葉を初期値にする。描写だけは通知に載せないので聞く。
       const fields = message.embeds[0]?.fields;
-      await interaction.showModal(explanationModal(noticeHint(fields), noticePhrase(fields)) as any);
+      const previous = await previousDescription(config, subject);
+      await interaction.showModal(explanationModal(noticeHint(fields), noticePhrase(fields), previous) as any);
       return;
     }
     hint = interaction.fields.getTextInputValue(EXPLANATION_HINT_INPUT_ID).trim();
     phrase = interaction.fields.getTextInputValue(EXPLANATION_PHRASE_INPUT_ID).trim();
+    description = interaction.fields.getTextInputValue(EXPLANATION_DESCRIPTION_INPUT_ID).trim();
   }
 
   if (interaction.isButton()) await interaction.deferUpdate();
@@ -480,6 +506,7 @@ export async function handleExplanation(
       actor,
       ...(hint ? { hint } : {}),
       ...(phrase ? { phrase } : {}),
+      ...(description ? { description } : {}),
     }),
     signal: AbortSignal.timeout(APPVIEW_TIMEOUT_MS),
   })) as unknown as JsonResponse;
@@ -494,7 +521,14 @@ export async function handleExplanation(
   await interaction.editReply({
     content: appendResult(
       message.content,
-      explanationResultLine(action, status, interaction.user.tag, Boolean(hint), Boolean(phrase)),
+      explanationResultLine(
+        action,
+        status,
+        interaction.user.tag,
+        Boolean(hint),
+        Boolean(phrase),
+        Boolean(description),
+      ),
     ),
     components: rowsJson(buttons) as any,
     allowedMentions: { parse: [] },

@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 import {
   dismissExplanationReports,
+  parseExplanationDescription,
   parseExplanationHint,
   parseExplanationPhrase,
   regenerateReportedExplanation,
@@ -39,6 +40,8 @@ export type ExplanationActionInput = {
   hint?: string;
   /** 作り直しで運営が書いた正しい言葉。 */
   phrase?: string;
+  /** 作り直しで運営が書いた描写・使う場面。 */
+  description?: string;
 };
 
 export function parseExplanationActionInput(body: unknown): ExplanationActionInput {
@@ -53,6 +56,7 @@ export function parseExplanationActionInput(body: unknown): ExplanationActionInp
   if (typeof actor !== "string" || !actor) throw invalid("actor is required");
   const hint = parseExplanationHint(value.hint);
   const phrase = parseExplanationPhrase(value.phrase);
+  const description = parseExplanationDescription(value.description);
   return {
     uri,
     cid,
@@ -61,6 +65,7 @@ export function parseExplanationActionInput(body: unknown): ExplanationActionInp
     actor,
     ...(hint ? { hint } : {}),
     ...(phrase ? { phrase } : {}),
+    ...(description ? { description } : {}),
   };
 }
 
@@ -100,18 +105,18 @@ async function currentState(input: ExplanationActionInput) {
 }
 
 export async function applyExplanationAction(input: ExplanationActionInput): Promise<ExplanationActionStatus> {
-  const { uri, action, hint, phrase } = input;
+  const { uri, action, hint, phrase, description } = input;
   const state = await currentState(input);
   if (state === "not-found" || state === "stale") return state;
   if (state === "published") {
     if (action === "dismiss") return dismissExplanationReports(uri);
     if (action === "withdraw") return withdrawReportedExplanation(uri);
-    if (action === "regenerate") return regenerateReportedExplanation(uri, { hint, phrase });
+    if (action === "regenerate") return regenerateReportedExplanation(uri, { hint, phrase, description });
     return "already";
   }
   let outcome: "done" | "not-found" | "not-pending" | "stale" | undefined;
-  if (action === "regenerate" && state === "failed") outcome = await regenerateUnexplainedEmoji(uri, { hint, phrase });
-  else if (action === "regenerate" && state !== "decided") outcome = await regenerateHeldExplanation(uri, { hint, phrase });
+  if (action === "regenerate" && state === "failed") outcome = await regenerateUnexplainedEmoji(uri, { hint, phrase, description });
+  else if (action === "regenerate" && state !== "decided") outcome = await regenerateHeldExplanation(uri, { hint, phrase, description });
   else if (action === "approve" && state === "pending") outcome = await approveHeldExplanation(uri);
   else if (action === "reject" && state === "pending") outcome = await rejectHeldExplanation(uri);
   return outcome === undefined || outcome === "not-pending" ? "already" : outcome;

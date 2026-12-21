@@ -2,7 +2,11 @@
  * 絵文字の解説の通知（確認待ち・利用者の報告・作り直しの結果・解説なし）のボタンと入力欄の純粋関数（nagi_client #480）。
  * discord.js に触れないのでそのままテストできる。
  */
-import { EMOJI_EXPLANATION_HINT_MAX, EMOJI_EXPLANATION_PHRASE_MAX } from '@bsky-affirmative-bot/shared-configs';
+import {
+  EMOJI_EXPLANATION_DESCRIPTION_MAX,
+  EMOJI_EXPLANATION_HINT_MAX,
+  EMOJI_EXPLANATION_PHRASE_MAX,
+} from '@bsky-affirmative-bot/shared-configs';
 import type { ButtonSpec } from './reportNotice.js';
 
 /**
@@ -43,6 +47,7 @@ export const explanationCustomId = (action: ExplanationAction) => `exp:${action}
 export const EXPLANATION_MODAL_ID = 'expm:regenerate';
 export const EXPLANATION_HINT_INPUT_ID = 'hint';
 export const EXPLANATION_PHRASE_INPUT_ID = 'phrase';
+export const EXPLANATION_DESCRIPTION_INPUT_ID = 'description';
 
 export function parseExplanationCustomId(customId: string): ExplanationAction | null {
   const match = /^exp:(approve|reject|dismiss|withdraw|regenerate)$/.exec(customId);
@@ -118,8 +123,11 @@ const COMPONENT_TEXT_INPUT = 4;
 const TEXT_INPUT_SHORT = 1;
 const TEXT_INPUT_PARAGRAPH = 2;
 
-/** 作り直しの入力欄。どちらも任意で、空のまま送れば添えずに作り直す。 */
-export const explanationModal = (hint: string, phrase = '') => ({
+/**
+ * 作り直しの入力欄。どれも任意で、空のまま送れば添えずに作り直す。
+ * 言葉と描写は運営が確かめたものとして使うので、初期値は運営が前回書いたものだけ。報告の記入は元ネタの欄にだけ入れる。
+ */
+export const explanationModal = (hint: string, phrase = '', description = '') => ({
   title: '絵文字の解説を作り直す',
   custom_id: EXPLANATION_MODAL_ID,
   components: [
@@ -131,7 +139,7 @@ export const explanationModal = (hint: string, phrase = '') => ({
           custom_id: EXPLANATION_PHRASE_INPUT_ID,
           style: TEXT_INPUT_SHORT,
           label: '正しい言葉（任意。文字の読み違い・別の表記を直す）',
-          placeholder: '絵文字が表す言葉だけを書く（作品名は下の欄へ）。例: 全肯定',
+          placeholder: '絵文字が表す言葉だけを書く（作品名は元ネタの欄へ）。例: 全肯定',
           required: false,
           max_length: EMOJI_EXPLANATION_PHRASE_MAX,
           ...(phrase ? { value: phrase } : {}),
@@ -143,10 +151,25 @@ export const explanationModal = (hint: string, phrase = '') => ({
       components: [
         {
           type: COMPONENT_TEXT_INPUT,
+          custom_id: EXPLANATION_DESCRIPTION_INPUT_ID,
+          style: TEXT_INPUT_PARAGRAPH,
+          label: '描写・使う場面（任意。確かめたことだけを書く）',
+          placeholder: '作品名は下の欄へ。例: botたんが喜んでいる。うれしいときに使う（英語名があれば添える）',
+          required: false,
+          max_length: EMOJI_EXPLANATION_DESCRIPTION_MAX,
+          ...(description ? { value: clip(description, EMOJI_EXPLANATION_DESCRIPTION_MAX) } : {}),
+        },
+      ],
+    },
+    {
+      type: COMPONENT_ACTION_ROW,
+      components: [
+        {
+          type: COMPONENT_TEXT_INPUT,
           custom_id: EXPLANATION_HINT_INPUT_ID,
           style: TEXT_INPUT_PARAGRAPH,
           label: '正しい元ネタ（任意。検索で裏が取れた分だけ使います）',
-          placeholder: '作品名と、元の表記を「」で囲んで書く。例: 作品名「元の台詞」',
+          placeholder: '作品名・人物名・曲名・話の題名・元の表記など。元の表記は「」で囲む。例: 作品名「元の台詞」',
           required: false,
           max_length: EMOJI_EXPLANATION_HINT_MAX,
           ...(hint ? { value: hint } : {}),
@@ -166,16 +189,17 @@ const DONE: Record<ExplanationAction, string> = {
   regenerate: '作り直しを頼みました（書けるまで解説は出ません。公開できたときも書けなかったときも、新しい通知が届きます）',
 };
 
-/** 結果の1行。ヒントは利用者の記入を含むので、中身は書かず、付けたかどうかだけを示す（正しい言葉も同じ）。 */
+/** 結果の1行。ヒントは利用者の記入を含むので、中身は書かず、付けたかどうかだけを示す（正しい言葉・描写も同じ）。 */
 export function explanationResultLine(
   action: ExplanationAction,
   status: ExplanationStatus,
   actor: string,
   hinted = false,
   corrected = false,
+  described = false,
 ): string {
   const who = `（${actor}）`;
-  const notes = `${corrected ? '。正しい言葉あり' : ''}${hinted ? '。ヒントあり' : '。ヒントなし'}`;
+  const notes = `${corrected ? '。正しい言葉あり' : ''}${described ? '。描写あり' : ''}${hinted ? '。ヒントあり' : '。ヒントなし'}`;
   switch (status) {
     case 'done':
       return `✅ ${DONE[action]}${action === 'regenerate' ? notes : ''}${who}。`;

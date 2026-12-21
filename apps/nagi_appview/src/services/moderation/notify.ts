@@ -297,6 +297,8 @@ type ExplanationNotice = {
   hint?: string;
   /** 作り直しに運営が書いた正しい言葉。 */
   phrase?: string;
+  /** 作り直しに運営が描写・使う場面を書いたか。 */
+  described?: boolean;
 };
 
 const EXPLANATION_COMMAND = "pnpm --filter nagi-appview emoji:explanations";
@@ -321,6 +323,10 @@ const phraseFields = (phrase: string | undefined) =>
   phrase
     ? [{ name: "正しい言葉：作り直しに使ったもの", value: `\`\`\`\n${phrase.replaceAll("```", "ˋˋˋ")}\n\`\`\`` }]
     : [];
+
+/** 描写は中身を載せず、使ったことだけを示す。初期値は discord_bot が AppView から読む。 */
+const describedFields = (described: boolean | undefined) =>
+  described ? [{ name: "描写・使う場面", value: "描写あり" }] : [];
 
 const explanationTexts = (notice: ExplanationNotice) => [
   `短い版 ja: ${notice.short.ja}`,
@@ -354,7 +360,7 @@ export async function notifyEmojiExplanationHeld(
           4_096,
         ),
         color: 0xf39c12,
-        fields: [...phraseFields(notice.phrase), ...hintFields("作り直しに使ったもの", notice.hint)],
+        fields: [...phraseFields(notice.phrase), ...describedFields(notice.described), ...hintFields("作り直しに使ったもの", notice.hint)],
       },
     ],
     [],
@@ -421,7 +427,7 @@ export async function notifyEmojiExplanationRegenerated(
         title: "公開中の解説",
         description: truncate(explanationTexts(notice).join("\n"), 4_096),
         color: 0x2ecc71,
-        fields: [...phraseFields(notice.phrase), ...hintFields("作り直しに使ったもの", notice.hint)],
+        fields: [...phraseFields(notice.phrase), ...describedFields(notice.described), ...hintFields("作り直しに使ったもの", notice.hint)],
       },
     ],
     [],
@@ -432,10 +438,10 @@ export async function notifyEmojiExplanationRegenerated(
 
 /**
  * 解説を書けないまま打ち切った（最終失敗、解説なし）通知。途中の失敗と検索の枠切れでは送らない。
- * 作り直しのボタンは「正しい言葉」と「正しい元ネタ」の入力欄を開く。
+ * 作り直しのボタンは「正しい言葉」「描写・使う場面」「正しい元ネタ」の入力欄を開く。
  */
 export async function notifyEmojiExplanationFailed(
-  notice: Pick<ExplanationNotice, "uri" | "name" | "cid" | "hint" | "phrase"> & {
+  notice: Pick<ExplanationNotice, "uri" | "name" | "cid" | "hint" | "phrase" | "described"> & {
     /** 失敗の記録（explanation_review）の時刻。ボタンをこの失敗に結び付ける。 */
     heldAt: string;
     reason: string;
@@ -448,7 +454,7 @@ export async function notifyEmojiExplanationFailed(
       `🫥 絵文字の解説を${notice.regenerating ? "作り直しましたが、" : ""}書けませんでした（解説なし。自動ではもう書き直しません）`,
       `emoji: \`${notice.name}\``,
       `uri: \`${notice.uri}\``,
-      `作り直す: \`${EXPLANATION_COMMAND} --regenerate ${notice.uri} --phrase "正しい言葉" --hint "元ネタ"\``,
+      `作り直す: \`${EXPLANATION_COMMAND} --regenerate ${notice.uri} --phrase "正しい言葉" --description "描写・使う場面" --hint "元ネタ"\``,
       `解説なしの一覧: \`${EXPLANATION_COMMAND} --unexplained\``,
     ].join("\n"),
     [
@@ -456,7 +462,7 @@ export async function notifyEmojiExplanationFailed(
         title: "最後に書けなかった理由",
         description: truncate(notice.reason, 4_096),
         color: 0x95a5a6,
-        fields: [...phraseFields(notice.phrase), ...hintFields("作り直しに使ったもの", notice.hint)],
+        fields: [...phraseFields(notice.phrase), ...describedFields(notice.described), ...hintFields("作り直しに使ったもの", notice.hint)],
       },
     ],
     [],
