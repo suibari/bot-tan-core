@@ -542,3 +542,47 @@ test("部品が見つからないログは、入ったとき1回と復帰の1行
   assert.match(logs[0]!.message, /^\[WARN\]\[LLM_OUTAGE\].*ollama-placement/);
   assert.match(logs[1]!.message, /^\[INFO\]\[LLM_OUTAGE\]/);
 });
+
+test("AppViewの再起動後、botたんの書き込みの到着を確かめるまで配送遅延はunknownにする", () => {
+  const current = Date.parse("2026-12-23T00:10:00.000Z");
+  const fresh = new Date(current - 30_000).toISOString();
+  const startedAt = new Date(current - 5 * 60_000).toISOString();
+  const unconfirmed = appviewDeliveryLagPart({
+    at: fresh,
+    lastOkAt: fresh,
+    detail: { pendingBotWrites: 0, botWriteConfirmed: false, startedAt },
+  }, current);
+  assert.equal(unconfirmed.state, "unknown");
+  assert.match(unconfirmed.message ?? "", /再起動後、到着をまだ確認していません/);
+  assert.match(unconfirmed.message ?? "", new RegExp(startedAt));
+
+  // 未確認でも、期限を過ぎた待ちがあれば遅延として出す。
+  assert.equal(
+    appviewDeliveryLagPart({
+      at: fresh,
+      lastOkAt: fresh,
+      detail: { pendingBotWrites: 1, oldestPendingMs: 6 * 60_000, botWriteConfirmed: false, startedAt },
+    }, current).state,
+    "stale",
+  );
+
+  // 一度届いたのを確かめたあとは、これまでどおり。
+  const confirmed = appviewDeliveryLagPart({
+    at: fresh,
+    lastOkAt: fresh,
+    detail: {
+      pendingBotWrites: 0,
+      botWriteConfirmed: true,
+      startedAt,
+      lastBotWriteLagMs: 2_000,
+      lastBotWriteSeenAt: new Date(current - 60_000).toISOString(),
+    },
+  }, current);
+  assert.equal(confirmed.state, "ok");
+
+  // botWriteConfirmed を出さない古い AppView は、これまでどおり ok。
+  assert.equal(
+    appviewDeliveryLagPart({ at: fresh, lastOkAt: fresh, detail: { pendingBotWrites: 0 } }, current).state,
+    "ok",
+  );
+});

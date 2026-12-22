@@ -555,6 +555,20 @@ export function appviewDeliveryLagPart(
       lastError: `botたんの書き込みが${minutes(pending)}分届いていません`,
     };
   }
+  // AppView の目印はメモリにしか無く、再起動で消える。起動してから botたんの書き込みが
+  // 届いたのを確かめるまでは、「待ち中の目印が無い」を正常の根拠にしない（#398）。
+  // botWriteConfirmed を出さない古い AppView は、これまでどおりの判定に乗る。
+  if (detail.botWriteConfirmed === false) {
+    const startedAt = typeof detail.startedAt === "string" ? detail.startedAt : undefined;
+    return {
+      id,
+      name,
+      state: "unknown",
+      message: startedAt
+        ? `再起動後、到着をまだ確認していません（起動: ${startedAt}）`
+        : "再起動後、到着をまだ確認していません",
+    };
+  }
   const measuredAt = typeof detail.lastBotWriteSeenAt === "string" ? detail.lastBotWriteSeenAt : undefined;
   const measuredMs = measuredAt ? Date.parse(measuredAt) : Number.NaN;
   const recent = Number.isFinite(measuredMs) && now - measuredMs <= BOT_WRITE_LAG_RECENT_MS;

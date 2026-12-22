@@ -15,6 +15,7 @@ import {
   syncAccountStatus,
 } from "./accountStatus.js";
 import { botWriteWatch } from "./botWriteWatch.js";
+import { JetstreamStallPolicy } from "./jetstreamStall.js";
 import { withDidLock } from "./didLock.js";
 import { processEvent } from "./processEvent.js";
 import { prioritizeReconcile, setIngestDegraded } from "./reconcileWorker.js";
@@ -178,13 +179,50 @@ export async function startJetstream() {
   };
 
   /**
+   * 警告ログに載せる、全体の受信状況。botたんの分だけが止まっているのか、全部止まって
+   * いるのかをログだけで切り分けるため（#398）。lastEventAt は commit の受信でだけ進み、
+   * #account は数に入らない。
+   */
+  const receiveStatus = () => {
+    const snapshot = botWriteWatch.snapshot();
+    const lastEventMs = snapshot.lastEventAt ? Date.parse(snapshot.lastEventAt) : Number.NaN;
+    const cursor = stream?.cursor;
+    return {
+      ...snapshot,
+      cursor,
+      // カーソルは unix マイクロ秒。どこまで読んだかを時刻で見られるようにする。
+      ...(typeof cursor === "number" ? { cursorAt: new Date(cursor / 1_000).toISOString() } : {}),
+      ...(Number.isFinite(lastEventMs) ? { sinceLastEventMs: Date.now() - lastEventMs } : {}),
+    };
+  };
+
+  const stallPolicy = new JetstreamStallPolicy({
+    watch: botWriteWatch,
+    endpointCount: endpoints.length,
+  });
+
+  const reportStalled = (waitedMs: number) => {
+    const waitedMinutes = Math.round(waitedMs / 60_000);
+    reportHealthFailure(
+      "jetstream-appview",
+      new Error(
+        `接続中だが botたんの書き込みが${waitedMinutes}分届いていない (${endpoint()})`,
+      ),
+    ).catch(() => {});
+  };
+
+  /**
    * 接続は生きているのに、botたんの書き込みが期限を過ぎても届かない状態を拾う。
    * 2026-10-01 は jetstream2.us-east が約52分遅れて配り続け、接続が切れないので
    * 切り替えも degraded も一度も起きなかった。
+   *
+   * いつ切り替えるかは JetstreamStallPolicy が決める。届かないまま全候補を一巡したら
+   * 間隔を伸ばすので、警告ログは点検のたびではなく切り替えたときだけ出す。
    */
   const checkStall = () => {
     if (stopping || !connected) return;
-    if (!botWriteWatch.isLagging()) {
+    const decision = stallPolicy.check();
+    if (decision.kind === "ok") {
       if (stalled) {
         stalled = false;
         console.log("[INFO][jetstream] Bot writes are arriving again", {
@@ -197,28 +235,37 @@ export async function startJetstream() {
       return;
     }
     // 切り替え直後は延ばした期限まで新しい接続先の追いつきを待つ。
-    const overdue = botWriteWatch.overdue();
-    if (!overdue.length) return;
+    if (decision.kind === "waiting") return;
+    const wasStalled = stalled;
     stalled = true;
-    const waitedMinutes = Math.round(overdue[0].waitedMs / 60_000);
-    console.warn("[WARN][jetstream] Connected but bot writes are not arriving", {
-      endpoint: endpoint(),
-      overdue: overdue.length,
-      oldest: overdue[0],
-    });
-    reportHealthFailure(
-      "jetstream-appview",
-      new Error(
-        `接続中だが botたんの書き込みが${waitedMinutes}分届いていない (${endpoint()})`,
-      ),
-    ).catch(() => {});
+    reportStalled(decision.overdue[0].waitedMs);
     // 届くまでは PDS 直読みの短周期巡回で埋める。表示に効く bot の書き込みは
     // 取り込み依頼で反映済みなので、ここで拾うのはユーザー側の取りこぼし。
     setIngestDegraded(true);
-    const abandoned = botWriteWatch.markStalled();
-    if (abandoned.length)
+    if (decision.kind === "hold") {
+      // 間隔を伸ばしている最中に、いったん解けた遅延がまた始まった。切り替えは見送るが、
+      // 遅延に入ったことだけはログに残す。
+      if (!wasStalled)
+        console.warn("[WARN][jetstream] Connected but bot writes are not arriving; holding rotation", {
+          endpoint: endpoint(),
+          overdue: decision.overdue.length,
+          oldest: decision.overdue[0],
+          nextRotationAt: new Date(decision.nextActionAt).toISOString(),
+          ...receiveStatus(),
+        });
+      return;
+    }
+    console.warn("[WARN][jetstream] Connected but bot writes are not arriving", {
+      endpoint: endpoint(),
+      overdue: decision.overdue.length,
+      oldest: decision.overdue[0],
+      switchesWithoutArrival: decision.switchesWithoutArrival,
+      nextRotationAfterMs: decision.nextIntervalMs,
+      ...receiveStatus(),
+    });
+    if (decision.abandoned.length)
       console.warn("[WARN][jetstream] Gave up waiting for bot writes", {
-        uris: abandoned,
+        uris: decision.abandoned,
       });
     if (endpoints.length > 1) switchEndpoint("lagging");
   };

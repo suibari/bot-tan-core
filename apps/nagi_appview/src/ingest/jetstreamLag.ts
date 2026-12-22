@@ -30,7 +30,18 @@ export type JetstreamLagSnapshot = {
   oldestPendingMs?: number;
   lastBotWriteLagMs?: number;
   lastBotWriteSeenAt?: string;
+  /**
+   * 最後に Jetstream の commit を受け取った時刻（botたん以外も含む）。
+   * observe() は commit の受信経路からだけ呼ばれるので、#account は数に入らない。
+   */
   lastEventAt?: string;
+  /**
+   * 起動してから botたんの書き込みが Jetstream から届いたのを一度でも確かめたか。
+   * 目印はメモリにしか無く再起動で消えるので、未確認の間は「遅れていない」とは言えない。
+   */
+  botWriteConfirmed: boolean;
+  /** この監視を始めた時刻（＝プロセスの起動）。 */
+  startedAt: string;
 };
 
 export type JetstreamLagWatchOptions = {
@@ -55,17 +66,35 @@ export class JetstreamLagWatch {
   private lastBotWriteLagMs: number | undefined;
   private lastBotWriteSeenAt: number | undefined;
   private lastEventAt: number | undefined;
+  /** 届いたのを確かめた botたんの書き込みの数。切り替えの判定が「届いたか」を見るのに使う。 */
+  private botWritesArrived = 0;
+  private readonly startedAt: number;
   private readonly now: () => number;
 
   constructor(private readonly options: JetstreamLagWatchOptions) {
     this.now = options.now ?? Date.now;
+    this.startedAt = this.now();
+  }
+
+  /** 起動してから届いたのを確かめた botたんの書き込みの数。 */
+  arrivedCount(): number {
+    return this.botWritesArrived;
+  }
+
+  /** 期限を過ぎたら遅延とみなすまでの時間。 */
+  get stallAfterMs(): number {
+    return this.options.stallAfterMs;
   }
 
   /** botたんの書き込みを、Jetstream から届くべきものとして登録する。 */
   expect(uri: string, cid: string): void {
     const now = this.now();
     this.pruneSeen(now);
-    if (this.recentlySeen.has(key(uri, cid))) return;
+    if (this.recentlySeen.has(key(uri, cid))) {
+      // 依頼より先に届いていた。依頼と同じ版なので、巻き戻しで再生した古いイベントではない。
+      this.botWritesArrived += 1;
+      return;
+    }
     if (this.pending.size >= MAX_PENDING) {
       const oldest = this.pending.keys().next().value;
       if (oldest !== undefined) this.pending.delete(oldest);
@@ -91,6 +120,7 @@ export class JetstreamLagWatch {
       this.pending.delete(uri);
       this.lastBotWriteLagMs = now - expected.since;
       this.lastBotWriteSeenAt = now;
+      this.botWritesArrived += 1;
       return;
     }
     if (cid && evt.did === this.options.botDid) {
@@ -126,19 +156,26 @@ export class JetstreamLagWatch {
   /**
    * 遅延と判定して手を打った（接続先を切り替えた）ことを記録し、期限を延ばす。
    * 切り替え直後の接続にも追いつく時間を与えるため。上限に達した目印は捨て、その URI を返す。
+   *
+   * 期限を延ばすのは、期限切れの目印だけでなく待ち中の目印すべて。新しい接続先はカーソルを
+   * 巻き戻して読み直すので、切り替え前に書いた分はどれも同じだけ追いつきを待つ必要がある。
+   * 期限前の目印を延ばさないと、それが次々に期限切れになって切り替えが空回りする（#398）。
+   * 遅延判定の回数（strikes）を数えるのは、期限切れだった目印だけ。
    */
   markStalled(): string[] {
     const now = this.now();
+    const extended = now + this.options.stallAfterMs;
     const abandoned: string[] = [];
     for (const [uri, expected] of this.pending) {
-      if (expected.deadline > now) continue;
-      expected.strikes += 1;
-      if (expected.strikes >= this.options.maxStrikes) {
-        this.pending.delete(uri);
-        abandoned.push(uri);
-        continue;
+      if (expected.deadline <= now) {
+        expected.strikes += 1;
+        if (expected.strikes >= this.options.maxStrikes) {
+          this.pending.delete(uri);
+          abandoned.push(uri);
+          continue;
+        }
       }
-      expected.deadline = now + this.options.stallAfterMs;
+      expected.deadline = Math.max(expected.deadline, extended);
     }
     return abandoned;
   }
@@ -160,6 +197,8 @@ export class JetstreamLagWatch {
       ...(this.lastEventAt !== undefined
         ? { lastEventAt: new Date(this.lastEventAt).toISOString() }
         : {}),
+      botWriteConfirmed: this.botWritesArrived > 0,
+      startedAt: new Date(this.startedAt).toISOString(),
     };
   }
 

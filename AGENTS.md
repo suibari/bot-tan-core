@@ -284,6 +284,11 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 接続先を切り替え、PDS 直読みの短周期巡回（degraded）へ移る。bot の書き込みが即時反映の
 経路を通らないと、この検知も効かなくなる。
 
+切り替えの判定は `ingest/jetstreamStall.ts`。届かないまま全候補を一巡したら切り替え間隔を
+倍々に伸ばし（上限30分）、bot の書き込みが1件でも届いたら元に戻す（#398）。目印はメモリに
+しか無いので、再起動後に bot の書き込みの到着を確かめるまでは、ヘルスの「AppView 配送遅延」を
+unknown にする（degraded には入れない）。
+
 返信ジョブ（`nagi_bot_reply_jobs`）は nagi_bot_server の Jetstream と AppView の取り込みの
 両方が積む。積むかどうかの判定は `decideNagiReplyJob`（bot-runtime）の1か所に置き、
 片方だけ条件を変えないこと。
