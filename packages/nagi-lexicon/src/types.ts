@@ -278,6 +278,28 @@ export type EmojiGuideItem = {
 /** えもじずかんの応答。recent は新しい順、popular は無作為の順。同じ絵文字は片方にだけ入る。 */
 export type EmojiGuideView = { recent: EmojiGuideItem[]; popular: EmojiGuideItem[] };
 /**
+ * えもじずかんの詳細に出す作者（#381）。クレジットであって人気の表示ではない。
+ * - 停止・凍結中：did と accountStatus だけ（表示名・アバター・handle を返さない）。
+ * - 削除済み・AppView がまだ知らない・handle 未解決：did だけ。
+ */
+export type EmojiAuthorView = {
+  did: string;
+  handle?: string;
+  displayName?: string;
+  avatar?: string;
+  accountStatus?: AccountInactiveStatus;
+};
+/**
+ * えもじずかんの「くわしく」1枚分（getEmojiCard、#381）。similar は意味の近い順で最大5個、
+ * 近いものが無ければ空。距離・順位・回数・重みは持たず、各件に作者は付けない。
+ */
+export type EmojiCardView = {
+  emoji: EmojiView;
+  author: EmojiAuthorView;
+  explanation?: EmojiExplanationVersions;
+  similar: EmojiGuideItem[];
+};
+/**
  * 文章・ポストから選んだ絵文字の候補1件（suggestEmojis、#380）。距離・順位・利用回数は持たない。
  * explanation は解説の短い版（日英）で、解説の無い絵文字は省く。
  */

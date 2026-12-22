@@ -54,6 +54,14 @@ export type EmbeddingProfile = {
   /** 文章から探すときの relativeCut のマージン。 */
   emojiTextRelMargin: number;
   /**
+   * えもじずかんの「似た絵文字」（#381）。絵文字の埋め込みどうし（どちらも文書側、接頭辞なし）の
+   * cosine 距離がこれ未満のものだけを似ているとみなす。検索と違って相対カットはかけない
+   * （同じ絵文字の作り直しが 0.03 で並ぶと、そこを基準に本当に似たものまで切ってしまう）。
+   * 件数の打ち止め（5個）はあるが、下限を超えるものが無ければ空で返すので、これが出すかどうかを決める。
+   * 負の値は「似た絵文字を出さない」。
+   */
+  emojiSimilarDistMax: number;
+  /**
    * おすすめで「興味に近い」とみなす、閲覧者の材料（投稿どうし、接頭辞なし）との最近傍距離。
    * 検索と違い順位で打ち止めできず、これがそのまま候補の可否になるので狭めに置く。
    */
@@ -90,6 +98,15 @@ const PROFILES: Record<string, EmbeddingProfile> = {
     // 距離が一律 +0.05 ほど遠くなり、「Good morning everyone」で :ohayou: が落ちたので採らない。
     emojiTextDistMax: 0.56,
     emojiTextRelMargin: 0.08,
+    // 2026-12-22 実測（#381、本番の埋め込みのある allow なカスタム絵文字1,215件、#380 後の版でないものは17件以下。
+    // 各絵文字の近傍5件 = 6,075組、apps/nagi_appview/scripts/measureEmojiSimilar.ts）。同じ人の同じ名前は除いて、
+    // 近傍1位の距離の中央値 0.26・90%点 0.39、5位の中央値 0.36。組を距離帯ごとに抜き出して中身（名前と解説の
+    // 短い版）を読むと、0.30 未満はほぼ全部が同じ意味か言い換え（:tanomu: と :onegai: 0.27）、0.34〜0.40 は
+    // 約4分の3が関連あり（:oshii: と :zannen: 0.37、:nero: と :nemui: 0.38）、0.40〜0.42 は関連が半分を切り
+    // （「です」が共通なだけの :shiyou_desu: と :suteki_desu: 0.41 など）、0.42 を超えると無関係が大半になる。
+    // 0.40 では空が99件（8%）、5個そろうのが861件（71%）。0.42 にすると空は57件に減るが、
+    // 増える分はほとんど関連の薄い組だった。
+    emojiSimilarDistMax: 0.4,
     // 2026-11-24 実測（開発DB、1人の直近10投稿 × 他人のトップ投稿2,564件）。最近傍距離の
     // 1%点 0.41・5%点 0.51・10%点 0.55。0.50 までは同じ趣味（Anki・遊戯王）や同じ話題が並び、
     // 0.55 を超えると挨拶や日常のひとことが混ざり始めた。
@@ -110,6 +127,8 @@ const PROFILES: Record<string, EmbeddingProfile> = {
     emojiRelMargin: 0.12,
     emojiTextDistMax: 0.8,
     emojiTextRelMargin: 0.12,
+    // 実測していない。似ていない絵文字を「似ている」と出すより、出さないほうがよい。
+    emojiSimilarDistMax: -1,
     // 実測していない。興味の候補を出さず、反応の候補だけにする。
     recommendDistMax: -1,
   },
@@ -131,6 +150,8 @@ const FALLBACK: EmbeddingProfile = {
   emojiRelMargin: 0.12,
   emojiTextDistMax: 1.0,
   emojiTextRelMargin: 0.12,
+  // 下限がそのまま出すかどうかを決めるので、通すと何でも「似ている」になる。切る側に倒す。
+  emojiSimilarDistMax: -1,
   // 検索と違って打ち止めが無いので、通すと全投稿が「興味に近い」になる。こちらは切る側に倒す。
   recommendDistMax: -1,
 };
