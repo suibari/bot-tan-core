@@ -5,3 +5,5 @@ export * from "./types.js";
 export * from "./radio.js";
 export * from "./postMedia.js";
 export * from "./replyGate.js";
+export * from "./emojiCommentText.js";
+export * from "./emojiCommentTextCases.js";

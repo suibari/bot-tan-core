@@ -47,6 +47,7 @@ import {
   nagiRadioReadStates,
   nagiRadioTracks,
   nagiBotReplyJobs,
+  nagiEmojiComments,
   nagiEmojis,
   nagiEmojiFavorites,
   nagiFeedTabs,
@@ -262,6 +263,29 @@ async function purgeAccountData(did: string) {
     await tx.delete(nagiReactions).where(eq(nagiReactions.did, did));
     // 本人所有 Bluemoji の複製は消すが、それを使った他ユーザーのリアクションは
     // そのユーザーのデータなので残す。表示時は emoji のフォールバック文字列を使う。
+    // えもじずかんのコメント（docs/emoji-explanation-records.md 7.1・7.2節）。本人が書いたものと、
+    // 本人の絵文字（下で消す）へのもの。訳も一緒に消す。運営の非表示の記録は投稿の措置
+    // （operator_actions）と同じく残す。PDS に残ったレコードを登録し直した後に取り込み直しても、
+    // 非表示が外れないようにするため。
+    const emojiCommentUris = (
+      await tx
+        .select({ uri: nagiEmojiComments.uri })
+        .from(nagiEmojiComments)
+        .where(
+          or(
+            eq(nagiEmojiComments.did, did),
+            like(nagiEmojiComments.subjectUri, `at://${did}/%`),
+          ),
+        )
+    ).map((row) => row.uri);
+    if (emojiCommentUris.length > 0) {
+      await tx
+        .delete(nagiTranslations)
+        .where(inArray(nagiTranslations.postUri, emojiCommentUris));
+      await tx
+        .delete(nagiEmojiComments)
+        .where(inArray(nagiEmojiComments.uri, emojiCommentUris));
+    }
     await tx.delete(nagiEmojis).where(eq(nagiEmojis.did, did));
     // 本人が送った絵文字の解説の報告と、本人の絵文字の解説への報告（nagi_client #480）。
     await tx

@@ -1359,6 +1359,91 @@ export const nagiOperatorActions = nagiSchema.table(
 );
 
 /**
+ * えもじずかんのコメントの索引（docs/emoji-explanation-records.md 7節、#386）。
+ * 正本は書いた人の PDS の com.suibari.nagi.emojiExplanationComment。作りはゼンカツの作者の意図
+ * （zenkatsu_submissions.note）に合わせ、判定が済むまで出さない。
+ *
+ * 表示してよいかは queries/emojiComments.ts の visibleEmojiComment 1か所で決める。
+ * 出さないコメントも行は消さない（条件が戻ればまた出る）。消すのは本人の削除・退会・絵文字の削除だけ。
+ */
+export const nagiEmojiComments = nagiSchema.table(
+  "emoji_comments",
+  {
+    /** at://<書いた人>/com.suibari.nagi.emojiExplanationComment/<tid>。 */
+    uri: text("uri").primaryKey(),
+    cid: text("cid").notNull(),
+    /** 書いた人。 */
+    did: text("did").notNull(),
+    /** 絵文字の URI（blue.moji.collection.item）。解説の版には結び付けない（決定3）。 */
+    subjectUri: text("subject_uri").notNull(),
+    /**
+     * 本文。自動判定で却下しても消さない（moderation_rejected で出さない）。照合で取り込み直すたびに
+     * 戻ってしまうのと、運営の解除で判定し直す材料を残すため。
+     */
+    text: text("text").notNull(),
+    /** レコードの langs。翻訳の原文言語に使う。 */
+    langs: text("langs").array(),
+    /**
+     * nagi-lexicon の emojiCommentTextStatus で数えた書記素の数。150を超える・0・バイト数の
+     * 上限を超えるものは text_displayable が false になり、表示しない（7.4節）。
+     */
+    textGraphemes: integer("text_graphemes").notNull(),
+    /** 長さの条件（emojiCommentTextStatus の ok）。SQL では書記素を数えられないので取り込み時に決める。 */
+    textDisplayable: boolean("text_displayable").notNull(),
+    /** レコードに書かれた値。書いた人のクライアントが付けるので、並びには使わない。 */
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    /** AppView が最初に受け取った時刻。更新では変えない。 */
+    indexedAt: timestamp("indexed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    /**
+     * 並べる時刻。created_at と最初に受け取った時刻の早いほう（7.3節）。未来の createdAt で
+     * 先頭や末尾に居座れないようにする。更新では変えない。
+     */
+    sortAt: timestamp("sort_at", { withTimezone: true }).notNull(),
+    moderationLabels: text("moderation_labels").array().default([]).notNull(),
+    /** null=判定待ち（ワーカーが拾う）。それ以外はルールの版。 */
+    moderationVersion: text("moderation_version"),
+    /** 自動判定で却下した（決定7。label と同じく出さない）。 */
+    moderationRejected: boolean("moderation_rejected").default(false).notNull(),
+  },
+  (t) => [
+    // 絵文字ごとの一覧（書かれた順・カーソル）。
+    index("nagi_emoji_comment_subject_idx").on(t.subjectUri, t.sortAt, t.uri),
+    // 退会・照合で書いた人ごとに引く。
+    index("nagi_emoji_comment_did_idx").on(t.did),
+    // 判定待ちの回収（moderationWorker）。
+    index("nagi_emoji_comment_pending_idx")
+      .on(t.indexedAt)
+      .where(sql`${t.moderationVersion} is null`),
+  ],
+);
+
+/**
+ * 運営がえもじずかんのコメントを全体非表示にした記録（Discord の通報通知のボタン、7.6節）。
+ *
+ * 種類としては operator_actions の target_type に `emoji_comment` を足すのが自然だが、
+ * あちらの CHECK 制約は drizzle-kit push では中身の違いが反映されない（本番は 0111 の CHECK も
+ * 未反映のまま、#350）。push だけで本番に効かせるため、追加だけで済む別の表に置く。
+ * operator_actions と同じく URI に結び付け、編集されても外れない。元に戻すと行を消す。
+ * コメントの行とは独立していて、コメントの行が消えて取り込み直されても措置は残る。
+ */
+export const nagiEmojiCommentOperatorActions = nagiSchema.table(
+  "emoji_comment_operator_actions",
+  {
+    /** コメントの URI。 */
+    uri: text("uri").primaryKey(),
+    /** いまは hide だけ。 */
+    action: text("action").notNull(),
+    /** Discord で押した人。`tag (id)` 形式。 */
+    actor: text("actor").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+);
+
+/**
  * ホームに表示するユーザーの非公開リスト。PDS に置くと listRecords で関係が公開されるため、
  * AppView だけが持つ。owner 本人の認証済み API とホーム抽出条件以外から参照しないこと。
  *

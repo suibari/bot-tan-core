@@ -1450,6 +1450,17 @@ export type NagiZenkatsu = {
   langs?: string[];
   createdAt: string;
 };
+/** えもじずかんのコメント（lexicons/com/suibari/nagi/emojiExplanationComment.json）。 */
+export type NagiEmojiExplanationComment = {
+  $type?: "com.suibari.nagi.emojiExplanationComment";
+  /** コメントする絵文字の URI（blue.moji.collection.item）。cid は持たない。 */
+  subject: string;
+  /** 本文。150書記素まで（countEmojiCommentGraphemes で数える）。 */
+  text: string;
+  /** 本文の言語。翻訳の原文言語に使う。 */
+  langs?: string[];
+  createdAt: string;
+};
 /** お題のトーン。ネタ8割・素直2割で混ぜる。 */
 export type ZenkatsuTone = "neta" | "sunao";
 /** その日のお題。初回アクセス時に確定し、以後は動かない。 */

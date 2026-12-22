@@ -1,4 +1,10 @@
-import { db, nagiOperatorActions, nagiReactions } from "@bsky-affirmative-bot/database";
+import {
+  db,
+  nagiEmojiCommentOperatorActions,
+  nagiOperatorActions,
+  nagiReactions,
+} from "@bsky-affirmative-bot/database";
+import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 
@@ -9,9 +15,11 @@ import { ApiError } from "../middleware/errors.js";
  * - 運営の全体措置（API-19・API-20）: Discord の通報通知から運営が取る。BAN は持たない。
  * 作者単位の措置（emoji_author）は、その作者の絵文字すべての全体非表示として扱う。
  * 導入前の記録は action が "exclude" のまま残っていることがあるので、action は見ない。
+ * えもじずかんのコメント（emoji_comment）は hide だけ。記録は operator_actions ではなく
+ * emoji_comment_operator_actions に置く（CHECK 制約を push で変えられないため。nagiSchema.ts 参照）。
  */
 
-export type OperatorTargetType = "post" | "reaction" | "emoji" | "emoji_author";
+export type OperatorTargetType = "post" | "reaction" | "emoji" | "emoji_author" | "emoji_comment";
 export type OperatorAction = "blur" | "hide" | "exclude";
 
 /** 運営の全体ぼかしを PostView に載せるときのラベル。クライアントは理由を「運営の判断」として出す。 */
@@ -31,7 +39,8 @@ export const reportableReaction = sql`not exists (
 
 /** 指定した鍵のうち、運営の措置があるものと、その措置。 */
 export async function operatorActionsFor(
-  targetType: OperatorTargetType,
+  // コメントの措置は別の表にあるので、ここでは引かない。
+  targetType: Exclude<OperatorTargetType, "emoji_comment">,
   keys: readonly string[],
 ): Promise<Map<string, OperatorAction>> {
   const unique = [...new Set(keys)];
@@ -81,6 +90,7 @@ const ALLOWED: Record<OperatorTargetType, OperatorAction[]> = {
   emoji: ["hide"],
   // "exclude" は作者単位の措置を全体非表示にする前の Discord ボタンが送る。"hide" として記録する。
   emoji_author: ["hide", "exclude"],
+  emoji_comment: ["hide"],
 };
 
 export type OperatorActionInput = {
@@ -100,14 +110,28 @@ export function parseOperatorActionInput(body: unknown): OperatorActionInput {
     throw new ApiError(400, "invalid_request", "action is invalid for the target");
   if (typeof targetKey !== "string" || !targetKey || targetKey.length > 4096)
     throw new ApiError(400, "invalid_request", "targetKey is required");
+  if (type === "emoji_comment" && !EMOJI_COMMENT_URI.test(targetKey))
+    throw new ApiError(400, "invalid_request", "targetKey must be an emoji comment URI");
   if (typeof actor !== "string" || !actor)
     throw new ApiError(400, "invalid_request", "actor is required");
   const normalized = type === "emoji_author" ? "hide" : (action as OperatorAction);
   return { targetType: type, targetKey, action: normalized, actor };
 }
 
+const EMOJI_COMMENT_URI = new RegExp(`^at://did:[^/]+/${NAGI.emojiExplanationComment}/[^/]+$`);
+
 /** 措置を記録する。同じ対象への措置は新しいもので置き換える（ぼかし→非表示など）。 */
 export async function recordOperatorAction(input: OperatorActionInput) {
+  if (input.targetType === "emoji_comment") {
+    await db
+      .insert(nagiEmojiCommentOperatorActions)
+      .values({ uri: input.targetKey, action: input.action, actor: input.actor })
+      .onConflictDoUpdate({
+        target: nagiEmojiCommentOperatorActions.uri,
+        set: { action: input.action, actor: input.actor, createdAt: new Date() },
+      });
+    return;
+  }
   await db
     .insert(nagiOperatorActions)
     .values(input)
@@ -119,6 +143,13 @@ export async function recordOperatorAction(input: OperatorActionInput) {
 
 /** 措置を元に戻す。戻した行があれば true。 */
 export async function revertOperatorAction(targetType: OperatorTargetType, targetKey: string) {
+  if (targetType === "emoji_comment") {
+    const deleted = await db
+      .delete(nagiEmojiCommentOperatorActions)
+      .where(eq(nagiEmojiCommentOperatorActions.uri, targetKey))
+      .returning({ uri: nagiEmojiCommentOperatorActions.uri });
+    return deleted.length > 0;
+  }
   const deleted = await db
     .delete(nagiOperatorActions)
     .where(

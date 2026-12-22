@@ -6,6 +6,7 @@ import {
   nagiRadioShares,
   nagiOmikujiDraws,
   nagiChannels,
+  nagiEmojiComments,
   nagiEmojis,
   nagiNews,
   nagiPosts,
@@ -103,6 +104,8 @@ const USER_COLLECTIONS = [
   // ゼンカツの提出。クライアントは createRecord 直後に ensureRecord を呼び、
   // Jetstream の到着を待たずに記録へ反映させる。
   NAGI.zenkatsu,
+  // えもじずかんのコメント。クライアントは createRecord 直後に ensureRecord を呼ぶ。
+  NAGI.emojiExplanationComment,
 ] as const;
 
 // 日記は PDS に置かない（AppView にだけある）ので、照合の対象にしない。
@@ -238,6 +241,15 @@ async function localRecords(
       // 公開 repo と突き合わせる。非公開 space のリアクション（at:space/）は公開 repo に無いので、
       // ここに含めると消してしまう。
       .where(and(eq(nagiReactions.did, did), like(nagiReactions.uri, "at://%")));
+    return new Map(
+      rows.map((row) => [row.uri, { cid: row.cid, active: true }]),
+    );
+  }
+  if (collection === NAGI.emojiExplanationComment) {
+    const rows = await db
+      .select({ uri: nagiEmojiComments.uri, cid: nagiEmojiComments.cid })
+      .from(nagiEmojiComments)
+      .where(eq(nagiEmojiComments.did, did));
     return new Map(
       rows.map((row) => [row.uri, { cid: row.cid, active: true }]),
     );

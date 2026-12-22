@@ -114,6 +114,20 @@ Ollama や二次確認用の生成モデルは呼ばない。失敗時の再試�
 ルール更新だけでは、既存投稿のラベルや非表示を自動解除しない。
 必要な投稿は運用者の解除操作等で復元する。全件の一斉再判定は行わない。
 
+## えもじずかんのコメント
+
+えもじずかんのコメント（`com.suibari.nagi.emojiExplanationComment`、[設計](emoji-explanation-records.md) 7.6節）も、
+投稿と同じ判定に本文だけを送る（画像は無い）。扱いは投稿と次の点が違う。
+
+- **問題ありは label も非表示も同じく出さない**（決定7）。折りたたんで出すこともしない。判定待ちのあいだも出さない。
+- 却下しても行と本文は消さず、`moderation_rejected` の印で出さない。照合で同じレコードを取り込み直しても、
+  同じ cid なら判定を保つ。Discord の「解除」は判定待ちへ戻し、ワーカーが上書きを見て allow にする。
+- 利用者の通報は `createReport` の `subject.emojiComment` で受ける。見えているコメントだけを受け付け、
+  通報だけでは隠さない。運営は Discord の通知の「コメントを全体非表示」で隠し、「元に戻す」で戻す。
+- 運営の非表示は `nagi.emoji_comment_operator_actions` に置く（`operator_actions` の CHECK 制約は
+  drizzle-kit push で中身の違いが反映されないため、#350 の移行まで別の表にしている）。
+- 表示してよいかは `visibleEmojiComment`（`queries/emojiComments.ts`）の1か所で決める。
+
 ## 運用上の線引きと、まだ実装していないこと
 
 運用方針は、乳首・性器の露出、明示的な性行為、残虐・具体的な脅迫を含む画像を通さないこと。

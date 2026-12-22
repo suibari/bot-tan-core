@@ -13,6 +13,7 @@ import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { operatorVisibility } from "./mutes.js";
 import { searchPostVisibility } from "./timeline.js";
 import { reportableReaction } from "./reportActions.js";
+import { reportableEmojiComment } from "./emojiComments.js";
 import { emojiView, resolveEmoji } from "../services/emoji.js";
 import {
   REPORT_REASONS,
@@ -52,7 +53,18 @@ export type SpaceReportInput = {
   comment: string;
 };
 
-export type ReportInput = PostReportInput | EmojiReportInput | SpaceReportInput;
+/** えもじずかんのコメントの通報（docs/emoji-explanation-records.md 7.6節）。 */
+export type EmojiCommentReportInput = {
+  emojiComment: string;
+  reason: ReportReason;
+  comment: string;
+};
+
+export type ReportInput =
+  | PostReportInput
+  | EmojiReportInput
+  | EmojiCommentReportInput
+  | SpaceReportInput;
 
 const DID_PATTERN = /^did:[a-z]+:\S+$/;
 const SPACE_TITLE_MAX = 100;
@@ -88,15 +100,25 @@ function parseSpaceSubject(space: unknown): SpaceReportInput["space"] {
 /** 入力の検証。対象は Nagi の投稿、投稿に付いたリアクション、Nagi Space の Space とその参加者。 */
 export function parseReportInput(body: unknown): ReportInput {
   const value = (body ?? {}) as {
-    subject?: { uri?: unknown; reactor?: unknown; space?: unknown; emoji?: unknown };
+    subject?: {
+      uri?: unknown;
+      reactor?: unknown;
+      space?: unknown;
+      emoji?: unknown;
+      emojiComment?: unknown;
+    };
     reason?: unknown;
     comment?: unknown;
   };
-  const kinds = ["uri", "space", "emoji"].filter(
+  const kinds = ["uri", "space", "emoji", "emojiComment"].filter(
     (key) => (value.subject as Record<string, unknown> | undefined)?.[key] !== undefined,
   );
   if (kinds.length > 1)
-    throw new ApiError(400, "invalid_request", "subject must be one of uri, emoji or space");
+    throw new ApiError(
+      400,
+      "invalid_request",
+      "subject must be one of uri, emoji, emojiComment or space",
+    );
   if (value.subject?.space !== undefined) {
     return { space: parseSpaceSubject(value.subject.space), ...parseReasonAndComment(value) };
   }
@@ -110,6 +132,20 @@ export function parseReportInput(body: unknown): ReportInput {
       emoji: emoji as string,
       ...parseReasonAndComment(value),
     };
+  }
+  if (value.subject?.emojiComment !== undefined) {
+    const emojiComment = value.subject.emojiComment;
+    const match =
+      typeof emojiComment === "string"
+        ? /^at:\/\/(did:[^/]+)\/([^/]+)\/([^/]+)$/.exec(emojiComment)
+        : null;
+    if (match?.[2] !== NAGI.emojiExplanationComment)
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "subject.emojiComment must be an emoji comment URI",
+      );
+    return { emojiComment: emojiComment as string, ...parseReasonAndComment(value) };
   }
   const uri = value.subject?.uri;
   if (typeof uri !== "string")
@@ -214,6 +250,25 @@ export async function createReport(
         action: { t: "emoji", u: emoji.uri, a: [emoji.did] },
       },
     );
+  }
+  if ("emojiComment" in input) {
+    // 見えていないコメント（判定待ち・問題あり・運営の非表示・解説の無い絵文字など）は通報できない。
+    // 通報だけでは隠さない（7.6節）。運営が Discord のボタンで非表示にする。
+    const comment = await reportableEmojiComment(input.emojiComment);
+    if (!comment) throw new ApiError(404, "not_found", "Comment not found");
+    return deliver(viewerDid, {
+      reporterDid: viewerDid,
+      reason: input.reason,
+      comment: input.comment,
+      subjectType: "emojiComment",
+      subjectUri: comment.uri,
+      authorDid: comment.did,
+      authorIsBot: comment.did === config.botDid,
+      content: comment.text,
+      contextText: comment.emojiName,
+      contextUri: comment.subjectUri,
+      action: { t: "emoji_comment", u: comment.uri },
+    });
   }
   const post = await visiblePost(input.uri, viewerDid);
   if (!post) throw new ApiError(404, "not_found", "Post not found");

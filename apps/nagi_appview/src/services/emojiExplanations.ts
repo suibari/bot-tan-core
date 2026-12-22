@@ -39,8 +39,9 @@ const POPULAR_VISIBILITY_BATCH = 200;
 /**
  * いまの画像について書いた解説があるか。画像が差し替わった（cid が変わった）絵文字は、
  * 作り直すまで解説が無いものとして扱う（古い絵柄の説明を出さない）。
+ * えもじずかんのコメントの表示条件（queries/emojiComments.ts）もこれを使う。
  */
-const explained = and(
+export const explained = and(
   isNotNull(nagiEmojis.explanationShortJa),
   isNotNull(nagiEmojis.explanationShortEn),
   isNotNull(nagiEmojis.explanationLongJa),
