@@ -7,6 +7,7 @@ process.env.NAGI_BOT_DID ??= "did:plc:testbot";
 
 const {
   excerpt,
+  generatePostAssist,
   normalizePostAssistMessage,
   parsePostAssistInput,
   postAssistDates,
@@ -302,4 +303,73 @@ test("stays with drafts that express distress and invites the user to keep writi
   }
   const question = postAssistPrompt({ ...writing, mode: "question" }, { kind: "interest", key: "interest:登山", keyword: "登山" });
   assert.match(question, /明るい話題へそらさない/);
+});
+
+const assistLine = async () =>
+  new Response(JSON.stringify({ message: { content: "空の色まで書けていていいね" } }), { status: 200 });
+const suggestion = {
+  emoji: {
+    uri: "at://did:plc:author/blue.moji.collection.item/sora",
+    cid: "cid",
+    did: "did:plc:author",
+    name: ":sora:",
+    url: "/api/emoji/sora",
+    mediaType: "image/png" as const,
+  },
+  explanation: { ja: "空を見上げる気持ち。", en: "Looking up at the sky." },
+};
+
+test("adds at most one emoji suggestion from the same draft while affirming", async () => {
+  const asked: [string, string][] = [];
+  const result = await generatePostAssist(
+    "did:plc:emoji-affirm",
+    { text: "帰り道の空がきれいだった", lang: "ja", today: "2026-12-22" },
+    {
+      reportCall,
+      fetcher: assistLine,
+      suggestEmoji: async (did, text) => {
+        asked.push([did, text]);
+        return suggestion;
+      },
+    },
+  );
+  assert.deepEqual(result, { message: "空の色まで書けていていいね", emojis: [suggestion] });
+  assert.deepEqual(asked, [["did:plc:emoji-affirm", "帰り道の空がきれいだった"]]);
+});
+
+test("returns the line alone when no emoji is confident enough or the lookup fails", async () => {
+  const none = await generatePostAssist(
+    "did:plc:emoji-none",
+    { text: "帰り道の空がきれいだった", lang: "ja", today: "2026-12-22" },
+    { reportCall, fetcher: assistLine, suggestEmoji: async () => undefined },
+  );
+  assert.deepEqual(none, { message: "空の色まで書けていていいね", emojis: [] });
+  const failed = await generatePostAssist(
+    "did:plc:emoji-failed",
+    { text: "The sky was lovely on the way home", lang: "en", today: "2026-12-22" },
+    {
+      reportCall,
+      fetcher: assistLine,
+      suggestEmoji: async () => {
+        throw new Error("embedding offline");
+      },
+    },
+  );
+  assert.deepEqual(failed, { message: "空の色まで書けていていいね", emojis: [] });
+});
+
+test("does not look for emoji when the draft is empty or the user is deleting", async () => {
+  let asked = 0;
+  const suggestEmoji = async () => {
+    asked += 1;
+    return suggestion;
+  };
+  // 問いかけは材料を DB から読む。この試験に DB は無いので失敗してよい。絵文字を探さないことだけを見る。
+  for (const [did, body] of [
+    ["did:plc:emoji-empty", { text: "", lang: "ja", today: "2026-12-22" }],
+    ["did:plc:emoji-deleting", { text: "帰り道", mode: "question", lang: "ja", today: "2026-12-22" }],
+  ] as const) {
+    await generatePostAssist(did, body, { reportCall, fetcher: assistLine, suggestEmoji }).catch(() => {});
+  }
+  assert.equal(asked, 0);
 });

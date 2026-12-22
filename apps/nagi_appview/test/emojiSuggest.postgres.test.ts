@@ -21,7 +21,7 @@ process.env.NAGI_BOT_DID ??= "did:plc:testbot";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
-const { suggestEmojis } = await import("../src/services/emojiSuggest.js");
+const { suggestAssistEmoji, suggestEmojis } = await import("../src/services/emojiSuggest.js");
 const { searchEmojisSemantic } = await import("../src/services/emoji.js");
 const { embedPendingBatch } = await import("../src/ingest/embeddingWorker.js");
 const { CUSTOM_EMOJI_EMBED_VERSION } = await import("../src/services/emojiSearchText.js");
@@ -63,6 +63,12 @@ const BOB = "did:plc:bob";
 before(async () => {
   if (!testUrl) return;
   await client`create extension if not exists vector`;
+  await client`create schema if not exists nagi`;
+  await client`drop table if exists nagi.mutes`;
+  await client`drop type if exists nagi.mute_subject_type`;
+  await client`create type nagi.mute_subject_type as enum ('actor', 'channel', 'tag', 'post', 'reaction', 'emoji')`;
+  await client`create table nagi.mutes (muter_did text not null, subject_type nagi.mute_subject_type not null,
+    subject text not null, created_at timestamptz not null default now(), primary key (muter_did, subject_type, subject))`;
   for (const table of [
     database.nagiEmojis,
     database.nagiUnicodeEmojis,
@@ -91,7 +97,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.emojis, nagi.unicode_emojis, nagi.operator_actions, nagi.posts, nagi.actors, nagi.age_assurance`;
+  await client`truncate nagi.emojis, nagi.unicode_emojis, nagi.operator_actions, nagi.posts, nagi.actors, nagi.age_assurance, nagi.mutes`;
   // 呼ぶ人は成人（導入前からの利用者）。未成年の扱いは個別の試験で外す。
   for (const did of [ALICE, BOB])
     await client`insert into nagi.age_assurance (did, source) values (${did}, 'legacy')`;
@@ -110,13 +116,15 @@ let seq = 0;
 async function emoji(
   name: string,
   opts: {
+    did?: string;
     distance?: number;
     explanation?: { ja: string; en: string; cid?: string; long?: boolean };
     moderationLabels?: string[];
     embeddingVersion?: number | null;
   } = {},
 ) {
-  const uri = `at://${ALICE}/blue.moji.collection.item/${name.replaceAll(":", "")}-${++seq}`;
+  const did = opts.did ?? ALICE;
+  const uri = `at://${did}/blue.moji.collection.item/${name.replaceAll(":", "")}-${++seq}`;
   const formats = { version: 1, asset: { kind: "blob", value: "bafkrei", mediaType: "image/png" } };
   const e = opts.explanation;
   const long = e && e.long !== false;
@@ -124,7 +132,7 @@ async function emoji(
     (uri, cid, did, name, formats, adult_only, moderation_labels, moderation_version, created_at, indexed_at,
      search_text, search_text_cid, embedding, embedding_version,
      explanation_short_ja, explanation_short_en, explanation_long_ja, explanation_long_en, explanation_cid)
-    values (${uri}, 'cid', ${ALICE}, ${name}, ${JSON.stringify(formats)}::jsonb, false,
+    values (${uri}, 'cid', ${did}, ${name}, ${JSON.stringify(formats)}::jsonb, false,
       ${opts.moderationLabels ?? []}, 'test-rule', '2026-10-01T00:00:00Z', ${`2026-10-01T00:00:${String(seq % 60).padStart(2, "0")}Z`},
       ${`${name}の文字`}, 'cid',
       ${opts.distance === undefined ? null : literal(vectorAt(opts.distance))}::vector,
@@ -335,4 +343,39 @@ test("作り直している間に解説が変わったら書かず、次の回�
   embedInputs = [];
   assert.equal(await embedPendingBatch("emojis"), 1);
   assert.deepEqual(embedInputs, ["omedetou\n:omedetou:の文字\n新しい解説\nnew"]);
+});
+
+test("おたすけの絵文字は、自信の高い（emojiAssistDistMax 0.48 より近い）1件だけを、解説を添えて返す", { skip: !testUrl }, async () => {
+  await emoji(":sora:", { distance: 0.44, explanation: { ja: "空を見上げる気持ち。", en: "Looking up at the sky." } });
+  await emoji(":kumo:", { distance: 0.45 });
+  const result = await suggestAssistEmoji(ALICE, "帰り道の空がきれいだった");
+  assert.equal(result?.emoji.name, ":sora:");
+  assert.deepEqual(result?.explanation, { ja: "空を見上げる気持ち。", en: "Looking up at the sky." });
+  assert.deepEqual(Object.keys(result!).sort(), ["emoji", "explanation"]);
+  assert.deepEqual(queries(), ["帰り道の空がきれいだった"]);
+});
+
+test("おたすけの絵文字は、一覧の候補には入る距離でも自信が低ければ出さない", { skip: !testUrl }, async () => {
+  await emoji(":nekochan:", { distance: 0.5 });
+  assert.deepEqual(names(await suggestEmojis(ALICE, { text: "My cat fell asleep in a box" })), [":nekochan:"]);
+  assert.equal(await suggestAssistEmoji(ALICE, "My cat fell asleep in a box"), undefined);
+});
+
+test("おたすけの絵文字は、本人がミュートした絵文字と、ミュートした相手の絵文字を飛ばす", { skip: !testUrl }, async () => {
+  const muted = await emoji(":muted:", { distance: 0.4 });
+  await emoji(":byMutedAuthor:", { did: BOB, distance: 0.41 });
+  await emoji(":next:", { distance: 0.42 });
+  await client`insert into nagi.mutes (muter_did, subject_type, subject)
+    values (${ALICE}, 'emoji', ${muted}), (${ALICE}, 'actor', ${BOB})`;
+  assert.equal((await suggestAssistEmoji(ALICE, "やった"))?.emoji.name, ":next:");
+  // ミュートは本人だけのもの。ほかの人には出る。
+  assert.equal((await suggestAssistEmoji(BOB, "やった"))?.emoji.name, ":muted:");
+});
+
+test("おたすけの絵文字は、空の書きかけ・埋め込みの失敗では探さずに出さない", { skip: !testUrl }, async () => {
+  await emoji(":yatta:", { distance: 0.4 });
+  assert.equal(await suggestAssistEmoji(ALICE, "  \n "), undefined);
+  assert.deepEqual(embedInputs, []);
+  embedAvailable = false;
+  assert.equal(await suggestAssistEmoji(ALICE, "やった"), undefined);
 });

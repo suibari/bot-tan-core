@@ -54,6 +54,12 @@ export type EmbeddingProfile = {
   /** 文章から探すときの relativeCut のマージン。 */
   emojiTextRelMargin: number;
   /**
+   * おたすけbotたんが書きかけに添える絵文字の候補1件の距離しきい値（nagi_client #492）。
+   * 一覧の候補（emojiTextDistMax）と違い1件だけを黙って差し出すので、自信が低いときは出さない側に寄せる。
+   * 負なら出さない。
+   */
+  emojiAssistDistMax: number;
+  /**
    * えもじずかんの「似た絵文字」（#381）。絵文字の埋め込みどうし（どちらも文書側、接頭辞なし）の
    * cosine 距離がこれ未満のものだけを似ているとみなす。検索と違って相対カットはかけない
    * （同じ絵文字の作り直しが 0.03 で並ぶと、そこを基準に本当に似たものまで切ってしまう）。
@@ -98,6 +104,11 @@ const PROFILES: Record<string, EmbeddingProfile> = {
     // 距離が一律 +0.05 ほど遠くなり、「Good morning everyone」で :ohayou: が落ちたので採らない。
     emojiTextDistMax: 0.56,
     emojiTextRelMargin: 0.08,
+    // 同じ実測の最良ヒットで、日本語10本は全部、英語10本は4本（0.432〜0.478）が内側に入る。
+    // 英語の残り6本（0.485〜0.521）は出ない。合っていた :ohayou:（0.499）も落ちるが、外れも多い帯なので、
+    // 「自信が低いときは出さない」（オーナー決定）に従って切る。距離だけでは「合う」を切り分けきれない（日本語でも 0.383 で
+    // 外れがある）ので、運用で詰める。
+    emojiAssistDistMax: 0.48,
     // 2026-12-22 実測（#381、本番の埋め込みのある allow なカスタム絵文字1,215件、#380 後の版でないものは17件以下。
     // 各絵文字の近傍5件 = 6,075組、apps/nagi_appview/scripts/measureEmojiSimilar.ts）。同じ人の同じ名前は除いて、
     // 近傍1位の距離の中央値 0.26・90%点 0.39、5位の中央値 0.36。組を距離帯ごとに抜き出して中身（名前と解説の
@@ -127,6 +138,8 @@ const PROFILES: Record<string, EmbeddingProfile> = {
     emojiRelMargin: 0.12,
     emojiTextDistMax: 0.8,
     emojiTextRelMargin: 0.12,
+    // 実測していないので、おたすけの絵文字は出さない。
+    emojiAssistDistMax: -1,
     // 実測していない。似ていない絵文字を「似ている」と出すより、出さないほうがよい。
     emojiSimilarDistMax: -1,
     // 実測していない。興味の候補を出さず、反応の候補だけにする。
@@ -150,6 +163,8 @@ const FALLBACK: EmbeddingProfile = {
   emojiRelMargin: 0.12,
   emojiTextDistMax: 1.0,
   emojiTextRelMargin: 0.12,
+  // 1件だけ黙って差し出すので、分からないモデルでは出さない側に倒す。
+  emojiAssistDistMax: -1,
   // 下限がそのまま出すかどうかを決めるので、通すと何でも「似ている」になる。切る側に倒す。
   emojiSimilarDistMax: -1,
   // 検索と違って打ち止めが無いので、通すと全投稿が「興味に近い」になる。こちらは切る側に倒す。

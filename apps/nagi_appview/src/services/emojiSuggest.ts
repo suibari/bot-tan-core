@@ -1,6 +1,6 @@
-import { db, embeddingProfile, embedSearchQuery, nagiEmojis, nagiPosts } from "@bsky-affirmative-bot/database";
+import { db, embeddingProfile, embedSearchQuery, nagiEmojis, nagiMutes, nagiPosts } from "@bsky-affirmative-bot/database";
 import type { EmojiSuggestion, EmojiSuggestionsView } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { config, perApiInstance } from "../config.js";
 import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { relativeCut } from "../queries/hybridSearch.js";
@@ -161,8 +161,11 @@ end`;
  * 文章の埋め込みに近いカスタム絵文字。相対カットの基準は同名をまとめる前の最良距離で決め、
  * 同じ名前の絵文字（別の人が同じ名前で作ったもの）は近いほうを1つだけ残す。
  */
-export async function suggestCustomEmojis(embedding: number[], limit: number): Promise<EmojiSuggestion[]> {
-  const cut = textCut(limit);
+export async function suggestCustomEmojis(
+  embedding: number[],
+  limit: number,
+  cut: SemanticCut = textCut(limit),
+): Promise<EmojiSuggestion[]> {
   const distance = sql<number>`(${nagiEmojis.embedding} <=> ${vectorParam(embedding)})`.mapWith(Number);
   const rows = await db
     .select({ row: emojiColumns, explanation: shortExplanation, distance })
@@ -181,6 +184,41 @@ export async function suggestCustomEmojis(embedding: number[], limit: number): P
     if (suggestions.length >= limit) break;
   }
   return suggestions;
+}
+
+/** おたすけの1件を選ぶとき、ミュートで外れる分を見込んで読む件数。 */
+const ASSIST_CANDIDATES = 4;
+
+/**
+ * おたすけbotたんが書きかけに添える絵文字1件（nagi_client #492）。generatePostAssist の中で呼び、
+ * 書きかけを送る回数は増やさない（suggestEmojis の枠も使わない）。自信が低い（emojiAssistDistMax より遠い）・
+ * 埋め込みが取れない・本人がミュートした絵文字か作者しか無いときは undefined。本文は保存もログ出力もしない。
+ */
+export async function suggestAssistEmoji(viewerDid: string, text: string): Promise<EmojiSuggestion | undefined> {
+  const { emojiAssistDistMax, emojiTextRelMargin } = embeddingProfile();
+  if (emojiAssistDistMax < 0) return undefined;
+  const query = draftQueryText(text);
+  if (!query) return undefined;
+  const embedding = await embedSearchQuery(query, { target: "emojis" }).catch(() => null);
+  if (!embedding) return undefined;
+  const candidates = await suggestCustomEmojis(embedding, ASSIST_CANDIDATES, {
+    distMax: emojiAssistDistMax,
+    relMargin: emojiTextRelMargin,
+    limit: ASSIST_CANDIDATES,
+  });
+  if (!candidates.length) return undefined;
+  const muted = await db
+    .select({ subject: nagiMutes.subject })
+    .from(nagiMutes)
+    .where(
+      and(
+        eq(nagiMutes.muterDid, viewerDid),
+        inArray(nagiMutes.subjectType, ["emoji", "actor"]),
+        inArray(nagiMutes.subject, candidates.flatMap(({ emoji }) => [emoji.uri, emoji.did])),
+      ),
+    );
+  const hidden = new Set(muted.map((row) => row.subject));
+  return candidates.find(({ emoji }) => !hidden.has(emoji.uri) && !hidden.has(emoji.did));
 }
 
 // 枠はプロセスごとのメモリで数えるので、並べた API の本数で割る（#274）。
