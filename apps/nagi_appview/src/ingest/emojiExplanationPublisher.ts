@@ -2,7 +2,11 @@ import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import { db, nagiEmojiExplanationRecords, nagiEmojis } from "@bsky-affirmative-bot/database";
 import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
 import { eq, inArray } from "drizzle-orm";
+import { config } from "../config.js";
 import { BotRepoClient } from "../services/botRepoClient.js";
+import { emojiExplanationSource } from "../services/emojiExplanationSource.js";
+import { botWriteWatch } from "./botWriteWatch.js";
+import { ensurePdsRecord } from "./reconcileRepo.js";
 import {
   appendExplanationHistory,
   desiredEmojiExplanations,
@@ -21,9 +25,11 @@ import {
  * - 公開漏れの監視：AUDIT_INTERVAL_MS ごとに PDS の全件を listRecords で読み、あるべき状態と突き合わせる。
  *   あるべきでないレコードは警告して消す。件数は heartbeat に載せる（emojiExplanationRecordStats）。
  *   ログに解説の本文と DID は出さない。
- * - 段階1ではこの collection を取り込まない（Jetstream の購読外）。そのため botWriteWatch.expect と
- *   ensurePdsRecord は呼ばない。届かない目印を登録すると、Jetstream の遅延と誤って判定して接続先を切り替えてしまう。
- *   取り込みを足す段階2（#385）で、ここに足す。
+ * - あるべき状態の作り元は「公開したい解説」（desired_*、#385）。正本が pds のときは、ここで書いたレコードを
+ *   取り込んだときに公開の列が書かれる（ingest/emojiExplanationIngest.ts）。
+ * - 書いた・消した直後に ensurePdsRecord で取り込み、Jetstream を待たずに反映する（AGENTS.md「Nagi AppView への
+ *   取り込み経路」）。書いたときは botWriteWatch.expect も登録する（Jetstream の遅れの物差し）。
+ * - 公開の履歴へ足すのは、正本が db のときだけここ。pds のときは取り込みが足す（同じレコードを二重に数えない）。
  */
 
 /** tick の間隔。前の tick が終わるまで次は起きない（startWorkerLoop）。即時起動の口は無いが、利用者は待っていない（写しなので）。 */
@@ -69,6 +75,11 @@ export function resetEmojiExplanationPublisher(): void {
 
 export type PublisherDeps = {
   client: Pick<BotRepoClient, "putRecord" | "deleteRecord" | "listAllRecords">;
+  /**
+   * 書いた・消した直後の取り込み（cid は書いたときだけ）。startEmojiExplanationPublisher が ensureBotWrite を渡す。
+   * 失敗しても調整は止めない（Jetstream と照合が後で拾う）。
+   */
+  ensure?: (rkey: string, cid?: string) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
 };
@@ -111,6 +122,8 @@ async function recordPut(item: DesiredExplanation, now: Date): Promise<boolean> 
         set: { rkey: item.rkey, recordCid: item.cid, writtenAt: now },
       });
     await tx.select({ uri: nagiEmojis.uri }).from(nagiEmojis).where(eq(nagiEmojis.uri, item.emojiUri)).for("update");
+    // 正本が pds のときは、取り込み（emojiExplanationIngest.ts）が履歴に足す。
+    if (emojiExplanationSource() === "pds") return false;
     const current = (await desiredEmojiExplanations(tx, [item.emojiUri])).get(item.emojiUri);
     if (current?.cid !== item.cid) return false;
     return appendExplanationHistory(tx, {
@@ -156,6 +169,7 @@ export async function publishEmojiExplanations(deps: PublisherDeps): Promise<num
       await db
         .delete(nagiEmojiExplanationRecords)
         .where(eq(nagiEmojiExplanationRecords.emojiUri, job.mark.emojiUri));
+      await ensureQuietly(deps, job.mark.rkey);
     } else {
       // tick の初めに読んだ状態から、書く直前までに取り下げ・判定の変更が入っていたら書かない（次の tick に任せる）。
       const fresh = (await desiredEmojiExplanations(db, [job.item.emojiUri])).get(job.item.emojiUri);
@@ -166,11 +180,34 @@ export async function publishEmojiExplanations(deps: PublisherDeps): Promise<num
         // （PDS の cid で付けると、毎回「違う」と判定して書き直し続けるため）。
         console.warn(`[WARN][${LOG}] record cid differs from the computed cid`, { rkey: job.item.rkey });
       await recordPut(job.item, now());
+      await ensureQuietly(deps, job.item.rkey, written.cid);
     }
     done++;
   }
   if (done) console.info(`[${LOG}] synced`, { done, deletes: plan.deletes.length, puts: plan.puts.length });
   return done;
+}
+
+async function ensureQuietly(deps: PublisherDeps, rkey: string, cid?: string): Promise<void> {
+  if (!deps.ensure) return;
+  try {
+    await deps.ensure(rkey, cid);
+  } catch (error) {
+    console.warn(`[WARN][${LOG}] ensure after write failed; Jetstream or reconcile will pick it up`, {
+      rkey,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * 書いた・消したレコードを Jetstream を待たずに取り込む（/internal/bot-records/ensure と同じ扱い）。
+ * 書いたときは、Jetstream から届くはずの目印として botWriteWatch にも登録する。
+ */
+export async function ensureBotWrite(rkey: string, cid?: string): Promise<void> {
+  const uri = `at://${config.botDid}/${NAGI.emojiExplanation}/${rkey}`;
+  if (cid) botWriteWatch.expect(uri, cid);
+  await ensurePdsRecord(config.botDid, NAGI.emojiExplanation, rkey);
 }
 
 export type RecordComparison = {
@@ -287,7 +324,7 @@ export function startEmojiExplanationPublisher(
     name: LOG,
     intervalMs: INTERVAL_MS,
     immediate: true,
-    tick: () => emojiExplanationPublisherTick({ client }),
+    tick: () => emojiExplanationPublisherTick({ client, ensure: ensureBotWrite }),
   });
   timer.unref();
   return timer;

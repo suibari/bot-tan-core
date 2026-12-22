@@ -368,6 +368,8 @@ export const NAGI_INGEST_COLLECTIONS = [
   NAGI.cardGet,
   NAGI.radio,
   NAGI.omikuji,
+  // botたんの絵文字の解説（#385）。取り込むのは botたんのリポジトリのものだけ（applyMutation）。
+  NAGI.emojiExplanation,
 ] as const;
 /**
  * 利用登録で記録する、利用規約・プライバシーポリシーの版。nagi_client の

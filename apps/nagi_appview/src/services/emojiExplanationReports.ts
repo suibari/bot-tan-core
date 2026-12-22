@@ -22,6 +22,7 @@ import {
   explanationWrittenAt,
   markExplanationWithdrawn,
 } from "./emojiExplanationRecords.js";
+import { hiddenExplanationSet } from "./emojiExplanationSource.js";
 
 /**
  * 利用者からの絵文字の解説の報告（nagi_client #480、2026-12-21 オーナー決定）。
@@ -299,14 +300,11 @@ async function takeDown(
     const updated = await tx
       .update(nagiEmojis)
       .set({
-        explanationShortJa: null,
-        explanationShortEn: null,
-        explanationLongJa: null,
-        explanationLongEn: null,
-        // ワーカーは explanation_cid が cid と違う絵文字を拾う。却下の間は explanationOnHold が止め、
+        // 隠す方向は、正本が pds でも PDS の削除の取り込みを待たず、公開の列もその場で空にする
+        // （#385、2026-12-22 オーナー決定）。公開したい解説も空にするので、調整ワーカーがレコードを消す。
+        // ワーカーはいまの画像の解説が無い絵文字を拾う。却下の間は explanationOnHold が止め、
         // 作り直し（regenerate）なら次の tick 以降に書き直す。
-        explanationCid: null,
-        explanationWrittenAt: null,
+        ...hiddenExplanationSet(),
         // これまでの作り直しで足した検索の上限は引き継ぐ。
         explanationReview: sql`${JSON.stringify(record)}::jsonb
           || jsonb_build_object('extraSearches', ${extraSearchAllowance} + ${extraSearches}::int)`,

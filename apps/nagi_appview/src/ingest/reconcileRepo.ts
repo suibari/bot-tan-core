@@ -106,7 +106,8 @@ const USER_COLLECTIONS = [
 ] as const;
 
 // 日記は PDS に置かない（AppView にだけある）ので、照合の対象にしない。
-const BOT_COLLECTIONS = [...USER_COLLECTIONS, NAGI.news] as const;
+// 絵文字の解説は botたんのリポジトリのものだけを取り込む（#385）。
+const BOT_COLLECTIONS = [...USER_COLLECTIONS, NAGI.news, NAGI.emojiExplanation] as const;
 
 export const isReconcilableCollection = (
   did: string,
@@ -276,6 +277,18 @@ async function localRecords(
         row.uri,
         { cid: row.cid, active: isNormalizedBluemojiFormats(row.formats) },
       ]),
+    );
+  }
+  if (collection === NAGI.emojiExplanation) {
+    // 取り込んで出典として覚えているレコード。PDS から消えていれば照合で削除として流し、外す。
+    const rows = await db
+      .select({ uri: nagiEmojis.explanationRecordUri, cid: nagiEmojis.explanationRecordCid })
+      .from(nagiEmojis)
+      .where(like(nagiEmojis.explanationRecordUri, `at://${did}/${collection}/%`));
+    return new Map(
+      rows
+        .filter((row): row is { uri: string; cid: string } => row.uri !== null && row.cid !== null)
+        .map((row) => [row.uri, { cid: row.cid, active: true }]),
     );
   }
   if (collection === NAGI.news) {

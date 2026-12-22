@@ -21,6 +21,7 @@ import {
   startEmojiExplanationPublisher,
   stopEmojiExplanationPublisher,
 } from "./ingest/emojiExplanationPublisher.js";
+import { backfillDesiredExplanations } from "./services/emojiExplanationSource.js";
 import { startBlueskyMoodImportWorker } from "./ingest/blueskyMoodImportWorker.js";
 import { syncUnicodeEmojis } from "./services/unicodeEmojiIndex.js";
 import { startActorResolveWorker } from "./ingest/actorResolveWorker.js";
@@ -212,6 +213,13 @@ if (runsIndexer) {
     console.error("[ERROR][BLUESKY_PUSH] failed to start:", error);
     return undefined;
   });
+  // 公開している解説を「公開したい解説」の列へ写す（#385）。調整ワーカーより先に済ませ、写していない
+  // 解説のレコードを消さないようにする。何度やっても同じ結果になり、写すものが無ければ何もしない。
+  await backfillDesiredExplanations()
+    .then((count) => {
+      if (count) console.info(`[EMOJI_EXPLANATION] backfilled desired explanations: ${count}`);
+    })
+    .catch((error) => console.error("[ERROR][EMOJI_EXPLANATION] backfill failed:", error));
   if (!shuttingDown) startIndexerWorkers();
 }
 

@@ -90,19 +90,28 @@ function parseUris(raw: unknown): string[] {
  * 渡した絵文字のうち、解説がある絵文字の解説を返す。解説を返すのは、いまの判定が allow
  * （候補に出せる）で、全体非表示でなく、作者のアカウントが有効な絵文字だけ（API-17・API-19、#330）。それ以外と解説の無い
  * 絵文字は応答に含めない。クライアントは含まれない絵文字を「解説なし」として :名前: だけを出す。
+ * 出典の botたんの解説レコードを取り込んでいれば、その uri と cid を record に添える（#385）。
  */
 export async function getEmojiExplanations(
   raw: unknown,
 ): Promise<{ explanations: EmojiExplanationView[] }> {
   const uris = parseUris(raw);
   const rows = await db
-    .select({ uri: nagiEmojis.uri, ...explanationColumns })
+    .select({
+      uri: nagiEmojis.uri,
+      ...explanationColumns,
+      recordUri: nagiEmojis.explanationRecordUri,
+      recordCid: nagiEmojis.explanationRecordCid,
+    })
     .from(nagiEmojis)
     .where(and(inArray(nagiEmojis.uri, uris), publishableExplanation));
   return {
-    explanations: rows.flatMap((row) => {
+    explanations: rows.flatMap(({ recordUri, recordCid, ...row }) => {
       const versions = explanationVersions(row);
-      return versions ? [{ uri: row.uri, ...versions }] : [];
+      if (!versions) return [];
+      // 出典の解説レコード（#385）。取り込んだレコードが公開の列と同じ中身のときだけ覚えている。
+      const record = recordUri && recordCid ? { record: { uri: recordUri, cid: recordCid } } : {};
+      return [{ uri: row.uri, ...record, ...versions }];
     }),
   };
 }

@@ -30,6 +30,7 @@ const explanationReports = await import("../src/services/emojiExplanationReports
 const reports = await import("../src/queries/reports.js");
 const actions = await import("../src/services/emojiExplanationActions.js");
 const { explanationVersion } = await import("../src/services/emojiExplanationVersion.js");
+const { config } = await import("../src/config.js");
 
 type Text = { ja: string; en: string };
 type Versions = { short: Text; long: Text };
@@ -486,6 +487,43 @@ test("ワーカーは allow で読み取り済みの絵文字にだけ、検索�
   assert.equal((await getEmojiExplanations([done])).explanations[0].long.ja, "doneの解説");
   // 読み取り（search_text）を材料に渡す。
   assert.ok(ollamaPrompts.some((prompt) => /画像の文字: うれしい/.test(prompt)));
+});
+
+test("db のワーカーは、公開したい解説と公開の列の両方に書く（#385）", { skip: !testUrl }, async () => {
+  const uri = await emoji("dbmode");
+  assert.equal(await explainPendingEmojis(), 1);
+  const [row] = await client`select desired_short_ja, desired_long_en, desired_cid, desired_written_at,
+    explanation_short_ja, explanation_cid from nagi.emojis where uri = ${uri}`;
+  assert.equal(row!.desired_short_ja, GOOD.short.ja);
+  assert.equal(row!.desired_long_en, GOOD.long.en);
+  assert.equal(row!.desired_cid, "cid");
+  assert.ok(row!.desired_written_at);
+  assert.equal(row!.explanation_short_ja, GOOD.short.ja);
+  assert.equal(row!.explanation_cid, "cid");
+});
+
+test("pds のワーカーは公開したい解説にだけ書き、取り込みを待つあいだに同じ絵文字を拾い直さない（#385）", { skip: !testUrl }, async (t) => {
+  config.emojiExplanationSource = "pds";
+  t.after(() => {
+    config.emojiExplanationSource = "db";
+  });
+  const uri = await emoji("pdsmode");
+  assert.equal(await explainPendingEmojis(), 1);
+  const [row] = await client`select desired_short_ja, desired_cid, explanation_short_ja, explanation_cid
+    from nagi.emojis where uri = ${uri}`;
+  assert.deepEqual({ ...row }, {
+    desired_short_ja: GOOD.short.ja,
+    desired_cid: "cid",
+    explanation_short_ja: null,
+    explanation_cid: null,
+  });
+  // 取り込まれるまでは返さない。
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, []);
+  const prompts = ollamaPrompts.length;
+  assert.equal(await explainPendingEmojis(), 0);
+  assert.equal(ollamaPrompts.length, prompts);
+  // 解説なしの一覧にも出さない（書き終えて公開を待っているだけ）。
+  assert.equal((await review.listUnexplainedEmojis()).some((item) => item.uri === uri), false);
 });
 
 test("正式名の裏取りに使った追加の Web 検索も回数に数え、2段階の根拠を残す（#480）", { skip: !testUrl }, async () => {
