@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（109件）
+## エンドポイント（111件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -54,6 +54,8 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `getDraft` | GET | 必須 | ○ |  |
 | `getDrafts` | GET | 必須 | ○ |  |
 | `getEmoji` | GET | 任意 | ○ | Resolve a blue.moji.collection.item by AT-URI, indexing it on demand when it is not yet known. |
+| `getEmojiComments` | GET | 任意 | ○ | えもじずかんのコメントを、書かれた順（古い順）に返す。 |
+| `getEmojiExplanationHistory` | GET | 不要 |  | えもじずかんのコメント欄の「解説が更新されました」の区切りから、置き換わった前の解説を開く。 |
 | `getEmojiExplanations` | GET | 任意 |  | Return bot-tan's explanations (Japanese and English) of the given blue.moji.collection.item URIs, in a short version (for hover and long-press) and a long version (for the emoji guide). Both versions are written from the same sources. Only emojis that currently pass moderation and have an explanation for their current content are answered; others are omitted. |
 | `getEmojiGenerations` | GET | 必須 | ○ | 自分の絵文字生成を新しい順に返す。 |
 | `getEmojiGuide` | GET | 任意 |  | Return custom emojis that currently pass moderation for the emoji guide: recently registered emojis (newest first, emojis with an explanation preferred) and often-used emojis (chosen by how many people used them as reactions recently, returned in random order). No usage counts or rankings are returned. An emoji appears in at most one list. |

@@ -1474,6 +1474,46 @@ export type NagiEmojiExplanationComment = {
   langs?: string[];
   createdAt: string;
 };
+/** えもじずかんのコメント1件（getEmojiComments#commentView）。 */
+export type EmojiCommentView = {
+  $type: "com.suibari.nagi.getEmojiComments#commentView";
+  uri: string;
+  cid: string;
+  author: ActorView;
+  text: string;
+  /** 翻訳の原文言語。訳文は translatePosts にコメントの URI を渡して取る。 */
+  langs?: string[];
+  /** 並びに使う時刻。レコードの createdAt と AppView が受け取った時刻の早いほう。 */
+  createdAt: string;
+};
+/** 区切りで置き換わった前の解説の版（本文は getEmojiExplanationHistory で取る）。 */
+export type ReplacedEmojiExplanation = {
+  cid: string;
+  publishedAt: string;
+  replacedAt: string;
+  /** 運営が取り下げた版。開けずに「運営が取り下げた解説です」とだけ出す。 */
+  withdrawn: boolean;
+  /** 今と違う画像について書いた版。 */
+  previousImage: boolean;
+};
+/** 「解説が更新されました」の区切り（getEmojiComments#explanationUpdate）。replaced は新しい順。 */
+export type EmojiExplanationUpdateView = {
+  $type: "com.suibari.nagi.getEmojiComments#explanationUpdate";
+  updatedAt: string;
+  replaced: ReplacedEmojiExplanation[];
+};
+/** getEmojiComments の応答。古い順。件数は持たない。 */
+export type EmojiCommentsView = {
+  items: (EmojiCommentView | EmojiExplanationUpdateView)[];
+  cursor?: string;
+};
+/** getEmojiExplanationHistory の応答。withdrawn のときは short・long を持たない。 */
+export type EmojiExplanationHistoryView = {
+  uri: string;
+  cid: string;
+  withdrawn: boolean;
+  previousImage: boolean;
+} & Partial<EmojiExplanationVersions>;
 /** お題のトーン。ネタ8割・素直2割で混ぜる。 */
 export type ZenkatsuTone = "neta" | "sunao";
 /** その日のお題。初回アクセス時に確定し、以後は動かない。 */
