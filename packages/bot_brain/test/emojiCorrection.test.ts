@@ -83,10 +83,9 @@ const MEANING = { characters: [], meaning_ja: "まるごと認める言葉だよ
 const HEAD = "全肯定botたんの「全肯定";
 const NO_ORIGIN_REPLY = { has_origin: false, origin_ja: "", origin_en: "", kind_ja: "", kind_en: "", works: [], people: [], evidence: [] };
 
-test("正しい言葉があれば検索・特定・部品の前提にし、読み違えた文字を渡さず、書いてもその文だけ外す", async (t) => {
+test("正しい言葉があれば部品の前提にし、読み違えた文字を渡さず、書いてもその文だけ外す", async (t) => {
   const prompts = mockOllama(t, [
-    // 言葉を決める段は呼ばない。
-    NO_ORIGIN_REPLY,
+    // 言葉を決める段は呼ばない。元ネタ欄が空なので、元ネタの特定も呼ばない。
     // 画像を見て同じ読み違いをしても、残さない。
     {
       ...MEANING,
@@ -101,16 +100,101 @@ test("正しい言葉があれば検索・特定・部品の前提にし、読�
     { ...EXCITING, correctPhrase: "全肯定" },
     { maxWebSearches: 2, search: { web: async (query) => (web.push(query), []), wikipedia: async () => [] } },
   );
-  assert.deepEqual(web, ["全肯定 元ネタ", "全肯定"]);
+  assert.deepEqual(web, []);
+  assert.equal(prompts.length, 1);
   assert.equal(result.short.ja, `${HEAD}」の絵文字だよ。${MEANING.meaning_ja}友だちをめいっぱい応援したいときに使ってね。`);
   assert.equal(result.long.ja, `${result.short.ja}わたしも全部応援するよ！`);
   assert.deepEqual(result.sources.droppedParts, ["usage_ja:unverified-name"]);
   assert.equal(result.sources.phraseConfirmed, true);
   assert.deepEqual(result.sources.origin.rejected, ["金曜日"]);
+  assert.match(prompts[0], /絵文字の言葉（[^）]*）: 全肯定/);
+  assert.doesNotMatch(prompts[0], /週末|画像の文字: /);
+});
+
+test("元ネタ欄も書かれていれば、正しい言葉を検索・特定の前提にし、描写は特定の段に渡さない", async (t) => {
+  const prompts = mockOllama(t, [
+    { ...NO_ORIGIN_REPLY, hint_works: ["鋼の絆物語"], hint_people: [], hint_en: "It comes from Steel Bonds." },
+    { ...MEANING, usage_ja: "友だちを応援したいときに使ってね。", usage_en: "Use it to cheer someone on.", comment_ja: "", comment_en: "" },
+  ]);
+  const web: string[] = [];
+  const result = await explainEmoji(
+    { ...EXCITING, correctPhrase: "全肯定", description: DESCRIPTION, hint: "鋼の絆物語の決めゼリフ" },
+    { maxWebSearches: 2, search: { web: async (query) => (web.push(query), []), wikipedia: async () => [] } },
+  );
+  assert.equal(web.length, 2);
+  assert.match(web[0], /^全肯定 鋼の絆物語/);
+  assert.equal(result.sources.webSearches, 2);
   assert.match(prompts[0], /表記: 全肯定/);
-  assert.doesNotMatch(prompts[0], /金曜日|週末/);
-  assert.match(prompts[1], /絵文字の言葉（[^）]*）: 全肯定/);
-  assert.doesNotMatch(prompts[1], /週末|画像の文字: /);
+  assert.doesNotMatch(prompts[0], /金曜日|週末|botたんが喜んで/);
+  assert.match(result.short.ja, /鋼の絆物語/);
+});
+
+/** 運営が言葉か描写を指定し、元ネタ欄を空で送った作り直し（:nero: 相当）。 */
+const NERO = { name: ":nero:", alt: null, searchText: "寝ろ\n指をさす黒髪の男\n睡眠" };
+const NERO_HITS = [
+  { title: "「寝ろ」の元ネタ", url: "https://matome.example/nero", snippet: "寝ろの元ネタは進撃の巨人のリヴァイ・アッカーマンのセリフ。" },
+];
+
+for (const [label, notes] of [
+  ["言葉だけ", { correctPhrase: "寝ろ" }],
+  ["描写だけ", { description: "寝てほしいときに使う" }],
+  ["言葉と描写", { correctPhrase: "寝ろ", description: "寝てほしいときに使う" }],
+  ["言葉と描写（元ネタ欄が空白だけ）", { correctPhrase: "寝ろ", description: "寝てほしいときに使う", hint: " 　\n" }],
+] as const) {
+  test(`運営が${label}を指定して元ネタ欄が空なら、検索も元ネタの特定もせず、元ネタを書かない`, async (t) => {
+    const prompts: string[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      prompts.push(body.messages.at(-1).content);
+      const fields = Object.keys(body.format.properties);
+      assert.ok(!fields.includes("has_origin"), "元ネタの特定を呼んだ");
+      const content = fields.includes("phrase")
+        ? { phrase: "寝ろ", kana: "ねろ" }
+        : { characters: [], meaning_ja: "早く寝てほしい気持ちの言葉だよ。", meaning_en: "It means go to sleep.",
+            usage_ja: "夜ふかししている人に寝てほしいときに使ってね。", usage_en: "Use it when you want someone to go to bed.",
+            comment_ja: "", comment_en: "" };
+      return Response.json({ message: { content: JSON.stringify(content) } });
+    });
+    const searched: string[] = [];
+    const result = await explainEmoji(
+      { ...NERO, ...notes },
+      { maxWebSearches: 2, search: { web: async (q) => (searched.push(q), NERO_HITS), wikipedia: async (q) => (searched.push(q), []) } },
+    );
+    assert.deepEqual(searched, []);
+    const { origin, webSearches } = result.sources;
+    assert.equal(origin.hasOrigin, false);
+    assert.deepEqual(origin.works, []);
+    assert.deepEqual(origin.people, []);
+    assert.equal(webSearches, 0);
+    for (const text of [result.short.ja, result.long.ja, result.short.en, result.long.en])
+      assert.doesNotMatch(text, /進撃|リヴァイ|元ネタ|comes from/i);
+  });
+}
+
+test("運営の指定が何も無ければ（自動生成・一括の再解析）、従来どおり検索して元ネタを特定する", async (t) => {
+  const kinds: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const fields = Object.keys(JSON.parse(String(init.body)).format.properties);
+    kinds.push(fields.includes("phrase") ? "phrase" : fields.includes("has_origin") ? "origin" : "parts");
+    const content = fields.includes("phrase")
+      ? { phrase: "寝ろ", kana: "ねろ" }
+      : fields.includes("has_origin")
+        ? NO_ORIGIN_REPLY
+        : { characters: [], meaning_ja: "早く寝てほしい気持ちの言葉だよ。", meaning_en: "It means go to sleep.",
+            usage_ja: "寝てほしいときに使ってね。", usage_en: "Use it when you want someone to go to bed.", comment_ja: "", comment_en: "" };
+    return Response.json({ message: { content: JSON.stringify(content) } });
+  });
+  const searched: string[] = [];
+  for (const notes of [{}, { correctPhrase: " ", description: "" }]) {
+    searched.length = 0;
+    kinds.length = 0;
+    await explainEmoji(
+      { ...NERO, ...notes },
+      { maxWebSearches: 1, search: { web: async (q) => (searched.push(q), []), wikipedia: async () => [] } },
+    );
+    assert.ok(searched.length > 0);
+    assert.ok(kinds.includes("origin"));
+  }
 });
 
 test("正しい言葉と読み取りが食い違わなければ、読み取りはそのまま使う", async () => {
@@ -137,7 +221,6 @@ const DESCRIPTION = "botたんが喜んでいる。うれしいときに使う";
 
 test("描写は部品を書く段だけに渡り、絵柄を日英で言い切れる", async (t) => {
   const prompts = mockOllama(t, [
-    NO_ORIGIN_REPLY,
     {
       ...MEANING,
       usage_ja: "botたんが喜んでいるよ。うれしいことがあったときに使ってね。",
@@ -147,15 +230,15 @@ test("描写は部品を書く段だけに渡り、絵柄を日英で言い切�
   ]);
   const result = await explainEmoji(
     { ...EXCITING, correctPhrase: "全肯定！", description: DESCRIPTION },
-    { search: { web: async () => [], wikipedia: async () => [] } },
+    { search: { web: async () => assert.fail("検索を呼んだ"), wikipedia: async () => assert.fail("検索を呼んだ") } },
   );
   assert.equal(result.short.ja, `${HEAD}！」の絵文字だよ。${MEANING.meaning_ja}botたんが喜んでいるよ。うれしいことがあったときに使ってね。`);
   assert.match(result.long.en, /Bot-tan is jumping for joy\./);
   assert.equal(result.sources.described, true);
-  assert.doesNotMatch(prompts[0], /botたん|喜んで/);
-  assert.match(prompts[1], /botたんが喜んでいる/);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /botたんが喜んでいる/);
   // 絵柄の推測は、確かめた描写と食い違うので渡さない。
-  assert.doesNotMatch(prompts[1], /叫んでいる猫/);
+  assert.doesNotMatch(prompts[0], /叫んでいる猫/);
 });
 
 test("描写に無い絵柄は、描写があっても言い切らせない", () => {

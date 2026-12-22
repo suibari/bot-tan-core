@@ -101,6 +101,7 @@ export type EmojiExplainInput = {
    * 運営が作り直しで書いた元ネタ。運営が確かめたものとして信じ、検索で裏が取れなくても必ず本文に入れる
    * （2026-12-22 オーナー決定）。利用者の報告の記入も、運営が作り直しで送ったものだけがここに来る。
    * 言葉を決める段（planEmojiPhrase）には渡さない（絵文字の言葉が作品名に置き換わる）。
+   * correctPhrase か description を指定してこれが空なら、「元ネタなし」と同じく検索も元ネタの特定もしない。
    */
   hint?: string;
   /**
@@ -1233,18 +1234,24 @@ export async function explainEmoji(
   const named = charactersInName(input.name);
   const wordless = !planned || (named.length > 0 && !confirmedPhrase(input.correctPhrase) && isCharacterName(planned));
   const { input: settled, misread } = settleCharacterReading(input, wordless ? "" : planned);
-  const operatorOrigin = input.hint?.trim() && !deniesOrigin(input.hint);
+  const hint = input.hint?.trim();
+  const operatorOrigin = hint && !deniesOrigin(hint);
+  // 運営が作り直しで言葉か描写を指定し、元ネタ欄を空で送ったら、「元ネタなし」と書いたのと同じに扱う
+  // （:nero: に「寝ろ」「寝てほしいときに使う」だけを書いたのに、検索で別作品のキャラが元ネタとして入った）。
+  // 3欄とも空（自動生成・一括の再解析）は従来どおり検索する。
+  const operatorWithoutOrigin = !hint && Boolean(input.correctPhrase?.trim() || input.description?.trim());
   const nothing = { queries: [], webSearches: 0, evidence: [] };
   const misreads = [misread, imageText(input).misread].filter((text): text is string => Boolean(text));
   const withoutOrigin = { ...NO_ORIGIN, rejected: [...new Set(misreads)] };
-  // 自分たちのキャラだけの絵文字と、運営が「元ネタなし」と書いた絵文字は、検索しても元ネタは無い。
-  if ((wordless && !operatorOrigin) || (input.hint?.trim() && !operatorOrigin))
+  // 自分たちのキャラだけの絵文字と、運営が「元ネタなし」と書いた（または元ネタ欄だけを空にした）絵文字は、
+  // 検索しても元ネタは無い。
+  if ((wordless && !operatorOrigin) || (hint && !operatorOrigin) || operatorWithoutOrigin)
     return writeEmojiExplanation(settled, withoutOrigin, { phrase: wordless ? "" : planned, ...nothing });
   const phrase = wordless ? (named[0]?.ja ?? emojiDisplayName(input.name)) : planned;
   const aliases = emojiHintAliases(input, phrase);
   const maxWebSearches = options.maxWebSearches ?? 1;
   const gathered = await gatherEmojiEvidence(phrase, options.search, maxWebSearches, {
-    hint: input.hint?.trim(),
+    hint,
     aliases,
   });
   const { origin, evidence, queries, webSearches } = await identifyEmojiOrigin(settled, phrase, gathered, {
