@@ -134,6 +134,7 @@ import {
 import { createReport, getReactionSenders } from "../queries/reports.js";
 import { getEmojiComments, getEmojiExplanationHistory } from "../queries/emojiComments.js";
 import { reportEmojiExplanation } from "../services/emojiExplanationReports.js";
+import { getEmojiCard } from "../services/emojiCard.js";
 import { getAnnouncementReactions, parseAnnouncementUris } from "../queries/announcements.js";
 import { announcementViews, approvedAnnouncements } from "../services/announcementCatalog.js";
 import { getMyNagi } from "../queries/myNagi.js";
@@ -846,6 +847,21 @@ xrpc.get(
     try {
       const limits = parseGuideLimits(req.query);
       res.set("Cache-Control", "public, max-age=60").json(await getEmojiGuide(limits));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// えもじずかんの「くわしく」1枚分（#381）。絵文字・作者・解説・似た絵文字を1回で返す。閲覧者に依らないので
+// 公開のキャッシュに載せる。作者の停止や判定の変化が数分で見えるよう、解説と同じ長さにする。
+xrpc.get(
+  `/${NAGI.getEmojiCard}`,
+  optionalServiceAuth(NAGI.getEmojiCard),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "public, max-age=300")
+        .json(await getEmojiCard(req.query.uri));
     } catch (e) {
       next(e);
     }

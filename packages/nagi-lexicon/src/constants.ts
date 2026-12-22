@@ -89,6 +89,11 @@ export const NAGI = {
   getEmojiComments: "com.suibari.nagi.getEmojiComments",
   /** 区切りから開く前の解説（#386）。運営が取り下げた版は本文を返さない。認証不要。 */
   getEmojiExplanationHistory: "com.suibari.nagi.getEmojiExplanationHistory",
+  /**
+   * えもじずかんの「くわしく」1枚分（#381）。絵文字・作者・解説・似た絵文字（5個まで）を1回で返す。
+   * 距離・順位・回数は返さない。似た絵文字に作者は付けない。認証不要。
+   */
+  getEmojiCard: "com.suibari.nagi.getEmojiCard",
   /** 絵文字の解説を報告する。解説は消さず、運営の確認の一覧に載せる。1人1絵文字1件。要認証。 */
   reportEmojiExplanation: "com.suibari.nagi.reportEmojiExplanation",
   /**

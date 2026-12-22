@@ -26,6 +26,7 @@ nagi_client issue #480・#481。カスタム絵文字に、botたんが書いた
 | `nagi.emoji_explanation_reports` | 利用者からの解説の報告（絵文字・報告した人・解説の cid・理由・記入された元ネタ（hint）・運営が閉じた時刻）。1人1解説1行。API には出さない（後述） |
 | `com.suibari.nagi.reportEmojiExplanation` | 解説の報告。要認証（permission set に入れる）。理由は `wrongOrigin`・`hurtful`・`other`、正しい元ネタを任意で書ける（`hint`、500文字まで）。解説は消さない |
 | `com.suibari.nagi.getEmojiGuide` | えもじずかん。`recent`（最近登録された絵文字。新しい順、解説ありを先に選ぶ。既定6・上限12）と `popular`（直近90日のリアクションで使った人の多い絵文字。選んだ後は無作為の順。既定30・上限120）を返す。同じ絵文字は `recent` にだけ入れる。判定 allow だけ。回数・順位は返さない。認証不要、公開キャッシュ60秒 |
+| `com.suibari.nagi.getEmojiCard` | えもじずかんの「くわしく」1枚分（#381）。絵文字・作者・解説・似た絵文字（5個まで）を1回で返す。後述。認証不要、公開キャッシュ300秒 |
 
 解説を書くのも返すのも、判定が allow の絵文字だけ（`suggestableEmoji`。判定待ち・label・reject・成人向け・
 全体非表示・作者単位の全体非表示を除く）。判定は後から変わりうるので、返すときにも毎回確かめる。
@@ -621,6 +622,25 @@ gateway のキャッシュ（`emoji-explain`、30日）はディスクにも残�
   API の本数で割る）・同じ人の同時の呼び出しは1本。generatePostAssist と同じ形。
 - 本文は埋め込み1回にだけ使い、保存もログ出力もしない。クエリの埋め込みもキャッシュしない。
 - 埋め込みが取れない（Ollama 不通）ときは 503。
+
+### 似た絵文字（`com.suibari.nagi.getEmojiCard`、`services/emojiCard.ts`、#381）
+
+えもじずかんの「くわしく」（nagi_client API-37・EMOJI-14）が、開いた1枚分だけを1回で引く。一覧（`getEmojiGuide`）には足さない。
+
+- 引数は `uri` だけ。指定した絵文字が無い・判定が allow でない・全体非表示なら 404。
+- `explanation` は `getEmojiExplanations` と同じ条件（作者が停止・凍結中なら返さない）。
+- `similar` は、絵文字の埋め込みどうしの距離が `emojiSimilarDistMax`（qwen3 で 0.40）未満のものを近い順に5個まで。
+  自分自身と、同じ人が同じ名前で登録した別の絵文字（作り直し）は除き、同じ人の同じ名前は1つにまとめる。
+  別の人の同じ名前は出す。相対カットはかけない（作り直しが 0.03 で並ぶと、そこを基準に本当に似たものまで切れるため）。
+  近いものが無ければ空。各件は絵文字と解説（あれば）だけで、作者・距離・順位・回数は持たない。
+- `author` は対象の作者だけ。`did`・`handle`・`displayName`・`avatar`・`accountStatus` に限り、自己紹介・称号・レベルは返さない。
+  停止・凍結中は `did` と `accountStatus` だけ。actors の行が無い・handle 未解決（handle に did が入っている）は `did` だけ。
+  クレジットであって人気の表示ではない（「よく使っている人」は 2026-12-22 オーナー決定で作らない）。
+- ミュートは閲覧者の設定なので、この API では除かずクライアントが除く（PROFILE-05）。
+
+下限は本番の絵文字1,215件の近傍5件ずつ（6,075組）を距離帯ごとに読んで決めた（`apps/nagi_appview/scripts/measureEmojiSimilar.ts`、
+DB は読み取り専用、`--samples` で組を出す）。0.34〜0.40 は約4分の3が関連あり、0.40 を超えると関連が半分を切る。
+0.40 で似た絵文字が空になる絵文字は99件（8%）、5個そろうのは861件（71%）。根拠の詳細は `embeddingProfiles.ts` のコメント。
 
 ## 負荷と時間
 
