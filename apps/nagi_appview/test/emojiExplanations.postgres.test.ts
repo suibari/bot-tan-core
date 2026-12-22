@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { request } from "node:http";
+import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, mock, test } from "node:test";
 
 // Dedicated disposable database only; never run fixtures against the app database.
@@ -18,6 +20,8 @@ process.env.OPENAI_API_KEY ??= "test-key";
 process.env.ALLOW_DEV_APPVIEW_NOTIFICATIONS = "true";
 process.env.NAGI_MODERATION_DISCORD_WEBHOOK_URL = "https://discord.example/webhook";
 process.env.DISCORD_BOT_INTERNAL_PORT = "3905";
+// 公開 API の応答ヘッダーを確かめるため createPublicApp を読み込むと必要になる。
+process.env.NAGI_BOT_DID ??= "did:plc:bot";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
@@ -31,6 +35,7 @@ const reports = await import("../src/queries/reports.js");
 const actions = await import("../src/services/emojiExplanationActions.js");
 const { explanationVersion } = await import("../src/services/emojiExplanationVersion.js");
 const { config } = await import("../src/config.js");
+const { createPublicApp } = await import("../src/app.js");
 
 type Text = { ja: string; en: string };
 type Versions = { short: Text; long: Text };
@@ -237,6 +242,60 @@ test("解説は判定 allow で、今の画像について書いた絵文字だ�
   assert.deepEqual(explanations, [
     { uri: allow, short: { ja: "allowの短い解説", en: "allow short" }, long: { ja: "allowの解説", en: "allow explanation" } },
   ]);
+});
+
+/** fetch はこのファイルで差し替えているので、AppView へは node:http で問い合わせる。 */
+function httpGet(url: string, headers: Record<string, string> = {}) {
+  return new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }>(
+    (resolve, reject) => {
+      request(url, { headers }, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => (body += chunk));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      })
+        .on("error", reject)
+        .end();
+    },
+  );
+}
+
+test("解説を含む応答は毎回確かめさせ、解説が変わればすぐ新しい解説を返す（nagi_client #480）", { skip: !testUrl }, async () => {
+  const uri = await emoji("revised", { explanation: {} });
+  const server = createPublicApp().listen(0, "127.0.0.1");
+  try {
+    await new Promise((resolve) => server.once("listening", resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/xrpc/com.suibari.nagi`;
+    const paths = [
+      `getEmojiExplanations?uris=${encodeURIComponent(uri)}`,
+      `getEmojiCard?uri=${encodeURIComponent(uri)}`,
+      `getEmojiGuide?recentLimit=1&popularLimit=1`,
+    ];
+    const first = [];
+    for (const path of paths) {
+      const res = await httpGet(`${base}.${path}`);
+      assert.equal(res.status, 200, path);
+      // max-age で持たせると、解説が直ってもブラウザが最大5分古い解説を使い続けた。
+      assert.equal(res.headers["cache-control"], "no-cache", path);
+      assert.ok(res.headers.etag, path);
+      assert.match(res.body, /revisedの短い解説/, path);
+      first.push(res);
+    }
+
+    // 変わっていなければ 304 で、本文を送り直さない。
+    const unchanged = await httpGet(`${base}.${paths[0]}`, { "if-none-match": String(first[0]!.headers.etag) });
+    assert.equal(unchanged.status, 304);
+
+    await client`update nagi.emojis set explanation_short_ja = '直した短い解説', explanation_long_ja = '直した解説'
+      where uri = ${uri}`;
+    for (const [i, path] of paths.entries()) {
+      const res = await httpGet(`${base}.${path}`, { "if-none-match": String(first[i]!.headers.etag) });
+      assert.equal(res.status, 200, path);
+      assert.match(res.body, /直した短い解説/, path);
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test("解説の照会は Bluemoji の URI を1〜50件だけ受け付ける", { skip: !testUrl }, async () => {

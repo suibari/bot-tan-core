@@ -20,13 +20,13 @@ nagi_client issue #480・#481。カスタム絵文字に、botたんが書いた
 | `nagi.emojis.explanation_sources` | 根拠（検索語・Web 検索の回数・裏の取れた作品名と人物名・根拠の URL とドメイン）。API には出さない |
 | `nagi.emojis.explanation_searches` | この絵文字に使った Web 検索の累計。保存に至らなかった回も足す。上限の計算に使う |
 | `nagi.emojis.explanation_review` | 公開せず運営の確認に回した解説（両方の版・理由・根拠・状態・作り直しに添えたヒント・正しい言葉・描写）と、書けないまま打ち切った記録（`failed`）。API には出さない（後述） |
-| `com.suibari.nagi.getEmojiExplanations` | URI（最大50件）を渡すと、解説のある絵文字の分だけ `short`・`long`（それぞれ `ja`・`en`）で返す。出典の解説レコードを取り込んでいれば `record`（`uri`・`cid` の strongRef）も添える。認証不要、公開キャッシュ5分 |
+| `com.suibari.nagi.getEmojiExplanations` | URI（最大50件）を渡すと、解説のある絵文字の分だけ `short`・`long`（それぞれ `ja`・`en`）で返す。出典の解説レコードを取り込んでいれば `record`（`uri`・`cid` の strongRef）も添える。認証不要、`Cache-Control: no-cache`（ETag で毎回確かめる。nagi_client #480） |
 | `com.suibari.nagi.emojiExplanation`（botたんの PDS） | 公開中の解説の写し（段階1、#384）。段階2（#385）では `NAGI_EMOJI_EXPLANATION_SOURCE=pds` でこちらを正本にできる（既定は公開の列のまま）。書くのは indexer の調整ワーカー（`emojiExplanationPublisher`）だけ。設計は [emoji-explanation-records.md](emoji-explanation-records.md) |
 | `nagi.emoji_explanation_records` / `nagi.emoji_explanation_history` | PDS に書いたレコードの印（絵文字の削除・退会でも消さない）と、解説の公開の履歴（本文・取り下げの印）。API には出さない |
 | `nagi.emoji_explanation_reports` | 利用者からの解説の報告（絵文字・報告した人・解説の cid・理由・記入された元ネタ（hint）・運営が閉じた時刻）。1人1解説1行。API には出さない（後述） |
 | `com.suibari.nagi.reportEmojiExplanation` | 解説の報告。要認証（permission set に入れる）。理由は `wrongOrigin`・`hurtful`・`other`、正しい元ネタを任意で書ける（`hint`、500文字まで）。解説は消さない |
-| `com.suibari.nagi.getEmojiGuide` | えもじずかん。`recent`（最近登録された絵文字。新しい順、解説ありを先に選ぶ。既定6・上限12）と `popular`（直近90日のリアクションで使った人の多い絵文字。選んだ後は無作為の順。既定30・上限120）を返す。同じ絵文字は `recent` にだけ入れる。判定 allow だけ。回数・順位は返さない。認証不要、公開キャッシュ60秒 |
-| `com.suibari.nagi.getEmojiCard` | えもじずかんの「くわしく」1枚分（#381）。絵文字・作者・解説・似た絵文字（5個まで）を1回で返す。後述。認証不要、公開キャッシュ300秒 |
+| `com.suibari.nagi.getEmojiGuide` | えもじずかん。`recent`（最近登録された絵文字。新しい順、解説ありを先に選ぶ。既定6・上限12）と `popular`（直近90日のリアクションで使った人の多い絵文字。選んだ後は無作為の順。既定30・上限120）を返す。同じ絵文字は `recent` にだけ入れる。判定 allow だけ。回数・順位は返さない。認証不要、`Cache-Control: no-cache` |
+| `com.suibari.nagi.getEmojiCard` | えもじずかんの「くわしく」1枚分（#381）。絵文字・作者・解説・似た絵文字（5個まで）を1回で返す。後述。認証不要、`Cache-Control: no-cache` |
 
 解説を書くのも返すのも、判定が allow の絵文字だけ（`suggestableEmoji`。判定待ち・label・reject・成人向け・
 全体非表示・作者単位の全体非表示を除く）。判定は後から変わりうるので、返すときにも毎回確かめる。

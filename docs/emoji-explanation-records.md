@@ -30,7 +30,7 @@ PR-2 として、一覧の API と区切り（7.3、`getEmojiComments`）・前�
 - 解説の正本は AppView DB の `nagi.emojis`。
   - 公開に使う列：`explanation_short_ja/en`・`explanation_long_ja/en`・`explanation_cid`
   - 内部向けの記録：`explanation_sources`（根拠）・`explanation_searches`（検索回数）・`explanation_review`（確認待ち・却下・打ち切りなど）
-- 書くのは indexer の `EmojiExplainWorker`。返すのは `getEmojiExplanations`（短い版・長い版。キャッシュ5分）と `getEmojiGuide`。
+- 書くのは indexer の `EmojiExplainWorker`。返すのは `getEmojiExplanations`（短い版・長い版。`Cache-Control: no-cache` で毎回確かめる）と `getEmojiGuide`。
 - 返すのは、判定が allow（`suggestableEmoji`）で、`explanation_cid` が今の画像の cid と同じものだけ。この条件は返すたびに確かめる。
 - 確認待ち（`pending`）・却下（`rejected`）・打ち切り（`failed`）は公開の列に書かないので、外には出ない。
 - AppView から botたんの PDS へ書く前例がある。お知らせのレコード（`services/announcementRecords.ts`）は、`NAGI_BOT_APP_PASSWORD` で `putRecord` している。
@@ -206,7 +206,7 @@ PDS への書き込みはこのワーカー1か所にまとめる。生成・承
 
 ## 6. 参照方法
 
-- **クライアントは PDS を直接読まない。** これまでどおり `getEmojiExplanations` / `getEmojiGuide` を使う（キャッシュの時間も今のまま）。
+- **クライアントは PDS を直接読まない。** これまでどおり `getEmojiExplanations` / `getEmojiGuide` を使う（解説を含む応答は `Cache-Control: no-cache`。解説が変わったらすぐ見えるよう、nagi_client #480 で max-age をやめた）。
   - 解説が無い絵文字は返さず、クライアントは名前だけを出す（今の動きのまま）。
 - `getEmojiExplanations` の返り値に、解説レコードの `uri` と `cid` を足す。出典としてレコードへ辿れるようにするためで、コメントは使わない（コメントの `subject` は絵文字の URI）。
   - クライアントが rkey を自分で計算する必要は無い（計算方法は 3 節に書いてあるので、ほかのクライアントは計算できる）。

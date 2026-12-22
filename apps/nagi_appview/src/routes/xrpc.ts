@@ -792,15 +792,18 @@ xrpc.get(
     }
   },
 );
-// 絵文字の解説（nagi_client #480）。ホバー・長押しのたびに引くので、まとめて引けるようにし、
-// 公開のキャッシュに載せる。解説が後から書かれても数分で見えるよう短めにする。
+// 解説を含む応答（照会・ずかん・「くわしく」）は、ブラウザに持たせても毎回確かめさせる（nagi_client #480）。
+// 解説は運営の承認・作り直し・取り下げでいつでも変わり、max-age で持たせると、変わった後もホバーだけが
+// 古い解説を出し続けた。Express が付ける ETag で、変わっていなければ 304 で返す。
+const EMOJI_EXPLANATION_CACHE_CONTROL = "no-cache";
+// 絵文字の解説（nagi_client #480）。ホバー・長押しのたびに引くので、まとめて引けるようにする。
 xrpc.get(
   `/${NAGI.getEmojiExplanations}`,
   optionalServiceAuth(NAGI.getEmojiExplanations),
   async (req, res, next) => {
     try {
       res
-        .set("Cache-Control", "public, max-age=300")
+        .set("Cache-Control", EMOJI_EXPLANATION_CACHE_CONTROL)
         .json(await getEmojiExplanations(req.query.uris));
     } catch (e) {
       next(e);
@@ -839,28 +842,28 @@ xrpc.get(`/${NAGI.getEmojiExplanationHistory}`, async (req, res, next) => {
     next(e);
   }
 });
-// えもじずかん（nagi_client #481）。新着とよく使われている絵文字。並びを混ぜるので、共有キャッシュは短くする。
+// えもじずかん（nagi_client #481）。新着とよく使われている絵文字。解説を含むので照会と同じく毎回確かめさせる。
 xrpc.get(
   `/${NAGI.getEmojiGuide}`,
   optionalServiceAuth(NAGI.getEmojiGuide),
   async (req, res, next) => {
     try {
       const limits = parseGuideLimits(req.query);
-      res.set("Cache-Control", "public, max-age=60").json(await getEmojiGuide(limits));
+      res.set("Cache-Control", EMOJI_EXPLANATION_CACHE_CONTROL).json(await getEmojiGuide(limits));
     } catch (e) {
       next(e);
     }
   },
 );
-// えもじずかんの「くわしく」1枚分（#381）。絵文字・作者・解説・似た絵文字を1回で返す。閲覧者に依らないので
-// 公開のキャッシュに載せる。作者の停止や判定の変化が数分で見えるよう、解説と同じ長さにする。
+// えもじずかんの「くわしく」1枚分（#381）。絵文字・作者・解説・似た絵文字を1回で返す。解説を含むので
+// 照会と同じく毎回確かめさせる。
 xrpc.get(
   `/${NAGI.getEmojiCard}`,
   optionalServiceAuth(NAGI.getEmojiCard),
   async (req, res, next) => {
     try {
       res
-        .set("Cache-Control", "public, max-age=300")
+        .set("Cache-Control", EMOJI_EXPLANATION_CACHE_CONTROL)
         .json(await getEmojiCard(req.query.uri));
     } catch (e) {
       next(e);
