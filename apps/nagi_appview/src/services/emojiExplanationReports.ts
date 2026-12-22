@@ -17,6 +17,12 @@ import {
   type RegenerationNotes,
 } from "./emojiExplanationReview.js";
 import { notifyEmojiExplanationReported } from "./moderation/notify.js";
+import {
+  emojiExplanationRecordCid,
+  explanationWrittenAt,
+  markExplanationWithdrawn,
+} from "./emojiExplanationRecords.js";
+import { hiddenExplanationSet } from "./emojiExplanationSource.js";
 
 /**
  * 利用者からの絵文字の解説の報告（nagi_client #480、2026-12-21 オーナー決定）。
@@ -94,6 +100,7 @@ async function publishedExplanation(uri: string) {
       longJa: nagiEmojis.explanationLongJa,
       longEn: nagiEmojis.explanationLongEn,
       sources: nagiEmojis.explanationSources,
+      writtenAt: explanationWrittenAt,
     })
     .from(nagiEmojis)
     .where(
@@ -277,29 +284,43 @@ async function takeDown(
     heldAt: now,
     decidedAt: now,
   };
-  const rows = await db
-    .update(nagiEmojis)
-    .set({
-      explanationShortJa: null,
-      explanationShortEn: null,
-      explanationLongJa: null,
-      explanationLongEn: null,
-      // ワーカーは explanation_cid が cid と違う絵文字を拾う。却下の間は explanationOnHold が止め、
-      // 作り直し（regenerate）なら次の tick 以降に書き直す。
-      explanationCid: null,
-      // これまでの作り直しで足した検索の上限は引き継ぐ。
-      explanationReview: sql`${JSON.stringify(record)}::jsonb
-        || jsonb_build_object('extraSearches', ${extraSearchAllowance} + ${extraSearches}::int)`,
-    })
-    .where(
-      and(
-        eq(nagiEmojis.uri, uri),
-        eq(nagiEmojis.cid, explanation.cid),
-        // 同時に押されたら、先に外したほうだけを効かせる。
-        eq(nagiEmojis.explanationCid, explanation.cid),
-      ),
-    )
-    .returning({ uri: nagiEmojis.uri });
+  // 取り下げなら、公開の履歴の今の版に印を付ける（決定12）。調整ワーカーが履歴へ足すときもこの絵文字の行を
+  // 読み直すので、行の更新と同じトランザクションで付ければ、印の付け漏れは起きない。
+  const withdrawn = review.status === "rejected";
+  const recordCid = withdrawn
+    ? await emojiExplanationRecordCid({
+        emojiUri: uri,
+        subjectCid: explanation.cid,
+        short: record.short!,
+        long: record.long!,
+        writtenAt: explanation.writtenAt,
+      })
+    : undefined;
+  const rows = await db.transaction(async (tx) => {
+    const updated = await tx
+      .update(nagiEmojis)
+      .set({
+        // 隠す方向は、正本が pds でも PDS の削除の取り込みを待たず、公開の列もその場で空にする
+        // （#385、2026-12-22 オーナー決定）。公開したい解説も空にするので、調整ワーカーがレコードを消す。
+        // ワーカーはいまの画像の解説が無い絵文字を拾う。却下の間は explanationOnHold が止め、
+        // 作り直し（regenerate）なら次の tick 以降に書き直す。
+        ...hiddenExplanationSet(),
+        // これまでの作り直しで足した検索の上限は引き継ぐ。
+        explanationReview: sql`${JSON.stringify(record)}::jsonb
+          || jsonb_build_object('extraSearches', ${extraSearchAllowance} + ${extraSearches}::int)`,
+      })
+      .where(
+        and(
+          eq(nagiEmojis.uri, uri),
+          eq(nagiEmojis.cid, explanation.cid),
+          // 同時に押されたら、先に外したほうだけを効かせる。
+          eq(nagiEmojis.explanationCid, explanation.cid),
+        ),
+      )
+      .returning({ uri: nagiEmojis.uri });
+    if (updated.length && recordCid) await markExplanationWithdrawn(tx, uri, recordCid);
+    return updated;
+  });
   if (!rows.length) return "not-found";
   await closeReports(uri, explanation.cid);
   return "done";

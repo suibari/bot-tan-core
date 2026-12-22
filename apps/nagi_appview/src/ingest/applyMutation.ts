@@ -12,6 +12,7 @@ import {
   nagiChannels,
   nagiDiaries,
   nagiEmojis,
+  nagiEmojiExplanationHistory,
   nagiIngestState,
   nagiModerationDecisions,
   nagiNews,
@@ -76,6 +77,11 @@ import { shouldEnqueueBotReply } from "./botReplyJob.js";
 import { trilinesCommit } from "./trilinesCommit.js";
 import { shouldAcceptSemanticRecord } from "./semanticRecord.js";
 import { validateRecord } from "./validateRecord.js";
+import {
+  indexEmojiExplanationRecord,
+  removeEmojiExplanationRecord,
+  type EmojiExplanationRecord,
+} from "./emojiExplanationIngest.js";
 import { hasPostContentChange } from "./postEditContent.js";
 import {
   hideGatedReplies,
@@ -254,10 +260,17 @@ export async function applyMutation(
       NAGI.radio,
       NAGI.omikuji,
       NAGI.emojiExplanationComment,
+      NAGI.emojiExplanation,
     ].includes(collection)
   )
     return { cursorAdvanced: false };
   const did = evt.did;
+  // 絵文字の解説は botたんのリポジトリのものだけ。ほかの人が同じ collection を書いても捨てる（#385）。
+  if (
+    collection === NAGI.emojiExplanation &&
+    (did !== config.botDid || appviewOnly || spaceRecordUri !== undefined)
+  )
+    return { cursorAdvanced: false };
   if (spaceRecordUri !== undefined && (collection !== NAGI.reaction || appviewOnly || trackJetstream))
     return { cursorAdvanced: false };
   // 日記を書けるのは botたんだけ。他人が他人の日記を捏造できないようにする。
@@ -504,7 +517,14 @@ export async function applyMutation(
         // 絵文字へのコメントの行も消す（docs/emoji-explanation-records.md 7.2節）。
         await removeCommentsOnEmojis(tx, [uri]);
         await tx.delete(nagiEmojis).where(eq(nagiEmojis.uri, uri));
+        // 解説の公開の履歴も消す（同じ URI で作り直された絵文字に前の解説が付かないように）。
+        // botたんの PDS のレコードの印（emoji_explanation_records）は残し、調整ワーカーがレコードを消してから外す。
+        await tx
+          .delete(nagiEmojiExplanationHistory)
+          .where(eq(nagiEmojiExplanationHistory.emojiUri, uri));
       }
+      if (collection === NAGI.emojiExplanation)
+        await removeEmojiExplanationRecord(tx, uri);
     } else if (validateRecord(collection, commit.record, isArticle)) {
       const value: any = commit.record;
       const createdAt = new Date(value.createdAt);
@@ -1088,6 +1108,12 @@ export async function applyMutation(
             });
         }
       }
+      if (collection === NAGI.emojiExplanation)
+        await indexEmojiExplanationRecord(tx, {
+          uri,
+          cid: commit.cid,
+          record: value as EmojiExplanationRecord,
+        });
       if (collection === BLUEMOJI_ITEM) {
         // インデックスするのは Nagi ユーザーの絵文字のみ。それ以外はリアクション等で
         // 参照された時点でオンデマンドに取り込む（services/emoji.ts）。参照によって

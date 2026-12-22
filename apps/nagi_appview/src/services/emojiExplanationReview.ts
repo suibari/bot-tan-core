@@ -2,6 +2,7 @@ import { db, nagiEmojis } from "@bsky-affirmative-bot/database";
 import type { EmojiExplanationText, EmojiExplanationVersions } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { suggestableEmoji } from "./emoji.js";
+import { explanationWriteSet, hasCurrentExplanation } from "./emojiExplanationSource.js";
 
 /**
  * 運営の確認に回した絵文字の解説（nagi_client #480、2026-12-21 オーナー決定）。
@@ -11,7 +12,7 @@ import { suggestableEmoji } from "./emoji.js";
  * 承認（公開）・却下（解説なしのまま）・作り直しを選ぶ。
  *
  * - API は公開の列（`explanation_short_*` / `explanation_long_*`、explanation_cid = cid のもの）しか返さないので、
- *   確認待ちの文は外に出ない。確認待ちがいくら溜まっても公開側の処理は変わらない。
+ *   確認待ちの文は外に出ない。承認した文は「公開したい解説」に書く（正本が db なら公開の列にも。#385）。確認待ちがいくら溜まっても公開側の処理は変わらない。
  * - pending・rejected の間は同じ cid で作り直さない（検索の枠を使わない）。画像が差し替わって
  *   cid が変わったら、新しい画像として普通に作り直す。
  * - 作り直しは運営が選んだときだけ。絵文字ごとの検索の上限に、作り直し1回分（2回）を足す。
@@ -197,11 +198,8 @@ export async function approveHeldExplanation(uri: string): Promise<ReviewOutcome
   const rows = await db
     .update(nagiEmojis)
     .set({
-      explanationShortJa: review.short.ja,
-      explanationShortEn: review.short.en,
-      explanationLongJa: review.long.ja,
-      explanationLongEn: review.long.en,
-      explanationCid: review.cid,
+      // 書いた時刻は、承認した時刻ではなく生成した時刻（確認に回した heldAt、2026-12-22 オーナー決定）。
+      ...explanationWriteSet({ short: review.short, long: review.long, cid: review.cid, writtenAt: new Date(review.heldAt) }),
       explanationSources: review.sources,
       explanationReview: decided(review, "approved"),
     })
@@ -266,7 +264,7 @@ export async function recordExplanationFailure(
       explanationSearches: sql`coalesce(${nagiEmojis.explanationSearches}, 0) + ${failure.searches}::int`,
       explanationReview: sql`case
         when ${nagiEmojis.cid} = ${failure.cid}
-          and ${nagiEmojis.explanationCid} is distinct from ${nagiEmojis.cid}
+          and not ${hasCurrentExplanation}
           and not ${explanationOnHold}
           and ${searchesExhausted(failure.searches)}
         then jsonb_build_object(
@@ -303,7 +301,7 @@ export async function recordInterruptedSearches(uri: string, searches: number): 
 /** 書ける絵文字（判定 allow）のうち、いまの画像の解説が無く、運営の確認（確認待ち・却下）にも無いもの。 */
 const unexplained = and(
   suggestableEmoji,
-  sql`${nagiEmojis.explanationCid} is distinct from ${nagiEmojis.cid}`,
+  sql`not ${hasCurrentExplanation}`,
   sql`not ${reviewedAs("pending", "rejected")}`,
 );
 /** 自動ではもう書かない。failed の記録が無い（記録を残す前に打ち切った）ものも含む。 */

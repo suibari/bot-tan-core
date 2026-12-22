@@ -677,13 +677,81 @@ export const nagiEmojis = nagiSchema.table(
      * pending・rejected・failed の間は同じ cid で作り直さない。
      */
     explanationReview: jsonb("explanation_review"),
+    /**
+     * 公開の列の解説を書いた時刻（生成した時刻。承認したものは確認に回したときの heldAt）。
+     * botたんの PDS の解説レコード（com.suibari.nagi.emojiExplanation）の createdAt に入れ、レコードの cid を
+     * 中身だけで決めるために使う。null の行（この列を足す前に書いた解説）は indexed_at を使う（2026-12-22 オーナー決定）。
+     */
+    explanationWrittenAt: timestamp("explanation_written_at", { withTimezone: true }),
+    /**
+     * 公開したい解説（#385、docs/emoji-explanation-records.md 5節）。生成・承認の結果をここに書き、
+     * 調整ワーカーがここから botたんの解説レコードを作る。正本の切り替え（NAGI_EMOJI_EXPLANATION_SOURCE）が
+     * db でも pds でも常に書くので、行き来しても移し替えは要らない。取り下げ・作り直しでは公開の列と一緒に空にする。
+     * API には出さない。
+     */
+    desiredShortJa: text("desired_short_ja"),
+    desiredShortEn: text("desired_short_en"),
+    desiredLongJa: text("desired_long_ja"),
+    desiredLongEn: text("desired_long_en"),
+    /** 公開したい解説を書いたときの画像の cid。 */
+    desiredCid: text("desired_cid"),
+    /** 公開したい解説を書いた時刻（レコードの createdAt になる）。 */
+    desiredWrittenAt: timestamp("desired_written_at", { withTimezone: true }),
+    /**
+     * 公開の列と同じ中身の botたんの解説レコード（取り込んだもの）。getEmojiExplanations が出典として返す。
+     * 削除イベントは URI しか持たず、rkey（sha256）から絵文字を逆に引けないので、URI に索引を張る。
+     */
+    explanationRecordUri: text("explanation_record_uri"),
+    explanationRecordCid: text("explanation_record_cid"),
   },
   // embedding に HNSW は張らない。行数が千単位なら全件の厳密計算で数ms で、
   // 近似探索に距離の WHERE を重ねると近い行を取りこぼす（2026-10-28 に「かなしい」で 😢 が消えた）。
   (t) => [
     index("nagi_emoji_did_name_idx").on(t.did, t.name),
     index("nagi_emoji_name_idx").on(t.name),
+    index("nagi_emoji_explanation_record_uri_idx").on(t.explanationRecordUri),
   ],
+);
+/**
+ * botたんの PDS に書いた絵文字の解説レコードの印（bot-tan-core #384、docs/emoji-explanation-records.md 4節）。
+ * 調整ワーカー（emojiExplanationPublisher）だけが書く。あるべき状態とこの印が違う絵文字だけを処理する。
+ * nagi.emojis とは結び付けない（絵文字の削除や退会で行が消えても、レコードを消す手がかりを残すため）。
+ * 行があれば「PDS にこの cid のレコードを書いた」、無ければ「書いていない（消した）」。
+ */
+export const nagiEmojiExplanationRecords = nagiSchema.table("emoji_explanation_records", {
+  emojiUri: text("emoji_uri").primaryKey(),
+  rkey: text("rkey").notNull(),
+  /** 書いたレコードの cid。 */
+  recordCid: text("record_cid").notNull(),
+  /** PDS に書いた時刻。 */
+  writtenAt: timestamp("written_at", { withTimezone: true }).defaultNow().notNull(),
+});
+/**
+ * 絵文字の解説の公開の履歴（docs/emoji-explanation-records.md 4節・7.3節）。
+ * 調整ワーカーがレコードを書き、その cid がその絵文字で前に公開した cid と違うときだけ1行足す
+ * （同じ cid に戻っただけでは足さない）。コメント欄の「解説が更新されました」の区切りと、前の解説の本文はここから作る。
+ * 取り下げ（withdrawn_at）の版は、前の解説として本文を返さない（決定12）。
+ */
+export const nagiEmojiExplanationHistory = nagiSchema.table(
+  "emoji_explanation_history",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    emojiUri: text("emoji_uri").notNull(),
+    /** 解説レコードの cid。 */
+    recordCid: text("record_cid").notNull(),
+    shortJa: text("short_ja").notNull(),
+    shortEn: text("short_en").notNull(),
+    longJa: text("long_ja").notNull(),
+    longEn: text("long_en").notNull(),
+    /** 解説を書いたときの画像の cid（レコードの subject.cid）。 */
+    subjectCid: text("subject_cid").notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true }).defaultNow().notNull(),
+    /** 次の版に置き換わった時刻。今の版（と、消えたまま次の版が無い版）は null。 */
+    replacedAt: timestamp("replaced_at", { withTimezone: true }),
+    /** 運営が取り下げた（`--withdraw`、Discord の「取り下げる」）時刻。 */
+    withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
+  },
+  (t) => [index("nagi_emoji_explanation_history_emoji_idx").on(t.emojiUri, t.publishedAt)],
 );
 /**
  * 利用者からの絵文字の解説の報告（nagi_client #480）。報告では解説を消さず、運営の確認の一覧に載せるだけ。

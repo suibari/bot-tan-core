@@ -11,8 +11,7 @@ import {
   type NagiEmojiExplanationComment,
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, eq, exists, gt, inArray, isNotNull, notExists, sql, type SQL } from "drizzle-orm";
-import { suggestableEmoji } from "../services/emoji.js";
-import { explained } from "../services/emojiExplanations.js";
+import { publishableExplanation } from "../services/emojiExplanations.js";
 import { activeAuthorVisibility } from "./postVisibility.js";
 
 /**
@@ -28,17 +27,18 @@ type Executor = Pick<typeof db, "select" | "insert" | "update" | "delete">;
 /**
  * その絵文字に今公開している解説がある（決定10、7.2節）。
  *
- * 判定が allow で全体非表示でない（suggestableEmoji）、今の画像について書いた解説がある
- * （explained）、作者のアカウントが有効、の3つ。getEmojiExplanations が解説を返す条件に、
- * 作者のアカウントの状態を足したもの。
+ * 公開の条件（publishableExplanation。判定が allow で全体非表示でない、今の画像について書いた
+ * 解説がある、作者のアカウントが有効）に、今の解説のレコードを取り込んでいることを足したもの
+ * （7.2節。段階1 #384・段階2 #385 のマージで足した）。
  *
- * 段階1（#384）で解説のレコードと公開の履歴ができたら、「解説のレコードがある」をここへ足す。
- * それまでは AppView の公開の列だけで決まる。
+ * explanation_record_uri・cid は、取り込んだレコードが今の公開の解説と同じ中身のときだけ入り
+ * （正本が pds のときは、そのレコードから公開したときに入る）、解説の書き直し・取り下げ・
+ * レコードの削除で空になる。だから入っていることが「今公開している解説のレコードがある」と同じ。
  */
 export const emojiWithPublishedExplanation: SQL = and(
-  suggestableEmoji,
-  explained,
-  activeAuthorVisibility(nagiEmojis.did),
+  publishableExplanation,
+  isNotNull(nagiEmojis.explanationRecordUri),
+  isNotNull(nagiEmojis.explanationRecordCid),
 )!;
 
 /**

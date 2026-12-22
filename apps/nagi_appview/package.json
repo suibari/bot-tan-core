@@ -21,7 +21,9 @@
     "emoji:restore-moderated": "tsx --env-file=../../.env scripts/restoreModeratedEmojis.ts",
     "moderation:actions": "tsx --env-file=../../.env scripts/operatorActions.ts",
     "emoji:explanations": "tsx --env-file=../../.env scripts/emojiExplanationReview.ts",
-    "account-status:audit": "tsx --env-file=../../.env scripts/auditAccountStatus.ts"
+    "account-status:audit": "tsx --env-file=../../.env scripts/auditAccountStatus.ts",
+    "emoji:explanation-records:audit": "tsx --env-file=../../.env scripts/emojiExplanationRecordsAudit.ts",
+    "emoji:explanation-records:purge": "tsx --env-file=../../.env scripts/emojiExplanationRecordsPurge.ts"
   },
   "dependencies": {
     "@atproto/common": "^0.7.2",

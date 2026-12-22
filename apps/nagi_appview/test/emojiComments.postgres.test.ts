@@ -61,7 +61,7 @@ beforeEach(async () => {
   }
 });
 
-/** 判定 allow・今の画像について解説がある絵文字。explained: false なら解説が無い。 */
+/** 判定 allow・今の画像について解説があり、その解説レコードも取り込んだ絵文字。explained: false なら解説が無い。 */
 async function emoji(
   author: string,
   rkey: string,
@@ -71,10 +71,13 @@ async function emoji(
   const formats = { version: 1, asset: { kind: "blob", value: "bafkrei", mediaType: "image/png" } };
   await client`insert into nagi.emojis (uri, cid, did, name, formats, adult_only, moderation_labels,
       moderation_version, created_at, indexed_at, explanation_short_ja, explanation_short_en,
-      explanation_long_ja, explanation_long_en, explanation_cid)
+      explanation_long_ja, explanation_long_en, explanation_cid,
+      explanation_record_uri, explanation_record_cid)
     values (${uri}, 'emojicid', ${author}, ${`:${rkey}:`}, ${JSON.stringify(formats)}::jsonb, false, '{}',
       'rule', ${createdAt}, ${createdAt}, 'みじかい', 'short', 'ながい', 'long',
-      ${explained ? "emojicid" : null})`;
+      ${explained ? "emojicid" : null},
+      ${explained ? `at://did:plc:commentbot/com.suibari.nagi.emojiExplanation/${rkey}` : null},
+      ${explained ? "recordcid" : null})`;
   return uri;
 }
 
@@ -175,7 +178,24 @@ test("解説の無い絵文字ではコメントを出さず、解説が公開�
   // 行は消していない。
   assert.ok(await row(commentUri(writer, "d1")));
 
+  // 公開の列に解説があっても、解説レコードを取り込むまでは出さない（7.2節）。
   await client`update nagi.emojis set explanation_cid = cid where uri = ${subject}`;
+  assert.deepEqual(await visibleUris(), []);
+
+  await client`update nagi.emojis set
+      explanation_record_uri = 'at://did:plc:commentbot/com.suibari.nagi.emojiExplanation/tori',
+      explanation_record_cid = 'recordcid'
+    where uri = ${subject}`;
+  assert.deepEqual(await visibleUris(), [commentUri(writer, "d1")]);
+
+  // 解説レコードが消えた（取り下げ・書き直しの途中）あいだも出さない。
+  await client`update nagi.emojis set explanation_record_uri = null, explanation_record_cid = null
+    where uri = ${subject}`;
+  assert.deepEqual(await visibleUris(), []);
+  await client`update nagi.emojis set
+      explanation_record_uri = 'at://did:plc:commentbot/com.suibari.nagi.emojiExplanation/tori',
+      explanation_record_cid = 'recordcid'
+    where uri = ${subject}`;
   assert.deepEqual(await visibleUris(), [commentUri(writer, "d1")]);
 
   // 画像が差し替わった（cid が変わり、解説が古くなった）あいだも出さない。
