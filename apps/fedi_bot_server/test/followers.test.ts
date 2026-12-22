@@ -11,6 +11,7 @@ function setup(options: {
   users?: Record<string, MisskeyUserDetailed>;
   /** botたんが実際にフォローしている相手 */
   followedByBot?: string[];
+  followingUnavailable?: boolean;
 }) {
   const stored = new Set(options.stored ?? []);
   const calls: string[] = [];
@@ -34,8 +35,10 @@ function setup(options: {
         return options.users?.[id] ?? user({ id, username: id });
       },
       listAllFollowers: async () => options.followers ?? [],
-      listAllFollowing: async () =>
-        (options.followedByBot ?? []).map((id) => ({ id: `g-${id}`, followeeId: id })),
+      listAllFollowing: async () => {
+        if (options.followingUnavailable) throw new Error("following list unavailable");
+        return (options.followedByBot ?? []).map((id) => ({ id: `g-${id}`, followeeId: id }));
+      },
       follow: async (id) => {
         calls.push(`follow ${id}`);
       },
@@ -139,6 +142,25 @@ test("同期: 既にフォローしている人へはフォローを送り直さ
   await manager.sync();
   await flush();
   assert.deepEqual(calls, []);
+});
+
+test("同期: フォロー中一覧が取れなくても解除と新規登録を続ける", async () => {
+  const { manager, stored, calls, flush } = setup({
+    stored: ["misskey.io:alice", "misskey.io:gone", "misskey.io:carol"],
+    followers: [
+      following(user({ id: "alice" })),
+      following(user({ id: "carol", description: "#nobot" })),
+      following(user({ id: "dave" })),
+    ],
+    followingUnavailable: true,
+  });
+  await manager.load();
+  await manager.sync();
+  await flush();
+  assert.deepEqual([...stored].sort(), ["misskey.io:alice", "misskey.io:dave"]);
+  assert.deepEqual(calls, ["unfollow gone", "unfollow carol", "follow dave"]);
+  assert.equal(manager.isFollower("gone"), false);
+  assert.equal(manager.isFollower("carol"), false);
 });
 
 test("登録済みの人がフォローし直したら、改めてフォローを送る", async () => {
