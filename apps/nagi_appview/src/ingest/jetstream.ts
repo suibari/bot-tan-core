@@ -98,7 +98,11 @@ export async function startJetstream() {
 
   const reportConnected = () => {
     // 遅延中に ok を書くと、直前の失敗報告を上書きして監視上は正常に戻ってしまう。
-    if (!connected || stalled) return;
+    // ただし botたんの分だけが届かない（他の利用者は届いている）ときは、接続も処理も
+    // 動いているので ok を書き続け、遅延は detail の stallScope で知らせる。監視側は
+    // これを indexer の障害ではなく上流（Jetstream）の不調として表示する（#398）。
+    if (!connected) return;
+    if (stalled && botWriteWatch.stallScope() !== "bot-only") return;
     reportHeartbeat("jetstream-appview", {
       endpoint: endpoint(),
       rotations,
@@ -238,7 +242,8 @@ export async function startJetstream() {
     if (decision.kind === "waiting") return;
     const wasStalled = stalled;
     stalled = true;
-    reportStalled(decision.overdue[0].waitedMs);
+    if (botWriteWatch.stallScope() === "bot-only") reportConnected();
+    else reportStalled(decision.overdue[0].waitedMs);
     // 届くまでは PDS 直読みの短周期巡回で埋める。表示に効く bot の書き込みは
     // 取り込み依頼で反映済みなので、ここで拾うのはユーザー側の取りこぼし。
     setIngestDegraded(true);

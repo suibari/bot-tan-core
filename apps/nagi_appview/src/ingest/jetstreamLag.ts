@@ -25,6 +25,14 @@ type Expected = {
 
 export type OverdueWrite = { uri: string; waitedMs: number; strikes: number };
 
+/**
+ * 遅延の範囲。
+ * - `bot-only`: 他の利用者のイベントは届いているのに、botたんの書き込みだけが届かない。
+ *   接続も indexer の処理も動いているので、上流（Jetstream）側の不調として扱う（#398）。
+ * - `all`: 他の利用者のイベントも（最近は）届いていない。切り分けられないので従来どおり。
+ */
+export type StallScope = "bot-only" | "all";
+
 export type JetstreamLagSnapshot = {
   pendingBotWrites: number;
   oldestPendingMs?: number;
@@ -35,6 +43,10 @@ export type JetstreamLagSnapshot = {
    * observe() は commit の受信経路からだけ呼ばれるので、#account は数に入らない。
    */
   lastEventAt?: string;
+  /** 最後に botたん以外の commit を受け取った時刻。 */
+  lastOtherEventAt?: string;
+  /** 遅延しているときだけ出す。 */
+  stallScope?: StallScope;
   /**
    * 起動してから botたんの書き込みが Jetstream から届いたのを一度でも確かめたか。
    * 目印はメモリにしか無く再起動で消えるので、未確認の間は「遅れていない」とは言えない。
@@ -66,6 +78,12 @@ export class JetstreamLagWatch {
   private lastBotWriteLagMs: number | undefined;
   private lastBotWriteSeenAt: number | undefined;
   private lastEventAt: number | undefined;
+  private lastOtherEventAt: number | undefined;
+  /**
+   * 受け取った botたん以外の commit の time_us（unix マイクロ秒）の最大。Jetstream が
+   * relay から受け取った時刻で、巻き戻しで再生したイベントは元の値のまま届く。
+   */
+  private lastOtherEventTimeUs: number | undefined;
   /** 届いたのを確かめた botたんの書き込みの数。切り替えの判定が「届いたか」を見るのに使う。 */
   private botWritesArrived = 0;
   private readonly startedAt: number;
@@ -113,6 +131,11 @@ export class JetstreamLagWatch {
     this.lastEventAt = now;
     const commit = evt?.commit;
     if (!commit || typeof evt.did !== "string") return;
+    if (evt.did !== this.options.botDid) {
+      this.lastOtherEventAt = now;
+      if (typeof evt.time_us === "number")
+        this.lastOtherEventTimeUs = Math.max(this.lastOtherEventTimeUs ?? 0, evt.time_us);
+    }
     const uri = `at://${evt.did}/${commit.collection}/${commit.rkey}`;
     const cid = typeof commit.cid === "string" ? commit.cid : "";
     const expected = this.pending.get(uri);
@@ -180,8 +203,34 @@ export class JetstreamLagWatch {
     return abandoned;
   }
 
+  /**
+   * 遅延しているなら、その範囲を返す。遅延していなければ undefined。
+   *
+   * `bot-only` とするのは、他の利用者の commit が次の2つを満たすとき:
+   * - 最後に受け取ってから stallAfterMs 以内（いまも流れている）
+   * - その time_us が、遅れている目印のうち最も古い取り込み依頼より後
+   *   （Jetstream は botたんが書いた後に他人の commit を処理できている）。受信時刻だけで
+   *   見ると、切り替え直後にカーソルを巻き戻して再生した古いイベントで誤って判定する。
+   * 他の利用者の流量が少ない時間帯は `all` に倒れる（従来どおりの扱い）。
+   */
+  stallScope(): StallScope | undefined {
+    const now = this.now();
+    let oldest: number | undefined;
+    for (const expected of this.pending.values())
+      if (expected.strikes > 0 || expected.deadline <= now)
+        oldest = oldest === undefined ? expected.since : Math.min(oldest, expected.since);
+    if (oldest === undefined) return undefined;
+    const flowing =
+      this.lastOtherEventAt !== undefined &&
+      now - this.lastOtherEventAt <= this.options.stallAfterMs;
+    const afterBotWrite =
+      this.lastOtherEventTimeUs !== undefined && this.lastOtherEventTimeUs / 1_000 >= oldest;
+    return flowing && afterBotWrite ? "bot-only" : "all";
+  }
+
   snapshot(): JetstreamLagSnapshot {
     const now = this.now();
+    const scope = this.stallScope();
     let oldest: number | undefined;
     for (const expected of this.pending.values())
       oldest = oldest === undefined ? expected.since : Math.min(oldest, expected.since);
@@ -197,6 +246,10 @@ export class JetstreamLagWatch {
       ...(this.lastEventAt !== undefined
         ? { lastEventAt: new Date(this.lastEventAt).toISOString() }
         : {}),
+      ...(this.lastOtherEventAt !== undefined
+        ? { lastOtherEventAt: new Date(this.lastOtherEventAt).toISOString() }
+        : {}),
+      ...(scope ? { stallScope: scope } : {}),
       botWriteConfirmed: this.botWritesArrived > 0,
       startedAt: new Date(this.startedAt).toISOString(),
     };

@@ -586,3 +586,77 @@ test("AppViewの再起動後、botたんの書き込みの到着を確かめる�
     "ok",
   );
 });
+
+test("他の利用者は届いていてbotたんの分だけ届かないときは、indexerではなく上流（Jetstream）不調として出す", () => {
+  const at = now();
+  const indexerOk: HeartbeatRecord = { at, lastOkAt: at, detail: { unindexedBotReplies: 0 } };
+  // AppView は bot-only の遅延中もハートビートを送り続ける。
+  const botOnly: HeartbeatRecord = {
+    at,
+    lastOkAt: at,
+    detail: {
+      pendingBotWrites: 20,
+      oldestPendingMs: 13 * 60_000,
+      stallScope: "bot-only",
+      botWriteConfirmed: false,
+      lastOtherEventAt: at,
+    },
+  };
+  const lagPart = appviewDeliveryLagPart(botOnly);
+  assert.equal(lagPart.state, "stale");
+  assert.equal(
+    lagPart.lastError,
+    "上流（Jetstream）不調: 他の利用者のイベントは届いていますが、botたんの書き込みが13分届いていません",
+  );
+  const parts = appviewParts((service) =>
+    service === "nagi-appview-indexer"
+      ? indexerOk
+      : service === "jetstream-appview"
+        ? botOnly
+        : service === "nagi-appview-api-1" || service === "nagi-appview-api-2"
+          ? { at, lastOkAt: at }
+          : undefined,
+  );
+  assert.equal(parts.find((part) => part.name === "Nagi AppView indexer")?.state, "ok");
+});
+
+test("全部止まっている・未確認・古いハートビートは上流不調と混同しない", () => {
+  const at = now();
+  const earlier = new Date(Date.now() - 90_000).toISOString();
+  // 全停止（他の利用者も届かない）: AppView は従来どおり失敗を書き、ハートビートを止める。
+  const allStopped: HeartbeatRecord = {
+    at,
+    lastOkAt: earlier,
+    lastErrorAt: at,
+    lastError: "接続中だが botたんの書き込みが6分届いていない (wss://jetstream.example/subscribe)",
+    detail: { pendingBotWrites: 1, oldestPendingMs: 6 * 60_000 },
+  };
+  const stopped = appviewDeliveryLagPart(allStopped);
+  assert.equal(stopped.state, "stale");
+  assert.doesNotMatch(stopped.lastError ?? "", /上流/);
+  const indexer = servicePart(
+    HEALTH_PART_IDS.nagiAppviewIndexer,
+    "Nagi AppView indexer",
+    { at, lastOkAt: at },
+    allStopped,
+  );
+  assert.equal(indexer.state, "down");
+
+  // 再起動後の未確認（遅延はまだ起きていない）は unknown のまま。
+  const unconfirmed = appviewDeliveryLagPart({
+    at,
+    lastOkAt: at,
+    detail: { pendingBotWrites: 0, botWriteConfirmed: false, startedAt: earlier },
+  });
+  assert.equal(unconfirmed.state, "unknown");
+  assert.doesNotMatch(`${unconfirmed.message} ${unconfirmed.lastError ?? ""}`, /上流/);
+
+  // ハートビートが途絶えたまま残った stallScope では、上流不調と言い続けない。
+  const old = new Date(Date.now() - 10 * 60_000).toISOString();
+  const leftover = appviewDeliveryLagPart({
+    at: old,
+    lastOkAt: old,
+    detail: { pendingBotWrites: 1, oldestPendingMs: 6 * 60_000, stallScope: "bot-only" },
+  });
+  assert.doesNotMatch(leftover.lastError ?? "", /上流/);
+});

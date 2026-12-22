@@ -289,6 +289,12 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 しか無いので、再起動後に bot の書き込みの到着を確かめるまでは、ヘルスの「AppView 配送遅延」を
 unknown にする（degraded には入れない）。
 
+他の利用者の commit は届いている（最後の受信から300秒以内で、その time_us が遅れている目印の
+取り込み依頼より後）のに bot の書き込みだけが届かないときは、`stallScope: "bot-only"` として
+ハートビートを送り続け、ヘルスでは indexer ではなく「上流（Jetstream）不調」と出す。
+2026-12-22〜23 は PDS → relay は正常で、Jetstream が botたんの repo の分だけを出していなかった。
+他の利用者の分も途絶えているとき（`all`）は従来どおり失敗として書く。
+
 返信ジョブ（`nagi_bot_reply_jobs`）は nagi_bot_server の Jetstream と AppView の取り込みの
 両方が積む。積むかどうかの判定は `decideNagiReplyJob`（bot-runtime）の1か所に置き、
 片方だけ条件を変えないこと。
