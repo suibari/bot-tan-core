@@ -178,6 +178,25 @@ function originSentences(origin: PartsOrigin): LangText[] {
   return forms.map(([titleJa, nameJa, titleEn, nameEn]) => ({ ja: ja(titleJa, nameJa), en: en(titleEn, nameEn) }));
 }
 
+/**
+ * 元ネタの文が言うことを、ほかの文がもう言っているか（:trap_card: で「遊戯王の罠カードのアイコンだよ。」と
+ * 「『遊戯王』が元ネタだよ。」が並んだ）。元ネタの文が足すのが名前だけのときに限る。種類（セリフ・キャラクターなど）を
+ * 足す文は、名前が出ていても残す。名前は、日本語・英語のどちらの書き方で出ていてもよい（遊戯王 / Yu-Gi-Oh!）。
+ * note は運営が書いた元ネタ欄。名前を取り出せず、その文をそのまま元ネタの文にするときに見る。
+ */
+export function originAlreadyTold(origin: PartsOrigin, text: string, note = ""): boolean {
+  if (!origin.hasOrigin || originKind(origin)) return false;
+  const told = normalizeForMatch(text);
+  const mentioned = (name: string | undefined) => {
+    const key = normalizeForMatch(cleanName(name).replace(/[《》]/g, ""));
+    return [...key].length >= 2 && told.includes(key);
+  };
+  const work = origin.works.find((item) => item.requested) ?? origin.works[0];
+  const named = [work, origin.people[0]].filter((item): item is PartsName => Boolean(item));
+  if (named.length) return named.every((item) => mentioned(item.ja) || mentioned(item.en));
+  return Boolean(origin.byOperator) && mentioned(note.replace(/^\s*(?:元ネタ|由来)\s*(?:は|[:：])\s*、?/, ""));
+}
+
 /** 元ネタの文だけを見るとき。書けるものが無ければ空。 */
 export function originSentence(origin: PartsOrigin): LangText {
   const forms = originSentences(origin);
@@ -386,8 +405,8 @@ export type Composition = {
   /** 絵文字の言葉。キャラだけの絵文字のように、言葉が無ければ空。 */
   phrase: string;
   characters?: readonly { ja: string; en: string; introEn: string }[];
-  /** 運営が書いた、書いてある文字と描写。信じて、必ず入れる。 */
-  operator?: { words?: string; description?: string };
+  /** 運営が書いた、書いてある文字と描写。信じて、必ず入れる。origin は元ネタ欄の原文で、重なりを見るためだけに使う。 */
+  operator?: { words?: string; description?: string; origin?: string };
 };
 
 /** 描写の1文が、書けた解説に反映されているとみなす重なり（2文字組）。 */
@@ -409,7 +428,7 @@ export function assembleExplanation(input: Composition): { short: LangText; long
     // 言葉の種類だけの文は、意味に同じことが書いてあれば繰り返さない（「…という意味の若者言葉だよ。若者言葉だよ。」）。
     const said = (text: string) => kind?.role === "word" && text === `${kind.ja}だよ。` && parts.meaning.ja.includes(kind.ja);
     const originForms = forms.map((form) => form[lang]).filter((text) => !said(text));
-    const fill = (head: string, usage: string, stated: string[]) =>
+    const fillWith = (head: string, usage: string, stated: string[], originTexts: string[]) =>
       fit(
         [
           { first: 0, must: true, forms: [head] },
@@ -417,13 +436,23 @@ export function assembleExplanation(input: Composition): { short: LangText; long
           { first: 3, rest: 6, sentences: sentencesOf(parts.meaning[lang], lang) },
           { first: 4, rest: 6, sentences: sentencesOf(usage, lang) },
           origin.byOperator
-            ? { first: 1, must: true, forms: originForms }
-            : { first: 5, forms: originForms },
+            ? { first: 1, must: true, forms: originTexts }
+            : { first: 5, forms: originTexts },
           { first: 7, sentences: version === "long" ? sentencesOf(parts.comment[lang], lang) : [] },
         ],
         lang,
         EXPLANATION_LIMITS[version][lang],
       );
+    // 運営の描写などで元ネタの名前をもう書いていれば、元ネタの文を重ねない。外すと文が入れ替わることがあるので、
+    // 外した後も名前が残っているときだけ外す。
+    const fill = (head: string, usage: string, stated: string[]) => {
+      const told = (pieces: string[]) =>
+        originAlreadyTold(origin, join(pieces.slice(0, 4), lang), input.operator?.origin ?? "");
+      const pieces = fillWith(head, usage, stated, originForms);
+      if (!pieces[4] || !told(pieces)) return pieces;
+      const without = fillWith(head, usage, stated, []);
+      return told(without) ? without : pieces;
+    };
     // 描写は使う場面の部品に書かせる。書けた文に反映されていない文だけ、運営の文をそのまま入れる。
     const build = (head: string, usage: string) => {
       const told = lang === "ja" ? sentencesOf(description, "ja") : [];

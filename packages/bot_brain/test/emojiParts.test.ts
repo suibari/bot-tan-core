@@ -6,6 +6,7 @@ import {
   EXPLANATION_LIMITS,
   filterParts,
   meaningNote,
+  originAlreadyTold,
   originSentence,
   statedOrigin,
   stripUnsafe,
@@ -337,6 +338,126 @@ test("運営の記入が長くても上限を守り、切ってでも入れる",
     for (const lang of ["ja", "en"] as const) assert.ok([...text[lang]].length <= EXPLANATION_LIMITS[version][lang], text[lang]);
   assert.match(short.ja, /^全肯定botたんの「全肯定！」の絵文字だよ。/);
   assert.match(short.ja, /元ネタは、あ+/);
+});
+
+// :trap_card: の運営指定（2026-12-22 の指摘）。絵柄・使う場面にもう作品名が入っている。
+const TRAP_DESCRIPTION = "遊戯王の罠カードのアイコン。誰かに罠を仕掛けたいときや、お邪魔したいときに使う";
+const TRAP_ORIGIN: PartsOrigin = {
+  ...NONE,
+  hasOrigin: true,
+  works: [{ ja: "遊戯王", en: "Yu-Gi-Oh!", requested: true }],
+  byOperator: statedOrigin("遊戯王", ""),
+};
+const TRAP_PARTS = made({
+  meaning: { ja: "相手に罠を仕掛けたことを表す絵文字だよ。", en: "It shows you've set a trap for someone." },
+  usage: { ja: "友だちにちょっかいを出したいときに使ってね。", en: "Use it when you want to tease a friend, like a Yu-Gi-Oh! trap card." },
+  comment: { ja: "わたしも仕掛けてみたいな！", en: "I want to set one too!" },
+});
+const count = (text: string, word: RegExp) => text.match(new RegExp(word, "g"))?.length ?? 0;
+
+test("絵柄・使う場面に元ネタの作品名がもう入っていれば、元ネタの文を重ねない（:trap_card:）", () => {
+  const { short, long } = assembleExplanation({
+    origin: TRAP_ORIGIN,
+    parts: TRAP_PARTS,
+    phrase: "",
+    operator: { description: TRAP_DESCRIPTION, origin: "遊戯王" },
+  });
+  for (const text of [short.ja, long.ja]) {
+    assert.match(text, /遊戯王の罠カードのアイコンだよ。/);
+    assert.equal(count(text, /遊戯王/), 1, text);
+    assert.doesNotMatch(text, /元ネタ/);
+  }
+  // 英語は作品名の書き方が違っても（遊戯王 / Yu-Gi-Oh!）、使う場面で言っていれば重ねない。
+  for (const text of [short.en, long.en]) {
+    assert.equal(count(text, /Yu-?Gi-?Oh/i), 1, text);
+    assert.doesNotMatch(text, /comes from/);
+  }
+  // 記号や空白を省いた書き方（Yugioh）でも同じ。
+  const loose = made({ ...TRAP_PARTS, usage: { ...TRAP_PARTS.usage, en: "Use it like a Yugioh trap card to tease a friend." } });
+  assert.doesNotMatch(
+    assembleExplanation({ origin: TRAP_ORIGIN, parts: loose, phrase: "", operator: { description: TRAP_DESCRIPTION } }).short.en,
+    /comes from/,
+  );
+});
+
+test("作品名を英語の文で言っていなければ、英語だけ元ネタの文を残す", () => {
+  const parts = made({ ...TRAP_PARTS, usage: { ...TRAP_PARTS.usage, en: "Use it when you want to tease a friend." } });
+  const { short } = assembleExplanation({ origin: TRAP_ORIGIN, parts, phrase: "", operator: { description: TRAP_DESCRIPTION } });
+  assert.equal(count(short.ja, /遊戯王/), 1, short.ja);
+  assert.match(short.en, /It comes from Yu-Gi-Oh!/);
+});
+
+test("絵柄・使う場面に作品名が無ければ、これまでどおり元ネタの文を入れる", () => {
+  const description = "罠カードのアイコン。誰かに罠を仕掛けたいときや、お邪魔したいときに使う";
+  const parts = made({ ...TRAP_PARTS, usage: { ...TRAP_PARTS.usage, en: "Use it when you want to tease a friend." } });
+  const { short, long } = assembleExplanation({ origin: TRAP_ORIGIN, parts, phrase: "", operator: { description, origin: "遊戯王" } });
+  for (const text of [short.ja, long.ja]) assert.match(text, /『遊戯王』が元ネタだよ。/);
+  for (const text of [short.en, long.en]) assert.match(text, /It comes from Yu-Gi-Oh!/);
+  // 描写が無いときも同じ。
+  assert.match(assembleExplanation({ origin: TRAP_ORIGIN, parts, phrase: "" }).short.ja, /『遊戯王』が元ネタだよ。/);
+});
+
+test("元ネタの文が種類（セリフなど）を足すときは、作品名が出ていても残す", () => {
+  const { short } = assembleExplanation({
+    origin: { ...TRAP_ORIGIN, kindJa: "決めゼリフ", byOperator: statedOrigin("遊戯王の決めゼリフ", "") },
+    parts: TRAP_PARTS,
+    phrase: "",
+    operator: { description: TRAP_DESCRIPTION },
+  });
+  assert.match(short.ja, /『遊戯王』の決めゼリフだよ。/);
+  assert.match(short.en, /It's a signature line from Yu-Gi-Oh!/);
+});
+
+test("名前を取り出せなかった運営の元ネタも、書き方の違い（括弧・前置き・空白）を除いて重なりを見る", () => {
+  const origin: PartsOrigin = { ...NONE, hasOrigin: true };
+  for (const note of ["遊戯王", "「遊戯王」", "《遊戯王》", " 遊戯王。 ", "元ネタは遊戯王", "元ネタ：遊☆戯☆王"]) {
+    const { short } = assembleExplanation({
+      origin: { ...origin, byOperator: statedOrigin(note, "") },
+      parts: TRAP_PARTS,
+      phrase: "",
+      operator: { description: TRAP_DESCRIPTION, origin: note },
+    });
+    assert.doesNotMatch(short.ja, /元ネタ/, note);
+  }
+  // 描写に無いことまで書いた元ネタは残す。原文が渡されなければ、重なりは分からないので残す。
+  for (const [note, given] of [["遊戯王のアニメ版", "遊戯王のアニメ版"], ["遊戯王", undefined]] as const) {
+    const { short } = assembleExplanation({
+      origin: { ...origin, byOperator: statedOrigin(note, "") },
+      parts: TRAP_PARTS,
+      phrase: "",
+      operator: { description: TRAP_DESCRIPTION, ...(given ? { origin: given } : {}) },
+    });
+    assert.match(short.ja, /元ネタは、/, note);
+  }
+});
+
+test("1文字の名前や空の元ネタでは、重なりとみなさない", () => {
+  assert.equal(originAlreadyTold({ ...NONE, hasOrigin: true, works: [{ ja: "王" }] }, "遊戯王の罠カード"), false);
+  assert.equal(originAlreadyTold({ ...NONE, hasOrigin: true, byOperator: statedOrigin("「」", "") }, "遊戯王", "「」"), false);
+  assert.equal(originAlreadyTold({ ...NONE, hasOrigin: true, byOperator: statedOrigin("  ", "") }, "遊戯王", "  "), false);
+  assert.equal(originAlreadyTold(NONE, "遊戯王"), false);
+  assert.equal(originAlreadyTold(TRAP_ORIGIN, "遊☆戯☆王のカード"), true);
+});
+
+test("運営が元ネタに書いた作品名が描写にあれば、書いた解説にも元ネタの文を重ねない", async (t) => {
+  mockOllama(t, [
+    {
+      characters: [],
+      meaning_ja: TRAP_PARTS.meaning.ja,
+      meaning_en: TRAP_PARTS.meaning.en,
+      usage_ja: "遊戯王の罠カードのアイコンで、友だちにちょっかいを出したいときに使ってね。",
+      usage_en: "It's a Yu-Gi-Oh! trap card icon. Use it when you want to tease a friend.",
+      comment_ja: TRAP_PARTS.comment.ja,
+      comment_en: TRAP_PARTS.comment.en,
+    },
+  ]);
+  const origin: EmojiOrigin = { ...ORIGIN, works: [{ ja: "遊戯王", en: "Yu-Gi-Oh!", evidence: [], requested: true }], byOperator: statedOrigin("遊戯王", "") };
+  const result = await write(origin, "", { name: ":trap_card:", hint: "遊戯王", description: TRAP_DESCRIPTION });
+  for (const lang of ["ja", "en"] as const)
+    for (const text of [result.short[lang], result.long[lang]]) {
+      assert.equal(count(text, lang === "ja" ? /遊戯王/ : /Yu-Gi-Oh/), 1, text);
+      assert.doesNotMatch(text, /元ネタ|comes from/);
+    }
 });
 
 test("形が壊れたときと、意味・使う場面が欠けたときだけ1回やり直し、書けた欄を合わせて組み立てる", async (t) => {
