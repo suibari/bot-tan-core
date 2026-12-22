@@ -6,6 +6,7 @@ import { UserInfoGemini } from "../types.js";
 import { getFullDateAndTimeString, getRandomItems, getWhatDay } from "../util/common.js";
 export { getCurrentEventSet } from "./functions.js";
 export * from "./aiRoutes.js";
+export * from "./careClassification.js";
 export * from "./aiRetryLadder.js";
 export * from "./ollamaBudget.js";
 export * from "./loopbackUrl.js";

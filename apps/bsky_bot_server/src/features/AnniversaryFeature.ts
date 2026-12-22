@@ -11,7 +11,7 @@ import { GeminiResponseResult, Holiday, UserInfoGemini } from "@bsky-affirmative
 import { checkAndSendRoomInvitation } from "../bsky/roomInvitation.js";
 import { agent } from "../bsky/agent.js";
 import { dateForHoliday, parseMonthDay, toMonthDayIso } from "@bsky-affirmative-bot/shared-configs";
-import { generateAnniversary } from "@bsky-affirmative-bot/bot-brain";
+import { generateAnniversary, pickLastYearPost } from "@bsky-affirmative-bot/bot-brain";
 import { generateOmikuji } from "@bsky-affirmative-bot/bot-brain";
 import { getConcatAuthorFeed } from "../bsky/getConcatAuthorFeed.js";
 import type { AnniversaryRequest } from "./featureIntent.js";
@@ -270,8 +270,8 @@ export class AnniversaryFeature implements BotFeature {
             until: until.toISOString(),
             author: userinfo.follower.did,
         })
-        // リプライではないポストを優先して選ぶ。なければ最初のポスト（リプライ）を選ぶ
-        const selectedPost = response.data.posts.find(post => !(post.record as PostRecord).reply) || response.data.posts[0];
+        // リプライではないポストを優先して選ぶ。つらい話の投稿は、お祝いに引用しない（#366）
+        const selectedPost = pickLastYearPost(response.data.posts, (post) => post.record as PostRecord);
 
         const embedTo = selectedPost ? {
             uri: selectedPost.uri,
