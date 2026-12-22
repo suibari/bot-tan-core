@@ -124,8 +124,9 @@ Ollama や二次確認用の生成モデルは呼ばない。失敗時の再試�
   同じ cid なら判定を保つ。Discord の「解除」は判定待ちへ戻し、ワーカーが上書きを見て allow にする。
 - 利用者の通報は `createReport` の `subject.emojiComment` で受ける。見えているコメントだけを受け付け、
   通報だけでは隠さない。運営は Discord の通知の「コメントを全体非表示」で隠し、「元に戻す」で戻す。
-- 運営の非表示は `nagi.emoji_comment_operator_actions` に置く（`operator_actions` の CHECK 制約は
-  drizzle-kit push で中身の違いが反映されないため、#350 の移行まで別の表にしている）。
+- 運営の非表示は、ほかの全体措置と同じ `nagi.operator_actions` に `target_type = 'emoji_comment'`・
+  `action = 'hide'` で置く。CHECK 制約の中身は drizzle-kit push では反映されないため、本番では
+  オーナーが手で張り替える（#386・PR #391 本文の SQL。0111 の未反映分もあわせて寄せる）。
 - 表示してよいかは `visibleEmojiComment`（`queries/emojiComments.ts`）の1か所で決める。
 
 ## 運用上の線引きと、まだ実装していないこと

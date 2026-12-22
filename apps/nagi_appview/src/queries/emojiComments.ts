@@ -1,9 +1,9 @@
 import {
   db,
-  nagiEmojiCommentOperatorActions,
   nagiEmojiComments,
   nagiEmojis,
   nagiMutes,
+  nagiOperatorActions,
   nagiTranslations,
 } from "@bsky-affirmative-bot/database";
 import {
@@ -64,8 +64,14 @@ export function visibleEmojiComment(viewerDid?: string): SQL {
     notExists(
       db
         .select({ one: sql`1` })
-        .from(nagiEmojiCommentOperatorActions)
-        .where(eq(nagiEmojiCommentOperatorActions.uri, nagiEmojiComments.uri)),
+        .from(nagiOperatorActions)
+        .where(
+          and(
+            eq(nagiOperatorActions.targetType, "emoji_comment"),
+            eq(nagiOperatorActions.action, "hide"),
+            eq(nagiOperatorActions.targetKey, nagiEmojiComments.uri),
+          ),
+        ),
     ),
     exists(
       db

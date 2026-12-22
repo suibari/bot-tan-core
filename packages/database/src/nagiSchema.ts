@@ -1333,7 +1333,13 @@ export const nagiMutes = nagiSchema.table(
  * - emoji: Bluemoji の URI。hide（全体非表示）。
  * - emoji_author: 絵文字の作者の DID。hide（既存・今後の絵文字すべてを全体非表示）。
  *   全体非表示にする前の記録は exclude のまま残ることがあり、同じ扱いにする。
- * 投稿と絵文字は URI に結び付け、編集されても外れない。元に戻すと行を消す。
+ * - emoji_comment: えもじずかんのコメントの URI。hide（全体非表示、#386）。
+ * 投稿・絵文字・コメントは URI に結び付け、編集されても外れない。元に戻すと行を消す。
+ * コメントの行とは独立していて、コメントの行が消えて取り込み直されても措置は残る。
+ *
+ * CHECK 制約の中身の違いは drizzle-kit push では反映されない（#350）。
+ * emoji_comment を足した定義と、0111 の emoji_author hide は、本番ではオーナーが
+ * 手で CHECK を張り替える（PR #391 本文の SQL。#350 へ吸収する記録）。
  */
 export const nagiOperatorActions = nagiSchema.table(
   "operator_actions",
@@ -1352,7 +1358,7 @@ export const nagiOperatorActions = nagiSchema.table(
     check(
       "nagi_operator_actions_target_check",
       sql`(${t.targetType} = 'post' AND ${t.action} IN ('blur', 'hide'))
-        OR (${t.targetType} IN ('reaction', 'emoji') AND ${t.action} = 'hide')
+        OR (${t.targetType} IN ('reaction', 'emoji', 'emoji_comment') AND ${t.action} = 'hide')
         OR (${t.targetType} = 'emoji_author' AND ${t.action} IN ('hide', 'exclude'))`,
     ),
   ],
@@ -1417,30 +1423,6 @@ export const nagiEmojiComments = nagiSchema.table(
       .on(t.indexedAt)
       .where(sql`${t.moderationVersion} is null`),
   ],
-);
-
-/**
- * 運営がえもじずかんのコメントを全体非表示にした記録（Discord の通報通知のボタン、7.6節）。
- *
- * 種類としては operator_actions の target_type に `emoji_comment` を足すのが自然だが、
- * あちらの CHECK 制約は drizzle-kit push では中身の違いが反映されない（本番は 0111 の CHECK も
- * 未反映のまま、#350）。push だけで本番に効かせるため、追加だけで済む別の表に置く。
- * operator_actions と同じく URI に結び付け、編集されても外れない。元に戻すと行を消す。
- * コメントの行とは独立していて、コメントの行が消えて取り込み直されても措置は残る。
- */
-export const nagiEmojiCommentOperatorActions = nagiSchema.table(
-  "emoji_comment_operator_actions",
-  {
-    /** コメントの URI。 */
-    uri: text("uri").primaryKey(),
-    /** いまは hide だけ。 */
-    action: text("action").notNull(),
-    /** Discord で押した人。`tag (id)` 形式。 */
-    actor: text("actor").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
-  },
 );
 
 /**

@@ -52,7 +52,7 @@ let seq = 0;
 beforeEach(async () => {
   if (!testUrl) return;
   resetReportRateLimit();
-  await client`truncate nagi.emoji_comments, nagi.emoji_comment_operator_actions, nagi.emojis,
+  await client`truncate nagi.emoji_comments, nagi.operator_actions, nagi.emojis,
     nagi.registrations, nagi.actors, nagi.mutes, nagi.translations, nagi.moderation_decisions`;
   for (const person of [writer, maker, viewer]) {
     await client`insert into nagi.registrations (did, terms_version) values (${person}, 'test')`;
@@ -328,8 +328,9 @@ test("退会で本人のコメントと、本人の絵文字へのコメント�
   assert.equal(await row(commentUri(viewer, "l3")), undefined, "本人の絵文字へのもの");
   assert.ok(await row(commentUri(viewer, "l2")), "ほかの人の絵文字への、ほかの人のコメントは残す");
   // 運営の非表示は残す（PDS に残ったレコードを登録し直して取り込み直しても、非表示が外れない）。
-  const [hide] = await client`select uri from nagi.emoji_comment_operator_actions`;
-  assert.equal(hide?.uri, commentUri(writer, "l1"));
+  const [hide] = await client`select target_key from nagi.operator_actions
+    where target_type = 'emoji_comment' and action = 'hide'`;
+  assert.equal(hide?.target_key, commentUri(writer, "l1"));
 });
 
 test("運営の非表示（emoji_comment）で隠れ、元に戻すとまた出る", { skip }, async () => {
@@ -345,8 +346,13 @@ test("運営の非表示（emoji_comment）で隠れ、元に戻すとまた出�
   });
   await recordOperatorAction(input);
   assert.deepEqual(await visibleUris(), []);
-  // 投稿用の operator_actions には書かない（CHECK 制約に emoji_comment が無い）。
-  assert.equal((await client`select * from nagi.operator_actions`).length, 0);
+  // ほかの全体措置と同じ operator_actions に、種類 emoji_comment で書く。
+  const actions = await client`select target_type, target_key, action, actor
+    from nagi.operator_actions`;
+  assert.deepEqual(
+    actions.map((row) => ({ ...row })),
+    [{ target_type: "emoji_comment", target_key: uri, action: "hide", actor: "tester (1)" }],
+  );
   assert.equal(await revertOperatorAction("emoji_comment", uri), true);
   assert.deepEqual(await visibleUris(), [uri]);
   assert.equal(await revertOperatorAction("emoji_comment", uri), false);
