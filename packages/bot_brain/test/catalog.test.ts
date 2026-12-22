@@ -51,6 +51,28 @@ test("同じサービスへの送信は直列にして間隔を空け、同じUR
   assert.equal(starts[1]! - starts[0]!, 3_000);
 });
 
+test("カタログはリダイレクトを拒否し、申告サイズと実際の本文を制限する", async () => {
+  const { request } = fixture();
+  const url = "https://itunes.apple.com/search?term=test";
+  await assert.rejects(request("search.song", url, async (_url, init) => {
+    assert.equal(init?.redirect, "error");
+    return new Response(null, { status: 302, headers: { Location: "https://example.test/" } });
+  }), /HTTP 302/);
+  await assert.rejects(request("search.song", url, async () => json({}, {
+    headers: { "Content-Length": "1000001" },
+  })), /exceeds the byte limit/);
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(600_000));
+      controller.enqueue(new Uint8Array(400_001));
+    },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(request("search.song", url, async () => new Response(body)), /exceeds the byte limit/);
+  assert.equal(cancelled, true);
+});
+
 test("レート制限（403/429）は待機に入り、その間の送信は通信しない", async () => {
   const f = fixture();
   let calls = 0;
@@ -65,6 +87,13 @@ test("レート制限（403/429）は待機に入り、その間の送信は通�
   f.advance(120_000);
   await f.request("search.song", "https://x.test/3", fetchImpl);
   assert.equal(calls, 2);
+});
+
+test("カタログの Retry-After は最大7日まで適用する", async () => {
+  const f = fixture();
+  await assert.rejects(f.request("search.song", "https://itunes.apple.com/search", async () =>
+    new Response(null, { status: 429, headers: { "Retry-After": "999999999999" } })),
+  (error: unknown) => error instanceof CatalogRateLimitError && error.retryAt === f.now() + 604_800_000);
 });
 
 test("連続した失敗で遮断し、開始と解除を1行ずつだけ記録する", async () => {
@@ -187,6 +216,25 @@ test("Deezer の検索結果を整形し、ジャケットは最大サイズを�
     ] }),
   });
   assert.deepEqual(tracks, [{ title: "Lemon", artist: "米津玄師", rank: 1, album: "Lemon", imageUrl: "https://cdn-images.dzcdn.net/xl.jpg" }]);
+});
+
+test("応答の不正な項目を除き、要求件数までを処理する", async () => {
+  const options = { limit: 2 };
+  const results = await Promise.all([
+    searchItunesSongs("Track", { ...options, fetchImpl: async () => json({ results: [
+      null, { trackName: "Track", artistName: "Artist", collectionName: 42 }, { trackName: "Extra", artistName: "Artist" },
+    ] }) }),
+    getItunesTopSongs(29, { ...options, fetchImpl: async () => json({ feed: { entry: [
+      { "im:name": { label: 42 } },
+      { "im:name": { label: "Track" }, "im:artist": { label: "Artist" }, "im:image": {} },
+      { "im:name": { label: "Extra" }, "im:artist": { label: "Artist" } },
+    ] } }) }),
+    searchDeezerTracks("Track", { ...options, fetchImpl: async () => json({ data: [
+      { title: "Track", artist: { name: false } }, { title: "Track", artist: { name: "Artist" }, album: { title: [] } },
+      { title: "Extra", artist: { name: "Artist" } },
+    ] }) }),
+  ]);
+  for (const tracks of results) assert.deepEqual(tracks, [{ title: "Track", artist: "Artist", rank: 2 }]);
 });
 
 const item = (title: string, artist: string, imageUrl: string, extra: Partial<CatalogTrack> = {}): CatalogTrack =>
