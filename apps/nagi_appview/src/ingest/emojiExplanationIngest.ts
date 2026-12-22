@@ -9,6 +9,7 @@ import { config } from "../config.js";
 import { suggestableEmoji } from "../services/emoji.js";
 import { appendExplanationHistory } from "../services/emojiExplanationRecords.js";
 import { emojiExplanationSource } from "../services/emojiExplanationSource.js";
+import { STALE_EMOJI_EMBEDDING } from "../services/emojiSearchText.js";
 
 /**
  * botたんの解説レコード（com.suibari.nagi.emojiExplanation）の取り込み（#385、docs/emoji-explanation-records.md 5節）。
@@ -36,10 +37,14 @@ export type EmojiExplanationRecord = {
 };
 
 /**
- * 公開の解説の文が変わった（空になったときも含む）。#380 の解説の埋め込みは、ここで空に戻して作り直させる。
- * 接続は #380 側で行う（2026-12-22 オーナー決定）。いまは何もしない。
+ * 公開の解説の文が変わった（空になったときも含む）。埋め込み文の材料は公開の列の解説の
+ * 短い版（#380）なので、埋め込みは消さずに版だけを古くし、EmbeddingWorker に作り直させる
+ * （作り直すまでは前の埋め込みで意味検索に出続ける）。公開の列を書いたのと同じ
+ * トランザクションで呼ぶこと。
  */
-export async function onExplanationTextChanged(_tx: Tx, _emojiUri: string): Promise<void> {}
+export async function onExplanationTextChanged(tx: Tx, emojiUri: string): Promise<void> {
+  await tx.update(nagiEmojis).set({ ...STALE_EMOJI_EMBEDDING }).where(eq(nagiEmojis.uri, emojiUri));
+}
 
 const sameText = (
   a: { shortJa: string | null; shortEn: string | null; longJa: string | null; longEn: string | null },

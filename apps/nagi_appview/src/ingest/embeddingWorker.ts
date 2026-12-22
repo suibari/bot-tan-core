@@ -11,8 +11,8 @@ import {
   nagiProfiles,
   nagiUnicodeEmojis,
 } from "@bsky-affirmative-bot/database";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
-import { customEmojiEmbedText } from "../services/emojiSearchText.js";
+import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { CUSTOM_EMOJI_EMBED_VERSION, customEmojiEmbedText } from "../services/emojiSearchText.js";
 
 // 一度に埋め込む件数。Ollama へのバッチ入力サイズ兼 DB 更新単位。
 const BATCH_SIZE = 16;
@@ -146,6 +146,9 @@ const sources: EmbedSource[] = [
   {
     // 絵文字検索。EmojiCaptionWorker が search_text を書いた（＝現在の cid を読み終えた）行だけ。
     // 読み取り前に名前だけで埋めると、読み取り後に作り直す分だけ二度手間になる。
+    //
+    // 埋め込みの無い行を先に、版の古い行（解説の公開・取り下げ、埋め込み文の組み立て方の変更）を後に。
+    // 版の古い行は embedding を残したまま作り直すので、作り直しの間も意味検索から消えない（#380）。
     name: "emojis",
     async fetchBatch(limit) {
       const rows = await db
@@ -155,29 +158,41 @@ const sources: EmbedSource[] = [
           name: nagiEmojis.name,
           alt: nagiEmojis.alt,
           searchText: nagiEmojis.searchText,
+          explanationCid: nagiEmojis.explanationCid,
+          explanationShortJa: nagiEmojis.explanationShortJa,
+          explanationShortEn: nagiEmojis.explanationShortEn,
         })
         .from(nagiEmojis)
         .where(
           and(
-            isNull(nagiEmojis.embedding),
+            or(
+              isNull(nagiEmojis.embedding),
+              sql`${nagiEmojis.embeddingVersion} is distinct from ${CUSTOM_EMOJI_EMBED_VERSION}::int`,
+            ),
             eq(nagiEmojis.adultOnly, false),
             sql`${nagiEmojis.searchTextCid} = ${nagiEmojis.cid}`,
           ),
         )
-        .orderBy(desc(nagiEmojis.indexedAt))
+        .orderBy(sql`${nagiEmojis.embedding} is null desc`, desc(nagiEmojis.indexedAt))
         .limit(limit);
       return rows.map((r) => ({
         key: `emojis:${r.uri}`,
         text: customEmojiEmbedText(r),
         async save(embedding) {
+          // 埋め込んだ文の材料が、埋め込んでいる間に変わっていないときだけ書く。変わっていれば
+          // 版は古いまま（解説の書き換えなら NULL）なので、次の回に新しい文で作り直す。
           const w = await db
             .update(nagiEmojis)
-            .set({ embedding })
+            .set({ embedding, embeddingVersion: CUSTOM_EMOJI_EMBED_VERSION })
             .where(
               and(
                 eq(nagiEmojis.uri, r.uri),
                 eq(nagiEmojis.cid, r.cid),
+                sql`${nagiEmojis.alt} is not distinct from ${r.alt}`,
                 sql`${nagiEmojis.searchText} is not distinct from ${r.searchText}`,
+                sql`${nagiEmojis.explanationCid} is not distinct from ${r.explanationCid}`,
+                sql`${nagiEmojis.explanationShortJa} is not distinct from ${r.explanationShortJa}`,
+                sql`${nagiEmojis.explanationShortEn} is not distinct from ${r.explanationShortEn}`,
               ),
             )
             .returning({ uri: nagiEmojis.uri });
@@ -221,11 +236,47 @@ const sources: EmbedSource[] = [
 ];
 
 /**
+ * 優先順に、未処理のある最初のエンティティを1バッチ処理する。書き込めた件数を返す。
+ * `only` はテスト用（他のエンティティの表が無い DB で1つだけ回す）。
+ */
+export async function embedPendingBatch(only?: string): Promise<number> {
+  // cooldown 中に選ぶと、送っていない行まで失敗として記録してしまう。
+  if (!isEmbeddingAvailable({ background: true })) return 0;
+  for (const source of sources) {
+    if (only && source.name !== only) continue;
+    // 待たせている行で枠が埋まらないよう、その分だけ多めに取る。
+    const pending = (await source.fetchBatch(BATCH_SIZE + backoff.size()))
+      .filter((p) => !backoff.blocked(p.key))
+      .slice(0, BATCH_SIZE);
+    if (!pending.length) continue;
+
+    const embeddings = await generateEmbeddings(
+      pending.map((p) => p.text),
+      { background: true },
+    );
+    let updated = 0;
+    for (let i = 0; i < pending.length; i++) {
+      const embedding = embeddings[i];
+      if (!embedding) {
+        // Ollama 失敗/未設定。しばらく待たせて、後ろの行を先に進める。
+        backoff.fail(pending[i].key);
+        continue;
+      }
+      backoff.succeed(pending[i].key);
+      if (await pending[i].save(embedding)) updated++;
+    }
+    return updated;
+  }
+  return 0;
+}
+
+/**
  * NL検索(意味検索)用の埋め込みを非同期生成するワーカー。
  *
  * ジョブ表は持たず、各エンティティの `embedding IS NULL`（+未削除）をスキャンする方式。
  * これで「新規（NULL）」「既存バックフィル（NULL）」「編集で NULL リセットされた行」の
- * すべてが同じ経路で処理される。ingest のトランザクション内では Ollama を呼ばない
+ * すべてが同じ経路で処理される。絵文字だけは、埋め込み文の版が古い行も拾う（古い埋め込みを
+ * 残したまま作り直す）。ingest のトランザクション内では Ollama を呼ばない
  * （ロックを長持ちさせないため）ので、本ワーカーが tx 外で肩代わりする。
  *
  * OLLAMA_BASE_URL 未設定なら generateEmbeddings が null を返すだけなので実質 no-op。
@@ -234,36 +285,7 @@ export function startEmbeddingWorker() {
   if (running) return;
   running = true;
 
-  // 優先順に、未処理のある最初のエンティティを1バッチ処理する。
-  const tick = async (): Promise<number> => {
-    // cooldown 中に選ぶと、送っていない行まで失敗として記録してしまう。
-    if (!isEmbeddingAvailable({ background: true })) return 0;
-    for (const source of sources) {
-      // 待たせている行で枠が埋まらないよう、その分だけ多めに取る。
-      const pending = (await source.fetchBatch(BATCH_SIZE + backoff.size()))
-        .filter((p) => !backoff.blocked(p.key))
-        .slice(0, BATCH_SIZE);
-      if (!pending.length) continue;
-
-      const embeddings = await generateEmbeddings(
-        pending.map((p) => p.text),
-        { background: true },
-      );
-      let updated = 0;
-      for (let i = 0; i < pending.length; i++) {
-        const embedding = embeddings[i];
-        if (!embedding) {
-          // Ollama 失敗/未設定。しばらく待たせて、後ろの行を先に進める。
-          backoff.fail(pending[i].key);
-          continue;
-        }
-        backoff.succeed(pending[i].key);
-        if (await pending[i].save(embedding)) updated++;
-      }
-      return updated;
-    }
-    return 0;
-  };
+  const tick = () => embedPendingBatch();
 
   const loop = async () => {
     let processed = 0;

@@ -328,6 +328,9 @@ export const config = {
   // ポストおたすけ。共通 Gemma runner を返信と共有するので、本人1人あたりの回数で絞る。
   postAssistModel: aiModel("OLLAMA_POST_ASSIST"),
   postAssistLimitPerMinute: integer("NAGI_POST_ASSIST_LIMIT_PER_MINUTE", 6, 1, 60),
+  // 文章・ポストからの絵文字の候補（suggestEmojis、#380）。埋め込み1回なので生成より軽いが、
+  // リアクションのパレットを開くたびに呼ばれうるので、本人1人あたりの回数で絞る。
+  emojiSuggestLimitPerMinute: integer("NAGI_EMOJI_SUGGEST_LIMIT_PER_MINUTE", 20, 1, 120),
   // 絵文字の生成（docs/emoji-generation.md）。GPU 機の imggen サイドカーで描く。
   // 未設定なら機能ごと無効（bot の IMAGEGEN_BASE_URL と同じ値を入れる）。
   imagegenUrl: process.env.IMAGEGEN_BASE_URL

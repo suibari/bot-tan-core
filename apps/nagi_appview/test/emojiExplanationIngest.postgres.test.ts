@@ -315,3 +315,35 @@ test("書き込みの日時は型付きの列で渡し、params に Date を残�
     assert.ok(query.params.includes("2026-12-01T00:00:00.000Z"), source);
   }
 });
+
+test("pds: 取り込んで公開の文が変わったときだけ、埋め込みの版を古くする（#380）", { skip: !testUrl }, async () => {
+  const uri = await emoji({ desired: V1 });
+  const version = async () => {
+    const [row] = await client`select embedding_version from nagi.emojis where uri = ${uri}`;
+    return row!.embedding_version;
+  };
+  const current = () => client`update nagi.emojis set embedding_version = 2 where uri = ${uri}`;
+
+  // 公開の列に初めて文が入る。
+  await current();
+  await ingest(uri, V1, { recordCid: "rec1" });
+  assert.equal(await version(), null);
+
+  // 同じ文の取り込み直しでは公開の文は変わらない。
+  await current();
+  await ingest(uri, V1, { recordCid: "rec1" });
+  assert.equal(await version(), 2);
+
+  // 公開したい解説だけを書いても、公開の列はまだ変わらない。
+  await db.update(nagiEmojis).set(explanationWriteSet({ ...V2, cid: "cid", writtenAt: new Date() })).where(eq(nagiEmojis.uri, uri));
+  assert.equal(await version(), 2);
+
+  // 取り込んで公開の文が変わったら作り直させる。
+  await ingest(uri, V2, { recordCid: "rec2" });
+  assert.equal(await version(), null);
+
+  // 削除で公開の列が空になっても作り直させる。
+  await current();
+  await ingestDelete(uri);
+  assert.equal(await version(), null);
+});

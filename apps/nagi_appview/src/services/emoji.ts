@@ -48,6 +48,7 @@ import { operatorHiddenEmojis } from "../queries/reportActions.js";
  */
 const {
   embedding: _embedding,
+  embeddingVersion: _embeddingVersion,
   searchText: _searchText,
   searchTextCid: _searchTextCid,
   explanationShortJa: _explanationShortJa,
@@ -72,6 +73,7 @@ export const emojiColumns = emojiColumnSet;
 export type EmojiRow = Omit<
   typeof nagiEmojis.$inferSelect,
   | "embedding"
+  | "embeddingVersion"
   | "searchText"
   | "searchTextCid"
   | "explanationShortJa"
@@ -423,8 +425,16 @@ async function embedEmojiQuery(q: string): Promise<number[] | null> {
   return embedding;
 }
 
-const vectorParam = (embedding: number[]) =>
+export const vectorParam = (embedding: number[]) =>
   sql`${`[${embedding.join(",")}]`}::vector`;
+
+/** 意味検索の切り方。単語のクエリ（既定）と文章（suggestEmojis）でしきい値を分ける。 */
+export type SemanticCut = { distMax: number; relMargin: number; limit: number };
+const wordCut = (): SemanticCut => ({
+  distMax: embeddingProfile().emojiDistMax,
+  relMargin: embeddingProfile().emojiRelMargin,
+  limit: SEMANTIC_EMOJI_LIMIT,
+});
 
 /** 語彙一致の LIKE パターン。q は正規化済み。 */
 function likePatterns(q: string) {
@@ -553,7 +563,11 @@ async function searchUnicodeLexical(q: string, limit: number) {
     .limit(limit);
 }
 
-async function searchUnicodeSemantic(embedding: number[], exclude: string[]) {
+export async function searchUnicodeSemantic(
+  embedding: number[],
+  exclude: string[],
+  cut: SemanticCut = wordCut(),
+) {
   const distance = sql<number>`(${nagiUnicodeEmojis.embedding} <=> ${vectorParam(embedding)})`.mapWith(
     Number,
   );
@@ -563,15 +577,15 @@ async function searchUnicodeSemantic(embedding: number[], exclude: string[]) {
     .where(
       and(
         isNotNull(nagiUnicodeEmojis.embedding),
-        sql`${distance} < ${embeddingProfile().emojiDistMax}`,
+        sql`${distance} < ${cut.distMax}`,
       ),
     )
     .orderBy(distance)
-    .limit(SEMANTIC_EMOJI_LIMIT + exclude.length);
+    .limit(cut.limit + exclude.length);
   const excluded = new Set(exclude);
-  return relativeCut(rows, (r) => r.distance, embeddingProfile().emojiRelMargin)
+  return relativeCut(rows, (r) => r.distance, cut.relMargin)
     .filter((r) => !excluded.has(r.row.emoji))
-    .slice(0, SEMANTIC_EMOJI_LIMIT);
+    .slice(0, cut.limit);
 }
 
 /**

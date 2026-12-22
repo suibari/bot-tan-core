@@ -1,0 +1,5248 @@
+{
+ "date": "2026-12-22",
+ "model": "qwen3-embedding:0.6b",
+ "emojis": 1215,
+ "explained": 1215,
+ "results": [
+  {
+   "kind": "word-ja",
+   "q": "おめでとう",
+   "before": [
+    {
+     "name": ":omedetou:",
+     "distance": 0.319
+    },
+    {
+     "name": ":8888:",
+     "distance": 0.329
+    },
+    {
+     "name": ":omedeto:",
+     "distance": 0.336
+    },
+    {
+     "name": ":oyaoya:",
+     "distance": 0.344
+    },
+    {
+     "name": ":medetai:",
+     "distance": 0.357
+    },
+    {
+     "name": ":gz:",
+     "distance": 0.37
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.387
+    },
+    {
+     "name": ":blessing:",
+     "distance": 0.389
+    },
+    {
+     "name": ":gz:",
+     "distance": 0.391
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.394
+    }
+   ],
+   "after": [
+    {
+     "name": ":omedetou:",
+     "distance": 0.293
+    },
+    {
+     "name": ":omedeto:",
+     "distance": 0.297
+    },
+    {
+     "name": ":oyaoya:",
+     "distance": 0.302
+    },
+    {
+     "name": ":gz:",
+     "distance": 0.326
+    },
+    {
+     "name": ":gz:",
+     "distance": 0.362
+    },
+    {
+     "name": ":iwai:",
+     "distance": 0.374
+    },
+    {
+     "name": ":akeome:",
+     "distance": 0.385
+    },
+    {
+     "name": ":8888:",
+     "distance": 0.391
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.401
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.403
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "ありがとう",
+   "before": [
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.321
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.334
+    },
+    {
+     "name": ":arigato:",
+     "distance": 0.352
+    },
+    {
+     "name": ":arigatou:",
+     "distance": 0.357
+    },
+    {
+     "name": ":arigatai:",
+     "distance": 0.372
+    },
+    {
+     "name": ":arigatou_gozaimasu:",
+     "distance": 0.378
+    },
+    {
+     "name": ":arigatou:",
+     "distance": 0.384
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.396
+    },
+    {
+     "name": ":kansya_kangeki_ame_allamode:",
+     "distance": 0.421
+    },
+    {
+     "name": ":attouteki_kansha:",
+     "distance": 0.422
+    }
+   ],
+   "after": [
+    {
+     "name": ":arigato:",
+     "distance": 0.331
+    },
+    {
+     "name": ":arigatou:",
+     "distance": 0.335
+    },
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.343
+    },
+    {
+     "name": ":arigatai:",
+     "distance": 0.349
+    },
+    {
+     "name": ":arigatou:",
+     "distance": 0.357
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.361
+    },
+    {
+     "name": ":arigatou_gozaimasu:",
+     "distance": 0.361
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.39
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.406
+    },
+    {
+     "name": ":sankyu:",
+     "distance": 0.413
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "ごめんなさい",
+   "before": [
+    {
+     "name": ":gomen:",
+     "distance": 0.315
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.342
+    },
+    {
+     "name": ":shitsurei:",
+     "distance": 0.358
+    },
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.365
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.371
+    },
+    {
+     "name": ":moushiwake:",
+     "distance": 0.402
+    },
+    {
+     "name": ":sumi:",
+     "distance": 0.415
+    },
+    {
+     "name": ":guuchiku:",
+     "distance": 0.415
+    },
+    {
+     "name": ":yurushite:",
+     "distance": 0.417
+    },
+    {
+     "name": ":yurushite_chonmage:",
+     "distance": 0.432
+    }
+   ],
+   "after": [
+    {
+     "name": ":gomen:",
+     "distance": 0.303
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.335
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.344
+    },
+    {
+     "name": ":moushiwake:",
+     "distance": 0.352
+    },
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.358
+    },
+    {
+     "name": ":yurushite:",
+     "distance": 0.367
+    },
+    {
+     "name": ":sumi:",
+     "distance": 0.38
+    },
+    {
+     "name": ":guuchiku:",
+     "distance": 0.381
+    },
+    {
+     "name": ":shitsurei:",
+     "distance": 0.387
+    },
+    {
+     "name": ":sumanai:",
+     "distance": 0.434
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "がんばれ",
+   "before": [
+    {
+     "name": ":ganbare:",
+     "distance": 0.246
+    },
+    {
+     "name": ":ganbare:",
+     "distance": 0.246
+    },
+    {
+     "name": ":ganbattane:",
+     "distance": 0.321
+    },
+    {
+     "name": ":yaremasu:",
+     "distance": 0.397
+    },
+    {
+     "name": ":ganbarunba:",
+     "distance": 0.44
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.44
+    },
+    {
+     "name": ":ikemasu:",
+     "distance": 0.441
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.442
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.445
+    },
+    {
+     "name": ":yattemiso:",
+     "distance": 0.458
+    }
+   ],
+   "after": [
+    {
+     "name": ":ganbare:",
+     "distance": 0.242
+    },
+    {
+     "name": ":ganbare:",
+     "distance": 0.27
+    },
+    {
+     "name": ":ganbattane:",
+     "distance": 0.334
+    },
+    {
+     "name": ":yaremasu:",
+     "distance": 0.397
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.405
+    },
+    {
+     "name": ":ganbaroo:",
+     "distance": 0.409
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.413
+    },
+    {
+     "name": ":ikemasu:",
+     "distance": 0.426
+    },
+    {
+     "name": ":ga:",
+     "distance": 0.426
+    },
+    {
+     "name": ":ganbarunba:",
+     "distance": 0.427
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "ねむい",
+   "before": [
+    {
+     "name": ":nemui:",
+     "distance": 0.267
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.395
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.411
+    },
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.432
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.443
+    },
+    {
+     "name": ":shizukani:",
+     "distance": 0.457
+    },
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.472
+    },
+    {
+     "name": ":ne:",
+     "distance": 0.481
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.484
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.487
+    }
+   ],
+   "after": [
+    {
+     "name": ":nemui:",
+     "distance": 0.288
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.378
+    },
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.426
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.434
+    },
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.451
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.461
+    },
+    {
+     "name": ":ikken_rakuchaku:",
+     "distance": 0.466
+    },
+    {
+     "name": ":ne:",
+     "distance": 0.475
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.476
+    },
+    {
+     "name": ":shizukani:",
+     "distance": 0.477
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "おつかれ",
+   "before": [
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.431
+    },
+    {
+     "name": ":otsu:",
+     "distance": 0.442
+    },
+    {
+     "name": ":yoroshiku_onegaishimaaaaasu:",
+     "distance": 0.449
+    },
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.452
+    },
+    {
+     "name": ":emoji_2612180915:",
+     "distance": 0.458
+    },
+    {
+     "name": ":emoji_2611150053:",
+     "distance": 0.466
+    },
+    {
+     "name": ":omachi_kudasai:",
+     "distance": 0.468
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.472
+    },
+    {
+     "name": ":maji_tasukaru:",
+     "distance": 0.475
+    },
+    {
+     "name": ":8888:",
+     "distance": 0.475
+    }
+   ],
+   "after": [
+    {
+     "name": ":okkee:",
+     "distance": 0.411
+    },
+    {
+     "name": ":otsu:",
+     "distance": 0.419
+    },
+    {
+     "name": ":yoroshiku_onegaishimaaaaasu:",
+     "distance": 0.433
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.44
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.441
+    },
+    {
+     "name": ":osaki:",
+     "distance": 0.442
+    },
+    {
+     "name": ":yoroshiku_onegaishimasu:",
+     "distance": 0.442
+    },
+    {
+     "name": ":osewa:",
+     "distance": 0.451
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.451
+    },
+    {
+     "name": ":Telerico_bot_tan:",
+     "distance": 0.452
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "かなしい",
+   "before": [
+    {
+     "name": ":kanashii:",
+     "distance": 0.261
+    },
+    {
+     "name": ":kanashii:",
+     "distance": 0.267
+    },
+    {
+     "name": ":oshii:",
+     "distance": 0.437
+    },
+    {
+     "name": ":tanoshii:",
+     "distance": 0.438
+    },
+    {
+     "name": ":nante_iukana:",
+     "distance": 0.456
+    },
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.459
+    },
+    {
+     "name": ":kawaisou_ni:",
+     "distance": 0.467
+    },
+    {
+     "name": ":pien:",
+     "distance": 0.476
+    },
+    {
+     "name": ":kashikoi:",
+     "distance": 0.485
+    },
+    {
+     "name": ":yasashii_sekai:",
+     "distance": 0.493
+    }
+   ],
+   "after": [
+    {
+     "name": ":kanashii:",
+     "distance": 0.252
+    },
+    {
+     "name": ":kanashii:",
+     "distance": 0.276
+    },
+    {
+     "name": ":tanoshii:",
+     "distance": 0.419
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.438
+    },
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.441
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.452
+    },
+    {
+     "name": ":kawaii:",
+     "distance": 0.461
+    },
+    {
+     "name": ":iinaa:",
+     "distance": 0.469
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.478
+    },
+    {
+     "name": ":mimo_futa_mo_nai:",
+     "distance": 0.479
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "怒り",
+   "before": [
+    {
+     "name": ":bakuhatsu_shiro:",
+     "distance": 0.352
+    },
+    {
+     "name": ":nero:",
+     "distance": 0.362
+    },
+    {
+     "name": ":gekiokopunpunmaru:",
+     "distance": 0.376
+    },
+    {
+     "name": ":oko:",
+     "distance": 0.385
+    },
+    {
+     "name": ":kayou:",
+     "distance": 0.387
+    },
+    {
+     "name": ":shugo_deka:",
+     "distance": 0.405
+    },
+    {
+     "name": ":baigaeshi_da:",
+     "distance": 0.421
+    },
+    {
+     "name": ":emoji_2611122224:",
+     "distance": 0.44
+    },
+    {
+     "name": ":oni:",
+     "distance": 0.443
+    },
+    {
+     "name": ":berserker_soul:",
+     "distance": 0.448
+    }
+   ],
+   "after": [
+    {
+     "name": ":kayou:",
+     "distance": 0.359
+    },
+    {
+     "name": ":gekiokopunpunmaru:",
+     "distance": 0.364
+    },
+    {
+     "name": ":bakuhatsu_shiro:",
+     "distance": 0.379
+    },
+    {
+     "name": ":shugo_deka:",
+     "distance": 0.404
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.404
+    },
+    {
+     "name": ":oko:",
+     "distance": 0.409
+    },
+    {
+     "name": ":berserker_soul:",
+     "distance": 0.42
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.432
+    },
+    {
+     "name": ":emoji_2611122224:",
+     "distance": 0.443
+    },
+    {
+     "name": ":sun_god_of_ra:",
+     "distance": 0.451
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "ねこ",
+   "before": [
+    {
+     "name": ":nekochan:",
+     "distance": 0.384
+    },
+    {
+     "name": ":ne:",
+     "distance": 0.42
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.483
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.494
+    },
+    {
+     "name": ":jeje:",
+     "distance": 0.497
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.498
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.505
+    },
+    {
+     "name": ":nagi_icon:",
+     "distance": 0.511
+    },
+    {
+     "name": ":mengo:",
+     "distance": 0.518
+    },
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.518
+    }
+   ],
+   "after": [
+    {
+     "name": ":nekochan:",
+     "distance": 0.373
+    },
+    {
+     "name": ":ne:",
+     "distance": 0.441
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.444
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.47
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.484
+    },
+    {
+     "name": ":Telerico_bot_tan:",
+     "distance": 0.494
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.495
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.496
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.5
+    },
+    {
+     "name": ":koutei_penguin:",
+     "distance": 0.501
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "おはよう",
+   "before": [
+    {
+     "name": ":ohayou:",
+     "distance": 0.297
+    },
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.318
+    },
+    {
+     "name": ":asa_hayai:",
+     "distance": 0.379
+    },
+    {
+     "name": ":oha_nagi:",
+     "distance": 0.394
+    },
+    {
+     "name": ":konnichiwa:",
+     "distance": 0.465
+    },
+    {
+     "name": ":emoji_2611052307:",
+     "distance": 0.471
+    },
+    {
+     "name": ":yoroshiku:",
+     "distance": 0.48
+    },
+    {
+     "name": ":eichi:",
+     "distance": 0.48
+    },
+    {
+     "name": ":mata_ashita:",
+     "distance": 0.486
+    },
+    {
+     "name": ":hayo:",
+     "distance": 0.492
+    }
+   ],
+   "after": [
+    {
+     "name": ":ohayou:",
+     "distance": 0.285
+    },
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.327
+    },
+    {
+     "name": ":oha_nagi:",
+     "distance": 0.394
+    },
+    {
+     "name": ":asa_hayai:",
+     "distance": 0.395
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.402
+    },
+    {
+     "name": ":ohayougo_xilinx:",
+     "distance": 0.435
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.436
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.436
+    },
+    {
+     "name": ":konnichiwa:",
+     "distance": 0.442
+    },
+    {
+     "name": ":soukitaka:",
+     "distance": 0.461
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "わかる",
+   "before": [
+    {
+     "name": ":wakaru:",
+     "distance": 0.38
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.404
+    },
+    {
+     "name": ":chotto_wakaru:",
+     "distance": 0.404
+    },
+    {
+     "name": ":wakarimi:",
+     "distance": 0.438
+    },
+    {
+     "name": ":wakarimasu:",
+     "distance": 0.44
+    },
+    {
+     "name": ":wakarimi:",
+     "distance": 0.44
+    },
+    {
+     "name": ":owakari_itadaketa:",
+     "distance": 0.441
+    },
+    {
+     "name": ":oke:",
+     "distance": 0.45
+    },
+    {
+     "name": ":ryoukai_desu:",
+     "distance": 0.452
+    },
+    {
+     "name": ":kanzen_rikai:",
+     "distance": 0.453
+    }
+   ],
+   "after": [
+    {
+     "name": ":wakaru:",
+     "distance": 0.377
+    },
+    {
+     "name": ":chotto_wakaru:",
+     "distance": 0.383
+    },
+    {
+     "name": ":wakarimi:",
+     "distance": 0.383
+    },
+    {
+     "name": ":wakarimi:",
+     "distance": 0.391
+    },
+    {
+     "name": ":owakari_itadaketa:",
+     "distance": 0.415
+    },
+    {
+     "name": ":ryoukai:",
+     "distance": 0.419
+    },
+    {
+     "name": ":wakarimasu:",
+     "distance": 0.422
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.425
+    },
+    {
+     "name": ":ryoukai_shimashita:",
+     "distance": 0.431
+    },
+    {
+     "name": ":oke:",
+     "distance": 0.434
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "草",
+   "before": [
+    {
+     "name": ":kusa:",
+     "distance": 0.37
+    },
+    {
+     "name": ":kusa:",
+     "distance": 0.37
+    },
+    {
+     "name": ":ktkr:",
+     "distance": 0.456
+    },
+    {
+     "name": ":jeje:",
+     "distance": 0.467
+    },
+    {
+     "name": ":daisougen:",
+     "distance": 0.47
+    },
+    {
+     "name": ":rofl_2:",
+     "distance": 0.488
+    },
+    {
+     "name": ":rofl_2:",
+     "distance": 0.49
+    },
+    {
+     "name": ":lmao:",
+     "distance": 0.493
+    },
+    {
+     "name": ":lmao:",
+     "distance": 0.493
+    },
+    {
+     "name": ":wwww:",
+     "distance": 0.496
+    }
+   ],
+   "after": [
+    {
+     "name": ":kusa:",
+     "distance": 0.364
+    },
+    {
+     "name": ":kusa:",
+     "distance": 0.404
+    },
+    {
+     "name": ":daisougen:",
+     "distance": 0.418
+    },
+    {
+     "name": ":rofl_2:",
+     "distance": 0.471
+    },
+    {
+     "name": ":rofl_2:",
+     "distance": 0.499
+    },
+    {
+     "name": ":bottan_killerqueen:",
+     "distance": 0.51
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.522
+    },
+    {
+     "name": ":ktkr:",
+     "distance": 0.531
+    },
+    {
+     "name": ":lmao:",
+     "distance": 0.534
+    },
+    {
+     "name": ":jeje:",
+     "distance": 0.536
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "すごい",
+   "before": [
+    {
+     "name": ":sugoi:",
+     "distance": 0.302
+    },
+    {
+     "name": ":sugosou:",
+     "distance": 0.317
+    },
+    {
+     "name": ":sugoi:",
+     "distance": 0.317
+    },
+    {
+     "name": ":sugoizo_kakkoiizo:",
+     "distance": 0.347
+    },
+    {
+     "name": ":shugoi:",
+     "distance": 0.35
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.378
+    },
+    {
+     "name": ":emoji_2612180915:",
+     "distance": 0.397
+    },
+    {
+     "name": ":sugomi:",
+     "distance": 0.417
+    },
+    {
+     "name": ":atsu_sugoi:",
+     "distance": 0.428
+    },
+    {
+     "name": ":erai:",
+     "distance": 0.431
+    }
+   ],
+   "after": [
+    {
+     "name": ":sugosou:",
+     "distance": 0.286
+    },
+    {
+     "name": ":sugoi:",
+     "distance": 0.299
+    },
+    {
+     "name": ":sugoi:",
+     "distance": 0.308
+    },
+    {
+     "name": ":shugoi:",
+     "distance": 0.325
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.343
+    },
+    {
+     "name": ":sugoizo_kakkoiizo:",
+     "distance": 0.367
+    },
+    {
+     "name": ":emoji_2612180915:",
+     "distance": 0.373
+    },
+    {
+     "name": ":sugomi:",
+     "distance": 0.385
+    },
+    {
+     "name": ":atsu_sugoi:",
+     "distance": 0.396
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.401
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "かわいい",
+   "before": [
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.347
+    },
+    {
+     "name": ":kawaii:",
+     "distance": 0.375
+    },
+    {
+     "name": ":sekaiichi_kawaiiyo:",
+     "distance": 0.409
+    },
+    {
+     "name": ":kawaii:",
+     "distance": 0.427
+    },
+    {
+     "name": ":kawaisou_ni:",
+     "distance": 0.437
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.444
+    },
+    {
+     "name": ":jeje:",
+     "distance": 0.46
+    },
+    {
+     "name": ":nagi_icon:",
+     "distance": 0.462
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.465
+    },
+    {
+     "name": ":guukawa:",
+     "distance": 0.468
+    }
+   ],
+   "after": [
+    {
+     "name": ":kawaii:",
+     "distance": 0.321
+    },
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.325
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.371
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.392
+    },
+    {
+     "name": ":sekaiichi_kawaiiyo:",
+     "distance": 0.403
+    },
+    {
+     "name": ":kawaii:",
+     "distance": 0.409
+    },
+    {
+     "name": ":wwww:",
+     "distance": 0.424
+    },
+    {
+     "name": ":moe:",
+     "distance": 0.434
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.438
+    },
+    {
+     "name": ":guukawa:",
+     "distance": 0.442
+    }
+   ]
+  },
+  {
+   "kind": "word-ja",
+   "q": "おやすみ",
+   "before": [
+    {
+     "name": ":nemui:",
+     "distance": 0.353
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.36
+    },
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.366
+    },
+    {
+     "name": ":yasumou:",
+     "distance": 0.391
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.392
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.394
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.398
+    },
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.44
+    },
+    {
+     "name": ":yoyuu_no_yocchan:",
+     "distance": 0.453
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.463
+    }
+   ],
+   "after": [
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.372
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.384
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.39
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.392
+    },
+    {
+     "name": ":yasumou:",
+     "distance": 0.396
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.417
+    },
+    {
+     "name": ":huwahuwa_time:",
+     "distance": 0.451
+    },
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.451
+    },
+    {
+     "name": ":yoyuu_no_yocchan:",
+     "distance": 0.452
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.457
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "congratulations",
+   "before": [
+    {
+     "name": ":8888:",
+     "distance": 0.431
+    },
+    {
+     "name": ":dekita:",
+     "distance": 0.45
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.454
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.457
+    },
+    {
+     "name": ":blessing:",
+     "distance": 0.461
+    },
+    {
+     "name": ":great:",
+     "distance": 0.471
+    },
+    {
+     "name": ":sankyuu_berii_maccho:",
+     "distance": 0.476
+    },
+    {
+     "name": ":kami:",
+     "distance": 0.479
+    },
+    {
+     "name": ":victory_respect:",
+     "distance": 0.49
+    },
+    {
+     "name": ":kanpeki:",
+     "distance": 0.494
+    }
+   ],
+   "after": [
+    {
+     "name": ":oyaoya:",
+     "distance": 0.428
+    },
+    {
+     "name": ":gz:",
+     "distance": 0.432
+    },
+    {
+     "name": ":omedetou:",
+     "distance": 0.452
+    },
+    {
+     "name": ":omedeto:",
+     "distance": 0.456
+    },
+    {
+     "name": ":gz:",
+     "distance": 0.464
+    },
+    {
+     "name": ":iwai:",
+     "distance": 0.464
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.466
+    },
+    {
+     "name": ":great:",
+     "distance": 0.468
+    },
+    {
+     "name": ":sankyuu_berii_maccho:",
+     "distance": 0.468
+    },
+    {
+     "name": ":kitaa:",
+     "distance": 0.477
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "thank you",
+   "before": [
+    {
+     "name": ":thx1:",
+     "distance": 0.411
+    },
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.417
+    },
+    {
+     "name": ":ty:",
+     "distance": 0.427
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.433
+    },
+    {
+     "name": ":ty:",
+     "distance": 0.433
+    },
+    {
+     "name": ":tysm:",
+     "distance": 0.434
+    },
+    {
+     "name": ":tysm:",
+     "distance": 0.434
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.439
+    },
+    {
+     "name": ":kansya_kangeki_ame_allamode:",
+     "distance": 0.445
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.446
+    }
+   ],
+   "after": [
+    {
+     "name": ":sankyuu_berii_maccho:",
+     "distance": 0.387
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.395
+    },
+    {
+     "name": ":ty:",
+     "distance": 0.406
+    },
+    {
+     "name": ":arigatou_gozaimasu:",
+     "distance": 0.41
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.416
+    },
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.424
+    },
+    {
+     "name": ":ty:",
+     "distance": 0.425
+    },
+    {
+     "name": ":tysm:",
+     "distance": 0.426
+    },
+    {
+     "name": ":chouzetsu_kansha:",
+     "distance": 0.428
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.43
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "sorry",
+   "before": [
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.416
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.426
+    },
+    {
+     "name": ":shitsurei:",
+     "distance": 0.431
+    },
+    {
+     "name": ":moushiwake:",
+     "distance": 0.434
+    },
+    {
+     "name": ":yurushite:",
+     "distance": 0.467
+    },
+    {
+     "name": ":gomen:",
+     "distance": 0.469
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.473
+    },
+    {
+     "name": ":sumi:",
+     "distance": 0.481
+    },
+    {
+     "name": ":guuchiku:",
+     "distance": 0.49
+    },
+    {
+     "name": ":yurushite_chonmage:",
+     "distance": 0.498
+    }
+   ],
+   "after": [
+    {
+     "name": ":sumimasen:",
+     "distance": 0.386
+    },
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.391
+    },
+    {
+     "name": ":moushiwake:",
+     "distance": 0.398
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.406
+    },
+    {
+     "name": ":sumi:",
+     "distance": 0.425
+    },
+    {
+     "name": ":yurushite:",
+     "distance": 0.427
+    },
+    {
+     "name": ":guuchiku:",
+     "distance": 0.439
+    },
+    {
+     "name": ":shitsurei:",
+     "distance": 0.455
+    },
+    {
+     "name": ":gomen:",
+     "distance": 0.459
+    },
+    {
+     "name": ":sumanai:",
+     "distance": 0.487
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "good luck",
+   "before": [
+    {
+     "name": ":yokatta:",
+     "distance": 0.472
+    },
+    {
+     "name": ":blessing:",
+     "distance": 0.475
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.481
+    },
+    {
+     "name": ":good:",
+     "distance": 0.486
+    },
+    {
+     "name": ":great:",
+     "distance": 0.487
+    },
+    {
+     "name": ":kitto_umakuiku:",
+     "distance": 0.496
+    },
+    {
+     "name": ":zoushuu_zoueki:",
+     "distance": 0.497
+    },
+    {
+     "name": ":jisshitsu_seikou:",
+     "distance": 0.498
+    },
+    {
+     "name": ":ikemasu:",
+     "distance": 0.504
+    },
+    {
+     "name": ":8888:",
+     "distance": 0.508
+    }
+   ],
+   "after": [
+    {
+     "name": ":yokatta:",
+     "distance": 0.465
+    },
+    {
+     "name": ":bot-tan_praying:",
+     "distance": 0.467
+    },
+    {
+     "name": ":kitto_umakuiku:",
+     "distance": 0.467
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.477
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.48
+    },
+    {
+     "name": ":jisshitsu_seikou:",
+     "distance": 0.484
+    },
+    {
+     "name": ":glhf:",
+     "distance": 0.484
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.486
+    },
+    {
+     "name": ":daijou_bui:",
+     "distance": 0.486
+    },
+    {
+     "name": ":safe:",
+     "distance": 0.488
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "sleepy",
+   "before": [
+    {
+     "name": ":nemui:",
+     "distance": 0.364
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.444
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.451
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.474
+    },
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.483
+    },
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.492
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.507
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.516
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.52
+    },
+    {
+     "name": ":yasumou:",
+     "distance": 0.544
+    }
+   ],
+   "after": [
+    {
+     "name": ":nemui:",
+     "distance": 0.363
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.391
+    },
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.47
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.495
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.495
+    },
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.501
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.508
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.528
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.529
+    },
+    {
+     "name": ":nero:",
+     "distance": 0.533
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "good job",
+   "before": [
+    {
+     "name": ":gj1:",
+     "distance": 0.37
+    },
+    {
+     "name": ":gj_en:",
+     "distance": 0.379
+    },
+    {
+     "name": ":gj1:",
+     "distance": 0.385
+    },
+    {
+     "name": ":good:",
+     "distance": 0.422
+    },
+    {
+     "name": ":gj:",
+     "distance": 0.448
+    },
+    {
+     "name": ":dekita:",
+     "distance": 0.452
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.456
+    },
+    {
+     "name": ":gj:",
+     "distance": 0.459
+    },
+    {
+     "name": ":gotcha_fun_post:",
+     "distance": 0.465
+    },
+    {
+     "name": ":kanpeki:",
+     "distance": 0.471
+    }
+   ],
+   "after": [
+    {
+     "name": ":gj1:",
+     "distance": 0.372
+    },
+    {
+     "name": ":gj_en:",
+     "distance": 0.393
+    },
+    {
+     "name": ":gj:",
+     "distance": 0.4
+    },
+    {
+     "name": ":gj1:",
+     "distance": 0.405
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.416
+    },
+    {
+     "name": ":good:",
+     "distance": 0.422
+    },
+    {
+     "name": ":kanryou:",
+     "distance": 0.455
+    },
+    {
+     "name": ":gj:",
+     "distance": 0.47
+    },
+    {
+     "name": ":dekita:",
+     "distance": 0.47
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.484
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "sad",
+   "before": [
+    {
+     "name": ":bot_icon:",
+     "distance": 0.467
+    },
+    {
+     "name": ":tyt:",
+     "distance": 0.484
+    },
+    {
+     "name": ":tyt:",
+     "distance": 0.491
+    },
+    {
+     "name": ":zen_ore_ga_naita:",
+     "distance": 0.506
+    },
+    {
+     "name": ":a_a:",
+     "distance": 0.508
+    },
+    {
+     "name": ":hutsukushii:",
+     "distance": 0.509
+    },
+    {
+     "name": ":zenbei_goukyuu:",
+     "distance": 0.518
+    },
+    {
+     "name": ":kore_wa_hidoi:",
+     "distance": 0.519
+    },
+    {
+     "name": ":naitaa:",
+     "distance": 0.522
+    },
+    {
+     "name": ":madatasukaru_madagasukaru-4:",
+     "distance": 0.522
+    }
+   ],
+   "after": [
+    {
+     "name": ":bot_icon:",
+     "distance": 0.416
+    },
+    {
+     "name": ":tyt:",
+     "distance": 0.46
+    },
+    {
+     "name": ":bottan_killerqueen:",
+     "distance": 0.473
+    },
+    {
+     "name": ":tyt:",
+     "distance": 0.482
+    },
+    {
+     "name": ":madatasukaru_madagasukaru-4:",
+     "distance": 0.484
+    },
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.49
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.491
+    },
+    {
+     "name": ":a_a:",
+     "distance": 0.495
+    },
+    {
+     "name": ":orz:",
+     "distance": 0.497
+    },
+    {
+     "name": ":zenbei_goukyuu:",
+     "distance": 0.511
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "angry",
+   "before": [
+    {
+     "name": ":oko:",
+     "distance": 0.473
+    },
+    {
+     "name": ":gekiokopunpunmaru:",
+     "distance": 0.483
+    },
+    {
+     "name": ":kayou:",
+     "distance": 0.493
+    },
+    {
+     "name": ":emoji_2611122224:",
+     "distance": 0.502
+    },
+    {
+     "name": ":bakuhatsu_shiro:",
+     "distance": 0.502
+    },
+    {
+     "name": ":shugo_deka:",
+     "distance": 0.505
+    },
+    {
+     "name": ":baigaeshi_da:",
+     "distance": 0.512
+    },
+    {
+     "name": ":nero:",
+     "distance": 0.514
+    },
+    {
+     "name": ":berserker_soul:",
+     "distance": 0.519
+    },
+    {
+     "name": ":oni:",
+     "distance": 0.524
+    }
+   ],
+   "after": [
+    {
+     "name": ":kayou:",
+     "distance": 0.439
+    },
+    {
+     "name": ":gekiokopunpunmaru:",
+     "distance": 0.445
+    },
+    {
+     "name": ":shugo_deka:",
+     "distance": 0.473
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.486
+    },
+    {
+     "name": ":oko:",
+     "distance": 0.494
+    },
+    {
+     "name": ":berserker_soul:",
+     "distance": 0.497
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.498
+    },
+    {
+     "name": ":maji_manji:",
+     "distance": 0.52
+    },
+    {
+     "name": ":bakuhatsu_shiro:",
+     "distance": 0.522
+    },
+    {
+     "name": ":kobushi_de_katare:",
+     "distance": 0.527
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "cat",
+   "before": [
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.372
+    },
+    {
+     "name": ":bottan-exciting:",
+     "distance": 0.497
+    },
+    {
+     "name": ":nekochan:",
+     "distance": 0.501
+    },
+    {
+     "name": ":copy_AA3FE9CA-3A82-4AF0-9DDE-007:",
+     "distance": 0.519
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.524
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.526
+    },
+    {
+     "name": ":jeje:",
+     "distance": 0.563
+    },
+    {
+     "name": ":ai_wa_katsu:",
+     "distance": 0.564
+    },
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.569
+    },
+    {
+     "name": ":nagi_icon:",
+     "distance": 0.574
+    }
+   ],
+   "after": [
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.394
+    },
+    {
+     "name": ":nekochan:",
+     "distance": 0.451
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.507
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.508
+    },
+    {
+     "name": ":bottan-exciting:",
+     "distance": 0.513
+    },
+    {
+     "name": ":Telerico_bot_tan:",
+     "distance": 0.523
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.528
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.537
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.537
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.538
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "good morning",
+   "before": [
+    {
+     "name": ":ohayou:",
+     "distance": 0.43
+    },
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.437
+    },
+    {
+     "name": ":asa_hayai:",
+     "distance": 0.442
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.51
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.51
+    },
+    {
+     "name": ":konnichiwa:",
+     "distance": 0.52
+    },
+    {
+     "name": ":mata_ashita:",
+     "distance": 0.529
+    },
+    {
+     "name": ":oha_nagi:",
+     "distance": 0.531
+    },
+    {
+     "name": ":monouru_level:",
+     "distance": 0.537
+    },
+    {
+     "name": ":good:",
+     "distance": 0.539
+    }
+   ],
+   "after": [
+    {
+     "name": ":ohayou:",
+     "distance": 0.393
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.411
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.416
+    },
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.419
+    },
+    {
+     "name": ":asa_hayai:",
+     "distance": 0.43
+    },
+    {
+     "name": ":konnichiwa:",
+     "distance": 0.472
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.477
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.48
+    },
+    {
+     "name": ":soukitaka:",
+     "distance": 0.481
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.499
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "I agree",
+   "before": [
+    {
+     "name": ":doui:",
+     "distance": 0.381
+    },
+    {
+     "name": ":kanzen_doui:",
+     "distance": 0.391
+    },
+    {
+     "name": ":doui:",
+     "distance": 0.393
+    },
+    {
+     "name": ":tte_omou_jan:",
+     "distance": 0.394
+    },
+    {
+     "name": ":tashikani:",
+     "distance": 0.403
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.404
+    },
+    {
+     "name": ":sou_desu:",
+     "distance": 0.424
+    },
+    {
+     "name": ":agree:",
+     "distance": 0.425
+    },
+    {
+     "name": ":oremoo:",
+     "distance": 0.425
+    },
+    {
+     "name": ":emoji_2611150053:",
+     "distance": 0.427
+    }
+   ],
+   "after": [
+    {
+     "name": ":doui:",
+     "distance": 0.358
+    },
+    {
+     "name": ":doui:",
+     "distance": 0.379
+    },
+    {
+     "name": ":tashikani:",
+     "distance": 0.383
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.387
+    },
+    {
+     "name": ":agree:",
+     "distance": 0.39
+    },
+    {
+     "name": ":tte_omou_jan:",
+     "distance": 0.39
+    },
+    {
+     "name": ":ok:",
+     "distance": 0.397
+    },
+    {
+     "name": ":ikr_2:",
+     "distance": 0.397
+    },
+    {
+     "name": ":sou_desu:",
+     "distance": 0.397
+    },
+    {
+     "name": ":ikr1:",
+     "distance": 0.399
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "lol",
+   "before": [
+    {
+     "name": ":lol1:",
+     "distance": 0.307
+    },
+    {
+     "name": ":lol1:",
+     "distance": 0.313
+    },
+    {
+     "name": ":lol:",
+     "distance": 0.317
+    },
+    {
+     "name": ":lol:",
+     "distance": 0.318
+    },
+    {
+     "name": ":lol_2:",
+     "distance": 0.335
+    },
+    {
+     "name": ":lol_2:",
+     "distance": 0.338
+    },
+    {
+     "name": ":lmao:",
+     "distance": 0.447
+    },
+    {
+     "name": ":lmao:",
+     "distance": 0.447
+    },
+    {
+     "name": ":rofl:",
+     "distance": 0.493
+    },
+    {
+     "name": ":rofl:",
+     "distance": 0.502
+    }
+   ],
+   "after": [
+    {
+     "name": ":lol:",
+     "distance": 0.292
+    },
+    {
+     "name": ":lol:",
+     "distance": 0.294
+    },
+    {
+     "name": ":lol1:",
+     "distance": 0.303
+    },
+    {
+     "name": ":lol1:",
+     "distance": 0.311
+    },
+    {
+     "name": ":lol_2:",
+     "distance": 0.323
+    },
+    {
+     "name": ":lol_2:",
+     "distance": 0.342
+    },
+    {
+     "name": ":wwww:",
+     "distance": 0.391
+    },
+    {
+     "name": ":lmao:",
+     "distance": 0.423
+    },
+    {
+     "name": ":lmao:",
+     "distance": 0.438
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.441
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "amazing",
+   "before": [
+    {
+     "name": ":emoji_2612180915:",
+     "distance": 0.478
+    },
+    {
+     "name": ":ooo:",
+     "distance": 0.495
+    },
+    {
+     "name": ":sugoi:",
+     "distance": 0.499
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.504
+    },
+    {
+     "name": ":sugoizo_kakkoiizo:",
+     "distance": 0.507
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.511
+    },
+    {
+     "name": ":kore_ga_tensai:",
+     "distance": 0.512
+    },
+    {
+     "name": ":erai:",
+     "distance": 0.515
+    },
+    {
+     "name": ":sugosou:",
+     "distance": 0.516
+    },
+    {
+     "name": ":sugoi:",
+     "distance": 0.517
+    }
+   ],
+   "after": [
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.414
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.455
+    },
+    {
+     "name": ":emoji_2612180915:",
+     "distance": 0.461
+    },
+    {
+     "name": ":sugosou:",
+     "distance": 0.47
+    },
+    {
+     "name": ":sugoi:",
+     "distance": 0.478
+    },
+    {
+     "name": ":kami:",
+     "distance": 0.487
+    },
+    {
+     "name": ":kore_ga_tensai:",
+     "distance": 0.488
+    },
+    {
+     "name": ":erai:",
+     "distance": 0.489
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.49
+    },
+    {
+     "name": ":sugomi:",
+     "distance": 0.49
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "cute",
+   "before": [
+    {
+     "name": ":kawaii:",
+     "distance": 0.433
+    },
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.466
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.492
+    },
+    {
+     "name": ":kawaii:",
+     "distance": 0.497
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.498
+    },
+    {
+     "name": ":jeje:",
+     "distance": 0.512
+    },
+    {
+     "name": ":nagi_icon:",
+     "distance": 0.528
+    },
+    {
+     "name": ":moe:",
+     "distance": 0.535
+    },
+    {
+     "name": ":mengo:",
+     "distance": 0.543
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.548
+    }
+   ],
+   "after": [
+    {
+     "name": ":kawaii:",
+     "distance": 0.423
+    },
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.433
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.441
+    },
+    {
+     "name": ":kawaii:",
+     "distance": 0.448
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.451
+    },
+    {
+     "name": ":mengo:",
+     "distance": 0.487
+    },
+    {
+     "name": ":moe:",
+     "distance": 0.488
+    },
+    {
+     "name": ":Telerico_bot_tan:",
+     "distance": 0.489
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.499
+    },
+    {
+     "name": ":sekaiichi_kawaiiyo:",
+     "distance": 0.514
+    }
+   ]
+  },
+  {
+   "kind": "word-en",
+   "q": "good night",
+   "before": [
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.461
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.474
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.504
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.508
+    },
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.525
+    },
+    {
+     "name": ":konbanwa:",
+     "distance": 0.554
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.558
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.562
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.567
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.569
+    }
+   ],
+   "after": [
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.421
+    },
+    {
+     "name": ":gn:",
+     "distance": 0.443
+    },
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.445
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.452
+    },
+    {
+     "name": ":gn:",
+     "distance": 0.467
+    },
+    {
+     "name": ":konbanwa:",
+     "distance": 0.468
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.471
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.483
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.52
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.529
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "今日やっと資格試験に合格しました！半年がんばってよかった",
+   "before": [
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.419
+    },
+    {
+     "name": ":hyakuten:",
+     "distance": 0.419
+    },
+    {
+     "name": ":sudeni_kanryou:",
+     "distance": 0.443
+    },
+    {
+     "name": ":dekita:",
+     "distance": 0.444
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.449
+    },
+    {
+     "name": ":jisshitsu_seikou:",
+     "distance": 0.451
+    },
+    {
+     "name": ":kanpeki:",
+     "distance": 0.451
+    },
+    {
+     "name": ":safe:",
+     "distance": 0.461
+    },
+    {
+     "name": ":yokatta:",
+     "distance": 0.464
+    },
+    {
+     "name": ":emoji_2611150053:",
+     "distance": 0.473
+    }
+   ],
+   "after": [
+    {
+     "name": ":hyakuten:",
+     "distance": 0.431
+    },
+    {
+     "name": ":jisshitsu_seikou:",
+     "distance": 0.447
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.451
+    },
+    {
+     "name": ":safe:",
+     "distance": 0.451
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.455
+    },
+    {
+     "name": ":Kenageni_Manabu_Bot-tan:",
+     "distance": 0.458
+    },
+    {
+     "name": ":dekita:",
+     "distance": 0.46
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.464
+    },
+    {
+     "name": ":yokatta:",
+     "distance": 0.464
+    },
+    {
+     "name": ":kanryou:",
+     "distance": 0.469
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":kita-:",
+     "distance": 0.487
+    },
+    {
+     "name": ":kitaa:",
+     "distance": 0.491
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.512
+    },
+    {
+     "name": ":hyakuten:",
+     "distance": 0.512
+    },
+    {
+     "name": ":yokatta:",
+     "distance": 0.514
+    },
+    {
+     "name": ":safe:",
+     "distance": 0.517
+    },
+    {
+     "name": ":jisshitsu_seikou:",
+     "distance": 0.522
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.523
+    },
+    {
+     "name": ":dekita:",
+     "distance": 0.524
+    },
+    {
+     "name": ":yossha:",
+     "distance": 0.531
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "朝からずっと会議で、もうへとへと。帰って寝たい",
+   "before": [
+    {
+     "name": ":nemui:",
+     "distance": 0.462
+    },
+    {
+     "name": ":yasumou:",
+     "distance": 0.48
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.483
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.49
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.497
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.498
+    },
+    {
+     "name": ":tadaima:",
+     "distance": 0.5
+    },
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.504
+    },
+    {
+     "name": ":ryoukai:",
+     "distance": 0.509
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.514
+    }
+   ],
+   "after": [
+    {
+     "name": ":modorimashita:",
+     "distance": 0.383
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.432
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.46
+    },
+    {
+     "name": ":yasumou:",
+     "distance": 0.46
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.465
+    },
+    {
+     "name": ":atodemiru:",
+     "distance": 0.467
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.472
+    },
+    {
+     "name": ":mata_ashita:",
+     "distance": 0.474
+    },
+    {
+     "name": ":tadaima:",
+     "distance": 0.479
+    },
+    {
+     "name": ":huwahuwa_time:",
+     "distance": 0.488
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":modorimashita:",
+     "distance": 0.455
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.47
+    },
+    {
+     "name": ":yasumou:",
+     "distance": 0.493
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.511
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.518
+    },
+    {
+     "name": ":bottan_killerqueen:",
+     "distance": 0.524
+    },
+    {
+     "name": ":nero:",
+     "distance": 0.526
+    },
+    {
+     "name": ":huwahuwa_time:",
+     "distance": 0.533
+    },
+    {
+     "name": ":copipe_shiyou:",
+     "distance": 0.537
+    },
+    {
+     "name": ":bot_tan_shouting_satisfaction:",
+     "distance": 0.538
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "うちの猫が箱に入ったまま寝てて、かわいすぎる",
+   "before": [
+    {
+     "name": ":modorimashita:",
+     "distance": 0.332
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.472
+    },
+    {
+     "name": ":nekochan:",
+     "distance": 0.5
+    },
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.501
+    },
+    {
+     "name": ":bottan-exciting:",
+     "distance": 0.52
+    },
+    {
+     "name": ":bot-tan_drooling_jiro:",
+     "distance": 0.547
+    },
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.549
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.555
+    },
+    {
+     "name": ":kawaii:",
+     "distance": 0.557
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.56
+    }
+   ],
+   "after": [
+    {
+     "name": ":modorimashita:",
+     "distance": 0.43
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.446
+    },
+    {
+     "name": ":nekochan:",
+     "distance": 0.473
+    },
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.501
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.514
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.524
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.528
+    },
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.538
+    },
+    {
+     "name": ":kawaii:",
+     "distance": 0.542
+    },
+    {
+     "name": ":moe:",
+     "distance": 0.546
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":nekochan:",
+     "distance": 0.482
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.494
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.51
+    },
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.523
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.524
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.525
+    },
+    {
+     "name": ":sekaiichi_kawaiiyo:",
+     "distance": 0.531
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.532
+    },
+    {
+     "name": ":kawaii_jp:",
+     "distance": 0.534
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.534
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "締め切りに間に合わなかった…本当に申し訳ない",
+   "before": [
+    {
+     "name": ":okuremasu:",
+     "distance": 0.449
+    },
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.456
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.463
+    },
+    {
+     "name": ":dousite_gattai:",
+     "distance": 0.475
+    },
+    {
+     "name": ":shitsurei:",
+     "distance": 0.477
+    },
+    {
+     "name": ":sudeni_kanryou:",
+     "distance": 0.484
+    },
+    {
+     "name": ":zannen_da:",
+     "distance": 0.488
+    },
+    {
+     "name": ":eta:",
+     "distance": 0.493
+    },
+    {
+     "name": ":moushiwake:",
+     "distance": 0.496
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.5
+    }
+   ],
+   "after": [
+    {
+     "name": ":oshii:",
+     "distance": 0.426
+    },
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.432
+    },
+    {
+     "name": ":okuremasu:",
+     "distance": 0.437
+    },
+    {
+     "name": ":jouji_mitatsu:",
+     "distance": 0.439
+    },
+    {
+     "name": ":boshuu_shuuryou:",
+     "distance": 0.44
+    },
+    {
+     "name": ":dame_da_korya:",
+     "distance": 0.443
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.444
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.453
+    },
+    {
+     "name": ":dousite_gattai:",
+     "distance": 0.46
+    },
+    {
+     "name": ":hagedou:",
+     "distance": 0.464
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.436
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.463
+    },
+    {
+     "name": ":moushiwake:",
+     "distance": 0.464
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.469
+    },
+    {
+     "name": ":shitsurei:",
+     "distance": 0.483
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.485
+    },
+    {
+     "name": ":orz:",
+     "distance": 0.485
+    },
+    {
+     "name": ":dame_da_korya:",
+     "distance": 0.489
+    },
+    {
+     "name": ":yurushite:",
+     "distance": 0.49
+    },
+    {
+     "name": ":hagedou:",
+     "distance": 0.491
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "新しいゲームを買ったので週末はずっと遊ぶ予定！",
+   "before": [
+    {
+     "name": ":my_new_gear:",
+     "distance": 0.503
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.514
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.514
+    },
+    {
+     "name": ":koko_de_sa_ga_hiraku:",
+     "distance": 0.521
+    },
+    {
+     "name": ":bot-tan_new_feature:",
+     "distance": 0.528
+    },
+    {
+     "name": ":hitokari_ikouze:",
+     "distance": 0.53
+    },
+    {
+     "name": ":ez:",
+     "distance": 0.545
+    },
+    {
+     "name": ":nichiyou:",
+     "distance": 0.551
+    },
+    {
+     "name": ":tgif:",
+     "distance": 0.551
+    },
+    {
+     "name": ":tgif:",
+     "distance": 0.551
+    }
+   ],
+   "after": [
+    {
+     "name": ":my_new_gear:",
+     "distance": 0.435
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.48
+    },
+    {
+     "name": ":tgif:",
+     "distance": 0.502
+    },
+    {
+     "name": ":huwahuwa_time:",
+     "distance": 0.513
+    },
+    {
+     "name": ":wandahoi:",
+     "distance": 0.516
+    },
+    {
+     "name": ":gouyoku_bottan:",
+     "distance": 0.52
+    },
+    {
+     "name": ":jikan_kudasai:",
+     "distance": 0.52
+    },
+    {
+     "name": ":koko_de_sa_ga_hiraku:",
+     "distance": 0.523
+    },
+    {
+     "name": ":bot-tan_new_feature:",
+     "distance": 0.53
+    },
+    {
+     "name": ":hitokari_ikouze:",
+     "distance": 0.531
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":bot_tan_shouting_satisfaction:",
+     "distance": 0.517
+    },
+    {
+     "name": ":my_new_gear:",
+     "distance": 0.526
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.532
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.533
+    },
+    {
+     "name": ":wakuwaku:",
+     "distance": 0.537
+    },
+    {
+     "name": ":tgif:",
+     "distance": 0.537
+    },
+    {
+     "name": ":kitaa:",
+     "distance": 0.54
+    },
+    {
+     "name": ":tanoshimi:",
+     "distance": 0.54
+    },
+    {
+     "name": ":kaikochuu:",
+     "distance": 0.54
+    },
+    {
+     "name": ":8888:",
+     "distance": 0.542
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "手伝ってくれて本当にありがとう、助かりました",
+   "before": [
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.356
+    },
+    {
+     "name": ":maji_tasukaru:",
+     "distance": 0.434
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.458
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.466
+    },
+    {
+     "name": ":tasukaru:",
+     "distance": 0.476
+    },
+    {
+     "name": ":tasukete:",
+     "distance": 0.478
+    },
+    {
+     "name": ":sankyuu_berii_maccho:",
+     "distance": 0.478
+    },
+    {
+     "name": ":yoroshiku_onegaishimaaaaasu:",
+     "distance": 0.481
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.485
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.49
+    }
+   ],
+   "after": [
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.358
+    },
+    {
+     "name": ":maji_tasukaru:",
+     "distance": 0.404
+    },
+    {
+     "name": ":sankyuu_berii_maccho:",
+     "distance": 0.432
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.433
+    },
+    {
+     "name": ":arigatai:",
+     "distance": 0.438
+    },
+    {
+     "name": ":arigatou:",
+     "distance": 0.441
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.441
+    },
+    {
+     "name": ":tasukaru:",
+     "distance": 0.447
+    },
+    {
+     "name": ":arigatou:",
+     "distance": 0.45
+    },
+    {
+     "name": ":arigato:",
+     "distance": 0.453
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":sankyuu_berii_maccho:",
+     "distance": 0.443
+    },
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.466
+    },
+    {
+     "name": ":chouzetsu_kansha:",
+     "distance": 0.466
+    },
+    {
+     "name": ":attouteki_kansha:",
+     "distance": 0.488
+    },
+    {
+     "name": ":kansha_kangeki:",
+     "distance": 0.49
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.493
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.493
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.493
+    },
+    {
+     "name": ":maji_tasukaru:",
+     "distance": 0.496
+    },
+    {
+     "name": ":kansya_kangeki_ame_allamode:",
+     "distance": 0.497
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "電車が止まって1時間も待たされて、さすがにイライラする",
+   "before": [
+    {
+     "name": ":matte:",
+     "distance": 0.474
+    },
+    {
+     "name": ":chotto_matte:",
+     "distance": 0.479
+    },
+    {
+     "name": ":atodemiru:",
+     "distance": 0.49
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.493
+    },
+    {
+     "name": ":eta:",
+     "distance": 0.493
+    },
+    {
+     "name": ":itsumade:",
+     "distance": 0.498
+    },
+    {
+     "name": ":eta:",
+     "distance": 0.502
+    },
+    {
+     "name": ":brb:",
+     "distance": 0.502
+    },
+    {
+     "name": ":souiu_hontou_no_yatsu_wa_yamero:",
+     "distance": 0.502
+    },
+    {
+     "name": ":ryoukai:",
+     "distance": 0.503
+    }
+   ],
+   "after": [
+    {
+     "name": ":matte:",
+     "distance": 0.438
+    },
+    {
+     "name": ":atodemiru:",
+     "distance": 0.445
+    },
+    {
+     "name": ":choi_machi:",
+     "distance": 0.472
+    },
+    {
+     "name": ":chotto_matte:",
+     "distance": 0.488
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.493
+    },
+    {
+     "name": ":gouyoku_bottan:",
+     "distance": 0.495
+    },
+    {
+     "name": ":dame_da_korya:",
+     "distance": 0.496
+    },
+    {
+     "name": ":eta:",
+     "distance": 0.497
+    },
+    {
+     "name": ":dousite_gattai:",
+     "distance": 0.497
+    },
+    {
+     "name": ":ryoukai:",
+     "distance": 0.497
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":dousite_gattai:",
+     "distance": 0.478
+    },
+    {
+     "name": ":dame_da_korya:",
+     "distance": 0.494
+    },
+    {
+     "name": ":atodemiru:",
+     "distance": 0.497
+    },
+    {
+     "name": ":matte:",
+     "distance": 0.504
+    },
+    {
+     "name": ":shugo_deka:",
+     "distance": 0.507
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.515
+    },
+    {
+     "name": ":smh:",
+     "distance": 0.52
+    },
+    {
+     "name": ":qwsdrftgyfujikolp:",
+     "distance": 0.52
+    },
+    {
+     "name": ":a_a:",
+     "distance": 0.52
+    },
+    {
+     "name": ":fomo1:",
+     "distance": 0.526
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "明日は大事なプレゼン。緊張するけどがんばるぞ",
+   "before": [
+    {
+     "name": ":ikemasu:",
+     "distance": 0.506
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.507
+    },
+    {
+     "name": ":tanoshimi:",
+     "distance": 0.511
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.513
+    },
+    {
+     "name": ":yattemiso:",
+     "distance": 0.519
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.525
+    },
+    {
+     "name": ":fr_2:",
+     "distance": 0.527
+    },
+    {
+     "name": ":nakereba_tsukuru:",
+     "distance": 0.528
+    },
+    {
+     "name": ":taihen_da:",
+     "distance": 0.528
+    },
+    {
+     "name": ":honban:",
+     "distance": 0.531
+    }
+   ],
+   "after": [
+    {
+     "name": ":Kenageni_Manabu_Bot-tan:",
+     "distance": 0.474
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.476
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.485
+    },
+    {
+     "name": ":ikemasu:",
+     "distance": 0.487
+    },
+    {
+     "name": ":ima_desho:",
+     "distance": 0.489
+    },
+    {
+     "name": ":fr_2:",
+     "distance": 0.492
+    },
+    {
+     "name": ":yaremasu:",
+     "distance": 0.494
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.501
+    },
+    {
+     "name": ":ga:",
+     "distance": 0.507
+    },
+    {
+     "name": ":yattemiso:",
+     "distance": 0.507
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":ike:",
+     "distance": 0.427
+    },
+    {
+     "name": ":ikemasu:",
+     "distance": 0.463
+    },
+    {
+     "name": ":Kenageni_Manabu_Bot-tan:",
+     "distance": 0.464
+    },
+    {
+     "name": ":yaremasu:",
+     "distance": 0.47
+    },
+    {
+     "name": ":ga:",
+     "distance": 0.488
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.488
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.494
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.5
+    },
+    {
+     "name": ":yattemiso:",
+     "distance": 0.502
+    },
+    {
+     "name": ":fuan:",
+     "distance": 0.508
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "おはようございます、今日もいい天気ですね",
+   "before": [
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.403
+    },
+    {
+     "name": ":ohayou:",
+     "distance": 0.431
+    },
+    {
+     "name": ":yoki_yoki:",
+     "distance": 0.466
+    },
+    {
+     "name": ":asa_hayai:",
+     "distance": 0.47
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.48
+    },
+    {
+     "name": ":iikanji:",
+     "distance": 0.483
+    },
+    {
+     "name": ":iiyo:",
+     "distance": 0.486
+    },
+    {
+     "name": ":oha_nagi:",
+     "distance": 0.486
+    },
+    {
+     "name": ":mata_ashita:",
+     "distance": 0.487
+    },
+    {
+     "name": ":happy_so_its_ok:",
+     "distance": 0.489
+    }
+   ],
+   "after": [
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.394
+    },
+    {
+     "name": ":ohayou:",
+     "distance": 0.398
+    },
+    {
+     "name": ":soukitaka:",
+     "distance": 0.457
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.466
+    },
+    {
+     "name": ":konnichiwa:",
+     "distance": 0.469
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.469
+    },
+    {
+     "name": ":oha_nagi:",
+     "distance": 0.477
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.478
+    },
+    {
+     "name": ":eenyade:",
+     "distance": 0.479
+    },
+    {
+     "name": ":asa_hayai:",
+     "distance": 0.483
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":soukitaka:",
+     "distance": 0.48
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.499
+    },
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.502
+    },
+    {
+     "name": ":kaikochuu:",
+     "distance": 0.507
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.511
+    },
+    {
+     "name": ":ohayou:",
+     "distance": 0.524
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.529
+    },
+    {
+     "name": ":happy_so_its_ok:",
+     "distance": 0.531
+    },
+    {
+     "name": ":iikanji:",
+     "distance": 0.534
+    },
+    {
+     "name": ":konnichiwa:",
+     "distance": 0.539
+    }
+   ]
+  },
+  {
+   "kind": "text-ja",
+   "q": "それめっちゃわかる、自分も同じこと思ってた",
+   "before": [
+    {
+     "name": ":wakaru:",
+     "distance": 0.42
+    },
+    {
+     "name": ":chotto_wakaru:",
+     "distance": 0.423
+    },
+    {
+     "name": ":owakari_itadaketa:",
+     "distance": 0.46
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.461
+    },
+    {
+     "name": ":tte_omou_jan:",
+     "distance": 0.465
+    },
+    {
+     "name": ":yokuwakaranai_naotta:",
+     "distance": 0.476
+    },
+    {
+     "name": ":wakarimasu:",
+     "distance": 0.477
+    },
+    {
+     "name": ":kanzen_rikai:",
+     "distance": 0.481
+    },
+    {
+     "name": ":dousite_gattai:",
+     "distance": 0.484
+    },
+    {
+     "name": ":kanzen_rikai:",
+     "distance": 0.496
+    }
+   ],
+   "after": [
+    {
+     "name": ":chotto_wakaru:",
+     "distance": 0.391
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.394
+    },
+    {
+     "name": ":wakarimi:",
+     "distance": 0.398
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.406
+    },
+    {
+     "name": ":owakari_itadaketa:",
+     "distance": 0.414
+    },
+    {
+     "name": ":wakarimi:",
+     "distance": 0.42
+    },
+    {
+     "name": ":tte_omou_jan:",
+     "distance": 0.425
+    },
+    {
+     "name": ":kanzen_rikai:",
+     "distance": 0.426
+    },
+    {
+     "name": ":wakarimasu:",
+     "distance": 0.427
+    },
+    {
+     "name": ":onajiku:",
+     "distance": 0.433
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":dousite_gattai:",
+     "distance": 0.446
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.456
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.457
+    },
+    {
+     "name": ":chotto_wakaru:",
+     "distance": 0.458
+    },
+    {
+     "name": ":tte_omou_jan:",
+     "distance": 0.458
+    },
+    {
+     "name": ":owakari_itadaketa:",
+     "distance": 0.467
+    },
+    {
+     "name": ":onajiku:",
+     "distance": 0.48
+    },
+    {
+     "name": ":wakarimi:",
+     "distance": 0.481
+    },
+    {
+     "name": ":wakarimasu:",
+     "distance": 0.487
+    },
+    {
+     "name": ":kanzen_rikai:",
+     "distance": 0.499
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "I finally passed my certification exam today! Six months of studying paid off",
+   "before": [
+    {
+     "name": ":sudeni_kanryou:",
+     "distance": 0.48
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.489
+    },
+    {
+     "name": ":dekita:",
+     "distance": 0.495
+    },
+    {
+     "name": ":deploy_done:",
+     "distance": 0.516
+    },
+    {
+     "name": ":kanpeki:",
+     "distance": 0.519
+    },
+    {
+     "name": ":hyakuten:",
+     "distance": 0.52
+    },
+    {
+     "name": ":kaiketsu_zumi:",
+     "distance": 0.526
+    },
+    {
+     "name": ":kanryou:",
+     "distance": 0.535
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.54
+    },
+    {
+     "name": ":jisshitsu_seikou:",
+     "distance": 0.545
+    }
+   ],
+   "after": [
+    {
+     "name": ":Kenageni_Manabu_Bot-tan:",
+     "distance": 0.505
+    },
+    {
+     "name": ":dekita:",
+     "distance": 0.516
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.518
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.521
+    },
+    {
+     "name": ":kanryou:",
+     "distance": 0.528
+    },
+    {
+     "name": ":hyakuten:",
+     "distance": 0.533
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.538
+    },
+    {
+     "name": ":sudeni_kanryou:",
+     "distance": 0.542
+    },
+    {
+     "name": ":kaiketsu_zumi:",
+     "distance": 0.545
+    },
+    {
+     "name": ":jisshitsu_seikou:",
+     "distance": 0.547
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":kitaa:",
+     "distance": 0.573
+    },
+    {
+     "name": ":kita-:",
+     "distance": 0.573
+    },
+    {
+     "name": ":hyakuten:",
+     "distance": 0.573
+    },
+    {
+     "name": ":dekita:",
+     "distance": 0.577
+    },
+    {
+     "name": ":Kenageni_Manabu_Bot-tan:",
+     "distance": 0.591
+    },
+    {
+     "name": ":kanryou:",
+     "distance": 0.592
+    },
+    {
+     "name": ":jisshitsu_seikou:",
+     "distance": 0.593
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.595
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.597
+    },
+    {
+     "name": ":victory_respect:",
+     "distance": 0.6
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "Back-to-back meetings since morning. I'm exhausted and just want to sleep",
+   "before": [
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.518
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.527
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.53
+    },
+    {
+     "name": ":yasumou:",
+     "distance": 0.536
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.551
+    },
+    {
+     "name": ":ryoukai:",
+     "distance": 0.552
+    },
+    {
+     "name": ":done:",
+     "distance": 0.554
+    },
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.557
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.563
+    },
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.567
+    }
+   ],
+   "after": [
+    {
+     "name": ":nemui:",
+     "distance": 0.487
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.505
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.515
+    },
+    {
+     "name": ":yasumou:",
+     "distance": 0.523
+    },
+    {
+     "name": ":mata_ashita:",
+     "distance": 0.528
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.531
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.535
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.542
+    },
+    {
+     "name": ":oyasuminasai:",
+     "distance": 0.546
+    },
+    {
+     "name": ":copipe_shiyou:",
+     "distance": 0.55
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":nemui:",
+     "distance": 0.493
+    },
+    {
+     "name": ":bottan_killerqueen:",
+     "distance": 0.531
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.534
+    },
+    {
+     "name": ":yukkuri_yasunde:",
+     "distance": 0.538
+    },
+    {
+     "name": ":yoru_osoi:",
+     "distance": 0.548
+    },
+    {
+     "name": ":yasumou:",
+     "distance": 0.553
+    },
+    {
+     "name": ":yoru_wa_nero:",
+     "distance": 0.553
+    },
+    {
+     "name": ":onedesu:",
+     "distance": 0.567
+    },
+    {
+     "name": ":kanryou:",
+     "distance": 0.567
+    },
+    {
+     "name": ":tsukareta:",
+     "distance": 0.569
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "My cat fell asleep inside a cardboard box and it's way too cute",
+   "before": [
+    {
+     "name": ":modorimashita:",
+     "distance": 0.437
+    },
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.519
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.539
+    },
+    {
+     "name": ":nekochan:",
+     "distance": 0.573
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.582
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.603
+    },
+    {
+     "name": ":bottan-exciting:",
+     "distance": 0.614
+    },
+    {
+     "name": ":bot-tan_drooling_jiro:",
+     "distance": 0.621
+    },
+    {
+     "name": ":card_ha_hirotta:",
+     "distance": 0.63
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.631
+    }
+   ],
+   "after": [
+    {
+     "name": ":modorimashita:",
+     "distance": 0.521
+    },
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.523
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.526
+    },
+    {
+     "name": ":nekochan:",
+     "distance": 0.534
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.574
+    },
+    {
+     "name": ":Telerico_bot_tan:",
+     "distance": 0.575
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.577
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.579
+    },
+    {
+     "name": ":eeyan:",
+     "distance": 0.584
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.595
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":nekochan:",
+     "distance": 0.556
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.567
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.57
+    },
+    {
+     "name": ":nemui:",
+     "distance": 0.577
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.579
+    },
+    {
+     "name": ":modorimashita:",
+     "distance": 0.584
+    },
+    {
+     "name": ":goingthroughit:",
+     "distance": 0.586
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.595
+    },
+    {
+     "name": ":Telerico_bot_tan:",
+     "distance": 0.595
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.6
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "I missed the deadline... I'm really sorry about that",
+   "before": [
+    {
+     "name": ":okuremasu:",
+     "distance": 0.452
+    },
+    {
+     "name": ":eta:",
+     "distance": 0.497
+    },
+    {
+     "name": ":eta:",
+     "distance": 0.501
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.518
+    },
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.523
+    },
+    {
+     "name": ":sudeni_kanryou:",
+     "distance": 0.531
+    },
+    {
+     "name": ":shitsurei:",
+     "distance": 0.544
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.557
+    },
+    {
+     "name": ":zannen_da:",
+     "distance": 0.563
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.564
+    }
+   ],
+   "after": [
+    {
+     "name": ":okuremasu:",
+     "distance": 0.449
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.48
+    },
+    {
+     "name": ":jouji_mitatsu:",
+     "distance": 0.491
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.493
+    },
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.496
+    },
+    {
+     "name": ":eta:",
+     "distance": 0.498
+    },
+    {
+     "name": ":oshii:",
+     "distance": 0.51
+    },
+    {
+     "name": ":yurushite:",
+     "distance": 0.514
+    },
+    {
+     "name": ":eta:",
+     "distance": 0.516
+    },
+    {
+     "name": ":atodemiru:",
+     "distance": 0.516
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":sumimasen:",
+     "distance": 0.533
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.536
+    },
+    {
+     "name": ":moushiwakenee:",
+     "distance": 0.538
+    },
+    {
+     "name": ":sumimasen:",
+     "distance": 0.557
+    },
+    {
+     "name": ":tyt:",
+     "distance": 0.559
+    },
+    {
+     "name": ":orz:",
+     "distance": 0.564
+    },
+    {
+     "name": ":jouji_mitatsu:",
+     "distance": 0.564
+    },
+    {
+     "name": ":tyt:",
+     "distance": 0.566
+    },
+    {
+     "name": ":a_a:",
+     "distance": 0.569
+    },
+    {
+     "name": ":moushiwake:",
+     "distance": 0.571
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "Just bought a new game, so I'm going to play all weekend!",
+   "before": [
+    {
+     "name": ":koko_de_sa_ga_hiraku:",
+     "distance": 0.544
+    },
+    {
+     "name": ":my_new_gear:",
+     "distance": 0.561
+    },
+    {
+     "name": ":ez:",
+     "distance": 0.568
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.568
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.568
+    },
+    {
+     "name": ":emoji_2612180915:",
+     "distance": 0.575
+    },
+    {
+     "name": ":hitokari_ikouze:",
+     "distance": 0.575
+    },
+    {
+     "name": ":bot-tan_new_feature:",
+     "distance": 0.575
+    },
+    {
+     "name": ":emoji_2611150035:",
+     "distance": 0.577
+    },
+    {
+     "name": ":go:",
+     "distance": 0.579
+    }
+   ],
+   "after": [
+    {
+     "name": ":my_new_gear:",
+     "distance": 0.478
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.484
+    },
+    {
+     "name": ":tgif:",
+     "distance": 0.526
+    },
+    {
+     "name": ":gouyoku_bottan:",
+     "distance": 0.546
+    },
+    {
+     "name": ":koko_de_sa_ga_hiraku:",
+     "distance": 0.547
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.549
+    },
+    {
+     "name": ":jikan_kudasai:",
+     "distance": 0.549
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.554
+    },
+    {
+     "name": ":daijoubu_janai:",
+     "distance": 0.556
+    },
+    {
+     "name": ":bot-tan_new_feature:",
+     "distance": 0.557
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.538
+    },
+    {
+     "name": ":my_new_gear:",
+     "distance": 0.559
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.56
+    },
+    {
+     "name": ":bot_tan_shouting_satisfaction:",
+     "distance": 0.572
+    },
+    {
+     "name": ":tgif:",
+     "distance": 0.577
+    },
+    {
+     "name": ":8888:",
+     "distance": 0.579
+    },
+    {
+     "name": ":kitaa:",
+     "distance": 0.581
+    },
+    {
+     "name": ":kaikochuu:",
+     "distance": 0.583
+    },
+    {
+     "name": ":wakuwaku:",
+     "distance": 0.588
+    },
+    {
+     "name": ":koudouryoku_yutaka:",
+     "distance": 0.59
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "Thank you so much for helping me, it really saved me",
+   "before": [
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.446
+    },
+    {
+     "name": ":sankyuu_berii_maccho:",
+     "distance": 0.483
+    },
+    {
+     "name": ":maji_tasukaru:",
+     "distance": 0.498
+    },
+    {
+     "name": ":kansya_kangeki_ame_allamode:",
+     "distance": 0.506
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.511
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.515
+    },
+    {
+     "name": ":tysm:",
+     "distance": 0.516
+    },
+    {
+     "name": ":tysm:",
+     "distance": 0.516
+    },
+    {
+     "name": ":thx1:",
+     "distance": 0.519
+    },
+    {
+     "name": ":tasukete:",
+     "distance": 0.53
+    }
+   ],
+   "after": [
+    {
+     "name": ":sankyuu_berii_maccho:",
+     "distance": 0.432
+    },
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.438
+    },
+    {
+     "name": ":maji_tasukaru:",
+     "distance": 0.461
+    },
+    {
+     "name": ":tysm:",
+     "distance": 0.463
+    },
+    {
+     "name": ":tysm:",
+     "distance": 0.465
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.488
+    },
+    {
+     "name": ":attouteki_kansha:",
+     "distance": 0.49
+    },
+    {
+     "name": ":kansha_kangeki:",
+     "distance": 0.502
+    },
+    {
+     "name": ":ty:",
+     "distance": 0.505
+    },
+    {
+     "name": ":thx:",
+     "distance": 0.506
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":sankyuu_berii_maccho:",
+     "distance": 0.459
+    },
+    {
+     "name": ":chouzetsu_kansha:",
+     "distance": 0.501
+    },
+    {
+     "name": ":emoji_2612181712:",
+     "distance": 0.508
+    },
+    {
+     "name": ":tysm:",
+     "distance": 0.518
+    },
+    {
+     "name": ":kansha_kangeki:",
+     "distance": 0.521
+    },
+    {
+     "name": ":kansya_kangeki_ame_allamode:",
+     "distance": 0.525
+    },
+    {
+     "name": ":attouteki_kansha:",
+     "distance": 0.525
+    },
+    {
+     "name": ":ariga_sankyuu:",
+     "distance": 0.532
+    },
+    {
+     "name": ":maji_tasukaru:",
+     "distance": 0.533
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.542
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "The train stopped and I had to wait an hour. So annoying",
+   "before": [
+    {
+     "name": ":atodemiru:",
+     "distance": 0.524
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.534
+    },
+    {
+     "name": ":ryoukai:",
+     "distance": 0.546
+    },
+    {
+     "name": ":matte:",
+     "distance": 0.549
+    },
+    {
+     "name": ":souiu_hontou_no_yatsu_wa_yamero:",
+     "distance": 0.558
+    },
+    {
+     "name": ":chotto_matte:",
+     "distance": 0.563
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.568
+    },
+    {
+     "name": ":taiki_nau:",
+     "distance": 0.57
+    },
+    {
+     "name": ":itsumade:",
+     "distance": 0.571
+    },
+    {
+     "name": ":eta:",
+     "distance": 0.573
+    }
+   ],
+   "after": [
+    {
+     "name": ":atodemiru:",
+     "distance": 0.485
+    },
+    {
+     "name": ":matte:",
+     "distance": 0.494
+    },
+    {
+     "name": ":choi_machi:",
+     "distance": 0.536
+    },
+    {
+     "name": ":zenkoutei-3:",
+     "distance": 0.539
+    },
+    {
+     "name": ":ryoukai:",
+     "distance": 0.547
+    },
+    {
+     "name": ":omachi_wo:",
+     "distance": 0.547
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.551
+    },
+    {
+     "name": ":shoushou_omachi:",
+     "distance": 0.552
+    },
+    {
+     "name": ":chotto_matte:",
+     "distance": 0.555
+    },
+    {
+     "name": ":dousite_gattai:",
+     "distance": 0.558
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":dousite_gattai:",
+     "distance": 0.557
+    },
+    {
+     "name": ":atodemiru:",
+     "distance": 0.557
+    },
+    {
+     "name": ":shugo_deka:",
+     "distance": 0.559
+    },
+    {
+     "name": ":bot_icon:",
+     "distance": 0.575
+    },
+    {
+     "name": ":dame_da_korya:",
+     "distance": 0.585
+    },
+    {
+     "name": ":smh:",
+     "distance": 0.589
+    },
+    {
+     "name": ":smh_2:",
+     "distance": 0.591
+    },
+    {
+     "name": ":matte:",
+     "distance": 0.595
+    },
+    {
+     "name": ":bottan_killerqueen:",
+     "distance": 0.598
+    },
+    {
+     "name": ":a_a:",
+     "distance": 0.599
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "Big presentation tomorrow. Nervous but I'll do my best",
+   "before": [
+    {
+     "name": ":ikemasu:",
+     "distance": 0.538
+    },
+    {
+     "name": ":el_shadai_sonna_soubi:",
+     "distance": 0.543
+    },
+    {
+     "name": ":ippyou:",
+     "distance": 0.543
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.551
+    },
+    {
+     "name": ":rakushou:",
+     "distance": 0.554
+    },
+    {
+     "name": ":yattemiso:",
+     "distance": 0.555
+    },
+    {
+     "name": ":nakereba_tsukuru:",
+     "distance": 0.563
+    },
+    {
+     "name": ":Kenageni_Manabu_Bot-tan:",
+     "distance": 0.571
+    },
+    {
+     "name": ":sanka_shimasu:",
+     "distance": 0.573
+    },
+    {
+     "name": ":taihen_da:",
+     "distance": 0.574
+    }
+   ],
+   "after": [
+    {
+     "name": ":Kenageni_Manabu_Bot-tan:",
+     "distance": 0.496
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.501
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.504
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.511
+    },
+    {
+     "name": ":rakushou:",
+     "distance": 0.526
+    },
+    {
+     "name": ":ikemasu:",
+     "distance": 0.526
+    },
+    {
+     "name": ":atodemiru:",
+     "distance": 0.528
+    },
+    {
+     "name": ":yattemiso:",
+     "distance": 0.542
+    },
+    {
+     "name": ":bot-tan_praying:",
+     "distance": 0.544
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.55
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":fuan:",
+     "distance": 0.507
+    },
+    {
+     "name": ":rakushou:",
+     "distance": 0.521
+    },
+    {
+     "name": ":Kenageni_Manabu_Bot-tan:",
+     "distance": 0.541
+    },
+    {
+     "name": ":latte-daijoubu:",
+     "distance": 0.555
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.564
+    },
+    {
+     "name": ":ikemasu:",
+     "distance": 0.569
+    },
+    {
+     "name": ":hitori_gotoh_scared:",
+     "distance": 0.573
+    },
+    {
+     "name": ":nvm_2:",
+     "distance": 0.579
+    },
+    {
+     "name": ":bottan-igyo:",
+     "distance": 0.581
+    },
+    {
+     "name": ":ooo:",
+     "distance": 0.582
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "Good morning everyone, lovely weather today",
+   "before": [
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.518
+    },
+    {
+     "name": ":asa_hayai:",
+     "distance": 0.526
+    },
+    {
+     "name": ":mimo_futa_mo_nai:",
+     "distance": 0.544
+    },
+    {
+     "name": ":ohayou:",
+     "distance": 0.545
+    },
+    {
+     "name": ":mina_chigatte_minna_yoki:",
+     "distance": 0.551
+    },
+    {
+     "name": ":mata_ashita:",
+     "distance": 0.557
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.566
+    },
+    {
+     "name": ":good:",
+     "distance": 0.569
+    },
+    {
+     "name": ":yoki_yoki:",
+     "distance": 0.573
+    },
+    {
+     "name": ":koko_de_sa_ga_hiraku:",
+     "distance": 0.574
+    }
+   ],
+   "after": [
+    {
+     "name": ":ohayou:",
+     "distance": 0.499
+    },
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.503
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.509
+    },
+    {
+     "name": ":soukitaka:",
+     "distance": 0.51
+    },
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.511
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.521
+    },
+    {
+     "name": ":asa_hayai:",
+     "distance": 0.521
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.523
+    },
+    {
+     "name": ":gm:",
+     "distance": 0.53
+    },
+    {
+     "name": ":konnichiwa:",
+     "distance": 0.537
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":smiling_office_bot-tan:",
+     "distance": 0.545
+    },
+    {
+     "name": ":soukitaka:",
+     "distance": 0.547
+    },
+    {
+     "name": ":live_streaming_ONAIR_bot_tan:",
+     "distance": 0.549
+    },
+    {
+     "name": ":bot_icon_petpet:",
+     "distance": 0.568
+    },
+    {
+     "name": ":kaikochuu:",
+     "distance": 0.584
+    },
+    {
+     "name": ":bot_tan_buddy:",
+     "distance": 0.594
+    },
+    {
+     "name": ":shimakaze_ohanyanko:",
+     "distance": 0.599
+    },
+    {
+     "name": ":ohayougozaimasu:",
+     "distance": 0.599
+    },
+    {
+     "name": ":ike:",
+     "distance": 0.604
+    },
+    {
+     "name": ":8888:",
+     "distance": 0.607
+    }
+   ]
+  },
+  {
+   "kind": "text-en",
+   "q": "That's so relatable, I was thinking the exact same thing",
+   "before": [
+    {
+     "name": ":tte_omou_jan:",
+     "distance": 0.517
+    },
+    {
+     "name": ":zen_ore_ga_naita:",
+     "distance": 0.545
+    },
+    {
+     "name": ":sorehasou:",
+     "distance": 0.571
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.574
+    },
+    {
+     "name": ":sono_kotoba:",
+     "distance": 0.574
+    },
+    {
+     "name": ":oremoo:",
+     "distance": 0.574
+    },
+    {
+     "name": ":tashikani:",
+     "distance": 0.581
+    },
+    {
+     "name": ":kotoba_wo_koeru_kyokan:",
+     "distance": 0.582
+    },
+    {
+     "name": ":zenbei_goukyuu:",
+     "distance": 0.586
+    },
+    {
+     "name": ":bot-tan_drooling_jiro:",
+     "distance": 0.587
+    }
+   ],
+   "after": [
+    {
+     "name": ":tte_omou_jan:",
+     "distance": 0.459
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.514
+    },
+    {
+     "name": ":zen_ore_ga_naita:",
+     "distance": 0.517
+    },
+    {
+     "name": ":kotoba_wo_koeru_kyokan:",
+     "distance": 0.522
+    },
+    {
+     "name": ":kotomi-kirakira:",
+     "distance": 0.522
+    },
+    {
+     "name": ":chotto_wakaru:",
+     "distance": 0.525
+    },
+    {
+     "name": ":onajiku:",
+     "distance": 0.527
+    },
+    {
+     "name": ":aruaru:",
+     "distance": 0.53
+    },
+    {
+     "name": ":sorehasou:",
+     "distance": 0.534
+    },
+    {
+     "name": ":mimo_futa_mo_nai:",
+     "distance": 0.534
+    }
+   ],
+   "afterTextInstruction": [
+    {
+     "name": ":tte_omou_jan:",
+     "distance": 0.516
+    },
+    {
+     "name": ":zen_ore_ga_naita:",
+     "distance": 0.549
+    },
+    {
+     "name": ":kotoba_wo_koeru_kyokan:",
+     "distance": 0.562
+    },
+    {
+     "name": ":wakaru:",
+     "distance": 0.564
+    },
+    {
+     "name": ":zenbei_goukyuu:",
+     "distance": 0.575
+    },
+    {
+     "name": ":onajiku:",
+     "distance": 0.584
+    },
+    {
+     "name": ":aruaru:",
+     "distance": 0.589
+    },
+    {
+     "name": ":sono_kotoba:",
+     "distance": 0.598
+    },
+    {
+     "name": ":oremoo:",
+     "distance": 0.598
+    },
+    {
+     "name": ":chotto_wakaru:",
+     "distance": 0.601
+    }
+   ]
+  }
+ ]
+}

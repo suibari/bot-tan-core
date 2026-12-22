@@ -717,6 +717,34 @@ test("報告された解説の取り下げで、解説なしにして却下と�
   assert.equal(await review.regenerateHeldExplanation(uri), "done");
 });
 
+test("解説の公開・承認・取り下げでは、埋め込みを残したまま版だけを古くする（#380）", { skip: !testUrl }, async () => {
+  const published = await emoji("embed-publish");
+  writeReply = HELD_PARTS;
+  const approved = await emoji("embed-approve", { indexedAt: "2026-09-01T00:00:00Z" });
+  const withdrawn = await emoji("embed-withdraw", { explanation: {} });
+  await client.unsafe(`update nagi.emojis set embedding = '${ZERO_VECTOR}', embedding_version = 2`);
+
+  writeReply = GOOD_PARTS;
+  assert.equal(await explainPendingEmojis(), 1);
+  writeReply = HELD_PARTS;
+  await explainPendingEmojis();
+  writeReply = GOOD_PARTS;
+  // 確認待ちに回しただけでは公開の解説は変わらないので、版はそのまま。
+  const [held] = await client`select embedding_version from nagi.emojis where uri = ${approved}`;
+  assert.equal(held.embedding_version, 2);
+  assert.equal(await review.approveHeldExplanation(approved), "done");
+  assert.equal(await explanationReports.withdrawReportedExplanation(withdrawn), "done");
+
+  const rows = await client`select uri, embedding_version, embedding is not null as embedded from nagi.emojis
+    where uri in ${client([published, approved, withdrawn])}`;
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.equal(row.embedding_version, null, row.uri);
+    // 作り直すまでは前の埋め込みで意味検索に出続ける。
+    assert.equal(row.embedded, true, row.uri);
+  }
+});
+
 test("ヒントは前後の空白を落として空なら無いものとし、500文字を超えたら断る", () => {
   const emojiUri = "at://did:plc:a/blue.moji.collection.item/x";
   const parse = (hint: unknown) =>

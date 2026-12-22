@@ -2,6 +2,7 @@ import { db, nagiEmojis } from "@bsky-affirmative-bot/database";
 import type { EmojiExplanationVersions } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, isNotNull, isNull, sql } from "drizzle-orm";
 import { config } from "../config.js";
+import { STALE_EMOJI_EMBEDDING } from "./emojiSearchText.js";
 
 /**
  * 絵文字の解説の書き先（#385、docs/emoji-explanation-records.md 5節）。
@@ -14,6 +15,11 @@ import { config } from "../config.js";
  *
  * 隠す方向（取り下げ・作り直しで外す）は、どちらのモードでも公開の列をその場で空にする
  * （2026-12-22 オーナー決定。PDS の削除の取り込みを待たない）。
+ *
+ * 埋め込み文の材料は公開の列の解説の短い版（#380）なので、公開の列を書き換える UPDATE では
+ * 同じ UPDATE で埋め込みの版を古くする（STALE_EMOJI_EMBEDDING）。pds モードで公開したい解説
+ * だけを書くときは公開の列がまだ変わらないので古くせず、取り込んで公開の列が変わったときに
+ * onExplanationTextChanged（ingest/emojiExplanationIngest.ts）が古くする。
  *
  * 公開の列を書くのはこのファイルと取り込みだけにする（test/emojiExplanationWrites.test.ts で固定）。
  */
@@ -40,6 +46,8 @@ export function explanationWriteSet({ short, long, cid, writtenAt }: Explanation
   if (emojiExplanationSource() === "pds") return desired;
   return {
     ...desired,
+    // 公開の列を直に書き換えるので、埋め込みを作り直させる（#380）。
+    ...STALE_EMOJI_EMBEDDING,
     explanationShortJa: short.ja,
     explanationShortEn: short.en,
     explanationLongJa: long.ja,
@@ -54,6 +62,8 @@ export function explanationWriteSet({ short, long, cid, writtenAt }: Explanation
 
 /** 取り下げ・作り直しで外す列。公開したい解説も公開の列も、モードによらずその場で空にする。 */
 export const hiddenExplanationSet = () => ({
+  // 外した解説を意味検索に残さない（埋め込みは消さずに版だけを古くする、#380）。
+  ...STALE_EMOJI_EMBEDDING,
   desiredShortJa: null,
   desiredShortEn: null,
   desiredLongJa: null,
