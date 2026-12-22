@@ -1,0 +1,76 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.suggestEmojis",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "文章（日本語・英語）か投稿の URI から、意味の合うカスタム絵文字の候補を返す。text（書きかけなど）か uri（com.suibari.nagi.post、ブログを含む）のどちらか1つを渡す。uri は AppView が本文を引き、呼んだ人に見える投稿だけに答える。ブログはタイトルと冒頭だけを使う。本文は候補の計算にだけ使い、保存もログ出力もしない。判定が allow の絵文字だけを意味の近い順に返し、距離・順位・利用回数は返さない。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxLength": 30000,
+              "maxGraphemes": 3000,
+              "description": "A text to suggest emoji for. Only the last part is used for long texts (the place where the writer is likely to insert an emoji). Empty or whitespace-only text returns no suggestions."
+            },
+            "uri": {
+              "type": "string",
+              "format": "at-uri",
+              "description": "A com.suibari.nagi.post URI. Deleted posts, posts the caller may not see, and posts without text are answered with NotFound."
+            },
+            "includeUnicode": {
+              "type": "boolean",
+              "default": false,
+              "description": "Also return matching Unicode emoji in `unicode`."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 8
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["emojis"],
+          "properties": {
+            "emojis": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "#suggestion" }
+            },
+            "unicode": {
+              "type": "array",
+              "items": { "type": "ref", "ref": "com.suibari.nagi.searchEmojis#unicodeEmojiView" }
+            }
+          }
+        }
+      },
+      "errors": [
+        { "name": "AuthRequired" },
+        { "name": "InvalidRequest" },
+        { "name": "NotFound" },
+        { "name": "RateLimited" },
+        { "name": "UpstreamUnavailable" }
+      ]
+    },
+    "suggestion": {
+      "type": "object",
+      "required": ["emoji"],
+      "properties": {
+        "emoji": { "type": "unknown", "description": "An emoji view (same shape as searchEmojis)." },
+        "explanation": {
+          "type": "ref",
+          "ref": "com.suibari.nagi.getEmojiExplanations#shortText",
+          "description": "The short explanation (Japanese and English), so the client can show it in the UI language. Omitted when the emoji has no explanation for its current content."
+        }
+      }
+    }
+  }
+}

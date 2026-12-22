@@ -41,8 +41,39 @@ export interface DiskUsage {
  */
 export type HealthPartGroup = "bsky" | "nagi" | "shared";
 
+/**
+ * 部品の安定 ID（#355）。表示名や AppView の接続先が変わっても変えない。
+ *
+ * bot-tan.com のステータス履歴（Cloudflare Worker が毎分 /health を取って D1 に残す）は
+ * この ID を部品のキーにする。**一度公開した ID は変えないこと**。変えると、その部品の
+ * 履歴がそこで切れる。ID はスナップショット全体（全タイル）で重ならないようにする。
+ */
+export const HEALTH_PART_IDS = {
+  upstreamWebsocket: "upstream-websocket",
+  pdsRelay: "pds-relay",
+  jetstreamEvents: "jetstream-events",
+  appviewJetstreamEndpoint: "appview-jetstream-endpoint",
+  appviewDeliveryLag: "appview-delivery-lag",
+  bskyBot: "bsky-bot",
+  nagiBot: "nagi-bot",
+  /** 分離前（#274 以前、role=all の1プロセス）の Nagi AppView。indexer とは別の部品として扱う。 */
+  nagiAppview: "nagi-appview",
+  nagiAppviewIndexer: "nagi-appview-indexer",
+  nagiAppviewApi: "nagi-appview-api",
+  botReplyIndex: "bot-reply-index",
+  nagiPds: "nagi-pds",
+  ollamaApi: "ollama-api",
+  ollamaPlacement: "ollama-placement",
+  searchGateway: "search-gateway",
+  searchBudget: "search-budget",
+  disk: "disk",
+} as const;
+
+export type HealthPartId = (typeof HEALTH_PART_IDS)[keyof typeof HEALTH_PART_IDS];
+
 export interface HealthPart {
-  id?: string;
+  /** 安定 ID。HEALTH_PART_IDS のどれか。 */
+  id: HealthPartId;
   name: string;
   group?: HealthPartGroup;
   state: HealthState;
@@ -75,9 +106,10 @@ const DISK_CRITICAL_PERCENT = 90;
 const JETSTREAM_FRESH_MS = 120_000;
 const JETSTREAM_DOWN_MS = 300_000;
 const RELAY_URL = "https://bsky.network";
+/** 利用者から見た Nagi PDS の公開URL。botたんの書き込み先を指す BOT_PDS_URL とは別物。 */
+const NAGI_PDS_URL = "https://pds.nagi.nexus";
 
-
-interface ProbeResult {
+export interface ProbeResult {
   state: HealthState;
   lastOkAt?: string;
   lastError?: string;
@@ -85,8 +117,9 @@ interface ProbeResult {
 
 let localLlmProbe: ProbeResult = { state: "unknown" };
 let searxngProbe: ProbeResult = { state: "unknown" };
-let searchBudgetPart: HealthPart = { name: "検索の無料枠", state: "unknown" };
+let searchBudgetPart: HealthPart = { id: HEALTH_PART_IDS.searchBudget, name: "検索の無料枠", state: "unknown" };
 let repoRelayProbe: ProbeResult = { state: "unknown" };
+let nagiPdsProbe: ProbeResult = { state: "unknown" };
 let diskProbe: ProbeResult & { disk?: DiskUsage } = { state: "unknown" };
 
 export function classifyDiskUsage(usedPercent: number): HealthState {
@@ -236,6 +269,35 @@ async function probeRepoRelay(): Promise<ProbeResult> {
 }
 
 /**
+ * Nagi PDS そのものが公開URLで応答しているか。2xx だけを ok とする。
+ * pds-relay は Relay 側の問題でも down になるので、PDS の稼働はこちらで見る。
+ */
+export async function probeNagiPds({
+  fetchImpl = safeFetch,
+  previous = nagiPdsProbe,
+  timeoutMs = PROBE_TIMEOUT_MS,
+}: {
+  fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
+  previous?: ProbeResult;
+  timeoutMs?: number;
+} = {}): Promise<ProbeResult> {
+  try {
+    const response = await fetchImpl(`${NAGI_PDS_URL}/xrpc/_health`, {
+      // 別ページへ転送された先の 200 を、PDS の応答と取り違えない。
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    // 本文は使わない。読み残すと safeFetch の接続が閉じないので捨てる。
+    await response.body?.cancel().catch(() => {});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return { state: "ok", lastOkAt: new Date().toISOString() };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { state: "down", lastOkAt: previous.lastOkAt, lastError: message.slice(0, 300) };
+  }
+}
+
+/**
  * ローカル LLM（Ollama の OpenAI 互換エンドポイント）への疎通確認。
  * `OLLAMA_BASE_URL` は `.../v1` まで含む前提（predefinedAffirmation.ts と同じ）。
  */
@@ -340,42 +402,48 @@ type SearchBudget = { day?: string; used?: Record<string, number>; limits?: Reco
  * 使い切っても壊れてはいない（翌0時 JST に戻り、その間は Wikipedia だけで調べる）ので stale にする。
  */
 export function searchBudgetHealthPart(budget: SearchBudget | undefined): HealthPart {
+  const id = HEALTH_PART_IDS.searchBudget;
   const name = "検索の無料枠";
   const limits = Object.entries(budget?.limits ?? {});
-  if (!limits.length) return { name, state: "unknown" };
+  if (!limits.length) return { id, name, state: "unknown" };
   const usage = limits.map(([provider, limit]) => `${provider} ${budget?.used?.[provider] ?? 0}/${limit}`).join("、");
   const left = limits.some(([provider, limit]) => (budget?.used?.[provider] ?? 0) < limit);
   return left
-    ? { name, state: "ok", message: `今日 ${usage}` }
-    : { name, state: "stale", lastError: `今日の無料枠を使い切った（${usage}）。翌0時に戻る` };
+    ? { id, name, state: "ok", message: `今日 ${usage}` }
+    : { id, name, state: "stale", lastError: `今日の無料枠を使い切った（${usage}）。翌0時に戻る` };
 }
 
 async function probeSearchBudget(): Promise<HealthPart> {
   const baseUrl = process.env.SEARXNG_BASE_URL;
-  if (!baseUrl) return { name: "検索の無料枠", state: "unconfigured" };
+  const id = HEALTH_PART_IDS.searchBudget;
+  if (!baseUrl) return { id, name: "検索の無料枠", state: "unconfigured" };
   try {
     const response = await fetch(`${baseUrl.replace(/\/$/, "")}/stats`, {
       headers: process.env.SEARXNG_API_KEY ? { Authorization: `Bearer ${process.env.SEARXNG_API_KEY}` } : {},
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    if (!response.ok) return { name: "検索の無料枠", state: "unknown", lastError: `HTTP ${response.status}` };
+    if (!response.ok) return { id, name: "検索の無料枠", state: "unknown", lastError: `HTTP ${response.status}` };
     const stats = await response.json() as { budget?: SearchBudget };
     return searchBudgetHealthPart(stats.budget);
   } catch (e) {
-    return { name: "検索の無料枠", state: "unknown", lastError: (e instanceof Error ? e.message : String(e)).slice(0, 300) };
+    return { id, name: "検索の無料枠", state: "unknown", lastError: (e instanceof Error ? e.message : String(e)).slice(0, 300) };
   }
 }
 
-/** ハートビート1件を、UI に渡す形へ整える。 */
+/**
+ * 部品を組み立てる途中の判定結果。ID も表示名も持たず、スナップショットへはそのまま出さない。
+ * （上流の集約・サービスの合成・AppView API の束ねの材料にだけ使う。）
+ */
+export type PartReading = Pick<HealthPart, "state" | "lastOkAt" | "lastError">;
+
+/** ハートビート1件を判定する。部品として出すときは呼び出し側で ID と表示名を付ける。 */
 function partFromHeartbeat(
-  name: string,
   record: HeartbeatRecord | undefined,
   freshMs = DEFAULT_FRESH_MS,
   downMs = DEFAULT_DOWN_MS,
-): HealthPart {
+): PartReading {
   const state = classifyHeartbeat(record, { freshMs, downMs });
   return {
-    name,
     state,
     ...(record?.lastOkAt ? { lastOkAt: record.lastOkAt } : {}),
     // 直近が成功なら、過去のエラー文言は出さない（古い障害が残り続けて見える）。
@@ -383,8 +451,9 @@ function partFromHeartbeat(
   };
 }
 
-function partFromProbe(name: string, probe: ProbeResult): HealthPart {
+function partFromProbe(id: HealthPartId, name: string, probe: ProbeResult): HealthPart {
   return {
+    id,
     name,
     state: probe.state,
     ...(probe.lastOkAt ? { lastOkAt: probe.lastOkAt } : {}),
@@ -399,14 +468,16 @@ export function jetstreamActivityPart(
 ): HealthPart {
   const raw = record?.detail?.lastEventAt;
   const eventAt = typeof raw === "string" ? Date.parse(raw) : Number.NaN;
+  const id = HEALTH_PART_IDS.jetstreamEvents;
   if (!Number.isFinite(eventAt)) {
-    return { name: "Jetstream events", state: "unknown" };
+    return { id, name: "Jetstream events", state: "unknown" };
   }
 
   const age = now - eventAt;
   const state: HealthState =
     age <= JETSTREAM_FRESH_MS ? "ok" : age <= JETSTREAM_DOWN_MS ? "stale" : "down";
   return {
+    id,
     name: "Jetstream events",
     state,
     lastOkAt: new Date(eventAt).toISOString(),
@@ -423,9 +494,11 @@ export function jetstreamActivityPart(
 export function jetstreamEndpointPart(
   record: HeartbeatRecord | undefined,
 ): HealthPart {
+  // 表示名には接続先ホストが入るが、ID は接続先が変わっても同じ。
+  const id = HEALTH_PART_IDS.appviewJetstreamEndpoint;
   const endpoint = record?.detail?.endpoint;
   if (typeof endpoint !== "string") {
-    return { name: "AppView 接続先", state: "unknown" };
+    return { id, name: "AppView 接続先", state: "unknown" };
   }
   let host = endpoint;
   try {
@@ -436,6 +509,7 @@ export function jetstreamEndpointPart(
   const rotations = Number(record?.detail?.rotations ?? 0);
   const rotated = Number.isFinite(rotations) && rotations > 0;
   return {
+    id,
     name: `AppView 接続先: ${host}`,
     // 切り替え履歴は現在の異常判定には使わない。
     state: "ok",
@@ -468,12 +542,14 @@ export function appviewDeliveryLagPart(
   record: HeartbeatRecord | undefined,
   now = Date.now(),
 ): HealthPart {
+  const id = HEALTH_PART_IDS.appviewDeliveryLag;
   const name = "AppView 配送遅延";
   const detail = record?.detail ?? {};
   const pending = Number(detail.oldestPendingMs);
   const lag = Number(detail.lastBotWriteLagMs);
   if (Number.isFinite(pending) && pending > BOT_WRITE_LAG_WARN_MS) {
     return {
+      id,
       name,
       state: "stale",
       lastError: `botたんの書き込みが${minutes(pending)}分届いていません`,
@@ -485,12 +561,13 @@ export function appviewDeliveryLagPart(
   if (recent && Number.isFinite(lag)) {
     if (lag > BOT_WRITE_LAG_WARN_MS) {
       return {
+        id,
         name,
         state: "stale",
         lastError: `直近のbotたんの書き込みは${minutes(lag)}分遅れて届きました（測定: ${measuredAt}）`,
       };
     }
-    return { name, state: "ok", lastOkAt: measuredAt };
+    return { id, name, state: "ok", lastOkAt: measuredAt };
   }
 
   // ここからは測定が古いか、まだ無い。待ち中の目印が無いことを確かめられるときだけ ok。
@@ -502,6 +579,7 @@ export function appviewDeliveryLagPart(
   const lastLagFine = !Number.isFinite(lag) || lag <= BOT_WRITE_LAG_WARN_MS;
   if (heartbeatFresh && watchReporting && lastLagFine) {
     return {
+      id,
       name,
       state: "ok",
       ...(Number.isFinite(measuredMs) ? { lastOkAt: measuredAt } : {}),
@@ -510,8 +588,8 @@ export function appviewDeliveryLagPart(
         : "まだ測定していませんが、遅れている書き込みはありません",
     };
   }
-  if (!Number.isFinite(lag)) return { name, state: "unknown" };
-  return { name, state: "unknown", message: measuredAt
+  if (!Number.isFinite(lag)) return { id, name, state: "unknown" };
+  return { id, name, state: "unknown", message: measuredAt
     ? `直近の配送測定: ${measuredAt}（現在の遅延は未確認）` : "配送測定時刻が不明です" };
 }
 
@@ -524,11 +602,13 @@ export function appviewDeliveryLagPart(
 export function botReplyIndexPart(
   record: HeartbeatRecord | undefined,
 ): HealthPart {
+  const id = HEALTH_PART_IDS.botReplyIndex;
   const name = "botたん返信の反映";
   const count = Number(record?.detail?.unindexedBotReplies);
-  if (!Number.isFinite(count)) return { name, state: "unknown" };
+  if (!Number.isFinite(count)) return { id, name, state: "unknown" };
   if (count === 0) {
     return {
+      id,
       name,
       state: "ok",
       ...(record?.lastOkAt ? { lastOkAt: record.lastOkAt } : {}),
@@ -536,6 +616,7 @@ export function botReplyIndexPart(
   }
   const oldest = Number(record?.detail?.oldestUnindexedReplyMs);
   return {
+    id,
     name,
     state: "stale",
     lastError:
@@ -551,10 +632,10 @@ export function botReplyIndexPart(
 export function appviewApiPart(
   records: Array<[instance: string, record: HeartbeatRecord | undefined]>,
 ): HealthPart {
-  const name = "Nagi AppView API";
+  // インスタンスごとの判定は束ねる材料で、部品としては外へ出さない（PartReading）。
   const parts = records.map(([instance, record]) => ({
     instance,
-    part: partFromHeartbeat(name, record),
+    part: partFromHeartbeat(record),
   }));
   const states = parts.map(({ part }) => part.state);
   const state: HealthState = states.every((value) => value === "ok")
@@ -571,7 +652,8 @@ export function appviewApiPart(
     .at(-1);
   const failing = parts.filter(({ part }) => part.state !== "ok");
   return {
-    name,
+    id: HEALTH_PART_IDS.nagiAppviewApi,
+    name: "Nagi AppView API",
     state,
     ...(lastOkAt ? { lastOkAt } : {}),
     ...(state !== "ok" && failing.length
@@ -594,12 +676,12 @@ export function appviewParts(get: (service: HealthService) => HeartbeatRecord | 
   const api2 = get("nagi-appview-api-2");
   if (!indexer && !api1 && !api2) {
     return [
-      servicePart("Nagi AppView", get("nagi-appview"), get("jetstream-appview")),
+      servicePart(HEALTH_PART_IDS.nagiAppview, "Nagi AppView", get("nagi-appview"), get("jetstream-appview")),
       botReplyIndexPart(get("nagi-appview")),
     ];
   }
   return [
-    servicePart("Nagi AppView indexer", indexer, get("jetstream-appview")),
+    servicePart(HEALTH_PART_IDS.nagiAppviewIndexer, "Nagi AppView indexer", indexer, get("jetstream-appview")),
     appviewApiPart([
       ["api-1", api1],
       ["api-2", api2],
@@ -617,13 +699,13 @@ const tile = (parts: HealthPart[]): HealthTileStatus => ({
 
 /** プロセスと、そのプロセスが所有するJetstream接続の悪いほうをサービス状態にする。 */
 export function servicePart(
+  id: HealthPartId,
   name: string,
   process: HeartbeatRecord | undefined,
   jetstream: HeartbeatRecord | undefined,
 ): HealthPart {
-  const processPart = partFromHeartbeat(name, process);
+  const processPart = partFromHeartbeat(process);
   const streamPart = partFromHeartbeat(
-    name,
     jetstream,
     JETSTREAM_FRESH_MS,
     JETSTREAM_DOWN_MS,
@@ -633,6 +715,7 @@ export function servicePart(
     .filter((value): value is string => Boolean(value))
     .sort();
   return {
+    id,
     name,
     state,
     // 両方が揃っている場合は古いほう＝弱い側の最終成功を示す。
@@ -647,7 +730,7 @@ export function servicePart(
  * 3コンシューマーのどれかが接続中なら上流は到達可能。
  * 一部だけ切れている問題はbotServer側の該当サービスへ出し、ここでは外部依存だけを表す。
  */
-export function upstreamPart(parts: HealthPart[]): HealthPart {
+export function upstreamPart(parts: PartReading[]): HealthPart {
   const states = parts.map((part) => part.state);
   const state: HealthState = states.includes("ok")
     ? "ok"
@@ -662,6 +745,7 @@ export function upstreamPart(parts: HealthPart[]): HealthPart {
     .sort()
     .at(-1);
   return {
+    id: HEALTH_PART_IDS.upstreamWebsocket,
     name: "Upstream WebSocket",
     state,
     ...(lastOkAt ? { lastOkAt } : {}),
@@ -678,7 +762,7 @@ const RECOVERY_LABELS: Record<string, string> = {
 };
 export function ollamaPlacementPart(record: HeartbeatRecord | undefined): HealthPart {
   const name = "Ollama モデル配置";
-  const id = "ollama-placement";
+  const id = HEALTH_PART_IDS.ollamaPlacement;
   const freshness = classifyHeartbeat(record);
   if (freshness !== "ok") return { id, name, state: freshness,
     ...(record?.lastError ? { lastError: record.lastError } : {}) };
@@ -698,51 +782,70 @@ export function ollamaPlacementPart(record: HeartbeatRecord | undefined): Health
 
 let cached: HealthSnapshot | null = null;
 
-/** 直近のプローブ結果とハートビートから、ダッシュボードの状態を組み立てる。 */
-export async function buildHealthSnapshot(): Promise<HealthSnapshot> {
-  const heartbeats = await readHeartbeats();
-  const get = (service: HealthService) => heartbeats.get(service);
-  const bskyStream = partFromHeartbeat(
-    "Bluesky botたん",
-    get("jetstream-bsky"),
-    JETSTREAM_FRESH_MS,
-    JETSTREAM_DOWN_MS,
-  );
-  const nagiStream = partFromHeartbeat(
-    "Nagi botたん",
-    get("jetstream-nagi"),
-    JETSTREAM_FRESH_MS,
-    JETSTREAM_DOWN_MS,
-  );
-  const appviewStream = partFromHeartbeat(
-    "Nagi AppView",
-    get("jetstream-appview"),
-    JETSTREAM_FRESH_MS,
-    JETSTREAM_DOWN_MS,
+/** composeHealthSnapshot に渡す、このプロセスが自分で測ったプローブの結果。 */
+export interface HealthProbes {
+  localLlm: ProbeResult;
+  searxng: ProbeResult;
+  searchBudget: HealthPart;
+  repoRelay: ProbeResult;
+  nagiPds: ProbeResult;
+  disk: ProbeResult & { disk?: DiskUsage };
+}
+
+/**
+ * ハートビートとプローブの結果から、ダッシュボードの状態を組み立てる。DB も時計以外の
+ * 外部状態も読まない純粋な組み立てで、部品の ID と並びはここで決まる。
+ */
+export function composeHealthSnapshot(
+  get: (service: HealthService) => HeartbeatRecord | undefined,
+  probes: HealthProbes,
+  checkedAt = new Date().toISOString(),
+): HealthSnapshot {
+  const streams = [get("jetstream-bsky"), get("jetstream-nagi"), get("jetstream-appview")].map(
+    (record) => partFromHeartbeat(record, JETSTREAM_FRESH_MS, JETSTREAM_DOWN_MS),
   );
 
-  const snapshot: HealthSnapshot = {
-    checkedAt: new Date().toISOString(),
+  return {
+    checkedAt,
     jetstream: tile([
-      inGroup("shared", upstreamPart([bskyStream, nagiStream, appviewStream])),
-      inGroup("shared", partFromProbe("PDS → Relay", repoRelayProbe)),
+      inGroup("shared", upstreamPart(streams)),
+      inGroup("shared", partFromProbe(HEALTH_PART_IDS.pdsRelay, "PDS → Relay", probes.repoRelay)),
       inGroup("bsky", jetstreamActivityPart(get("jetstream-bsky"))),
       inGroup("nagi", jetstreamEndpointPart(get("jetstream-appview"))),
       inGroup("nagi", appviewDeliveryLagPart(get("jetstream-appview"))),
     ]),
     botServer: tile([
-      inGroup("bsky", servicePart("Bluesky botたん", get("bsky-bot"), get("jetstream-bsky"))),
-      inGroup("nagi", servicePart("Nagi botたん", get("nagi-bot"), get("jetstream-nagi"))),
+      inGroup("bsky", servicePart(HEALTH_PART_IDS.bskyBot, "Bluesky botたん", get("bsky-bot"), get("jetstream-bsky"))),
+      inGroup("nagi", servicePart(HEALTH_PART_IDS.nagiBot, "Nagi botたん", get("nagi-bot"), get("jetstream-nagi"))),
       ...appviewParts(get).map((part) => inGroup("nagi", part)),
+      inGroup("nagi", partFromProbe(HEALTH_PART_IDS.nagiPds, "Nagi PDS", probes.nagiPds)),
     ]),
-    localLlm: tile([partFromProbe("Ollama API", localLlmProbe), ollamaPlacementPart(get("ollama-placement"))]),
-    webSearch: tile([partFromProbe("検索 gateway", searxngProbe), searchBudgetPart]),
+    localLlm: tile([
+      partFromProbe(HEALTH_PART_IDS.ollamaApi, "Ollama API", probes.localLlm),
+      ollamaPlacementPart(get("ollama-placement")),
+    ]),
+    webSearch: tile([
+      partFromProbe(HEALTH_PART_IDS.searchGateway, "検索 gateway", probes.searxng),
+      probes.searchBudget,
+    ]),
     storage: {
-      ...tile([partFromProbe("Disk", diskProbe)]),
-      ...(diskProbe.disk ? { disk: diskProbe.disk } : {}),
+      ...tile([partFromProbe(HEALTH_PART_IDS.disk, "Disk", probes.disk)]),
+      ...(probes.disk.disk ? { disk: probes.disk.disk } : {}),
     },
   };
+}
 
+/** 直近のプローブ結果とハートビートから、ダッシュボードの状態を組み立てる。 */
+export async function buildHealthSnapshot(): Promise<HealthSnapshot> {
+  const heartbeats = await readHeartbeats();
+  const snapshot = composeHealthSnapshot((service) => heartbeats.get(service), {
+    localLlm: localLlmProbe,
+    searxng: searxngProbe,
+    searchBudget: searchBudgetPart,
+    repoRelay: repoRelayProbe,
+    nagiPds: nagiPdsProbe,
+    disk: diskProbe,
+  });
   cached = snapshot;
   return snapshot;
 }
@@ -752,18 +855,75 @@ export function getCachedHealthSnapshot(): HealthSnapshot | null {
   return cached;
 }
 
+/** LLM 停止通知（llmOutageAlert）の判定に使う部品の ID。 */
+const LLM_OUTAGE_PART_IDS = [HEALTH_PART_IDS.ollamaApi, HEALTH_PART_IDS.ollamaPlacement] as const;
+
+export type LlmOutageParts =
+  | { ok: true; api: HealthPart; placement: HealthPart }
+  | { ok: false; missing: HealthPartId[] };
+
+/**
+ * LLM 停止通知に渡す2部品（ollama-api と ollama-placement）を ID で取り出す（#357）。
+ * 並び順には頼らない。探すのは Nagi LLM タイル（localLlm）の中だけ。
+ * 見つからない ID があれば ok: false と、足りない ID を返す。
+ */
+export function llmOutageParts(snapshot: Pick<HealthSnapshot, "localLlm">): LlmOutageParts {
+  const byId = (id: HealthPartId) => snapshot.localLlm.parts.find((part) => part.id === id);
+  const api = byId(HEALTH_PART_IDS.ollamaApi);
+  const placement = byId(HEALTH_PART_IDS.ollamaPlacement);
+  if (api && placement) return { ok: true, api, placement };
+  return { ok: false, missing: LLM_OUTAGE_PART_IDS.filter((id) => !byId(id)) };
+}
+
+export interface MissingPartsLogStep {
+  /** 次回へ持ち越す「見つからない状態にいるか」。 */
+  missing: boolean;
+  log?: { level: "warn" | "info"; message: string };
+}
+
+/**
+ * 部品が見つからないときのログを抑える。判定は30秒ごとに回るので、見つからない状態へ
+ * 入ったときに [WARN] を1回、見つかるようになったときに復帰を1行だけ出す。
+ */
+export function stepMissingPartsLog(wasMissing: boolean, missing: readonly HealthPartId[]): MissingPartsLogStep {
+  if (missing.length > 0) {
+    if (wasMissing) return { missing: true };
+    return {
+      missing: true,
+      log: {
+        level: "warn",
+        message: `[WARN][LLM_OUTAGE] localLlm タイルに部品 ${missing.join(", ")} が無いので、停止通知の判定を見送る`,
+      },
+    };
+  }
+  if (!wasMissing) return { missing: false };
+  return {
+    missing: false,
+    log: { level: "info", message: "[INFO][LLM_OUTAGE] localLlm タイルの部品が揃ったので、停止通知の判定を再開する" },
+  };
+}
+
+let partsMissing = false;
+
 export function startHealthMonitor(): () => void {
   const runProbes = async () => {
-    [localLlmProbe, repoRelayProbe, searxngProbe, diskProbe, searchBudgetPart] = await Promise.all([
+    [localLlmProbe, repoRelayProbe, searxngProbe, diskProbe, searchBudgetPart, nagiPdsProbe] = await Promise.all([
       probeLocalLlm(),
       probeRepoRelay(),
       probeSearxng(),
       probeDiskUsage(),
       probeSearchBudget(),
+      probeNagiPds(),
     ]);
     const snapshot = await buildHealthSnapshot();
-    const [api, placement] = snapshot.localLlm.parts;
-    if (api && placement) await checkLlmOutage(api, placement);
+    const found = llmOutageParts(snapshot);
+    const step = stepMissingPartsLog(partsMissing, found.ok ? [] : found.missing);
+    partsMissing = step.missing;
+    if (step.log?.level === "warn") console.warn(step.log.message);
+    if (step.log?.level === "info") console.log(step.log.message);
+    // 部品が見つからないときは判定を見送る。tracker を動かすと、部品が無いだけで
+    // 「止まった」「戻った」を通知しかねない。
+    if (found.ok) await checkLlmOutage(found.api, found.placement);
   };
 
   const timer = startWorkerLoop({ name: "BIO_HEALTH", intervalMs: PROBE_INTERVAL_MS, immediate: true, tick: runProbes });

@@ -24,6 +24,34 @@ test("最大画像をbase64化した予約投稿がbody上限に収まる", () =
   assert.ok(Buffer.byteLength(JSON.stringify(request)) < SCHEDULED_POST_BODY_LIMIT_BYTES);
 });
 
+test("おやすみの Bluesky 向け：最大のその日の絵と寝姿の1枚絵を両方載せても body 上限に収まる（#353）", () => {
+  // 寝姿の1枚絵（1200x675 の PNG）は、48色のノイズのドット絵を雨・雪・晴の各時刻で合成した最悪値が約65KB（2026-12-21 実測）。
+  // 余裕を見て 100KB で確かめる。
+  const request = {
+    kind: "good-night",
+    text: "おやすみ".repeat(1_000),
+    nagiLink: { label: "🌐 English" },
+    nagiPost: { uri: "at://did:plc:bot/com.suibari.nagi.post/3kpost", cid: "nagi-cid" },
+    nightVideo: { uri: "at://did:plc:bot/app.bsky.feed.post/video", cid: "video-cid" },
+    image: {
+      dataBase64: Buffer.alloc(950_000).toString("base64"),
+      mimeType: "image/jpeg",
+      width: 1200,
+      height: 900,
+      alt: "今日のできごと".repeat(100),
+    },
+    spriteImage: {
+      dataBase64: Buffer.alloc(100_000).toString("base64"),
+      mimeType: "image/png",
+      width: 1200,
+      height: 675,
+      alt: `いまの全肯定botたんのドット絵。${"すやすや".repeat(25)}`,
+    },
+  };
+
+  assert.ok(Buffer.byteLength(JSON.stringify(request)) < SCHEDULED_POST_BODY_LIMIT_BYTES);
+});
+
 test("Axiosエラー要約へ送信payloadを含めない", () => {
   const details = scheduledPostErrorDetails({
     isAxiosError: true,

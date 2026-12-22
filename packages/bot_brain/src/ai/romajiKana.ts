@@ -20,12 +20,20 @@ const TABLE: Record<string, string> = {
   pa: "ぱ", pi: "ぴ", pu: "ぷ", pe: "ぺ", po: "ぽ", va: "ば", vi: "び", vu: "ぶ", ve: "べ", vo: "ぼ",
 };
 
+/**
+ * 語の区切り。ハイフンも区切る（bottan-exciting を1語とみなすと、exciting が読めないために bottan の
+ * 読みまで消え、名前との照合が素通りする）。次は区切らない。
+ * - 語の終わり（kita-）と、母音の後ろに1音だけ続くハイフン（maipe-su）：長音として使われている。
+ * - bot-tan：1つの名前で、分けると「たん」だけが名前の読みとして残る。
+ */
+const WORD_BREAK = /[_\s]+|(?<!(?:^|[_\s-])bot)(?!(?<=[aiueo])-[^aiueo\W\d_]{0,2}[aiueo](?:[_\s]|$))-(?=[a-z\d])/;
+
 /** 単語ごとに変換し、かなに戻しきれない単語（英単語など）は元のまま残す。 */
 export function romajiToHiragana(value: string): string {
   return value
     .toLowerCase()
     .replace(/[-_]?\d+$/, "")
-    .split(/[_\s]+/)
+    .split(WORD_BREAK)
     .filter(Boolean)
     .map((word) => {
       const kana = convertWord(word);

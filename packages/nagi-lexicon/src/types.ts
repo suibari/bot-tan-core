@@ -265,7 +265,11 @@ export type EmojiExplanationText = { ja: string; en: string };
  * long はえもじずかん用（botたんのひとことを含みうる。ja 110字・en 330文字まで）。
  */
 export type EmojiExplanationVersions = { short: EmojiExplanationText; long: EmojiExplanationText };
-export type EmojiExplanationView = { uri: string } & EmojiExplanationVersions;
+/**
+ * uri は絵文字の URI。record は解説の出典の botたんの解説レコード（com.suibari.nagi.emojiExplanation）への
+ * strongRef（#385）。AppView がまだ取り込んでいないあいだは省く。コメントの subject には使わない（絵文字の URI を使う）。
+ */
+export type EmojiExplanationView = { uri: string; record?: { uri: string; cid: string } } & EmojiExplanationVersions;
 /** えもじずかんの1件。回数や順位は持たない。解説の無い絵文字は explanation を省く。 */
 export type EmojiGuideItem = {
   emoji: EmojiView;
@@ -273,6 +277,37 @@ export type EmojiGuideItem = {
 };
 /** えもじずかんの応答。recent は新しい順、popular は無作為の順。同じ絵文字は片方にだけ入る。 */
 export type EmojiGuideView = { recent: EmojiGuideItem[]; popular: EmojiGuideItem[] };
+/**
+ * えもじずかんの詳細に出す作者（#381）。クレジットであって人気の表示ではない。
+ * - 停止・凍結中：did と accountStatus だけ（表示名・アバター・handle を返さない）。
+ * - 削除済み・AppView がまだ知らない・handle 未解決：did だけ。
+ */
+export type EmojiAuthorView = {
+  did: string;
+  handle?: string;
+  displayName?: string;
+  avatar?: string;
+  accountStatus?: AccountInactiveStatus;
+};
+/**
+ * えもじずかんの「くわしく」1枚分（getEmojiCard、#381）。similar は意味の近い順で最大5個、
+ * 近いものが無ければ空。距離・順位・回数・重みは持たず、各件に作者は付けない。
+ */
+export type EmojiCardView = {
+  emoji: EmojiView;
+  author: EmojiAuthorView;
+  explanation?: EmojiExplanationVersions;
+  similar: EmojiGuideItem[];
+};
+/**
+ * 文章・ポストから選んだ絵文字の候補1件（suggestEmojis、#380）。距離・順位・利用回数は持たない。
+ * explanation は解説の短い版（日英）で、解説の無い絵文字は省く。
+ */
+export type EmojiSuggestion = { emoji: EmojiView; explanation?: EmojiExplanationText };
+/** Unicode 絵文字の候補（searchEmojis の unicode と同じ形）。 */
+export type UnicodeEmojiSuggestion = { emoji: string; labelJa: string; labelEn: string };
+/** suggestEmojis の応答。意味の近い順。unicode は includeUnicode のときだけ。 */
+export type EmojiSuggestionsView = { emojis: EmojiSuggestion[]; unicode?: UnicodeEmojiSuggestion[] };
 /**
  * botたんが書くユーザーの日記。本人だけが読むので PDS には置かず、AppView にだけ作る。
  * rkey は `${subject の ":" を "_" にしたもの}-${date}` で決定論的にする。
@@ -1450,6 +1485,57 @@ export type NagiZenkatsu = {
   langs?: string[];
   createdAt: string;
 };
+/** えもじずかんのコメント（lexicons/com/suibari/nagi/emojiExplanationComment.json）。 */
+export type NagiEmojiExplanationComment = {
+  $type?: "com.suibari.nagi.emojiExplanationComment";
+  /** コメントする絵文字の URI（blue.moji.collection.item）。cid は持たない。 */
+  subject: string;
+  /** 本文。150書記素まで（countEmojiCommentGraphemes で数える）。 */
+  text: string;
+  /** 本文の言語。翻訳の原文言語に使う。 */
+  langs?: string[];
+  createdAt: string;
+};
+/** えもじずかんのコメント1件（getEmojiComments#commentView）。 */
+export type EmojiCommentView = {
+  $type: "com.suibari.nagi.getEmojiComments#commentView";
+  uri: string;
+  cid: string;
+  author: ActorView;
+  text: string;
+  /** 翻訳の原文言語。訳文は translatePosts にコメントの URI を渡して取る。 */
+  langs?: string[];
+  /** 並びに使う時刻。レコードの createdAt と AppView が受け取った時刻の早いほう。 */
+  createdAt: string;
+};
+/** 区切りで置き換わった前の解説の版（本文は getEmojiExplanationHistory で取る）。 */
+export type ReplacedEmojiExplanation = {
+  cid: string;
+  publishedAt: string;
+  replacedAt: string;
+  /** 運営が取り下げた版。開けずに「運営が取り下げた解説です」とだけ出す。 */
+  withdrawn: boolean;
+  /** 今と違う画像について書いた版。 */
+  previousImage: boolean;
+};
+/** 「解説が更新されました」の区切り（getEmojiComments#explanationUpdate）。replaced は新しい順。 */
+export type EmojiExplanationUpdateView = {
+  $type: "com.suibari.nagi.getEmojiComments#explanationUpdate";
+  updatedAt: string;
+  replaced: ReplacedEmojiExplanation[];
+};
+/** getEmojiComments の応答。古い順。件数は持たない。 */
+export type EmojiCommentsView = {
+  items: (EmojiCommentView | EmojiExplanationUpdateView)[];
+  cursor?: string;
+};
+/** getEmojiExplanationHistory の応答。withdrawn のときは short・long を持たない。 */
+export type EmojiExplanationHistoryView = {
+  uri: string;
+  cid: string;
+  withdrawn: boolean;
+  previousImage: boolean;
+} & Partial<EmojiExplanationVersions>;
 /** お題のトーン。ネタ8割・素直2割で混ぜる。 */
 export type ZenkatsuTone = "neta" | "sunao";
 /** その日のお題。初回アクセス時に確定し、以後は動かない。 */

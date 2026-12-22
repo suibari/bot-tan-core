@@ -29,8 +29,8 @@ export function fediScheduledText(...parts: (string | undefined | null)[]): stri
  * 生成結果から、各投稿で許可する送信要素だけを明示的に組み立てる。
  *
  * `sprite` は「いまのbotたん」のドット絵を空に載せた1枚絵（scheduledSpriteImage.ts）。
- * Bluesky と Fediverse にだけ付ける。Nagi には付けない（Nagi の中では「いまのbotたん」の
- * カードで常に見えているため。#338）。
+ * Bluesky と Fediverse にだけ付ける（おやすみの Bluesky は `spriteImage` で渡す、#353）。
+ * Nagi には付けない（Nagi の中では「いまのbotたん」のカードで常に見えているため。#338）。
  *
  * 気まぐれの `nagiImage` は suibariLoRA の場面絵（#345、whimsicalSceneImage.ts）。こちらは
  * **Nagi にだけ**付ける。上の「カードで見えている」はドット絵の話で、AI の場面絵には当てはまらない
@@ -135,7 +135,7 @@ export function buildGoodNightPostRequest(params: {
   nightVideo?: { uri: string; cid: string } | null;
   /** その日の絵（AI 生成）。Nagi と Leaflet の日記にだけ使う。 */
   image?: ScheduledPostImage | null;
-  /** いまのbotたんの1枚絵（寝姿のドット絵）。Fediverse にだけ付ける。 */
+  /** いまのbotたんの1枚絵（寝姿のドット絵）。Bluesky と Fediverse にだけ付ける。 */
   sprite?: ScheduledPostImage | null;
 }): ScheduledPostPublishRequest {
   const { generated, nightVideo, image, sprite } = params;
@@ -146,12 +146,14 @@ export function buildGoodNightPostRequest(params: {
   return {
     kind: "good-night",
     contentByTarget: {
-      // Blueskyサーバへ渡す画像はLeaflet日記用。Bluesky投稿自体には添付しない
-      // （Bluesky サーバは画像をおはよう・気まぐれにだけ付ける）。
+      // Blueskyサーバへ渡す image（その日の絵）はLeaflet日記用。Bluesky投稿自体には添付しない
+      // （Bluesky サーバは image をおはよう・気まぐれにだけ付ける）。
+      // 投稿に付けるのは、別フィールドの spriteImage（いまのbotたんの寝姿）だけ（#353）。
       bsky: {
         text: generated.textJa,
         nagiLink: NAGI_LINK_FROM_JA,
         ...(image ? { image } : {}),
+        ...(sprite ? { spriteImage: sprite } : {}),
         ...(nightVideo
           ? { nightVideo: { uri: nightVideo.uri, cid: nightVideo.cid } }
           : {}),

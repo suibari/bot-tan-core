@@ -36,6 +36,25 @@ function appviewRole(): AppviewRole {
   return value;
 }
 
+export type EmojiExplanationSource = "db" | "pds";
+
+/**
+ * 絵文字の解説の正本（#385、docs/emoji-explanation-records.md 5節）。
+ *
+ * - `db`（既定）: 段階1の動き。生成・承認の結果を公開の列にも直に書く。
+ * - `pds`: 段階2。公開の列は botたんの解説レコードを取り込んだときだけ書く。
+ *
+ * 「公開したい解説」の列はどちらでも書くので、行き来してもデータの移し替えは要らない。
+ * API と indexer で同じ値にすること。`pds` へ切り替えるのは、段階1の全件突き合わせが一致したのを
+ * オーナーが確かめてから。
+ */
+function emojiExplanationSource(): EmojiExplanationSource {
+  const value = process.env.NAGI_EMOJI_EXPLANATION_SOURCE?.trim() || "db";
+  if (value !== "db" && value !== "pds")
+    throw new Error("NAGI_EMOJI_EXPLANATION_SOURCE must be one of db, pds");
+  return value;
+}
+
 const url = (name: string, fallback?: string) => {
   const value = required(name, fallback);
   const parsed = new URL(value);
@@ -225,6 +244,7 @@ export const config = {
   // オーナーが確認してから消す約束なので、デプロイしただけで消し始めないようにしている。
   // Jetstream の #account で届いた削除は、この設定に関係なく即座に消す。
   accountSweepDelete: process.env.NAGI_ACCOUNT_SWEEP_DELETE === "true",
+  emojiExplanationSource: emojiExplanationSource(),
   appviewDid: did("NAGI_APPVIEW_DID", "did:web:nagi-api.suibari.com"),
   appviewServiceId: "nagi_appview",
   botDid: did("NAGI_BOT_DID"),
@@ -308,6 +328,9 @@ export const config = {
   // ポストおたすけ。共通 Gemma runner を返信と共有するので、本人1人あたりの回数で絞る。
   postAssistModel: aiModel("OLLAMA_POST_ASSIST"),
   postAssistLimitPerMinute: integer("NAGI_POST_ASSIST_LIMIT_PER_MINUTE", 6, 1, 60),
+  // 文章・ポストからの絵文字の候補（suggestEmojis、#380）。埋め込み1回なので生成より軽いが、
+  // リアクションのパレットを開くたびに呼ばれうるので、本人1人あたりの回数で絞る。
+  emojiSuggestLimitPerMinute: integer("NAGI_EMOJI_SUGGEST_LIMIT_PER_MINUTE", 20, 1, 120),
   // 絵文字の生成（docs/emoji-generation.md）。GPU 機の imggen サイドカーで描く。
   // 未設定なら機能ごと無効（bot の IMAGEGEN_BASE_URL と同じ値を入れる）。
   imagegenUrl: process.env.IMAGEGEN_BASE_URL

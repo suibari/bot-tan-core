@@ -14,6 +14,7 @@ import {
 } from "../src/llmOutageAlert.js";
 
 const api = (state: HealthPart["state"], lastError?: string): HealthPart => ({
+  id: "ollama-api",
   name: "Ollama API",
   state,
   ...(lastError ? { lastError } : {}),

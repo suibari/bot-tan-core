@@ -1,6 +1,7 @@
 import { config } from "../../config.js";
 import type { ModerationDecision } from "./rules.js";
 import { nagiRecordUrl } from "../nagiLinks.js";
+import { explanationFailureVersion, explanationVersion } from "../emojiExplanationVersion.js";
 
 /**
  * 運用者向けの Discord 通知。
@@ -92,6 +93,13 @@ async function downloadImages(imageUrls: string[]): Promise<{
 type NoticeAction = { uri: string; cid: string; decision: ModerationDecision };
 
 /**
+ * 絵文字の解説の通知に付けるボタンの対象（nagi_client #480）。discord_bot が embed のフッターに書き、
+ * 押されたら /internal/emoji-explanations/action へ返す。k: 確認待ち（held）・公開中（published）・
+ * 解説なし（failed）のどれか、u: 絵文字の URI、c: 画像の cid、v: 通知に載せた文（failed は失敗の記録）のハッシュ。
+ */
+export type ExplanationNoticeSubject = { k: "held" | "published" | "failed"; u: string; c: string; v: string };
+
+/**
  * discord_bot 経由で投稿する。ボタン付きメッセージは bot でしか送れない（通常の
  * Webhook は components を受け付けない）。bot が落ちている・未設定なら false。
  */
@@ -100,6 +108,7 @@ async function postViaBot(
   payload: object,
   files: Array<{ blob: Blob; filename: string }>,
   action: NoticeAction | undefined,
+  explanation?: ExplanationNoticeSubject,
 ): Promise<boolean> {
   if (!url) return false;
   try {
@@ -113,6 +122,7 @@ async function postViaBot(
       form.append("moderation_cid", action.cid);
       form.append("moderation_decision", action.decision);
     }
+    if (explanation) form.append("explanation_subject", JSON.stringify(explanation));
     const response = await fetch(url, {
       method: "POST",
       body: form,
@@ -135,6 +145,7 @@ async function post(
   embeds: DiscordEmbed[] = [],
   imageUrls: string[] = [],
   action?: NoticeAction,
+  explanation?: ExplanationNoticeSubject,
 ): Promise<void> {
   const webhook = config.moderation?.discordWebhookUrl;
   const botUrl = config.moderation?.discordBotInternalUrl ?? "";
@@ -151,7 +162,7 @@ async function post(
       embeds: [...embeds, ...downloaded.embeds].slice(0, 10),
       allowed_mentions: { parse: [] },
     };
-    if (await postViaBot(botUrl, payload, downloaded.files, action)) return;
+    if (await postViaBot(botUrl, payload, downloaded.files, action, explanation)) return;
     if (!webhook) {
       console.error(
         "[ERROR][moderation] discord_bot failed and no webhook fallback is configured",
@@ -275,44 +286,86 @@ export function resetModerationFailureState(): void {
   outageAlerted = false;
 }
 
-/**
- * 絵文字の解説を公開せず確認待ちにした通知（nagi_client #480）。ボタンは付けず、操作は
- * scripts/emojiExplanationReview.ts で行う（新しい管理画面は作らない）。失敗しても生成は止めない。
- */
-export async function notifyEmojiExplanationHeld(notice: {
+type ExplanationNotice = {
   uri: string;
   name: string;
+  /** 解説を書いたときの画像の cid。 */
+  cid: string;
   short: { ja: string; en: string };
   long: { ja: string; en: string };
-  reasons: string[];
-}): Promise<void> {
-  const command = "pnpm --filter nagi-appview emoji:explanations";
+  /** 元ネタのヒント（報告した人の記入、または作り直しに運営が添えたもの）。 */
+  hint?: string;
+  /** 作り直しに運営が書いた正しい言葉。 */
+  phrase?: string;
+  /** 作り直しに運営が描写・使う場面を書いたか。 */
+  described?: boolean;
+};
+
+const EXPLANATION_COMMAND = "pnpm --filter nagi-appview emoji:explanations";
+
+const explanationSubject = (
+  kind: ExplanationNoticeSubject["k"],
+  notice: ExplanationNotice,
+): ExplanationNoticeSubject => ({ k: kind, u: notice.uri, c: notice.cid, v: explanationVersion(notice) });
+
+/**
+ * ヒントの欄。利用者の自由記入なので、メンションや装飾が効かないようコードブロックに入れる
+ * （reports/notify.ts の本文と同じ）。discord_bot は作り直しの入力欄の初期値をここから読むので、
+ * 名前は apps/discord_bot/src/explanationNotice.ts の HINT_FIELD_PREFIX と合わせる。
+ */
+const hintFields = (label: string, hint: string | undefined) =>
+  hint
+    ? [{ name: `ヒント：${label}`, value: `\`\`\`\n${truncate(hint.replaceAll("```", "ˋˋˋ"), 1_000)}\n\`\`\`` }]
+    : [];
+
+/** 正しい言葉の欄。名前は discord_bot の PHRASE_FIELD_PREFIX と合わせる（続けて作り直すときの初期値）。 */
+const phraseFields = (phrase: string | undefined) =>
+  phrase
+    ? [{ name: "正しい言葉：作り直しに使ったもの", value: `\`\`\`\n${phrase.replaceAll("```", "ˋˋˋ")}\n\`\`\`` }]
+    : [];
+
+/** 描写は中身を載せず、使ったことだけを示す。初期値は discord_bot が AppView から読む。 */
+const describedFields = (described: boolean | undefined) =>
+  described ? [{ name: "描写・使う場面", value: "描写あり" }] : [];
+
+const explanationTexts = (notice: ExplanationNotice) => [
+  `短い版 ja: ${notice.short.ja}`,
+  `短い版 en: ${notice.short.en}`,
+  `長い版 ja: ${notice.long.ja}`,
+  `長い版 en: ${notice.long.en}`,
+];
+
+/**
+ * 絵文字の解説を公開せず確認待ちにした通知（nagi_client #480）。承認・却下・作り直しはボタンで行う。
+ * discord_bot が落ちているときは Webhook（ボタンなし）になるので、コマンドも載せておく。失敗しても
+ * 生成は止めない。
+ */
+export async function notifyEmojiExplanationHeld(
+  notice: ExplanationNotice & { reasons: string[] },
+): Promise<void> {
   await post(
     [
       "🔎 絵文字の解説を確認待ちにしました（公開していません）",
       `emoji: \`${notice.name}\``,
       `uri: \`${notice.uri}\``,
-      `公開する: \`${command} --approve ${notice.uri}\``,
-      `公開しない: \`${command} --reject ${notice.uri}\``,
-      `作り直す: \`${command} --regenerate ${notice.uri}\``,
+      `公開する: \`${EXPLANATION_COMMAND} --approve ${notice.uri}\``,
+      `公開しない: \`${EXPLANATION_COMMAND} --reject ${notice.uri}\``,
+      `作り直す: \`${EXPLANATION_COMMAND} --regenerate ${notice.uri}\``,
     ].join("\n"),
     [
       {
         title: "止めた理由と解説",
         description: truncate(
-          [
-            notice.reasons.map((reason) => `- ${reason}`).join("\n"),
-            "",
-            `短い版 ja: ${notice.short.ja}`,
-            `短い版 en: ${notice.short.en}`,
-            `長い版 ja: ${notice.long.ja}`,
-            `長い版 en: ${notice.long.en}`,
-          ].join("\n"),
+          [notice.reasons.map((reason) => `- ${reason}`).join("\n"), "", ...explanationTexts(notice)].join("\n"),
           4_096,
         ),
         color: 0xf39c12,
+        fields: [...phraseFields(notice.phrase), ...describedFields(notice.described), ...hintFields("作り直しに使ったもの", notice.hint)],
       },
     ],
+    [],
+    undefined,
+    explanationSubject("held", notice),
   );
 }
 
@@ -323,41 +376,97 @@ const EXPLANATION_REPORT_REASON_LABELS: Record<string, string> = {
 };
 
 /**
- * 利用者が絵文字の解説を報告した通知（nagi_client #480）。その解説への最初の報告のときだけ送る。
- * 報告では解説を消さない（公開したまま）。操作は scripts/emojiExplanationReview.ts で行う。
+ * 利用者が絵文字の解説を報告した通知（nagi_client #480）。その解説への最初の報告と、報告した人が
+ * 初めて元ネタを書いたときに送る。報告では解説を消さない（公開したまま）。そのままにする・取り下げる・
+ * 作り直すはボタンで行う（discord_bot が落ちているときのためにコマンドも載せる）。
  */
-export async function notifyEmojiExplanationReported(notice: {
-  uri: string;
-  name: string;
-  reason: string;
-  short: { ja: string; en: string };
-  long: { ja: string; en: string };
-}): Promise<void> {
-  const command = "pnpm --filter nagi-appview emoji:explanations";
+export async function notifyEmojiExplanationReported(
+  notice: ExplanationNotice & { reason: string },
+): Promise<void> {
   await post(
     [
       "📝 絵文字の解説に報告が届きました（公開したままです）",
       `emoji: \`${notice.name}\``,
       `uri: \`${notice.uri}\``,
       `理由: ${EXPLANATION_REPORT_REASON_LABELS[notice.reason] ?? notice.reason}`,
-      `報告の一覧: \`${command} --reported\``,
-      `そのままにする: \`${command} --dismiss ${notice.uri}\``,
-      `取り下げる: \`${command} --withdraw ${notice.uri}\``,
+      `報告の一覧: \`${EXPLANATION_COMMAND} --reported\``,
+      `そのままにする: \`${EXPLANATION_COMMAND} --dismiss ${notice.uri}\``,
+      `取り下げる: \`${EXPLANATION_COMMAND} --withdraw ${notice.uri}\``,
+      `作り直す: \`${EXPLANATION_COMMAND} --regenerate ${notice.uri}\``,
     ].join("\n"),
     [
       {
         title: "公開中の解説",
-        description: truncate(
-          [
-            `短い版 ja: ${notice.short.ja}`,
-            `短い版 en: ${notice.short.en}`,
-            `長い版 ja: ${notice.long.ja}`,
-            `長い版 en: ${notice.long.en}`,
-          ].join("\n"),
-          4_096,
-        ),
+        description: truncate(explanationTexts(notice).join("\n"), 4_096),
         color: 0x3498db,
+        fields: hintFields("報告した人の記入（未確認）", notice.hint),
       },
     ],
+    [],
+    undefined,
+    explanationSubject("published", notice),
+  );
+}
+
+/**
+ * 運営が選んだ作り直しが終わり、公開した通知（nagi_client #480）。ヒントが効いたかをここで見て、
+ * まだ違えば同じ通知のボタンからもう一度直せる。
+ */
+export async function notifyEmojiExplanationRegenerated(
+  notice: ExplanationNotice & { works: string[] },
+): Promise<void> {
+  await post(
+    [
+      "🔁 絵文字の解説を作り直して公開しました",
+      `emoji: \`${notice.name}\``,
+      `uri: \`${notice.uri}\``,
+      `裏の取れた作品名: ${notice.works.length ? notice.works.map((work) => `\`${work}\``).join("、") : "なし（作品名には触れていません）"}`,
+    ].join("\n"),
+    [
+      {
+        title: "公開中の解説",
+        description: truncate(explanationTexts(notice).join("\n"), 4_096),
+        color: 0x2ecc71,
+        fields: [...phraseFields(notice.phrase), ...describedFields(notice.described), ...hintFields("作り直しに使ったもの", notice.hint)],
+      },
+    ],
+    [],
+    undefined,
+    explanationSubject("published", notice),
+  );
+}
+
+/**
+ * 解説を書けないまま打ち切った（最終失敗、解説なし）通知。途中の失敗と検索の枠切れでは送らない。
+ * 作り直しのボタンは「書いてある文字」「絵柄・使う場面」「元ネタ」の入力欄を開く。
+ */
+export async function notifyEmojiExplanationFailed(
+  notice: Pick<ExplanationNotice, "uri" | "name" | "cid" | "hint" | "phrase" | "described"> & {
+    /** 失敗の記録（explanation_review）の時刻。ボタンをこの失敗に結び付ける。 */
+    heldAt: string;
+    reason: string;
+    /** 運営が選んだ作り直しの結果か。 */
+    regenerating: boolean;
+  },
+): Promise<void> {
+  await post(
+    [
+      `🫥 絵文字の解説を${notice.regenerating ? "作り直しましたが、" : ""}書けませんでした（解説なし。自動ではもう書き直しません）`,
+      `emoji: \`${notice.name}\``,
+      `uri: \`${notice.uri}\``,
+      `作り直す: \`${EXPLANATION_COMMAND} --regenerate ${notice.uri} --phrase "正しい言葉" --description "描写・使う場面" --hint "元ネタ"\``,
+      `解説なしの一覧: \`${EXPLANATION_COMMAND} --unexplained\``,
+    ].join("\n"),
+    [
+      {
+        title: "最後に書けなかった理由",
+        description: truncate(notice.reason, 4_096),
+        color: 0x95a5a6,
+        fields: [...phraseFields(notice.phrase), ...describedFields(notice.described), ...hintFields("作り直しに使ったもの", notice.hint)],
+      },
+    ],
+    [],
+    undefined,
+    { k: "failed", u: notice.uri, c: notice.cid, v: explanationFailureVersion(notice) },
   );
 }

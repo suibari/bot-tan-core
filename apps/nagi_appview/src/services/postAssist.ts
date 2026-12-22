@@ -30,6 +30,8 @@ import {
   type PostAssistHistoryEntry,
   type PostAssistTopicKind,
 } from "./postAssistHistory.js";
+import type { EmojiSuggestion } from "@bsky-affirmative-bot/nagi-lexicon";
+import { suggestAssistEmoji } from "./emojiSuggest.js";
 import { TranslationMissQuota } from "./translation.js";
 
 /**
@@ -771,10 +773,13 @@ const quota = new TranslationMissQuota(perApiInstance(config.postAssistLimitPerM
 const inFlight = new Set<string>();
 const history = new PostAssistHistory();
 
+export type PostAssistView = { message: string; emojis: EmojiSuggestion[] };
+
 export async function generatePostAssist(
   did: string,
   body: unknown,
-): Promise<{ message: string }> {
+  dependencies: PostAssistRequestDependencies & { suggestEmoji?: typeof suggestAssistEmoji } = {},
+): Promise<PostAssistView> {
   const input = parsePostAssistInput(body);
   // 同時実行は前の1本が終われば空くので、窓の残りではなく短い間隔で返す。
   if (inFlight.has(did))
@@ -784,15 +789,23 @@ export async function generatePostAssist(
   inFlight.add(did);
   try {
     const recent = history.get(did);
+    const affirm = postAssistMode(input) === "affirm";
+    // 絵文字の候補は書き進めているときだけ、生成と並べて同じ書きかけから探す（nagi_client #492）。
+    // 見つからない・失敗したときは、ひとことだけを返す。
+    const emoji = affirm
+      ? (dependencies.suggestEmoji ?? suggestAssistEmoji)(did, input.text).catch(() => undefined)
+      : Promise.resolve(undefined);
     // 肯定は今の本文だけを見る。日記やニュースで話題をそらさず、検索も行わない。
-    const topic = postAssistMode(input) === "affirm"
+    const topic = affirm
       ? AFFIRMATION
       : selectPostAssistTopic(input, await loadPostAssistMaterials(did, input), recent);
     const message = await requestPostAssist(
       postAssistPrompt(input, topic, recentPostAssistMessages(input.previous, recent)),
+      dependencies,
     );
     history.record(did, { kind: topic.kind, key: topic.key, message });
-    return { message };
+    const suggestion = await emoji;
+    return { message, emojis: suggestion ? [suggestion] : [] };
   } finally {
     inFlight.delete(did);
   }

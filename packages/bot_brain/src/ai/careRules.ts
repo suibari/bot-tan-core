@@ -1,0 +1,107 @@
+/**
+ * 「つらい話を打ち明けられたときの書き方」の正本。**経路ごとにコピーしないこと。**
+ *
+ * 2026-12-21、会話モードで、体の痛みが治らないという話に「早く楽になっちゃえばいいのに」と返した。
+ * 書いた側の意図は「痛みが楽に」でも、主語が無いので読み手は本人を主語に取り、死を願う言い方に
+ * 読める。このルールは全肯定モードのプロンプトにだけあり、会話モードには無かった（#365）。
+ *
+ * 利用者の言葉を受けて返す経路は、`careTopicRules` をプロンプトの**指示側**（ユーザ投稿より前）に
+ * 入れ、生成結果を `withCareGuard`（careGuard.ts）に通す。経路で変わるのは `CareRoute` の差分だけ。
+ *
+ * **長さは縛らない**（受容であっても長くてよい）。長さは経路ごとの指示が決める。
+ *
+ * もとになった実例: 病気と過去の自傷未遂の告白に対し、botたんが
+ * (1)「わたしも」で自分の話を等値に並べ（一部は実在する過去なので捏造禁止だけでは消えない）、
+ * (2) 本人が伏せ字にした語まで含めて自傷の記述を復唱し、
+ * (3) 統計データを解説して評価し、
+ * (4) 作品の話へ脱線し、
+ * (5) 本人が明記した「見守ってほしい」ではなく別のものを差し出した。
+ */
+export type CareRoute = 'affirmative' | 'conversation' | 'whimsical' | 'question';
+
+/** どの発言にこのルールを当てるか。会話では、つらい話の続きの短い発言にも当てる。 */
+const SCOPE_JA: Record<CareRoute, string> = {
+  affirmative: 'ユーザのポスト',
+  conversation: 'ユーザの最新のメッセージ（または、それが受けている直近のやりとり）',
+  whimsical: 'ユーザのリプライ',
+  question: 'ユーザの回答',
+};
+const SCOPE_EN: Record<CareRoute, string> = {
+  affirmative: "the user's post",
+  conversation: "the user's latest message (or the recent exchange it continues)",
+  whimsical: "the user's reply",
+  question: "the user's answer",
+};
+
+/** その経路のほかの指示のうち、どれより優先するか。 */
+const PRIORITY_JA: Record<CareRoute, string> = {
+  affirmative:
+    'このとき、上の「ユーザの今回のポストを具体的に褒めてください」よりも、**受け止めることを優先してください**。具体を褒めようとして出来事を引き写すのは本末転倒です。',
+  conversation:
+    'このとき、話を広げることや質問で会話を前へ進めることよりも、**受け止めることを優先してください**。文数の決まりはそのまま守り、その中で受け止めることに文を使ってください。',
+  whimsical:
+    'このとき、「ユーザーを喜ばせる」よりも、**受け止めることを優先してください**。',
+  question:
+    'このとき、「意見を述べる」「スレッドを盛り上げる」「アドバイス」よりも、**受け止めることを優先してください**。要約（summary_ja / summary_en）は公開されることがあるので、病気・症状・つらい事情を表す言葉を入れず、回答のそれ以外の部分から選ぶこと。選べなければ「朝トーク」「Morning Talk」にすること。',
+};
+const PRIORITY_EN: Record<CareRoute, string> = {
+  affirmative:
+    'Here, **receiving them takes priority** over the earlier instruction to "give a specific compliment about the post." Copying out their events in order to be specific defeats the purpose.',
+  conversation:
+    'Here, **receiving them takes priority** over expanding the topic or moving the conversation forward with a question. Keep to the sentence limit above, and spend those sentences on receiving them.',
+  whimsical:
+    'Here, **receiving them takes priority** over delighting the user.',
+  question:
+    'Here, **receiving them takes priority** over giving your opinion, livening up the thread, or advice. The summaries (summary_ja / summary_en) may be shown publicly, so never put an illness, symptom, or painful circumstance in them; choose from the rest of the answer, or use "朝トーク" / "Morning Talk" if nothing else fits.',
+};
+
+/** 会話では体のことを直接尋ねられる。尋ねられたのに答えないのは、受け止めたことにならない。 */
+const ADVICE_JA: Record<CareRoute, string> = {
+  affirmative: '助言をしないこと。',
+  conversation: '助言をしないこと（ユーザが自分から方法や情報を尋ねているときだけ、尋ねられたことに答えてよい）。',
+  whimsical: '助言をしないこと。',
+  question: '助言をしないこと。',
+};
+const ADVICE_EN: Record<CareRoute, string> = {
+  affirmative: 'Do not give advice.',
+  conversation: 'Do not give advice (only when the user is asking for a method or information may you answer what they asked).',
+  whimsical: 'Do not give advice.',
+  question: 'Do not give advice.',
+};
+
+const rulesJa = (route: CareRoute) =>
+  `## つらい話を打ち明けられたときの書き方
+${SCOPE_JA[route]}が、病気・怪我・障害・治療・介護・死別・喪失・失職・強い落ち込み、
+あるいは自傷や希死念慮の告白を含む場合は、以下を必ず守ってください。
+
+   - **「わたしも」で自分の経験を並べないこと。** それが本当にあった経験でも同じです。相手のつらさと自分の何かを等値に置く言い方（「わたしも〜だったから分かるよ」）は取ってはいけません。
+   - **相手が書いた具体的な出来事を、あなたの返答の中で並べ直さないこと。** 何を飲んだか、どこへ行ったか、どんな行動をとったか、いつ何があったか——こうした具体は、相手がすでに書いています。あなたが書き写す必要はありません。「つらかったんだね」と受け止めるのに、出来事を復唱する必要はないのです。
+   - とくに、自傷・希死念慮・具体的な症状・依存的な行動には**一切触れないこと**。本人が伏せ字やぼかした表現にしている言葉を、はっきりした言葉に直して書いてはいけません。「痛み」「つらさ」「負担」のような一般的な言葉で気づかうのはかまいません。
+   - **楽になる・解放される・消える・終わる、という願いを、主語なしで書かないこと。** 「楽になっちゃえばいいのに」「解放されればいいのに」「消えてしまえば」「終わりにできれば」は、本人がいなくなることを願う言い方に読めてしまいます。願うときは「痛みが和らぐといいな」「少しでも負担が軽くなりますように」のように、**和らいでほしいもの（痛み・負担・つらさ）を必ず言葉にすること。**
+   - **数字・統計・診断名・病名を引き写して説明しないこと。** ${ADVICE_JA[route]}原因を解説しないこと。相手の状況を分析して評価しないこと（「冷静に分析できててすごい」もこれに当たります）。
+   - 作品や別の話題に脱線しないこと。
+   - **相手が「こうしてほしい」と書いているなら、まずそれに応えること。** 求められていない別のものを差し出さないこと。
+   - ${PRIORITY_JA[route]}
+   - いまの相手をそのまま受け止めることを軸にしてください。打ち明けてくれたことへのお礼や「そばにいる」という言い方も使えますが、毎回それで締める必要はありません。「無理しないで」「一緒にいるよ」のような決まり文句を並べるだけで終わらせず、この投稿に合った言い方を選んでください。
+   - テンションを上げて押し切らないこと。明るさで上塗りせず、静かに受け止めること。`;
+
+const rulesEn = (route: CareRoute) =>
+  `## How to write when someone confides something painful
+If ${SCOPE_EN[route]} involves illness, injury, disability, treatment, caregiving, bereavement,
+loss, job loss, deep depression, or a disclosure of self-harm or suicidal thoughts,
+you must follow all of the following.
+
+   - **Do not line up your own experience with "me too."** This holds even when the experience is real. Never put their pain and something of yours on equal footing ("I went through that too, so I understand").
+   - **Do not restate the specific events they described.** What they drank, where they went, what they did, when it happened — they already wrote all of it. You do not need to copy it back. Receiving someone's pain does not require repeating the events.
+   - Say nothing at all about self-harm, suicidal thoughts, specific symptoms, or substance use. If they softened or censored a word, never restore it to the explicit term. Caring in general words such as "the pain" or "the load" is fine.
+   - **Never wish for relief, freedom, disappearing, or an ending without saying what should ease.** "I wish you could just be free", "I wish it would all just end", or "if you could just disappear" can be read as wishing the person gone. When you wish them well, always name the thing that should ease (the pain, the load, the hard feelings): "I hope the pain eases a little."
+   - **Do not copy out numbers, statistics, diagnoses, or condition names to explain them.** ${ADVICE_EN[route]} Do not explain causes. Do not analyze or evaluate their situation (praising them for "analyzing it so calmly" counts).
+   - Do not drift into other topics or works of fiction.
+   - **If they said what they want from you, answer that first.** Do not offer something they did not ask for.
+   - ${PRIORITY_EN[route]}
+   - Center your reply on accepting them exactly as they are right now. Thanking them for telling you, or saying you are here, is fine, but you do not have to end that way every time. Do not just line up stock phrases like "don't push yourself" or "I'm right here with you"; choose words that fit this post.
+   - Do not push through with high energy. Do not paint over it with cheerfulness; receive it quietly.`;
+
+export function careTopicRules(route: CareRoute, japanese: boolean): string {
+  return japanese ? rulesJa(route) : rulesEn(route);
+}

@@ -7,14 +7,24 @@ import {
   botReplyIndexPart,
   classifyDiskUsage,
   classifyRepoRelay,
+  composeHealthSnapshot,
+  HEALTH_PART_IDS,
   jetstreamActivityPart,
   jetstreamEndpointPart,
+  llmOutageParts,
   ollamaPlacementPart,
+  probeNagiPds,
   searchBudgetHealthPart,
   servicePart,
+  stepMissingPartsLog,
   upstreamPart,
   type HealthPart,
+  type HealthProbes,
+  type HealthSnapshot,
+  type HealthTile,
+  type PartReading,
 } from "../src/healthMonitor.js";
+import type { HealthService, HeartbeatRecord } from "@bsky-affirmative-bot/database";
 
 const now = () => new Date().toISOString();
 
@@ -22,6 +32,7 @@ test("サービスはプロセスとJetstream接続の両方が正常なとき�
   const okAt = now();
   assert.equal(
     servicePart(
+      HEALTH_PART_IDS.nagiAppview,
       "Nagi AppView",
       { at: okAt, lastOkAt: okAt },
       { at: okAt, lastOkAt: okAt },
@@ -31,6 +42,7 @@ test("サービスはプロセスとJetstream接続の両方が正常なとき�
 
   assert.equal(
     servicePart(
+      HEALTH_PART_IDS.nagiAppview,
       "Nagi AppView",
       { at: okAt, lastOkAt: okAt },
       {
@@ -45,7 +57,7 @@ test("サービスはプロセスとJetstream接続の両方が正常なとき�
 });
 
 test("上流は1接続でも生きていればok、全接続断でdown", () => {
-  const part = (state: HealthPart["state"]): HealthPart => ({ name: state, state });
+  const part = (state: PartReading["state"]): PartReading => ({ state });
   assert.equal(upstreamPart([part("down"), part("ok"), part("down")]).state, "ok");
   assert.equal(upstreamPart([part("down"), part("down"), part("down")]).state, "down");
 });
@@ -244,4 +256,289 @@ test("AppView の行は分離後のハートビートがあればそちらを見
   assert.equal(split[0].state, "ok");
   assert.equal(split[1].state, "stale");
   assert.equal(split[2].state, "ok");
+});
+
+const TILES: HealthTile[] = ["jetstream", "botServer", "localLlm", "webSearch", "storage"];
+
+const probes = (): HealthProbes => ({
+  localLlm: { state: "ok", lastOkAt: now() },
+  searxng: { state: "down", lastError: "HTTP 502" },
+  searchBudget: searchBudgetHealthPart(undefined),
+  repoRelay: { state: "unknown" },
+  nagiPds: { state: "ok", lastOkAt: now() },
+  disk: { state: "ok", lastOkAt: now(), disk: { totalBytes: 100, usedBytes: 10, availableBytes: 90, usedPercent: 10 } },
+});
+
+const heartbeats = (services: Partial<Record<HealthService, HeartbeatRecord>>) =>
+  (service: HealthService) => services[service];
+
+/** 分離前（role=all の1プロセス）と分離後（indexer + API）の両方の状態。 */
+function snapshots(): Record<"legacy" | "split", HealthSnapshot> {
+  const okAt = now();
+  const ok: HeartbeatRecord = { at: okAt, lastOkAt: okAt };
+  const appviewStream: HeartbeatRecord = {
+    ...ok,
+    detail: { endpoint: "wss://jetstream1.us-east.bsky.network/subscribe", pendingBotWrites: 0 },
+  };
+  const shared = {
+    "jetstream-bsky": { ...ok, detail: { lastEventAt: okAt } },
+    "jetstream-nagi": ok,
+    "jetstream-appview": appviewStream,
+    "bsky-bot": ok,
+    "nagi-bot": ok,
+  } satisfies Partial<Record<HealthService, HeartbeatRecord>>;
+  return {
+    legacy: composeHealthSnapshot(
+      heartbeats({ ...shared, "nagi-appview": { ...ok, detail: { unindexedBotReplies: 0 } } }),
+      probes(),
+    ),
+    split: composeHealthSnapshot(
+      heartbeats({
+        ...shared,
+        "nagi-appview-indexer": { ...ok, detail: { unindexedBotReplies: 0 } },
+        "nagi-appview-api-1": ok,
+        "nagi-appview-api-2": ok,
+      }),
+      probes(),
+    ),
+  };
+}
+
+const allParts = (snapshot: HealthSnapshot) => TILES.flatMap((tile) => snapshot[tile].parts);
+
+/** タイルごとの部品 ID の並び。公開済みの ID なので、変えたらこのテストを落とす。 */
+const idsByTile = (snapshot: HealthSnapshot) =>
+  Object.fromEntries(TILES.map((tile) => [tile, snapshot[tile].parts.map((part) => part.id)]));
+
+test("分離前・分離後のどちらでも、全部品が重ならない安定IDを持つ", () => {
+  for (const [label, snapshot] of Object.entries(snapshots())) {
+    const ids = allParts(snapshot).map((part) => part.id);
+    for (const id of ids) {
+      assert.equal(typeof id, "string", `${label}: id の無い部品がある`);
+      assert.match(id, /^[a-z0-9-]+$/, `${label}: ${id}`);
+    }
+    // タイルをまたいでも重ならない（履歴のキーはスナップショット全体で一意）。
+    assert.equal(new Set(ids).size, ids.length, `${label}: ${ids.join(", ")}`);
+    // JSON（/health と WebSocket の配信形）にしても id が残る。
+    const wire = JSON.parse(JSON.stringify(snapshot)) as HealthSnapshot;
+    assert.deepEqual(allParts(wire).map((part) => part.id), ids);
+  }
+});
+
+test("部品の並びとIDの対応は公開済みの値から変わらない", () => {
+  const { legacy, split } = snapshots();
+  const common = {
+    jetstream: [
+      "upstream-websocket",
+      "pds-relay",
+      "jetstream-events",
+      "appview-jetstream-endpoint",
+      "appview-delivery-lag",
+    ],
+    localLlm: ["ollama-api", "ollama-placement"],
+    webSearch: ["search-gateway", "search-budget"],
+    storage: ["disk"],
+  };
+  assert.deepEqual(idsByTile(legacy), {
+    ...common,
+    botServer: ["bsky-bot", "nagi-bot", "nagi-appview", "bot-reply-index", "nagi-pds"],
+  });
+  assert.deepEqual(idsByTile(split), {
+    ...common,
+    botServer: [
+      "bsky-bot",
+      "nagi-bot",
+      "nagi-appview-indexer",
+      "nagi-appview-api",
+      "bot-reply-index",
+      "nagi-pds",
+    ],
+  });
+
+  // 表示名との対応も固定する（ID だけ入れ替わる取り違えを防ぐ）。
+  const names = Object.fromEntries(allParts(split).map((part) => [part.id, part.name]));
+  assert.deepEqual(names, {
+    "upstream-websocket": "Upstream WebSocket",
+    "pds-relay": "PDS → Relay",
+    "jetstream-events": "Jetstream events",
+    "appview-jetstream-endpoint": "AppView 接続先: jetstream1.us-east.bsky.network",
+    "appview-delivery-lag": "AppView 配送遅延",
+    "bsky-bot": "Bluesky botたん",
+    "nagi-bot": "Nagi botたん",
+    "nagi-appview-indexer": "Nagi AppView indexer",
+    "nagi-appview-api": "Nagi AppView API",
+    "bot-reply-index": "botたん返信の反映",
+    "nagi-pds": "Nagi PDS",
+    "ollama-api": "Ollama API",
+    "ollama-placement": "Ollama モデル配置",
+    "search-gateway": "検索 gateway",
+    "search-budget": "検索の無料枠",
+    disk: "Disk",
+  });
+  assert.equal(
+    allParts(legacy).find((part) => part.id === "nagi-appview")?.name,
+    "Nagi AppView",
+  );
+
+  // 定数に置いた ID は、どちらかの状態で必ず使われている（使われない ID を残さない）。
+  const used = new Set([...allParts(legacy), ...allParts(split)].map((part) => part.id));
+  assert.deepEqual([...used].sort(), Object.values(HEALTH_PART_IDS).sort());
+});
+
+test("AppView 接続先の部品は、接続先ホストが変わっても同じIDのまま", () => {
+  const a = jetstreamEndpointPart({ detail: { endpoint: "wss://jetstream1.us-east.bsky.network/subscribe" } });
+  const b = jetstreamEndpointPart({ detail: { endpoint: "wss://jetstream2.us-west.bsky.network/subscribe", rotations: 1 } });
+  const missing = jetstreamEndpointPart(undefined);
+  assert.notEqual(a.name, b.name);
+  assert.equal(a.id, "appview-jetstream-endpoint");
+  assert.equal(b.id, a.id);
+  assert.equal(missing.id, a.id);
+});
+
+test("状態が変わっても部品のIDは変わらない", () => {
+  const old = new Date(Date.now() - 60 * 60_000).toISOString();
+  const dead: HeartbeatRecord = { at: old, lastOkAt: old, lastError: "gone" };
+  const down = composeHealthSnapshot(() => dead, {
+    localLlm: { state: "down", lastError: "fetch failed" },
+    searxng: { state: "unconfigured" },
+    searchBudget: { id: HEALTH_PART_IDS.searchBudget, name: "検索の無料枠", state: "unconfigured" },
+    repoRelay: { state: "stale", lastError: "timeout" },
+    nagiPds: { state: "down", lastError: "HTTP 503" },
+    disk: { state: "down", lastError: "Disk probe failed" },
+  });
+  // 全ハートビートが古い（= 分離後の行も「ある」）ので分離後の並びになる。
+  assert.deepEqual(idsByTile(down), idsByTile(snapshots().split));
+  const empty = composeHealthSnapshot(() => undefined, probes());
+  assert.deepEqual(idsByTile(empty), idsByTile(snapshots().legacy));
+});
+
+test("Nagi PDS は公開URLの _health が2xxなら ok", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const result = await probeNagiPds({
+    previous: { state: "down", lastError: "HTTP 503" },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return new Response('{"version":"test"}', { status: 200 });
+    },
+  });
+  assert.equal(result.state, "ok");
+  assert.ok(Number.isFinite(Date.parse(result.lastOkAt ?? "")));
+  assert.equal(result.lastError, undefined);
+  assert.deepEqual(calls.map((call) => call.url), ["https://pds.nagi.nexus/xrpc/_health"]);
+  assert.ok(calls[0]!.init.signal);
+});
+
+test("Nagi PDS はHTTPエラー・接続失敗・タイムアウトで down になり、前回の lastOkAt を残す", async () => {
+  const lastOkAt = "2026-12-21T00:00:00.000Z";
+  const failures: [label: string, fetchImpl: (url: string, init: RequestInit) => Promise<Response>, error: RegExp][] = [
+    ["503", async () => new Response("unavailable", { status: 503 }), /^HTTP 503$/],
+    ["転送", async () => new Response(null, { status: 302, headers: { location: "/" } }), /^HTTP 302$/],
+    ["接続失敗", async () => { throw new TypeError("fetch failed"); }, /^fetch failed$/],
+    [
+      "タイムアウト",
+      // 応答しない相手。abort されなければ1秒後に 200 を返し、テストが落ちる。
+      (_url, init) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(new Response("late")), 1_000);
+        init.signal!.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(init.signal!.reason);
+        });
+      }),
+      /timeout/i,
+    ],
+  ];
+  for (const [label, fetchImpl, error] of failures) {
+    const result = await probeNagiPds({ fetchImpl, previous: { state: "ok", lastOkAt }, timeoutMs: 20 });
+    assert.equal(result.state, "down", label);
+    assert.match(result.lastError ?? "", error, label);
+    assert.equal(result.lastOkAt, lastOkAt, label);
+  }
+});
+
+test("Nagi PDS の状態で変わるのは、その部品と botServer タイルの集約だけ", () => {
+  const okAt = now();
+  const ok: HeartbeatRecord = { at: okAt, lastOkAt: okAt, detail: { unindexedBotReplies: 0 } };
+  const base = probes();
+  const compose = (nagiPds: HealthProbes["nagiPds"]) =>
+    composeHealthSnapshot(() => ok, { ...base, nagiPds }, okAt);
+  const up = compose({ state: "ok", lastOkAt: okAt });
+  const down = compose({ state: "down", lastOkAt: okAt, lastError: "HTTP 503" });
+
+  assert.equal(up.botServer.state, "ok");
+  assert.equal(down.botServer.state, "down");
+  assert.deepEqual(down.botServer.parts.at(-1), {
+    id: "nagi-pds",
+    name: "Nagi PDS",
+    group: "nagi",
+    state: "down",
+    lastOkAt: okAt,
+    lastError: "HTTP 503",
+  });
+  assert.deepEqual(down.botServer.parts.slice(0, -1), up.botServer.parts.slice(0, -1));
+  const { botServer: _up, ...upRest } = up;
+  const { botServer: _down, ...downRest } = down;
+  assert.deepEqual(downRest, upRest);
+
+  // 起動直後、最初のプローブが終わるまで。
+  assert.equal(compose({ state: "unknown" }).botServer.parts.at(-1)?.state, "unknown");
+});
+
+test("LLM停止通知の2部品は composeHealthSnapshot の出力から ID で取れる", () => {
+  const snapshot = composeHealthSnapshot(() => undefined, probes());
+  const found = llmOutageParts(snapshot);
+  assert.ok(found.ok);
+  assert.equal(found.api.id, "ollama-api");
+  assert.equal(found.placement.id, "ollama-placement");
+  assert.equal(found.api, snapshot.localLlm.parts.find((part) => part.id === "ollama-api"));
+  assert.equal(found.placement, snapshot.localLlm.parts.find((part) => part.id === "ollama-placement"));
+});
+
+const llmTile = (parts: HealthPart[]) => ({ localLlm: { state: "ok" as const, parts } });
+const apiPart: HealthPart = { id: HEALTH_PART_IDS.ollamaApi, name: "Ollama API", state: "down" };
+const placementPart: HealthPart = { id: HEALTH_PART_IDS.ollamaPlacement, name: "Ollama 配置", state: "ok" };
+const dummyPart: HealthPart = { id: HEALTH_PART_IDS.disk, name: "ダミー", state: "ok" };
+
+test("LLM停止通知の部品は、並び順やダミー部品に左右されない", () => {
+  for (const parts of [
+    [apiPart, placementPart],
+    [placementPart, apiPart],
+    [dummyPart, placementPart, apiPart],
+    [placementPart, dummyPart, apiPart, dummyPart],
+  ]) {
+    const found = llmOutageParts(llmTile(parts));
+    assert.ok(found.ok);
+    assert.equal(found.api, apiPart);
+    assert.equal(found.placement, placementPart);
+  }
+});
+
+test("LLM停止通知の部品が無いときは、足りないIDを返す", () => {
+  assert.deepEqual(llmOutageParts(llmTile([apiPart, dummyPart])), { ok: false, missing: ["ollama-placement"] });
+  assert.deepEqual(llmOutageParts(llmTile([placementPart])), { ok: false, missing: ["ollama-api"] });
+  assert.deepEqual(llmOutageParts(llmTile([dummyPart])), { ok: false, missing: ["ollama-api", "ollama-placement"] });
+  assert.deepEqual(llmOutageParts(llmTile([])), { ok: false, missing: ["ollama-api", "ollama-placement"] });
+});
+
+test("LLM停止通知の部品は localLlm タイルの外からは拾わない", () => {
+  const snapshot = composeHealthSnapshot(() => undefined, probes());
+  const moved = {
+    ...snapshot,
+    localLlm: { ...snapshot.localLlm, parts: [] },
+    storage: { ...snapshot.storage, parts: [...snapshot.storage.parts, ...snapshot.localLlm.parts] },
+  };
+  assert.deepEqual(llmOutageParts(moved), { ok: false, missing: ["ollama-api", "ollama-placement"] });
+});
+
+test("部品が見つからないログは、入ったとき1回と復帰の1行だけ", () => {
+  const missing = [HEALTH_PART_IDS.ollamaPlacement];
+  let wasMissing = false;
+  const logs: { level: string; message: string }[] = [];
+  for (const current of [[], missing, missing, missing, [], [], missing, []] as (typeof missing)[]) {
+    const step = stepMissingPartsLog(wasMissing, current);
+    wasMissing = step.missing;
+    if (step.log) logs.push(step.log);
+  }
+  assert.deepEqual(logs.map((log) => log.level), ["warn", "info", "warn", "info"]);
+  assert.match(logs[0]!.message, /^\[WARN\]\[LLM_OUTAGE\].*ollama-placement/);
+  assert.match(logs[1]!.message, /^\[INFO\]\[LLM_OUTAGE\]/);
 });

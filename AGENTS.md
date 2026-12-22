@@ -194,6 +194,29 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 - `createUrlAllowance` の材料にモデル自身の出力（2段生成の1段目など）を入れない。
   捏造した URL が出典扱いになる。
 
+## つらい話への返信（配慮ルールとガード）
+
+**利用者の言葉を受けて返す経路は、`careTopicRules`（`packages/bot_brain/src/ai/careRules.ts`）を
+プロンプトに入れ、生成結果を `withCareGuard`（`careGuard.ts`）に通すこと。**
+
+2026-12-21、体の痛みが治らないという話に、会話モードが「早く楽になっちゃえばいいのに」と返した。
+主語が無いので、死を願う言い方に読める。配慮ルールは全肯定モードにだけ入っていて、
+同じ話でも、botたんへの返信として続けた途端に効かなくなっていた（#365）。
+
+- ルールの正本は `careRules.ts` の1か所。経路ごとの違いは `CareRoute` の差分として足し、文面をコピーしない。
+- ルールも書き直しの指示も**指示側**（ユーザ投稿より前）へ入れる。
+- ガードは「つらい文脈 × 危険な言い方」の両方に当たったときだけ、1回だけ書き直させ、残れば定型文にする。
+  例外を投げて呼び出し側の再試行へ回さない。
+- ガードのログ（`[WARN][CARE_GUARD]`）に本文と DID を出さない。
+
+### レビューとテスト
+
+- 生成経路を足すと `careRouteInventory.test.ts` が落ちる。配慮が要るかを考えて分類すること。
+  既に載っているファイルへ同じ機能キーで関数を足した場合は検出できないので、レビューで見る。
+- 検出パターンを足すときは、当たる例と当たってはいけない例の両方を `careGuard.test.ts` へ足す。
+  例文は合成し、利用者の投稿を写さない。
+- ルールの文面を変えたら `pnpm care:evaluate` で変更前後を比べる（開発機の Ollama。CI では回さない）。
+
 ## 定期ワーカーの回し方
 
 **`setInterval` で tick を直に回してはいけない。**
@@ -264,6 +287,23 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 返信ジョブ（`nagi_bot_reply_jobs`）は nagi_bot_server の Jetstream と AppView の取り込みの
 両方が積む。積むかどうかの判定は `decideNagiReplyJob`（bot-runtime）の1か所に置き、
 片方だけ条件を変えないこと。
+
+## 絵文字の解説レコード（botたんの PDS）
+
+**`com.suibari.nagi.emojiExplanation` を PDS へ書くのは、indexer の調整ワーカー
+（`apps/nagi_appview/src/ingest/emojiExplanationPublisher.ts`）だけ。** 生成・承認・取り下げ・判定などの経路は
+DB を変えるだけにし、PDS を直に触らない（#384、`docs/emoji-explanation-records.md`）。
+
+- 解説を外へ出す条件は、API が `publishableExplanation`（`services/emojiExplanations.ts`、公開の列に当てる）、
+  レコードが `wantedExplanation`（`services/emojiExplanationRecords.ts`、「公開したい解説」の列に当てる。#385）。
+  中身は同じ条件なので、変えるときは両方そろえること。
+- 生成・承認の結果は `explanationWriteSet`、取り下げ・作り直しは `hiddenExplanationSet`（`services/emojiExplanationSource.ts`）で書く。
+  公開の列（`explanation_short_*` など）を直に書いてよいのは、ここと取り込み（`ingest/emojiExplanationIngest.ts`）だけ
+  （`test/emojiExplanationWrites.test.ts` が固定）。正本が `pds`（`NAGI_EMOJI_EXPLANATION_SOURCE`）のときは、
+  公開の列は取り込みだけが書く。書いた時刻は、書き込んだ時刻ではなく解説を書いた時刻（レコードの createdAt）。
+  取り下げは `markExplanationWithdrawn` を同じトランザクションで呼ぶ。
+- `NAGI_EMOJI_EXPLANATION_SOURCE=pds` への切り替えは、段階1の全件突き合わせの一致をオーナーが確かめてから行う。エージェントは切り替えない。
+- 段階1を戻すときの写しの削除（`emoji:explanation-records:purge --apply`）を、エージェントが本番で実行しないこと。
 
 ## Nagi AppView の停止と起動
 

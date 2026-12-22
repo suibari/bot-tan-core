@@ -322,3 +322,41 @@ test("Discord の上限（フィールド1024字・embed 全体）に収める",
   const short = fitFields("t", [{ name: "a", value: "b", inline: false }]);
   assert.deepEqual(short, [{ name: "a", value: "b", inline: false }]);
 });
+
+const EMOJI_COMMENT = "at://did:plc:writer/com.suibari.nagi.emojiExplanationComment/3kcom";
+
+test("えもじずかんのコメントを通報対象として受け付け、ほかの種類と同時には受け付けない", () => {
+  assert.deepEqual(
+    parseReportInput({ subject: { emojiComment: EMOJI_COMMENT }, reason: "harassment", comment: " ひどい " }),
+    { emojiComment: EMOJI_COMMENT, reason: "harassment", comment: "ひどい" },
+  );
+  assert.throws(
+    () => parseReportInput({ subject: { emojiComment: POST }, reason: "spam" }),
+    /emoji comment URI/,
+  );
+  assert.throws(
+    () => parseReportInput({ subject: { emojiComment: EMOJI_COMMENT, uri: POST }, reason: "spam" }),
+    /one of/,
+  );
+});
+
+test("えもじずかんのコメントの通報は、本文とコメント先の絵文字を運営に伝える", () => {
+  const payload = buildReportPayload({
+    reporterDid: "did:plc:reporter",
+    reason: "harassment",
+    comment: "",
+    subjectType: "emojiComment",
+    subjectUri: EMOJI_COMMENT,
+    authorDid: "did:plc:writer",
+    authorIsBot: false,
+    content: "ひどいコメント",
+    contextText: ":neko:",
+    contextUri: "at://did:plc:maker/blue.moji.collection.item/neko",
+    action: { t: "emoji_comment", u: EMOJI_COMMENT },
+  });
+  assert.match(payload.embeds[0].title, /えもじずかんのコメント/);
+  const names = payload.embeds[0].fields.map((field) => field.name);
+  assert.ok(names.includes("本文"));
+  assert.ok(names.includes("コメント先の絵文字"));
+  assert.equal(names.includes("リアクション先の投稿"), false);
+});

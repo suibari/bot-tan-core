@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（108件）
+## エンドポイント（112件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `completePrivateSpaceMigration` | POST | 必須 | ○ | 移行の仕上げ。 |
 | `createEmojiGeneration` | POST | 必須 | ○ | 絵文字の生成を依頼する。 |
 | `createKossoriPost` | POST | 必須 | ○ | こっそり投稿を作成する。 |
-| `createReport` | POST | 必須 | ○ | Nagi の投稿（botたんの投稿を含む）や、投稿に付いたリアクション、Nagi Space の Space とその参加者を運営に通報する、またはフィードバックを送る。 |
+| `createReport` | POST | 必須 | ○ | Nagi の投稿（botたんの投稿を含む）や、投稿に付いたリアクション、カスタム絵文字、えもじずかんのコメント、Nagi Space の Space とその参加者を運営に通報する、またはフィードバックを送る。 |
 | `createSsoTicket` | POST | 必須 | ○ | 姉妹アプリ（botたんのお部屋など）へサインイン済みのまま移動するための、短命・単回使用の署名付きチケットを発行する。 |
 | `deleteAccountData` | POST | 必須 | ○ |  |
 | `deleteBlueskyMoodImport` | POST | 必須 | ○ | Bluesky の過去投稿から作った感情グラフの点をすべて消し、未開始（state=none）に戻す。 |
@@ -54,6 +54,9 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `getDraft` | GET | 必須 | ○ |  |
 | `getDrafts` | GET | 必須 | ○ |  |
 | `getEmoji` | GET | 任意 | ○ | Resolve a blue.moji.collection.item by AT-URI, indexing it on demand when it is not yet known. |
+| `getEmojiCard` | GET | 任意 |  | Return everything the emoji guide's detail view needs for one custom emoji in a single response: the emoji, its author, bot-tan's explanation and up to 5 emojis with a similar meaning. Similar emojis are other emojis that currently pass moderation and are close in meaning by embedding; the list is empty when none is close enough. No distances, rankings, usage counts or weights are returned, and similar emojis carry no author. Answers 404 (not_found) when the emoji does not exist, does not pass moderation or is hidden by the operator. |
+| `getEmojiComments` | GET | 任意 | ○ | えもじずかんのコメントを、書かれた順（古い順）に返す。 |
+| `getEmojiExplanationHistory` | GET | 不要 |  | えもじずかんのコメント欄の「解説が更新されました」の区切りから、置き換わった前の解説を開く。 |
 | `getEmojiExplanations` | GET | 任意 |  | Return bot-tan's explanations (Japanese and English) of the given blue.moji.collection.item URIs, in a short version (for hover and long-press) and a long version (for the emoji guide). Both versions are written from the same sources. Only emojis that currently pass moderation and have an explanation for their current content are answered; others are omitted. |
 | `getEmojiGenerations` | GET | 必須 | ○ | 自分の絵文字生成を新しい順に返す。 |
 | `getEmojiGuide` | GET | 任意 |  | Return custom emojis that currently pass moderation for the emoji guide: recently registered emojis (newest first, emojis with an explanation preferred) and often-used emojis (chosen by how many people used them as reactions recently, returned in random order). No usage counts or rankings are returned. An emoji appears in at most one list. |
@@ -102,7 +105,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `refreshPushSubscription` | POST | 不要 |  |  |
 | `register` | POST | 必須 | ○ | Register the authenticated account as a Nagi user. Records from accounts that have not registered are not indexed. Idempotent: calling it again keeps the original registration time. |
 | `registerPushSubscription` | POST | 必須 | ○ | 本人の端末のWeb Push購読を登録する。 |
-| `reportEmojiExplanation` | POST | 必須 | ○ | Report bot-tan's explanation of a custom emoji to the operators. The explanation stays published; the report only puts it on the operators' review list. One report per user per emoji explanation: reporting again replaces the reason. Reports the operators have dismissed are not reopened. |
+| `reportEmojiExplanation` | POST | 必須 | ○ | Report bot-tan's explanation of a custom emoji to the operators. The explanation stays published; the report only puts it on the operators' review list. One report per user per emoji explanation: reporting again replaces the reason, and the hint when one is given. Reports the operators have dismissed are not reopened. |
 | `requestNewsReview` | POST | 必須 | ○ | 本人のPDSに作成したニュースレコードを受け付け、その場で掲載する。 |
 | `resetZenkatsu` | POST | 必須 | ○ | **開発専用。 |
 | `resolveLexicon` | GET | 不要 |  | NSID を受け、publish 済み Lexicon のスキーマ定義を解決して返す。 |
@@ -115,6 +118,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `setPostMood` | POST | 必須 | ○ | 感情グラフの点（自分の投稿の気分）を本人が直す。 |
 | `setPrivateListMember` | POST | 必須 | ○ |  |
 | `startBlueskyMoodImport` | POST | 必須 | ○ | 本人の Bluesky 投稿（直近90日・最大300件、返信・引用を含み、リポストとラベル付きを除く）を気分の採点に回す（オプトイン）。 |
+| `suggestEmojis` | POST | 必須 | ○ | 文章（日本語・英語）か投稿の URI から、意味の合うカスタム絵文字の候補を返す。 |
 | `syncPrivateSpace` | POST | 必須 | ○ | 本人の非公開 space を AppView へ取り込む。 |
 | `takeBoardCard` | POST | 必須 | ○ | おすそわけボードから、まだ持っていないカードを1枚、Ƶ を払って受け取る。 |
 | `tieOmikuji` | POST | 必須 | ○ | 引いたおみくじを結ぶ場所を取る。 |

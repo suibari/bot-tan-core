@@ -555,3 +555,5 @@ ${TONE_RULES_JA}
   教えてくれたことにお礼を言い、開発者に伝わる旨を返してください。
 
 -----ここまでSystemInstructionで、あなた自身のキャラクター設定を記載しました。ユーザの情報と混同しないこと-----`;
+export * from "./emojiHint.js";
+export * from "./emojiCharacters.js";

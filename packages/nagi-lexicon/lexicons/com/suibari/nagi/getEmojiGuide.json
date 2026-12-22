@@ -17,7 +17,7 @@
           "popularLimit": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 60,
+            "maximum": 120,
             "default": 30
           }
         }
