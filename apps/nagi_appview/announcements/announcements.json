@@ -1,6 +1,29 @@
 {
   "announcements": [
     {
+      "id": "2026-12-emoji-guide",
+      "importance": "normal",
+      "publishedAt": "2026-12-22T00:00:00+09:00",
+      "expiresAt": "2027-01-22T00:00:00+09:00",
+      "title": {
+        "ja": "カスタム絵文字を使いやすくしました",
+        "en": "Custom emoji are now easier to use"
+      },
+      "body": {
+        "ja": "Nagiのすべてのカスタム絵文字に、botたんが説明をつけてくれました。\n絵文字に触れると、意味や使う場面が分かります。今後の絵文字にも自動でつくので、どんどん追加してみてください。\nあわせて、英語や意味での検索精度も大きく改善しました。言葉が思い浮かばなくても、近い意味から絵文字を探せます。\nまた、ポストするとき、「おたすけbotたん」がおすすめの絵文字を提案してくれます。リアクションのときも、絵文字パレットにおすすめが並びます。\nさらに、「えもじずかん」では、絵文字の作者や似た絵文字を見つけたり、コメントを書いたりできます。説明の補足はコメントで、間違いなどは運営にご連絡ください。",
+        "en": "Bot-tan has added explanations to all of Nagi's custom emoji.\nTouch an emoji to see what it means and when to use it. New emoji will get explanations automatically too, so feel free to add lots of them.\nSearch in English and search by meaning have also improved a lot. Even if the exact word does not come to mind, you can find emoji by a nearby meaning.\nWhen you post, “おたすけbotたん” will suggest emoji for you. When you react, recommended emoji will also appear in the emoji palette.\nIn the “Emoji guide”, you can find an emoji's author and similar emoji, and write comments. Please use comments to add to an explanation, and contact the operator if something is wrong."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "えもじずかん",
+            "en": "Emoji guide"
+          },
+          "href": "/emoji?tab=guide"
+        }
+      ]
+    },
+    {
       "id": "2026-12-terms",
       "importance": "normal",
       "publishedAt": "2026-12-18T00:00:00+09:00",
