@@ -390,7 +390,10 @@ PDS への書き込みはこのワーカー1か所にまとめる。生成・承
 - **有効化**：`NAGI_EMOJI_EXPLANATION_RECORDS=true` のときだけ動く（既定は止める）。戻すときは false にしてから `emoji:explanation-records:purge`（5節の手順）。
 - **起こす合図は足していない**。写しは利用者を待たせないので、15秒ごとの tick で拾う（AGENTS.md「定期ワーカーの回し方」の間隔の決め方）。
 - **取り込みの目印は段階1では使わない**：この collection は段階1では Jetstream の購読外なので、書いた後に `botWriteWatch.expect` と `ensurePdsRecord` を呼ばない。
-  届かない目印を登録すると、Jetstream の遅延と誤って判定して接続先を切り替えるため。取り込みを足す段階2（#385）で足す。
+  届かない目印を登録すると、Jetstream の遅延と誤って判定して接続先を切り替えるため。
+  → 段階2（#385）で購読に入れ、書いた・消した直後に `ensurePdsRecord`（書いたときは `botWriteWatch.expect` も）を呼ぶようにした。
+- **段階2（#385）での変更**：あるべき状態の作り元は「公開したい解説」（`desired_*`）。正本が `pds` のときは公開の履歴を調整ワーカーでは足さず、
+  レコードの取り込みで足す（同じ版を二重に数えない）。
 - **監視**：公開漏れの件数（`unexpected`・`missing`・`stale`）は indexer の heartbeat の `detail.emojiExplanationRecords` に載せる。
   監視ダッシュボード（biorhythm_server）の部品はまだ足していない（bot-tan.com のステータス履歴の部品 ID を増やすことになるため）。
 - **全件の突き合わせ**：`pnpm --filter nagi-appview emoji:explanation-records:audit`（表示だけ）。

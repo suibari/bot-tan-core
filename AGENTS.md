@@ -294,10 +294,15 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 （`apps/nagi_appview/src/ingest/emojiExplanationPublisher.ts`）だけ。** 生成・承認・取り下げ・判定などの経路は
 DB を変えるだけにし、PDS を直に触らない（#384、`docs/emoji-explanation-records.md`）。
 
-- 解説を外へ出す条件は `publishableExplanation`（`services/emojiExplanations.ts`）の1か所。API とレコードの両方がこれを使う。
-  条件を変えるときは、片方だけ変えないこと。
-- 公開の列（`explanation_short_*` など）を書く経路を足すときは、`explanation_written_at` も書く（レコードの createdAt。
-  書き込んだ時刻ではなく、解説を書いた時刻）。取り下げは `markExplanationWithdrawn` を同じトランザクションで呼ぶ。
+- 解説を外へ出す条件は、API が `publishableExplanation`（`services/emojiExplanations.ts`、公開の列に当てる）、
+  レコードが `wantedExplanation`（`services/emojiExplanationRecords.ts`、「公開したい解説」の列に当てる。#385）。
+  中身は同じ条件なので、変えるときは両方そろえること。
+- 生成・承認の結果は `explanationWriteSet`、取り下げ・作り直しは `hiddenExplanationSet`（`services/emojiExplanationSource.ts`）で書く。
+  公開の列（`explanation_short_*` など）を直に書いてよいのは、ここと取り込み（`ingest/emojiExplanationIngest.ts`）だけ
+  （`test/emojiExplanationWrites.test.ts` が固定）。正本が `pds`（`NAGI_EMOJI_EXPLANATION_SOURCE`）のときは、
+  公開の列は取り込みだけが書く。書いた時刻は、書き込んだ時刻ではなく解説を書いた時刻（レコードの createdAt）。
+  取り下げは `markExplanationWithdrawn` を同じトランザクションで呼ぶ。
+- `NAGI_EMOJI_EXPLANATION_SOURCE=pds` への切り替えは、段階1の全件突き合わせの一致をオーナーが確かめてから行う。エージェントは切り替えない。
 - 段階1を戻すときの写しの削除（`emoji:explanation-records:purge --apply`）を、エージェントが本番で実行しないこと。
 
 ## Nagi AppView の停止と起動
