@@ -3,15 +3,15 @@
     {
       "id": "2026-12-emoji-guide",
       "importance": "normal",
-      "publishedAt": "2026-12-21T00:00:00+09:00",
-      "expiresAt": "2027-01-21T00:00:00+09:00",
+      "publishedAt": "2026-12-22T00:00:00+09:00",
+      "expiresAt": "2027-01-22T00:00:00+09:00",
       "title": {
-        "ja": "カスタム絵文字に図鑑機能を追加しました",
-        "en": "Custom emoji now have a guide"
+        "ja": "カスタム絵文字を使いやすくしました",
+        "en": "Custom emoji are now easier to use"
       },
       "body": {
-        "ja": "投稿やリアクションの絵文字にカーソルを合わせる（スマートフォンではタップ・長押し）と、botたんがその絵文字の元ネタや使い方を教えてくれます。\n絵文字ページには「えもじずかん」もできました。最近登録された絵文字と、よく使われている絵文字を、解説付きで眺められます。気に入ったものはお気に入りに入れて、ぜひ使ってみてください。\n解説はこれから少しずつ増えていきます。間違っているものを見つけたら、解説の「報告する」から教えてください。",
-        "en": "Hover over an emoji in a post or reaction (on a smartphone, tap or long-press it), and Bot-tan will tell you where that emoji comes from and how to use it.\nThe emoji page now has an \"Emoji guide\" too. You can browse recently registered emoji and frequently used emoji, with explanations. If you find one you like, add it to your favorites and try using it.\nExplanations will be added little by little. If you find one that is wrong, please let us know through \"Report explanation\" on the explanation."
+        "ja": "Nagiのすべてのカスタム絵文字に、botたんが説明をつけてくれました。\n絵文字に触れると、意味や使う場面が分かります。今後の絵文字にも自動でつくので、どんどん追加してみてください。\nあわせて、英語や意味での検索精度も大きく改善しました。言葉が思い浮かばなくても、近い意味から絵文字を探せます。\nまた、ポストするとき、「おたすけbotたん」がおすすめの絵文字を提案してくれます。リアクションのときも、絵文字パレットにおすすめが並びます。\nさらに、「えもじずかん」では、絵文字の作者や似た絵文字を見つけたり、コメントを書いたりできます。説明の補足はコメントで、間違いなどは運営にご連絡ください。",
+        "en": "Bot-tan has added explanations to all of Nagi's custom emoji.\nTouch an emoji to see what it means and when to use it. New emoji will get explanations automatically too, so feel free to add lots of them.\nSearch in English and search by meaning have also improved a lot. Even if the exact word does not come to mind, you can find emoji by a nearby meaning.\nWhen you post, “おたすけbotたん” will suggest emoji for you. When you react, recommended emoji will also appear in the emoji palette.\nIn the “Emoji guide”, you can find an emoji's author and similar emoji, and write comments. Please use comments to add to an explanation, and contact the operator if something is wrong."
       },
       "links": [
         {
