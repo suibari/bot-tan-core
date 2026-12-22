@@ -178,6 +178,8 @@ export async function explainPendingEmojis(): Promise<number> {
           explanationLongEn: explanation.long.en,
           explanationCid: row.cid,
           explanationSources: explanation.sources,
+          // botたんの PDS の解説レコードの createdAt（書いた時刻、bot-tan-core #384）。
+          explanationWrittenAt: new Date(),
         })
         // 書いている間に画像が差し替わっていたら書かない（次の回に新しい cid で書き直す）。
         .where(and(eq(nagiEmojis.uri, row.uri), eq(nagiEmojis.cid, row.cid)))

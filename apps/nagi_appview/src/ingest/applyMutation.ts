@@ -12,6 +12,7 @@ import {
   nagiChannels,
   nagiDiaries,
   nagiEmojis,
+  nagiEmojiExplanationHistory,
   nagiIngestState,
   nagiModerationDecisions,
   nagiNews,
@@ -492,8 +493,14 @@ export async function applyMutation(
         await removeOmikujiRecord(tx, uri);
       if (collection === NAGI.profile)
         await tx.delete(nagiProfiles).where(eq(nagiProfiles.did, did));
-      if (collection === BLUEMOJI_ITEM)
+      if (collection === BLUEMOJI_ITEM) {
         await tx.delete(nagiEmojis).where(eq(nagiEmojis.uri, uri));
+        // 解説の公開の履歴も消す（同じ URI で作り直された絵文字に前の解説が付かないように）。
+        // botたんの PDS のレコードの印（emoji_explanation_records）は残し、調整ワーカーがレコードを消してから外す。
+        await tx
+          .delete(nagiEmojiExplanationHistory)
+          .where(eq(nagiEmojiExplanationHistory.emojiUri, uri));
+      }
     } else if (validateRecord(collection, commit.record, isArticle)) {
       const value: any = commit.record;
       const createdAt = new Date(value.createdAt);
