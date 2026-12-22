@@ -43,6 +43,11 @@ import {
   removeZenkatsuSubmission,
 } from "../queries/zenkatsu.js";
 import { indexCardGet, removeCardGet } from "../queries/cardNews.js";
+import {
+  indexEmojiComment,
+  removeCommentsOnEmojis,
+  removeEmojiComment,
+} from "../queries/emojiComments.js";
 import { indexRadioShare, removeRadioShare } from "../queries/radioShares.js";
 import { indexOmikujiRecord, removeOmikujiRecord } from "../queries/omikuji.js";
 import { indexEmoji, resolveEmoji, type EmojiRow } from "../services/emoji.js";
@@ -254,6 +259,7 @@ export async function applyMutation(
       NAGI.cardGet,
       NAGI.radio,
       NAGI.omikuji,
+      NAGI.emojiExplanationComment,
       NAGI.emojiExplanation,
     ].includes(collection)
   )
@@ -505,7 +511,11 @@ export async function applyMutation(
         await removeOmikujiRecord(tx, uri);
       if (collection === NAGI.profile)
         await tx.delete(nagiProfiles).where(eq(nagiProfiles.did, did));
+      if (collection === NAGI.emojiExplanationComment)
+        await removeEmojiComment(tx, uri);
       if (collection === BLUEMOJI_ITEM) {
+        // 絵文字へのコメントの行も消す（docs/emoji-explanation-records.md 7.2節）。
+        await removeCommentsOnEmojis(tx, [uri]);
         await tx.delete(nagiEmojis).where(eq(nagiEmojis.uri, uri));
         // 解説の公開の履歴も消す（同じ URI で作り直された絵文字に前の解説が付かないように）。
         // botたんの PDS のレコードの印（emoji_explanation_records）は残し、調整ワーカーがレコードを消してから外す。
@@ -844,6 +854,19 @@ export async function applyMutation(
           console.info(
             `[INFO] zenkatsu record rejected (${result.reason}): ${uri}`,
           );
+      }
+      if (collection === NAGI.emojiExplanationComment) {
+        // 登録の無い人のものは関数の入口で捨ててある（決定8）。件数の制限は付けない。
+        // 表示するかは visibleEmojiComment が決める（判定・解説の有無・長さ・運営の措置）。
+        await indexEmojiComment(tx, {
+          uri,
+          cid: commit.cid,
+          did,
+          record: value,
+          moderationVersion,
+        });
+        // コメントが付いたことは当面だれにも通知しない（決定9）。足すときはここ1か所で、
+        // 既存の通知（nagi.notifications）と同じく insert して pushJobs へ積む。
       }
       if (collection === NAGI.cardGet) {
         // 「引いた」という申告を card_draws と突き合わせる。一致しなければ索引しない

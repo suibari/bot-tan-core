@@ -5,7 +5,7 @@
     "main": {
       "type": "permission-set",
       "title": "Nagi",
-      "detail": "Nagi の投稿・リアクション・ニュース・プロフィール・設定・Bluemoji 作成記録・ゼンカツ！の提出・botたんラジオの公開・初凪のおみくじの読み書きと、Nagi AppView へのアクセス。",
+      "detail": "Nagi の投稿・リアクション・ニュース・プロフィール・設定・Bluemoji 作成記録・ゼンカツ！の提出・botたんラジオの公開・初凪のおみくじ・えもじずかんのコメントの読み書きと、Nagi AppView へのアクセス。",
       "permissions": [
         {
           "type": "permission",
@@ -21,7 +21,8 @@
             "com.suibari.nagi.zenkatsu",
             "com.suibari.nagi.cardGet",
             "com.suibari.nagi.radio",
-            "com.suibari.nagi.omikuji"
+            "com.suibari.nagi.omikuji",
+            "com.suibari.nagi.emojiExplanationComment"
           ]
         },
         {

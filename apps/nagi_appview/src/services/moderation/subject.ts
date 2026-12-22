@@ -23,6 +23,7 @@ export const MODERATED_COLLECTIONS = [
   NAGI.channel,
   NAGI.news,
   NAGI.zenkatsu,
+  NAGI.emojiExplanationComment,
   BLUEMOJI_ITEM,
 ] as string[];
 
@@ -111,6 +112,9 @@ export function moderationSubject(
     case NAGI.zenkatsu:
       // 札は定義済みのものしか出せないので、見るのは作者の意図（自由記述）だけ。
       return { texts: text(record.note), imageUrls: [] };
+    case NAGI.emojiExplanationComment:
+      // えもじずかんのコメント。プレーンテキストだけで画像は無い（7.6節）。
+      return { texts: text(record.text), imageUrls: [] };
     case BLUEMOJI_ITEM:
       // 資産の実体は blob と inline bytes の両方があり、どちらも同じ配信URLに出る。
       // rkey は URI から取れないのでここでは名前と alt だけを見て、画像は

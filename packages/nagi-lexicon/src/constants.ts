@@ -183,6 +183,11 @@ export const NAGI = {
    */
   zenkatsu: "com.suibari.nagi.zenkatsu",
   /**
+   * えもじずかんのコメント（docs/emoji-explanation-records.md 7節）。**書いた人の repo** に置く。
+   * subject は絵文字の URI で、解説の版には結び付けない。文字数は countEmojiCommentGraphemes で数える。
+   */
+  emojiExplanationComment: "com.suibari.nagi.emojiExplanationComment",
+  /**
    * botたんラジオの1回を公開する宣言。**ユーザー自身の repo** に置く（rkey = slotKey）。
    * 曲とDJコメントは持たず、AppView が本人の radio_tracks から引く。他人の回は引けないので
    * 偽装できない。ポストはこれを引用し、レコードを消せば引用カードも出なくなる。
@@ -331,6 +336,7 @@ export const NAGI_COLLECTIONS = [
   NAGI.bluemoji,
   NAGI.radio,
   NAGI.omikuji,
+  NAGI.emojiExplanationComment,
   BLUEMOJI_ITEM,
 ] as const;
 export const STANDARD_SITE_DOCUMENT = "site.standard.document";
@@ -368,6 +374,7 @@ export const NAGI_INGEST_COLLECTIONS = [
   NAGI.cardGet,
   NAGI.radio,
   NAGI.omikuji,
+  NAGI.emojiExplanationComment,
   // botたんの絵文字の解説（#385）。取り込むのは botたんのリポジトリのものだけ（applyMutation）。
   NAGI.emojiExplanation,
 ] as const;

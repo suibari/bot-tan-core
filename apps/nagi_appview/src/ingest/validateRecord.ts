@@ -1,6 +1,7 @@
 import {
   BLUEMOJI_ITEM,
   BLUEMOJI_NAME_RE,
+  EMOJI_COMMENT_MAX_BYTES,
   NAGI,
   TRILINES,
   TRILINES_LINE_MAX_GRAPHEMES,
@@ -17,11 +18,14 @@ import {
   type NagiZenkatsu,
   type NagiCardGet,
   type NagiRadio,
+  type NagiEmojiExplanationComment,
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { isValidZenkatsuSelection } from "@bsky-affirmative-bot/shared-configs";
 import { STANDARD_DOCUMENT, standardDocumentPost } from "./standardDocument.js";
 /** "YYYY-MM-DD"。実在する日付かどうかまでは見ない（範囲の照合は取り込み側で行う）。 */
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+/** えもじずかんのコメントの subject。絵文字（Bluemoji）の URI だけを受け付ける。 */
+const BLUEMOJI_URI = /^at:\/\/did:[a-z0-9]+:[A-Za-z0-9._:%-]+\/blue\.moji\.collection\.item\/[A-Za-z0-9._:~-]{1,512}$/;
 const graphemes = (value: string) =>
   [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value)]
     .length;
@@ -343,7 +347,8 @@ export function validateRecord(
   | NagiChannel
   | NagiZenkatsu
   | NagiCardGet
-  | NagiRadio {
+  | NagiRadio
+  | NagiEmojiExplanationComment {
   if (collection === STANDARD_DOCUMENT) {
     const post = standardDocumentPost(value);
     return !!post && validateRecord(NAGI.post, post, true);
@@ -537,6 +542,21 @@ export function validateRecord(
       value.card.volume >= 0 &&
       Number.isInteger(value.card.id) &&
       value.card.id >= 1
+    );
+  if (collection === NAGI.emojiExplanationComment)
+    // 形だけ。150書記素を超えた・空白だけの本文は取り込んで表示しない（7.4節）ので、ここでは
+    // 落とさない。バイト数は Lexicon の maxLength を超えたら形が違うものとして取り込まない。
+    // 絵文字の行が AppView に無くても取り込む（後から絵文字が取り込まれたら出す）。
+    return (
+      typeof value.subject === "string" &&
+      BLUEMOJI_URI.test(value.subject) &&
+      typeof value.text === "string" &&
+      Buffer.byteLength(value.text) <= EMOJI_COMMENT_MAX_BYTES &&
+      (value.langs === undefined ||
+        (Array.isArray(value.langs) &&
+          value.langs.length <= 3 &&
+          value.langs.every((lang: unknown) => typeof lang === "string"))) &&
+      date(value.createdAt)
     );
   if (collection === NAGI.zenkatsu)
     // ここで見るのは**形だけ**。所持・クールダウン・当日かの照合は AppView が DB を見て行う

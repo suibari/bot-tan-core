@@ -1,6 +1,7 @@
 import {
   db,
   nagiChannels,
+  nagiEmojiComments,
   nagiEmojis,
   nagiModerationDecisions,
   nagiNews,
@@ -134,6 +135,18 @@ async function requeue(row: DecisionRow): Promise<void> {
             eq(nagiZenkatsuSubmissions.uri, row.uri),
             eq(nagiZenkatsuSubmissions.cid, row.cid),
             isNotNull(nagiZenkatsuSubmissions.note),
+          ),
+        );
+      return;
+    case NAGI.emojiExplanationComment:
+      // 却下でも本文は残している。判定待ちへ戻すと、ワーカーが上書きを見て allow にし、印を外す。
+      await db
+        .update(nagiEmojiComments)
+        .set({ moderationVersion: null })
+        .where(
+          and(
+            eq(nagiEmojiComments.uri, row.uri),
+            eq(nagiEmojiComments.cid, row.cid),
           ),
         );
       return;
