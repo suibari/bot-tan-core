@@ -5,6 +5,8 @@ nagi_client issue #480・#481。カスタム絵文字に、botたんが書いた
 絵文字にホバー（タッチは長押し）したときに短い版を出し、えもじずかんでは長い版を一覧に添える。
 仕様の正本は nagi_client の OpenSpec（EMOJI-09・EMOJI-11・API-32〜API-35）。
 
+解説を botたんの PDS レコードにして、利用者がコメントできるようにする設計（#382、未実装）は [emoji-explanation-records.md](emoji-explanation-records.md)。
+
 ## 何をどこに持つか
 
 | 置き場所 | 中身 |
