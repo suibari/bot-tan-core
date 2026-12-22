@@ -134,15 +134,16 @@ export function parseGuideLimits(query: { recentLimit?: unknown; popularLimit?: 
   };
 }
 
-type GuideRow = EmojiRow & ExplanationColumns & { hasExplanation: boolean };
+export type GuideRow = EmojiRow & ExplanationColumns & { hasExplanation: boolean };
 
-const guideColumns = {
+/** ずかんの1件（絵文字と、あれば解説）を組み立てるのに要る列。えもじずかんの詳細（emojiCard.ts）も使う。 */
+export const guideColumns = {
   ...emojiColumns,
   ...explanationColumns,
   hasExplanation: sql<boolean>`coalesce(${explained}, false)`,
 };
 
-function guideItem({ shortJa, shortEn, longJa, longEn, hasExplanation, ...row }: GuideRow): EmojiGuideItem[] {
+export function guideItem({ shortJa, shortEn, longJa, longEn, hasExplanation, ...row }: GuideRow): EmojiGuideItem[] {
   const emoji = emojiView(row);
   if (!emoji) return [];
   const explanation = hasExplanation ? explanationVersions({ shortJa, shortEn, longJa, longEn }) : undefined;

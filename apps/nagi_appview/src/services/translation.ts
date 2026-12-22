@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   MemoryService,
   db,
+  nagiEmojiComments,
   nagiPosts,
   nagiTranslations,
   nagiZenkatsuSubmissions,
@@ -24,6 +25,7 @@ import {
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { config, perApiInstance } from "../config.js";
 import { ApiError, rateLimitedError } from "../middleware/errors.js";
+import { visibleEmojiComment } from "../queries/emojiComments.js";
 import { operatorVisibility } from "../queries/mutes.js";
 import { searchPostVisibility } from "../queries/timeline.js";
 import { hasContentWarning } from "../util/contentWarning.js";
@@ -35,7 +37,7 @@ const TRANSLATION_DEADLINE_MS = 180_000;
 
 type Language = (typeof NAGI_LANGUAGES)[number];
 /**
- * 訳す元の文。Nagi 投稿の本文と、ゼンカツ提出の「作者の意図」（note）の2種類がある。
+ * 訳す元の文。Nagi 投稿の本文、ゼンカツ提出の「作者の意図」（note）、えもじずかんのコメントの3種類がある。
  * どちらも AT URI で引き、訳文は同じ translations テーブルに URI で載せる。
  */
 type TranslationSource = {
@@ -128,6 +130,24 @@ export const translatableZenkatsuNotes = (uris: string[]) =>
     isNotNull(nagiZenkatsuSubmissions.noteModerationVersion),
   );
 
+/**
+ * 訳してよいえもじずかんのコメントの条件（docs/emoji-explanation-records.md 7.5節）。表示の条件（visibleEmojiComment）
+ * から閲覧者ごとのミュートを除いたもの。翻訳 API は未サインインでも使えるので、出せないコメント（判定待ち・問題あり・
+ * 運営の非表示・書いた人の停止・解説の無い絵文字など）は訳さず、キャッシュ済みの訳も返さない。
+ */
+export const translatableEmojiComments = (uris: string[]) =>
+  and(inArray(nagiEmojiComments.uri, uris), visibleEmojiComment());
+
+/** えもじずかんのコメントの AT URI か。 */
+export function isEmojiCommentUri(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    new RegExp(
+      `^at://did:(?:plc|web):[^/]+/${NAGI.emojiExplanationComment}/[^/]+$`,
+    ).test(value)
+  );
+}
+
 /** ゼンカツ提出の AT URI か。訳すのは本文ではなく作者の意図。 */
 export function isZenkatsuUri(value: unknown): value is string {
   return (
@@ -152,7 +172,7 @@ export function isNagiPostUri(value: unknown): value is string {
 }
 
 function postUri(value: unknown): string {
-  if (!isNagiPostUri(value) && !isZenkatsuUri(value)) {
+  if (!isNagiPostUri(value) && !isZenkatsuUri(value) && !isEmojiCommentUri(value)) {
     throw new ApiError(400, "invalid_request", "Invalid post URI");
   }
   return value;
@@ -401,17 +421,30 @@ const loadZenkatsuNoteSources = async (
       .where(translatableZenkatsuNotes(uris))
   ).map(({ note, ...rest }) => ({ ...rest, text: note ?? "" }));
 
-/** URI を投稿とゼンカツ提出に振り分け、それぞれの「訳してよい」条件で引く。 */
+const loadEmojiCommentSources = (uris: string[]): Promise<TranslationSource[]> =>
+  db
+    .select({
+      uri: nagiEmojiComments.uri,
+      did: nagiEmojiComments.did,
+      text: nagiEmojiComments.text,
+      langs: nagiEmojiComments.langs,
+    })
+    .from(nagiEmojiComments)
+    .where(translatableEmojiComments(uris));
+
+/** URI を投稿・ゼンカツ提出・えもじずかんのコメントに振り分け、それぞれの「訳してよい」条件で引く。 */
 async function loadTranslationSources(
   uris: string[],
 ): Promise<TranslationSource[]> {
-  const postUris = uris.filter((uri) => !isZenkatsuUri(uri));
   const zenkatsuUris = uris.filter(isZenkatsuUri);
-  const [posts, notes] = await Promise.all([
+  const commentUris = uris.filter(isEmojiCommentUri);
+  const postUris = uris.filter((uri) => !isZenkatsuUri(uri) && !isEmojiCommentUri(uri));
+  const [posts, notes, comments] = await Promise.all([
     postUris.length ? loadPostSources(postUris) : [],
     zenkatsuUris.length ? loadZenkatsuNoteSources(zenkatsuUris) : [],
+    commentUris.length ? loadEmojiCommentSources(commentUris) : [],
   ]);
-  return [...posts, ...notes];
+  return [...posts, ...notes, ...comments];
 }
 
 type TranslationRequestDependencies = {
