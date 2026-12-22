@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import dns from "node:dns/promises";
 import test from "node:test";
 import { agent } from "../src/bsky/agent.js";
 import { buildScheduledExternal, publishScheduledPost } from "../src/ScheduledPostFeature.js";
@@ -124,6 +125,56 @@ test("気まぐれ：サムネを取れなければサムネ無しのカード�
     upload: async () => { throw new Error("must not upload"); },
   });
   assert.deepEqual(card, { uri: newsCard.uri, title: newsCard.title, description: newsCard.description });
+});
+
+test("定期スレッドのプレビューは公開リンクを共通取得処理でたどる", async (t) => {
+  productionEnv(t);
+  const source = "https://links.example.net/album";
+  const page = "https://music.example.net/catalog/album";
+  const image = "https://music.example.net/catalog/cover.jpg";
+  const lookups = t.mock.method(dns, "lookup", async () => [{ address: "192.0.2.10", family: 4 }]);
+  const fetches: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+    assert.equal(init.redirect, "manual");
+    fetches.push(url.href);
+    if (url.href === source) return Response.redirect(page, 302);
+    if (url.href === page) return new Response(
+      '<meta property="og:title" content="Album"><meta property="og:image" content="cover.jpg">',
+      { headers: { "content-type": "text/html" } },
+    );
+    assert.equal(url.href, image);
+    return new Response("jpeg", { headers: { "content-type": "image/jpeg" } });
+  });
+  const thumb = { ref: "bafythumb", mimeType: "image/jpeg", size: 4 };
+  t.mock.method(agent, "uploadBlob", async (data: Uint8Array, options: { encoding: string }) => {
+    assert.equal(Buffer.from(data).toString(), "jpeg");
+    assert.equal(options.encoding, thumb.mimeType);
+    return { data: { blob: thumb } };
+  });
+  const records: any[] = [];
+  t.mock.method(agent, "post", async (record: any) => {
+    records.push(record);
+    return { uri: `at://post-${records.length}`, cid: `cid-${records.length}` };
+  });
+
+  await publishScheduledPost({
+    kind: "whimsical",
+    text: "今日は音楽を聴きました。".repeat(30),
+    footer: source,
+    external: { ...newsCard, thumbUrl: undefined },
+    nagiLink: { label: "🌐 English" },
+    nagiPost: { uri: "at://did:plc:bot/com.suibari.nagi.post/3kpost", cid: "nagi-cid" },
+  });
+
+  assert.deepEqual(fetches, [source, page, image]);
+  assert.deepEqual(lookups.mock.calls.map(({ arguments: [host] }) => host), [
+    "links.example.net", "music.example.net", "music.example.net",
+  ]);
+  assert.equal(records[0].embed?.external.uri, newsCard.uri);
+  assert.deepEqual(records.at(-1).embed, {
+    $type: "app.bsky.embed.external",
+    external: { uri: source, title: "Album", description: "", thumb },
+  });
 });
 
 test("長文は全文を300字以内のスレッドに分け、先頭に別言語へのリンクを1つ付ける", async (t) => {

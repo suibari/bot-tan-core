@@ -1,9 +1,12 @@
 import { AppBskyFeedPost } from "@atproto/api"; type Record = AppBskyFeedPost.Record;
 import { recordRepoWritePoint } from '@bsky-affirmative-bot/clients';
+import { bytes, decodeHtml, limitedFetch } from "@bsky-affirmative-bot/nagi-linkcard";
 import { agent } from './agent.js';
 import { AppBskyRichtextFacet, BlobRef, RichText } from "@atproto/api";
-import ogs from 'open-graph-scraper'; // ← これを使ってOGP取得
-import { assertPublicUrl, safeFetch, sanitizeBotPostFacets } from "@bsky-affirmative-bot/shared-configs";
+import ogs from "open-graph-scraper";
+import { sanitizeBotPostFacets } from "@bsky-affirmative-bot/shared-configs";
+
+const PREVIEW_MAX_BYTES = 1_000_000;
 
 export interface PostOptions {
   /** メンションとして残してよい DID。返信相手以外への通知を飛ばさないため。 */
@@ -53,18 +56,23 @@ export async function post(record: Record, embedRecord?: Record, options: PostOp
       const url = urlMatch;
 
       try {
-        // open-graph-scraper が fetch する前にプライベート/ループバック宛てを拒否する。
-        await assertPublicUrl(url);
-        const { result } = await ogs({ url });
+        // 転送先ごとの検証は共通の取得処理に任せ、OGP パーサには取得済みの HTML を渡す。
+        const { response, url: pageUrl } = await limitedFetch(url, "text/html,application/xhtml+xml");
+        const contentType = response.headers.get("content-type");
+        if (contentType && !contentType.toLowerCase().includes("html")) {
+          await response.body?.cancel();
+          throw new Error("Link is not an HTML page");
+        }
+        const html = decodeHtml(await bytes(response, PREVIEW_MAX_BYTES), contentType);
+        const { result } = await ogs({ html });
         if (result.success) {
           let thumbBlob: BlobRef | undefined = undefined;
           const imageUrl = result.ogImage?.[0]?.url;
 
           if (imageUrl) {
             try {
-              const imageRes = await safeFetch(imageUrl);
-              const arrayBuffer = await imageRes.arrayBuffer();
-              const imageBuffer = Buffer.from(arrayBuffer);
+              const { response: imageRes } = await limitedFetch(new URL(imageUrl, pageUrl).href, "image/*");
+              const imageBuffer = await bytes(imageRes, PREVIEW_MAX_BYTES);
               const contentType = imageRes.headers.get("content-type") || "image/jpeg";
 
               const response = await agent.uploadBlob(imageBuffer, {

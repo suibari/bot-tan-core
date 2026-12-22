@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import dns from "node:dns/promises";
-import { afterEach, test } from "node:test";
+import { beforeEach, test } from "node:test";
 import {
   DEFAULT_PLC_DIRECTORY_URL,
   fetchPlcDocument,
@@ -8,7 +8,15 @@ import {
   plcDocumentUrl,
 } from "../src/config/plcDirectory.js";
 
-afterEach(() => {
+beforeEach((t) => {
+  const { NODE_ENV, PLC_DIRECTORY_URL } = process.env;
+  t.after(() => {
+    if (NODE_ENV === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = NODE_ENV;
+    if (PLC_DIRECTORY_URL === undefined) delete process.env.PLC_DIRECTORY_URL;
+    else process.env.PLC_DIRECTORY_URL = PLC_DIRECTORY_URL;
+  });
+  process.env.NODE_ENV = "development";
   delete process.env.PLC_DIRECTORY_URL;
 });
 
@@ -29,6 +37,15 @@ test("開発用のローカル PLC へ向けられる", () => {
   );
 });
 
+test("開発環境以外では設定が残っていても公式 PLC を使う", () => {
+  process.env.PLC_DIRECTORY_URL = "http://localhost:2582";
+  for (const nodeEnv of ["production", "test", undefined]) {
+    if (nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = nodeEnv;
+    assert.equal(plcDirectoryUrl(), DEFAULT_PLC_DIRECTORY_URL);
+  }
+});
+
 test("パス付きや http(s) 以外は黙って受け付けない", () => {
   for (const value of ["https://plc.example/mirror", "ftp://plc.example", "plc.directory"]) {
     process.env.PLC_DIRECTORY_URL = value;
@@ -42,7 +59,9 @@ test("did:plc 以外でパスを組まない", () => {
   }
 });
 
-test("既定の plc.directory は公開ホスト判定を通して取得する", async (t) => {
+test("本番では開発用の設定が残っていても公式 PLC を公開ホスト判定付きで取得する", async (t) => {
+  process.env.NODE_ENV = "production";
+  process.env.PLC_DIRECTORY_URL = "http://localhost:2582";
   const lookup = t.mock.method(dns, "lookup", async () => [{ address: "192.0.2.10", family: 4 }]);
   const fetch = t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
     assert.equal(url.href, "https://plc.directory/did:plc:abc");
