@@ -39,6 +39,7 @@ import {
   type DailyPlan,
 } from "./dailyPlan.js";
 import { fetchDisplayName } from "./displayName.js";
+import { loadUnreadRepliesForPrompt } from "./unreadReplies.js";
 import {
   buildRoomEventsSection,
   toRoomEventsForPrompt,
@@ -497,8 +498,8 @@ export class BiorhythmManager extends EventEmitter {
     // その日最初の起床まで「おはよう済みの後に起きた」に見えてしまう（monologueTriggers.ts）。
     const morningPostedBeforeStep = !this.canPostGoodMorning(today);
 
-    // 未読のリプライ取得
-    const unreadReply = await MemoryService.getUnreadReplies();
+    // 未読のリプライ取得。状況文は公開され、気まぐれポストにもそのまま載るので、つらい話は除いてある。
+    const unreadReply = await loadUnreadRepliesForPrompt("status");
 
     // お部屋で起きたできごと。誰が来て何をしてくれたかを行動生成に反映する。
     const roomEvents = await MemoryService.getUnreadRoomEvents();

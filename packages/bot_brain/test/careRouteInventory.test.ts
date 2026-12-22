@@ -12,7 +12,8 @@ import { AI_FEATURE_KEYS, CARE_CLASSIFICATION } from "@bsky-affirmative-bot/shar
  *
  * **落ちたら、まず「利用者の言葉を受けて、本人に何かを言う経路か」を考えること。**
  * 返事をする経路なら `careTopicRules` と `withCareGuard` を通して GUARDED へ。投稿を材料に本人のことを
- * 書く経路なら `careNarrativeRules` と `withNarrativeCareGuard` を通して NARRATIVE へ。INTERNAL や
+ * 書く経路なら `careNarrativeRules` と `withNarrativeCareGuard` を通して NARRATIVE へ。人の言葉を材料に
+ * 全員へ向けて書く経路なら `carePublicRules` を使って PUBLIC へ。INTERNAL や
  * OTHER_SPEECH へ入れて済ませないこと。
  *
  * 機能キーごとの要否と理由は shared-configs の `careClassification.ts`。1つのキーを複数の用途で使う
@@ -63,8 +64,8 @@ const CARE_JUDGE: Record<string, string[]> = {
   "packages/bot_brain/src/ai/judgeCheerSubject.ts": ["BSKY_CHEER_SUBJECT"],
 };
 
-/** 配慮が要るが、まだ正本を通していない。別の issue で扱う（#372）。**足さないこと。** */
-const PENDING: Record<string, string[]> = {
+/** 人の言葉を材料に、botたん自身の話を全員へ向けて書く。全員向けの正本と、語る経路のガードを両方通す。 */
+const PUBLIC: Record<string, string[]> = {
   "packages/bot_brain/src/ai/generateWhimsicalPost.ts": ["BIORHYTHM_WHIMSICAL_POST_PLAN", "BIORHYTHM_WHIMSICAL_POST_WRITE"],
 };
 
@@ -74,6 +75,7 @@ const PENDING: Record<string, string[]> = {
  */
 const OTHER_SPEECH: Record<string, string[]> = {
   "apps/biorhythm_server/src/dailyPlan.ts": ["BIORHYTHM_DAILY_PLAN"],
+  // 状況文。未読返信は loadUnreadRepliesForPrompt がつらい話を除いてから渡す（biorhythm_server の careMaterials.test.ts）。
   "apps/biorhythm_server/src/manager.ts": ["BIORHYTHM_STATUS"],
   "apps/nagi_appview/src/services/postAssist.ts": [],
   "apps/nagi_appview/src/services/trilinesAssist.ts": [],
@@ -176,7 +178,7 @@ function scan(): Record<string, string[]> {
 }
 
 test("文章を生成するコードは、配慮が要るかどうかがすべて分類されている", () => {
-  const groups = [GUARDED, NARRATIVE, DIARY, CARE_JUDGE, PENDING, OTHER_SPEECH, INTERNAL];
+  const groups = [GUARDED, NARRATIVE, DIARY, CARE_JUDGE, PUBLIC, OTHER_SPEECH, INTERNAL];
   const files = groups.flatMap((group) => Object.keys(group));
   assert.equal(new Set(files).size, files.length, "同じファイルが2つの分類にある");
   const sort = (value: Record<string, string[]>) =>
@@ -199,6 +201,11 @@ test("配慮が要ると分類した経路は、正本のルールとガード�
     assert.match(source, /careNarrativeRules\(/, file);
     assert.match(source, /withNarrativeCareGuard[<(]/, file);
   }
+  for (const file of Object.keys(PUBLIC)) {
+    const source = readFileSync(`${root}${file}`, "utf8");
+    assert.match(source, /carePublicRules\(/, file);
+    assert.match(source, /withNarrativeCareGuard[<(]/, file);
+  }
 });
 
 test("日記と応援の判定は、共通のガードの外で配慮している", () => {
@@ -217,6 +224,6 @@ test("ファイルの分類と、機能キーの分類表（careClassification.t
     [...new Set(groups.flatMap((group) => Object.values(group).flat()))].sort();
   const careOf = (key: string) => CARE_CLASSIFICATION[key as keyof typeof CARE_CLASSIFICATION].care;
   const required = AI_FEATURE_KEYS.filter((key) => careOf(key) === "required").sort();
-  assert.deepEqual(keysOf(GUARDED, NARRATIVE, DIARY, CARE_JUDGE, PENDING, { routed: ROUTED_THROUGH }), required);
+  assert.deepEqual(keysOf(GUARDED, NARRATIVE, DIARY, CARE_JUDGE, PUBLIC, { routed: ROUTED_THROUGH }), required);
   for (const key of keysOf(OTHER_SPEECH)) assert.notEqual(careOf(key), "required", key);
 });

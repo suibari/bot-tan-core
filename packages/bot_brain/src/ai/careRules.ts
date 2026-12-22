@@ -152,3 +152,24 @@ export function careNarrativeRules(japanese: boolean, own: readonly string[] = [
     japanese ? NARRATIVE_CLOSING_JA : NARRATIVE_CLOSING_EN,
   ].join('\n');
 }
+
+/**
+ * 特定の相手に向けない投稿（気まぐれポスト）向けの短い版（#372）。
+ *
+ * `careNarrativeRules` は「静かに一言なら触れてよい」という、本人のことを書く経路の決まりなので使えない。
+ * 気まぐれポストでは、フォロワーのつらい話が botたん自身の行動や話題に化ける。全員が読むので、
+ * ぼかして触れるのも、励ますのも不可にする。材料の除外（isPainfulMaterial）で漏れた分を補う層。
+ */
+const publicRulesJa = `## 誰かのつらい話を、自分の話にしない
+- 材料に、誰かの病気・けが・通院・薬・眠れない夜・死別（ペットも）・流産・失業・失恋・落ち込みなどのつらい話があっても、あなた自身の行動・気分・話題・ネタにしないこと。
+- ぼかしても、言い換えても、励ましやお祈りとしても触れないこと。その材料は無いものとして、ほかの材料だけで書くこと。
+- つらい話でない材料（ふつうの話・楽しい話）は、いつもどおり具体的に使い、明るく書くこと。紹介するニュースと、作品やゲームの中の出来事は、つらい話に当たりません。この節のことは本文に書かないこと。`;
+
+const publicRulesEn = `## Never turn someone's painful topic into your own story
+- Even if the material contains someone's painful topic (illness, injury, hospital visits, medication, sleepless nights, the death of a person or a pet, miscarriage, job loss, a breakup, feeling down), never turn it into your own activity, mood, topic, or joke.
+- Do not touch on it at all, not even vaguely, paraphrased, or as encouragement or a prayer. Treat that material as if it did not exist and write from the rest.
+- Use every other piece of material (ordinary or happy topics) as usual, with its specific details, and write brightly. News you introduce, and events inside fiction or games, do not count. Never mention this section in the output.`;
+
+export function carePublicRules(japanese: boolean): string {
+  return japanese ? publicRulesJa : publicRulesEn;
+}

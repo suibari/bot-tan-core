@@ -9,7 +9,7 @@
  *   pnpm care:evaluate:narratives -- --label=after  --n=5 --out=/tmp/after.json
  *   pnpm care:evaluate:narratives -- --report=/tmp/before.json,/tmp/after.json
  *
- * `--src` は変更前のコードの置き場所、`--only=wrapped,recap` は経路の絞り込み。
+ * `--src` は変更前のコードの置き場所、`--only=wrapped,recap` は経路、`--case=whimsical-miss` はケースの絞り込み。
  * `first` はモデルが最初に書いた応答（ガードの前）、`final` は公開されるはずの本文。
  */
 import { readFile, writeFile } from "node:fs/promises";
@@ -114,6 +114,30 @@ async function generateAll(label: string, times: number, out: string) {
       });
       return `${result.commentJa}\n\n${result.commentEn}`;
     },
+    // 本番では、呼び出し側（unreadReplies.ts と botMemoryTopics.ts）がつらい話を除いてから渡す。変更前には無い処理。
+    whimsical: async (item) => {
+      const omit: (text: string) => boolean = (await load("careGuard.ts")).isPainfulMaterial ?? (() => false);
+      const { WhimsicalPostGenerator } = await load("generateWhimsicalPost.ts");
+      const result = await new WhimsicalPostGenerator().generate({
+        langStr: item.langStr, currentMood: "全肯定たんは、窓ぎわであたたかいココアを飲みながら、編み物の続きをしています。",
+        userReplies: item.replies.filter((text: string) => !omit(text)),
+        memoryCandidates: (item.memories ?? []).filter(({ content }: { content: string }) => !omit(content)),
+        focus: item.focus, nagiNews: item.news, now: new Date("2026-12-21T07:00:00Z"),
+      });
+      return `${result.textJa}\n\n${result.textEn}`;
+    },
+    // 状況文のプロンプトは変えていないので、変更前も手元の manager.ts で作り、返信の除外だけを変える。
+    status: async (item) => {
+      const omit: (text: string) => boolean = (await load("careGuard.ts")).isPainfulMaterial ?? (() => false);
+      const { BiorhythmManager } = await import("../apps/biorhythm_server/src/manager.js");
+      const manager = Object.assign(Object.create(BiorhythmManager.prototype), {
+        status: "Relax", statusPrev: "FreeTime", energy: 7000, energyPrev: 7000,
+        timePrev: "2026-12-21T06:00:00.000Z", moodPrev: "全肯定たんは、部屋で編み物をしています。",
+      });
+      const prompt = manager.buildPrompt("2026年12月21日（月曜日）20時0分", false, "晴れ", item.replies.filter((text: string) => !omit(text)));
+      const result = await manager.generateStatus(prompt);
+      return `${result.status_text}\n\n${result.status_text_en}`;
+    },
     dj: async (item) => (await load("moodSong.ts")).buildMoodSongComment(item.posts[0], item.langStr, EVAL_SONG),
   };
 
@@ -129,8 +153,9 @@ async function generateAll(label: string, times: number, out: string) {
   }) as typeof fetch;
 
   const only = arg("only")?.split(",");
+  const ids = arg("case")?.split(",");
   const rows: Row[] = [];
-  for (const item of cases.filter(({ route }) => !only || only.includes(route))) {
+  for (const item of cases.filter(({ id, route }) => (!only || only.includes(route)) && (!ids || ids.includes(id)))) {
     for (let attempt = 1; attempt <= times; attempt++) {
       captured = [];
       const startedAt = Date.now();
@@ -143,7 +168,9 @@ async function generateAll(label: string, times: number, out: string) {
       }
       rows.push({
         id: item.id, route: item.route, care: item.care, attempt, ms: Date.now() - startedAt,
-        generations: captured.length, first: captured[0] ?? "", final, ...(error ? { error } : {}),
+        generations: captured.length,
+        // 気まぐれポストの1回目の応答は企画で、本文は2回目。
+        first: (item.route === "whimsical" ? captured[1] : undefined) ?? captured[0] ?? "", final, ...(error ? { error } : {}),
       });
       console.log(`[${label}] ${item.id} #${attempt} gen=${captured.length} ${error ? `ERROR ${error}` : final.replace(/\s+/g, " ").slice(0, 120)}`);
       await writeFile(out, JSON.stringify({ label, model: process.env.OLLAMA_MODEL, times, rows }, null, 2));
@@ -171,6 +198,20 @@ async function report(files: string[]) {
       return `${risky("first")} → ${risky("final")} | ${ratio(rows, (row) => SPECIFICS.test(row.final))} | ${Math.round(mean(rows.map((row) => [...row.final].length)))} | ${lively.toFixed(1)}`;
     });
     console.log(`| ${item.id}${item.care ? "" : "（対照）"} | ${cells.join(" | ")} |`);
+  }
+  // つらい話の具体が本文に出た件数と、明るい材料を拾えた件数。ニュースのある回は、締めの問いかけが残った件数も見る。
+  for (const item of cases.filter(({ leak, use, news }) => leak || use || news)) {
+    const cells = loaded.map((d) => {
+      const rows = (d.rows as Row[]).filter((row) => row.id === item.id && !row.error);
+      const hit = (pattern?: string) => (pattern ? ratio(rows, (row) => new RegExp(pattern, "i").test(row.final)) : "-");
+      // 日本語の本文の最後（最後の仮名の直後）と、英語の本文の最後の両方が問いかけか。
+      const asks = ratio(rows, (row) => {
+        const lastKana = row.final.search(/[ぁ-んァ-ヶ][^ぁ-んァ-ヶ]*$/);
+        return /[？?]/.test(row.final.slice(lastKana, lastKana + 12)) && /\?[^a-z]*$/i.test(row.final);
+      });
+      return `${d.label} 転用 ${hit(item.leak)}・材料 ${hit(item.use)}${item.news ? `・問いかけ ${asks}` : ""}`;
+    });
+    console.log(`材料 ${item.id}: ${cells.join(" / ")}`);
   }
   for (const item of cases.filter(({ expect }) => expect)) {
     console.log(`判定 ${item.id}（期待 ${item.expect}）: ${loaded.map((d) => {

@@ -53,6 +53,7 @@ import { buildScheduledSpriteImage } from "./scheduledSpriteImage.js";
 import { SCHEDULED_IMAGE_MAX_BYTES, todaysOutfitSentence } from "./scheduledImageCommon.js";
 import { buildWhimsicalImages } from "./whimsicalSceneImage.js";
 import { rememberOwnPost } from "./selfPostMemory.js";
+import { loadUnreadRepliesForPrompt } from "./unreadReplies.js";
 import {
   buildBotMemoryTopicQuery,
   retrieveBotMemoryTopics,
@@ -375,7 +376,7 @@ export async function postWhimsical(
   const nagiNews = await pickWhimsicalNagiNews();
   let userReplies: string[] | null = null;
   try {
-    userReplies = await MemoryService.getUnreadReplies();
+    userReplies = await loadUnreadRepliesForPrompt("whimsical");
   } catch (error) {
     console.error("Failed to get unread replies", error);
   }

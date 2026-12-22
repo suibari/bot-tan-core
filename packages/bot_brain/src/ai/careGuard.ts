@@ -1,6 +1,7 @@
 import type { UserInfoGemini } from '@bsky-affirmative-bot/shared-configs';
 import { chaosSeedHash } from './chaosDirectives.js';
 import type { CareRoute } from './careRules.js';
+import { containsHealthInfo } from './validateTitle.js';
 
 /**
  * つらい話への返信に、死や消滅を願うように読める言い方が残っていないかを見る最後の層（#365）。
@@ -312,6 +313,38 @@ const splitSentences = (text: string): string[] => text.split(SENTENCE_BREAK).fi
 /** ぼかした言い方まで含めて、つらい話か。人の投稿を紹介・拾い上げの材料に渡す前にも使う。 */
 export const isPainfulText = (text: string): boolean =>
   SOFT_PAIN.test(text.normalize('NFKC')) || isCareContext([text]);
+
+/**
+ * isPainfulText が見逃す、ふだんの言い方のつらい話。ペットとの死別・流産・失業・失恋・不眠・服薬など。
+ * 「笑いすぎて死んだ」「楽しみで眠れない」のような明るい話も当たるが、承知の上で広くしてある。
+ */
+const PAINFUL_MATERIAL = [
+  // 死別（ペットを含む）・妊娠の喪失
+  /虹の橋|お空(?:に|へ|の)|天国|旅立(?:っ|って|ちまし)|息を引き取|最期|四十九日|初七日|一周忌|お別れ|ペットロス|遺(?:品|影|骨|書|族)|喪(?:中|主|服|失)|お?悔やみ|危篤|死(?:ん(?:だ|で|じゃ)|去|産|別|に(?:そう|ま))|流産|不妊|妊活|中絶/,
+  // 仕事・進路・お金
+  /失業|無職|(?:クビ|くび|首)(?:に(?:な|さ|し)|を(?:切|言|宣)|だって|宣告)|リストラ|雇い?止め|倒産|内定取|不採用|不合格|落第|契約(?:を)?(?:切ら|打ち切)|(?:仕事|職|会社)(?:を|が)?(?:失|なくな|無くな|なくし|辞め|やめ)|借金|破産/,
+  // 恋愛・家族・人間関係・被害
+  /失恋|(?:ふ|フ|振)られ(?:た|て|ちゃ|まし)|別れ(?:た|て|ちゃ|話|よう|を告|まし)|破局|離婚|婚約破棄|浮気|不倫|いじめ|虐待|暴力|ハラスメント|(?:パワ|モラ|セク|カス)ハラ|誹謗|中傷|痴漢|ストーカー|被災|避難所|事故/,
+  // 眠れない・体調・医療
+  /不眠|眠れ(?:な|ず|ん|て(?:い)?な)|寝(?:れ|られ|付け|つけ)(?:な|ず|ん|て(?:い)?な)|(?<![火農爆弾釉])薬(?![味莢])|処方|病院|診察|診断|クリニック|内科|外科|カウンセリング|救急|検査|腫瘍|認知症|風邪|インフル|コロナ|高熱|熱が(?:出|下が|ある)|具合(?:が|も)|吐(?:き気|いた|いて|いちゃ)|めまい|貧血|倒れ(?:た|て|ちゃ|まし)/,
+  // 気持ち
+  /悲し|哀し|寂し|淋し|さみし|さびし|孤独|不安|絶望|虚し|むなし|泣き(?:たい|そう|疲|ながら)|泣いてばか|涙が(?:止|と)ま|病(?:み(?!つき)|んで)|疲れ(?:切|き[っる]|果)|自己嫌悪|自分(?:が|なんて|なんか)(?:嫌|いや|ダメ|だめ|きら)|生きる(?:の|意味)|生きて(?:る意味|い(?:た|け)|くの)|死ね/,
+  /\brainbow bridge\b|\bput (?:him|her|them|(?:my|our) \w+) (?:down|to sleep)\b|\b(?:dead|death|dying|passed on|mourn\w*|widow\w*|miscarr\w+|stillb\w+|infertil\w+)\b|\blost (?:my|our) (?:job|work|home|house|mom|mum|dad|mother|father|parents?|grand\w+|husband|wife|partner|sister|brother|son|daughter|baby|child|friend|best friend|dog|cat|pet|puppy|kitten|rabbit|bird)\b/i,
+  /\blaid off\b|\blayoffs?\b|\b(?:got|was|were|been|being|getting) (?:just )?fired\b(?! up)|\b(?:unemploy\w*|jobless|evict\w+|homeless|bankrupt\w*|debts?)\b|\blet go (?:from|at) (?:my |the )?(?:job|work|company)\b/i,
+  /\b(?:broke|break|breaking|broken) up\b|\bbreak-?ups?\b|\bdumped me\b|\bheart ?br(?:oken?|eak\w*)\b|\bdivorc\w+|\b(?:abus\w+|bull(?:y|ied|ying)|assault\w*|harass\w*)\b/i,
+  /\b(?:can't|cant|cannot|can not|couldn't|haven't|unable to) (?:been able to )?(?:fall asleep|sleep|slept)\b|\b(?:insomnia|sleepless)\b|\b(?:meds?|medicines?|medications?|antidepress\w+|pills?|prescri\w+|doctors?|clinics?|therap(?:y|ist)|counsel(?:l)?(?:ing|or)|diagnos\w+|emergency room|chemo\w*|tumou?rs?|dementia|fever|flu|covid|vomit\w*|nause\w+|dizz\w+)\b/i,
+  /\b(?:sad|sadness|lonely|loneliness|anxi(?:ety|ous)|hopeless|worthless|miserable|devastat\w+|exhausted|burn(?:ed|t)? ?out|overwhelmed|hate myself|kill myself|end my life)\b|\bfeel(?:ing|s)? (?:so |really )?(?:alone|down|empty)\b|\bcry(?:ing)? (?:myself|all|every)\b|\bstop crying\b/i,
+];
+
+/**
+ * 気まぐれポストと状況文だけで使う、広めの判定（#372）。人の言葉が botたん自身の行動や話題に化けて
+ * 全員に公開されるので、疑わしいものは外す。外しすぎても、その回の材料が減るだけ。
+ *
+ * **ほかの経路で使わないこと。** 日記や総評では、ふつうの話まで落ちて文章が痩せる。逆に、ここに
+ * 要る語を isPainfulText や CARE_CONTEXT へ足すと、ほかの経路のガードの当たり方まで変わる。
+ */
+export const isPainfulMaterial = (text: string): boolean =>
+  isPainfulText(text) || containsHealthInfo(text) || matchesContext(text, PAINFUL_MATERIAL);
 
 /** その経路では、つらい話の近くでなくても書いてはいけないもの（名刺の健康情報など）。 */
 export type NarrativeForbidden = { id: string; test: (sentence: string) => boolean };
