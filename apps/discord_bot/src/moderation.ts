@@ -88,6 +88,8 @@ export type ModerationConfig = {
   channelId: string;
   /** 通報の通知の投稿先。無ければモデレーション通知と同じチャンネル。 */
   reportChannelId?: string;
+  /** 絵文字の解説の通知の投稿先。無ければモデレーション通知と同じチャンネル。 */
+  explanationChannelId?: string;
   moderatorRoleId?: string;
   port: number;
   appviewOverrideUrl: string;
@@ -116,6 +118,21 @@ function releaseRow(customId: string, disabled = false) {
   };
 }
 
+/**
+ * 通知の投稿先。AppView が付けてくる対象の種類で決める（通報は report_subject、絵文字の解説は
+ * explanation_subject）。専用のチャンネルが無ければモデレーション通知と同じチャンネルへ出す。
+ */
+export function noticeChannelId(
+  config: Pick<ModerationConfig, 'channelId' | 'reportChannelId' | 'explanationChannelId'>,
+  form: Pick<FormFields, 'get'>,
+): string {
+  const report = form.get('report_subject');
+  if (typeof report === 'string' && report) return config.reportChannelId ?? config.channelId;
+  const explanation = form.get('explanation_subject');
+  if (typeof explanation === 'string' && explanation) return config.explanationChannelId ?? config.channelId;
+  return config.channelId;
+}
+
 async function relayNotice(
   client: Client,
   config: ModerationConfig,
@@ -142,7 +159,7 @@ async function relayNotice(
   const reportSubjectRaw = form.get('report_subject');
   const explanationSubjectRaw = form.get('explanation_subject');
   const components: Array<Record<string, unknown>> = [];
-  let channelId = config.channelId;
+  const channelId = noticeChannelId(config, form);
   if (typeof reportSubjectRaw === 'string' && reportSubjectRaw) {
     // 通報の通知。押されたときに対象をここから読み戻す（bot の投稿は他人が編集できない）。
     const subject = normalizeReportSubject(JSON.parse(reportSubjectRaw));
@@ -151,7 +168,6 @@ async function relayNotice(
       embeds[0] = { ...embeds[0], footer: { text: reportFooter(subject) } };
       components.push(...rowsJson(reportButtons(subject).map(buttonJson)));
     }
-    channelId = config.reportChannelId ?? config.channelId;
   } else if (typeof explanationSubjectRaw === 'string' && explanationSubjectRaw) {
     // 絵文字の解説の通知。対象と、通知に載せた文のハッシュをフッターに書く。
     const subject = normalizeExplanationSubject(JSON.parse(explanationSubjectRaw));
@@ -461,7 +477,8 @@ export async function handleExplanation(
   config: ModerationConfig,
   action: ExplanationAction,
 ): Promise<void> {
-  const noticeChannels = [config.channelId, config.reportChannelId];
+  // 専用チャンネルを設定する前にモデレーション（・通報）のチャンネルへ出した通知も押せるよう、全部を受ける。
+  const noticeChannels = [config.channelId, config.reportChannelId, config.explanationChannelId];
   if (!interaction.channelId || !noticeChannels.includes(interaction.channelId) || !isModerator(interaction, config)) {
     await interaction.reply({ content: '❌ 操作できるのはモデレーターだけです。', ephemeral: true });
     return;

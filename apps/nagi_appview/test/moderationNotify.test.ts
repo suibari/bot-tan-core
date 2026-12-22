@@ -5,12 +5,14 @@ process.env.NAGI_BOT_DID ??= "did:plc:bot";
 process.env.OPENAI_API_KEY ??= "test-key";
 process.env.NAGI_MODERATION_DISCORD_WEBHOOK_URL ??=
   "https://discord.example/webhook";
+// 絵文字の解説の専用 Webhook は未設定（モデレーション用へのフォールバックを見る）。
+delete process.env.NAGI_EMOJI_EXPLANATION_DISCORD_WEBHOOK_URL;
 process.env.ALLOW_DEV_APPVIEW_NOTIFICATIONS = "true";
 process.env.DISCORD_BOT_INTERNAL_PORT = "3905";
 
 import { readFile } from "node:fs/promises";
 
-const { notifyDecision, recordModerationFailure, resetModerationFailureState } =
+const { notifyDecision, notifyEmojiExplanationHeld, recordModerationFailure, resetModerationFailureState } =
   await import("../src/services/moderation/notify.js");
 
 const BOT_URL = "http://127.0.0.1:3905/moderation/notices";
@@ -48,13 +50,14 @@ async function withFetch(
       return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]), {
         headers: { "content-type": "image/webp", "content-length": "4" },
       });
-    assert.ok(init?.body instanceof FormData);
     if (url === BOT_URL) {
+      assert.ok(init?.body instanceof FormData);
       sent.bot.push(init.body);
       return bot();
     }
     assert.equal(url, WEBHOOK_URL);
-    sent.webhook.push(init.body);
+    // 画像の無い通知は JSON で送る。
+    sent.webhook.push(init?.body as FormData);
     return new Response(null, { status: 204 });
   }) as typeof fetch;
   try {
@@ -123,6 +126,26 @@ test("outage alerts carry no release button", async () => {
   resetModerationFailureState();
   assert.equal(sent.bot.length, 1);
   assert.equal(sent.bot[0].get("moderation_uri"), null);
+});
+
+test("without a dedicated webhook, explanation notices fall back to the moderation webhook", async () => {
+  const sent = await withFetch(
+    () => new Response(null, { status: 503 }),
+    () =>
+      notifyEmojiExplanationHeld({
+        uri: "at://did:plc:maker/blue.moji.collection.item/blessing",
+        name: ":blessing:",
+        cid: "bafycid",
+        short: { ja: "祝福", en: "Blessing" },
+        long: { ja: "祝福の絵文字", en: "An emoji of blessing" },
+        reasons: ["危険語"],
+      }),
+  );
+  // bot へは explanation_subject 付き（bot 側も専用チャンネルが無ければモデレーションのチャンネルへ出す）。
+  assert.equal(sent.bot.length, 1);
+  assert.ok(sent.bot[0].get("explanation_subject"));
+  // 落ちていれば、従来どおりモデレーション用の Webhook へ（withFetch が URL を確かめる）。
+  assert.equal(sent.webhook.length, 1);
 });
 
 /**
