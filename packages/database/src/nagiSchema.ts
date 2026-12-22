@@ -683,12 +683,33 @@ export const nagiEmojis = nagiSchema.table(
      * 中身だけで決めるために使う。null の行（この列を足す前に書いた解説）は indexed_at を使う（2026-12-22 オーナー決定）。
      */
     explanationWrittenAt: timestamp("explanation_written_at", { withTimezone: true }),
+    /**
+     * 公開したい解説（#385、docs/emoji-explanation-records.md 5節）。生成・承認の結果をここに書き、
+     * 調整ワーカーがここから botたんの解説レコードを作る。正本の切り替え（NAGI_EMOJI_EXPLANATION_SOURCE）が
+     * db でも pds でも常に書くので、行き来しても移し替えは要らない。取り下げ・作り直しでは公開の列と一緒に空にする。
+     * API には出さない。
+     */
+    desiredShortJa: text("desired_short_ja"),
+    desiredShortEn: text("desired_short_en"),
+    desiredLongJa: text("desired_long_ja"),
+    desiredLongEn: text("desired_long_en"),
+    /** 公開したい解説を書いたときの画像の cid。 */
+    desiredCid: text("desired_cid"),
+    /** 公開したい解説を書いた時刻（レコードの createdAt になる）。 */
+    desiredWrittenAt: timestamp("desired_written_at", { withTimezone: true }),
+    /**
+     * 公開の列と同じ中身の botたんの解説レコード（取り込んだもの）。getEmojiExplanations が出典として返す。
+     * 削除イベントは URI しか持たず、rkey（sha256）から絵文字を逆に引けないので、URI に索引を張る。
+     */
+    explanationRecordUri: text("explanation_record_uri"),
+    explanationRecordCid: text("explanation_record_cid"),
   },
   // embedding に HNSW は張らない。行数が千単位なら全件の厳密計算で数ms で、
   // 近似探索に距離の WHERE を重ねると近い行を取りこぼす（2026-10-28 に「かなしい」で 😢 が消えた）。
   (t) => [
     index("nagi_emoji_did_name_idx").on(t.did, t.name),
     index("nagi_emoji_name_idx").on(t.name),
+    index("nagi_emoji_explanation_record_uri_idx").on(t.explanationRecordUri),
   ],
 );
 /**

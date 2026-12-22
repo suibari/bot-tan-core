@@ -26,6 +26,8 @@ const review = await import("../src/services/emojiExplanationReview.js");
 const reports = await import("../src/services/emojiExplanationReports.js");
 const { applyMutation } = await import("../src/ingest/applyMutation.js");
 const { deleteAccountData } = await import("../src/services/deleteAccountData.js");
+const { backfillDesiredExplanations, explanationWriteSet } = await import("../src/services/emojiExplanationSource.js");
+const { eq } = await import("drizzle-orm");
 
 const skip = testUrl ? false : "NAGI_EMOJI_RECORD_TEST_DATABASE_URL が未設定";
 
@@ -94,6 +96,8 @@ async function emoji(
       ${explained ? `${name}の短い解説` : null}, ${explained ? `${name} short` : null},
       ${explained ? `${name}の解説` : null}, ${explained ? `${name} explanation` : null},
       ${explained ? "bafyimage1" : null}, ${opts.writtenAt ?? null})`;
+  // 公開している解説は「公開したい解説」にも写っている（#385 の起動時の写し）。調整ワーカーはこちらから作る。
+  await backfillDesiredExplanations();
   return uri;
 }
 const rkey = (uri: string) => emojiExplanationRkey(uri);
@@ -178,10 +182,18 @@ test("作り直しは消してから書き直し、文が変われば cid が変
   assert.equal(await reports.regenerateReportedExplanation(uri), "done");
   await sync();
   assert.equal(onPds(uri), undefined);
-  // 作り直しのワーカーが書いたことにする。
-  await client`update nagi.emojis set explanation_short_ja = '書き直した短い解説', explanation_short_en = 'rewritten',
-    explanation_long_ja = '書き直した解説', explanation_long_en = 'rewritten long', explanation_cid = cid,
-    explanation_written_at = '2026-12-22T00:00:00Z' where uri = ${uri}`;
+  // 作り直しのワーカーが書いたことにする（ワーカーと同じ書き先。#385）。
+  await db
+    .update(database.nagiEmojis)
+    .set(
+      explanationWriteSet({
+        short: { ja: "書き直した短い解説", en: "rewritten" },
+        long: { ja: "書き直した解説", en: "rewritten long" },
+        cid: "bafyimage1",
+        writtenAt: new Date("2026-12-22T00:00:00Z"),
+      }),
+    )
+    .where(eq(database.nagiEmojis.uri, uri));
   await sync();
   assert.notEqual(onPds(uri)!.cid, first);
   const rows = await history(uri);
@@ -336,4 +348,66 @@ test("日時は型付きの演算子で渡し、生成した SQL の params に 
     );
     assert.equal(await records.markExplanationWithdrawn(tx, uri, "bafyrecord", new Date()), 1);
   });
+});
+
+test("pds（#385）：公開したい解説からレコードを作り、書いた直後に取り込んで公開する。履歴は取り込みが1行だけ足す", { skip }, async (t) => {
+  const { config } = await import("../src/config.js");
+  config.emojiExplanationSource = "pds";
+  t.after(() => {
+    config.emojiExplanationSource = "db";
+  });
+  const uri = await emoji({ explained: false });
+  await db
+    .update(database.nagiEmojis)
+    .set(
+      explanationWriteSet({
+        short: { ja: "短い解説", en: "short" },
+        long: { ja: "解説", en: "long" },
+        cid: "bafyimage1",
+        writtenAt: new Date("2026-12-22T00:00:00Z"),
+      }),
+    )
+    .where(eq(database.nagiEmojis.uri, uri));
+  // 公開の列は取り込みを待つ。
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, []);
+
+  // ensurePdsRecord の代わりに、モックの PDS の今の状態をそのまま取り込む。
+  const ensured: Array<[string, string | undefined]> = [];
+  const ensure = async (key: string, cid?: string) => {
+    ensured.push([key, cid]);
+    const current = pds.records.get(key);
+    await applyMutation({
+      did: process.env.NAGI_BOT_DID,
+      commit: current
+        ? { operation: "update", collection: NAGI.emojiExplanation, rkey: key, cid: current.cid, record: current.value }
+        : { operation: "delete", collection: NAGI.emojiExplanation, rkey: key },
+    });
+  };
+  assert.equal(await publisher.publishEmojiExplanations({ ...deps(), ensure }), 1);
+  const written = onPds(uri)!;
+  assert.deepEqual(ensured, [[rkey(uri), written.cid]]);
+  const [view] = (await getEmojiExplanations([uri])).explanations;
+  assert.equal(view!.short.ja, "短い解説");
+  assert.deepEqual(view!.record, { uri: `at://${process.env.NAGI_BOT_DID}/${NAGI.emojiExplanation}/${rkey(uri)}`, cid: written.cid });
+  const rows = await history(uri);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.record_cid, written.cid);
+
+  // 作り直しはその場で隠し、調整ワーカーがレコードを消して取り込む（cid は渡さない）。
+  assert.equal(await reports.regenerateReportedExplanation(uri), "done");
+  assert.deepEqual((await getEmojiExplanations([uri])).explanations, []);
+  assert.equal(await publisher.publishEmojiExplanations({ ...deps(), ensure }), 1);
+  assert.equal(onPds(uri), undefined);
+  assert.deepEqual(ensured.at(-1), [rkey(uri), undefined]);
+  assert.equal((await history(uri)).length, 1);
+});
+
+test("取り込みに失敗しても、調整ワーカーは書き込みを止めない（Jetstream と照合が後で拾う）", { skip }, async () => {
+  const uri = await emoji();
+  const ensure = async () => {
+    throw new Error("PDS read failed");
+  };
+  assert.equal(await publisher.publishEmojiExplanations({ ...deps(), ensure }), 1);
+  assert.ok(onPds(uri));
+  assert.equal([...(await marks())].length, 1);
 });

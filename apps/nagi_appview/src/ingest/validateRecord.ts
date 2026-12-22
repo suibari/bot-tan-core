@@ -320,6 +320,15 @@ const bannerBlob = (value: any) =>
   value.size >= 0 &&
   value.size <= 1_000_000;
 
+/** 解説の日英。空でなく、書記素の上限（lexicon の maxGraphemes）までのもの。 */
+const explanationText = (value: any, ja: number, en: number) =>
+  typeof value?.ja === "string" &&
+  typeof value?.en === "string" &&
+  value.ja.trim() !== "" &&
+  value.en.trim() !== "" &&
+  graphemes(value.ja) <= ja &&
+  graphemes(value.en) <= en;
+
 export function validateRecord(
   collection: string,
   value: any,
@@ -505,6 +514,17 @@ export function validateRecord(
       value.year >= 2027 &&
       Number.isInteger(value.slot) &&
       value.slot >= 0 &&
+      date(value.createdAt)
+    );
+  if (collection === NAGI.emojiExplanation)
+    // botたんの解説（#385）。上限は getEmojiExplanations の lexicon と同じ。subject は絵文字への strongRef。
+    // 判定と画像の cid の照合は取り込み側（emojiExplanationIngest.ts）で行う。
+    return (
+      ref(value.subject) &&
+      atUri(value.subject.uri) &&
+      value.subject.uri.split("/")[3] === BLUEMOJI_ITEM &&
+      explanationText(value.short, 100, 260) &&
+      explanationText(value.long, 140, 400) &&
       date(value.createdAt)
     );
   if (collection === NAGI.cardGet)

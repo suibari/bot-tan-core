@@ -15,6 +15,7 @@ import {
 import { and, desc, eq, sql } from "drizzle-orm";
 import { suggestableEmoji } from "../services/emoji.js";
 import { loadEmojiContext } from "../services/emojiExplanationContext.js";
+import { explanationWriteSet, hasCurrentExplanation } from "../services/emojiExplanationSource.js";
 import {
   explanationOnHold,
   holdExplanation,
@@ -41,8 +42,10 @@ import { loadEmojiImage } from "./emojiCaptionWorker.js";
  * 読み取りが今の画像について済んだものから拾う。新しい絵文字は判定と読み取りが終わり次第
  * 次の tick で拾われ、既存の絵文字は新しい順に埋まっていく。
  *
- * ジョブ表は持たず `explanation_cid IS DISTINCT FROM cid` を拾う（EmojiCaptionWorker と同じ方式）。
- * 書き方を変えても、公開済みの解説（explanation_cid = cid）は作り直さない。新しい書き方になるのは、まだ書いていない
+ * ジョブ表は持たず、いまの画像について公開したい解説も公開中の解説も無い絵文字を拾う
+ * （hasCurrentExplanation。EmojiCaptionWorker と同じ方式）。書いた結果は「公開したい解説」に書き、
+ * 正本が db のときは公開の列にも書く（services/emojiExplanationSource.ts、#385）。
+ * 書き方を変えても、公開済みの解説は作り直さない。新しい書き方になるのは、まだ書いていない
  * 絵文字・画像が差し替わった絵文字・運営が作り直しを選んだ絵文字だけ（2026-12-22 オーナー決定）。
  * 共有の Ollama を叩くので1件ずつ直列にし、1 tick を短く切って返信生成が割り込めるようにする。
  *
@@ -87,7 +90,7 @@ export async function explainPendingEmojis(): Promise<number> {
       and(
         suggestableEmoji,
         eq(nagiEmojis.searchTextCid, nagiEmojis.cid),
-        sql`${nagiEmojis.explanationCid} is distinct from ${nagiEmojis.cid}`,
+        sql`not ${hasCurrentExplanation}`,
         sql`not ${searchesExhausted()}`,
         sql`not ${explanationOnHold}`,
       ),
@@ -172,14 +175,14 @@ export async function explainPendingEmojis(): Promise<number> {
       const published = await db
         .update(nagiEmojis)
         .set({
-          explanationShortJa: explanation.short.ja,
-          explanationShortEn: explanation.short.en,
-          explanationLongJa: explanation.long.ja,
-          explanationLongEn: explanation.long.en,
-          explanationCid: row.cid,
+          ...explanationWriteSet({
+            short: explanation.short,
+            long: explanation.long,
+            cid: row.cid,
+            // botたんの PDS の解説レコードの createdAt（書いた時刻、#384）。
+            writtenAt: new Date(),
+          }),
           explanationSources: explanation.sources,
-          // botたんの PDS の解説レコードの createdAt（書いた時刻、bot-tan-core #384）。
-          explanationWrittenAt: new Date(),
         })
         // 書いている間に画像が差し替わっていたら書かない（次の回に新しい cid で書き直す）。
         .where(and(eq(nagiEmojis.uri, row.uri), eq(nagiEmojis.cid, row.cid)))

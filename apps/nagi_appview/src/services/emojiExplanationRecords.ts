@@ -9,15 +9,17 @@ import {
   emojiExplanationRkey,
   type EmojiExplanationText,
 } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { publishableExplanation } from "./emojiExplanations.js";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { activeAuthorVisibility } from "../queries/postVisibility.js";
+import { suggestableEmoji } from "./emoji.js";
 
 /**
  * botたんの PDS に置く絵文字の解説レコード（com.suibari.nagi.emojiExplanation）の「あるべき状態」と中身
  * （bot-tan-core #384、docs/emoji-explanation-records.md 3〜4節）。
  *
- * 段階1では解説の正本は nagi.emojis の公開の列で、レコードはその写し。あるべき状態を作るのは
- * desiredEmojiExplanations の1か所だけで、条件は API（getEmojiExplanations）と同じ publishableExplanation。
+ * あるべき状態を作るのは desiredEmojiExplanations の1か所だけ。作り元は「公開したい解説」（desired_*、#385）で、
+ * 条件は API（getEmojiExplanations の publishableExplanation）と同じものを、公開したい解説の列に当てる。
+ * 正本が db のときは公開したい解説と公開の列は同じ中身なので、段階1の写しと同じレコードになる。
  */
 
 // drizzle のトランザクションもこの形を満たす。
@@ -71,9 +73,28 @@ export const explanationWrittenAt = sql<Date>`coalesce(${nagiEmojis.explanationW
   nagiEmojis.indexedAt,
 );
 
+/** 公開したい解説を書いた時刻。列を足す前の解説は、公開の列の書いた時刻（無ければ登録時刻）と同じにする。 */
+const desiredWrittenAt = sql<Date>`coalesce(${nagiEmojis.desiredWrittenAt}, ${nagiEmojis.explanationWrittenAt}, ${nagiEmojis.indexedAt})`.mapWith(
+  nagiEmojis.indexedAt,
+);
+
+/**
+ * レコードを置いてよい（4節の条件）。publishableExplanation と同じ条件を、公開の列ではなく公開したい解説に当てる。
+ * 正本が pds のときは公開の列が取り込みを待っているので、公開の列を見るとレコードを作れない。
+ */
+const wantedExplanation = and(
+  suggestableEmoji,
+  isNotNull(nagiEmojis.desiredShortJa),
+  isNotNull(nagiEmojis.desiredShortEn),
+  isNotNull(nagiEmojis.desiredLongJa),
+  isNotNull(nagiEmojis.desiredLongEn),
+  eq(nagiEmojis.desiredCid, nagiEmojis.cid),
+  activeAuthorVisibility(nagiEmojis.did),
+)!;
+
 /**
  * あるべき状態（4節）。返すのは、レコードを置いてよい絵文字だけ（1つでも条件から外れたものは含めない＝消す）。
- * 条件：行がある・判定が allow・作者のアカウントが有効・公開の列に解説がある・その解説の cid が今の画像の cid と同じ。
+ * 条件：行がある・判定が allow・作者のアカウントが有効・公開したい解説がある・その解説の cid が今の画像の cid と同じ。
  * uris を渡すとその絵文字だけを調べる。
  */
 export async function desiredEmojiExplanations(
@@ -84,15 +105,15 @@ export async function desiredEmojiExplanations(
   const rows = await executor
     .select({
       uri: nagiEmojis.uri,
-      subjectCid: nagiEmojis.explanationCid,
-      shortJa: nagiEmojis.explanationShortJa,
-      shortEn: nagiEmojis.explanationShortEn,
-      longJa: nagiEmojis.explanationLongJa,
-      longEn: nagiEmojis.explanationLongEn,
-      writtenAt: explanationWrittenAt,
+      subjectCid: nagiEmojis.desiredCid,
+      shortJa: nagiEmojis.desiredShortJa,
+      shortEn: nagiEmojis.desiredShortEn,
+      longJa: nagiEmojis.desiredLongJa,
+      longEn: nagiEmojis.desiredLongEn,
+      writtenAt: desiredWrittenAt,
     })
     .from(nagiEmojis)
-    .where(and(publishableExplanation, uris ? inArray(nagiEmojis.uri, [...uris]) : undefined));
+    .where(and(wantedExplanation, uris ? inArray(nagiEmojis.uri, [...uris]) : undefined));
   const desired = new Map<string, DesiredExplanation>();
   for (const row of rows) {
     if (!row.subjectCid || !row.shortJa || !row.shortEn || !row.longJa || !row.longEn) continue;

@@ -265,7 +265,11 @@ export type EmojiExplanationText = { ja: string; en: string };
  * long はえもじずかん用（botたんのひとことを含みうる。ja 110字・en 330文字まで）。
  */
 export type EmojiExplanationVersions = { short: EmojiExplanationText; long: EmojiExplanationText };
-export type EmojiExplanationView = { uri: string } & EmojiExplanationVersions;
+/**
+ * uri は絵文字の URI。record は解説の出典の botたんの解説レコード（com.suibari.nagi.emojiExplanation）への
+ * strongRef（#385）。AppView がまだ取り込んでいないあいだは省く。コメントの subject には使わない（絵文字の URI を使う）。
+ */
+export type EmojiExplanationView = { uri: string; record?: { uri: string; cid: string } } & EmojiExplanationVersions;
 /** えもじずかんの1件。回数や順位は持たない。解説の無い絵文字は explanation を省く。 */
 export type EmojiGuideItem = {
   emoji: EmojiView;
