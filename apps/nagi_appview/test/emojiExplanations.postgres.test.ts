@@ -814,7 +814,7 @@ test("確認待ちの通知のボタンで、承認・却下・ヒント付き�
   assert.equal(await act(notices[2].subject, "approve"), "not-found");
 });
 
-test("正しい言葉を添えた作り直しは、その言葉で検索して書き、記録と通知に残る", { skip: !testUrl }, async () => {
+test("正しい言葉だけを添えた作り直しは、検索せずに書き、記録と通知に残る", { skip: !testUrl }, async () => {
   writeReply = HELD_PARTS;
   const uri = await emoji("regen-phrase", { explanation: {} });
   // 利用者の記入（hint）は、正しい言葉として自動では使わない。
@@ -825,7 +825,8 @@ test("正しい言葉を添えた作り直しは、その言葉で検索して�
     (await client`select explanation_review from nagi.emojis where uri = ${uri}`)[0].explanation_review.phrase;
   assert.equal(await phraseOf(), "全肯定");
   await explainPendingEmojis();
-  assert.deepEqual(webQueries, ["全肯定 元ネタ", "全肯定"]);
+  // 元ネタ欄が空なので、「元ネタなし」と同じく検索も元ネタの特定もしない。
+  assert.deepEqual(webQueries, []);
   // 止まっても残り、通知の欄から続けて直せる。
   assert.equal(await phraseOf(), "全肯定");
   assert.equal(notices[1].embed.fields[0].name, "正しい言葉：作り直しに使ったもの");
@@ -834,6 +835,7 @@ test("正しい言葉を添えた作り直しは、その言葉で検索して�
   writeReply = GOOD_PARTS;
   assert.equal(await act(notices[1].subject, "regenerate", undefined, "うれしい"), "done");
   assert.equal(await explainPendingEmojis(), 1);
+  assert.deepEqual(webQueries, []);
   assert.match(notices[2].embed.fields[0].value, /うれしい/);
   assert.equal(await act(notices[2].subject, "regenerate"), "done");
   assert.equal(await phraseOf(), undefined);
@@ -1026,13 +1028,14 @@ test("描写は運営が書いたものだけを持ち、書く段にだけ渡�
   assert.equal(await act(notices[0].subject, "regenerate", undefined, undefined, description), "done");
   assert.equal((await stateOf(uri)).review.description, description);
   // 描写は書く段にだけ渡る。書けなかったときも、次の回まで残る。
+  // 元ネタ欄が空なので、「元ネタなし」と同じく検索も元ネタの特定もしない。
   ollamaPrompts = [];
   writeReply = "fail";
   await explainPendingEmojis();
-  assert.deepEqual(webQueries, ["うれしい 元ネタ"]);
+  assert.deepEqual(webQueries, []);
   assert.equal((await stateOf(uri)).review.description, description);
-  const [phrasePrompt, originPrompt, ...writePrompts] = ollamaPrompts;
-  assert.doesNotMatch(phrasePrompt + originPrompt, /botたんが喜んでいる/);
+  const [phrasePrompt, ...writePrompts] = ollamaPrompts;
+  assert.doesNotMatch(phrasePrompt, /botたんが喜んでいる/);
   assert.ok(writePrompts.length > 0 && writePrompts.every((prompt) => prompt.includes(description)));
 
   const next = await skipBackoff(uri);
