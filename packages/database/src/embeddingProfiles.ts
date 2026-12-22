@@ -54,6 +54,12 @@ export type EmbeddingProfile = {
   /** 文章から探すときの relativeCut のマージン。 */
   emojiTextRelMargin: number;
   /**
+   * おたすけbotたんが書きかけに添える絵文字の候補1件の距離しきい値（nagi_client #492）。
+   * 一覧の候補（emojiTextDistMax）と違い1件だけを黙って差し出すので、自信が低いときは出さない側に寄せる。
+   * 負なら出さない。
+   */
+  emojiAssistDistMax: number;
+  /**
    * おすすめで「興味に近い」とみなす、閲覧者の材料（投稿どうし、接頭辞なし）との最近傍距離。
    * 検索と違い順位で打ち止めできず、これがそのまま候補の可否になるので狭めに置く。
    */
@@ -90,6 +96,11 @@ const PROFILES: Record<string, EmbeddingProfile> = {
     // 距離が一律 +0.05 ほど遠くなり、「Good morning everyone」で :ohayou: が落ちたので採らない。
     emojiTextDistMax: 0.56,
     emojiTextRelMargin: 0.08,
+    // 同じ実測の最良ヒットで、日本語10本は全部、英語10本は4本（0.432〜0.478）が内側に入る。
+    // 英語の残り6本（0.485〜0.521）は出ない。合っていた :ohayou:（0.499）も落ちるが、外れも多い帯なので、
+    // 「自信が低いときは出さない」（オーナー決定）に従って切る。距離だけでは「合う」を切り分けきれない（日本語でも 0.383 で
+    // 外れがある）ので、運用で詰める。
+    emojiAssistDistMax: 0.48,
     // 2026-11-24 実測（開発DB、1人の直近10投稿 × 他人のトップ投稿2,564件）。最近傍距離の
     // 1%点 0.41・5%点 0.51・10%点 0.55。0.50 までは同じ趣味（Anki・遊戯王）や同じ話題が並び、
     // 0.55 を超えると挨拶や日常のひとことが混ざり始めた。
@@ -110,6 +121,8 @@ const PROFILES: Record<string, EmbeddingProfile> = {
     emojiRelMargin: 0.12,
     emojiTextDistMax: 0.8,
     emojiTextRelMargin: 0.12,
+    // 実測していないので、おたすけの絵文字は出さない。
+    emojiAssistDistMax: -1,
     // 実測していない。興味の候補を出さず、反応の候補だけにする。
     recommendDistMax: -1,
   },
@@ -131,6 +144,8 @@ const FALLBACK: EmbeddingProfile = {
   emojiRelMargin: 0.12,
   emojiTextDistMax: 1.0,
   emojiTextRelMargin: 0.12,
+  // 1件だけ黙って差し出すので、分からないモデルでは出さない側に倒す。
+  emojiAssistDistMax: -1,
   // 検索と違って打ち止めが無いので、通すと全投稿が「興味に近い」になる。こちらは切る側に倒す。
   recommendDistMax: -1,
 };
