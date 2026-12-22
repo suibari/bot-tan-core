@@ -19,7 +19,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `completePrivateSpaceMigration` | POST | 必須 | ○ | 移行の仕上げ。 |
 | `createEmojiGeneration` | POST | 必須 | ○ | 絵文字の生成を依頼する。 |
 | `createKossoriPost` | POST | 必須 | ○ | こっそり投稿を作成する。 |
-| `createReport` | POST | 必須 | ○ | Nagi の投稿（botたんの投稿を含む）や、投稿に付いたリアクション、Nagi Space の Space とその参加者を運営に通報する、またはフィードバックを送る。 |
+| `createReport` | POST | 必須 | ○ | Nagi の投稿（botたんの投稿を含む）や、投稿に付いたリアクション、カスタム絵文字、えもじずかんのコメント、Nagi Space の Space とその参加者を運営に通報する、またはフィードバックを送る。 |
 | `createSsoTicket` | POST | 必須 | ○ | 姉妹アプリ（botたんのお部屋など）へサインイン済みのまま移動するための、短命・単回使用の署名付きチケットを発行する。 |
 | `deleteAccountData` | POST | 必須 | ○ |  |
 | `deleteBlueskyMoodImport` | POST | 必須 | ○ | Bluesky の過去投稿から作った感情グラフの点をすべて消し、未開始（state=none）に戻す。 |

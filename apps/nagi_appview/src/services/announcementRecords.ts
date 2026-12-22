@@ -1,46 +1,10 @@
 import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
+import { findPds, xrpc as call } from "./botRepoClient.js";
 import {
   announcementRecord,
   announcementSubject,
   type Announcement,
 } from "./announcementCatalog.js";
-
-async function call(
-  pds: string,
-  method: string,
-  { query, body, token }: { query?: Record<string, string>; body?: object; token?: string } = {},
-): Promise<any> {
-  const response = await fetch(
-    `${pds}/xrpc/${method}${query ? `?${new URLSearchParams(query)}` : ""}`,
-    {
-      method: body ? "POST" : "GET",
-      headers: {
-        ...(body && { "content-type": "application/json" }),
-        ...(token && { authorization: `Bearer ${token}` }),
-      },
-      body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
-    },
-  );
-  const data: any = await response.json().catch(() => ({}));
-  if (response.ok) return data;
-  if (data.error === "RecordNotFound") return undefined;
-  throw new Error(`${method}: ${response.status} ${data.error ?? ""}`);
-}
-
-async function findPds(did: string): Promise<string> {
-  const response = await fetch(
-    did.startsWith("did:web:")
-      ? `https://${did.slice("did:web:".length)}/.well-known/did.json`
-      : `https://plc.directory/${did}`,
-    { signal: AbortSignal.timeout(30_000) },
-  );
-  if (!response.ok) throw new Error(`DID document を読めません（${response.status}）`);
-  const { service }: any = await response.json();
-  const endpoint = service?.find(({ id }: { id: string }) => id.endsWith("#atproto_pds"));
-  if (!endpoint) throw new Error("PDS が見つかりません");
-  return endpoint.serviceEndpoint;
-}
 
 /**
  * リアクション対象のレコードのうち、まだ無いものを botたんの PDS に置く（クライアント仕様 UI-21）。

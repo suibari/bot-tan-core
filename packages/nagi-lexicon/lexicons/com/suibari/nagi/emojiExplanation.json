@@ -1,0 +1,35 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.emojiExplanation",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "bot-tan's explanation of a custom emoji (blue.moji.collection.item), in Japanese and English. Only bot-tan's repository holds these, one per emoji. The rkey is the first 26 characters of the lowercase, unpadded base32 (RFC 4648) of the SHA-256 of the emoji's AT-URI. The record exists only while the emoji passes moderation, its author's account is active and the explanation was written for the emoji's current image; otherwise it is deleted. Compare subject.cid with the emoji's current cid to tell whether it is stale.",
+      "record": {
+        "type": "object",
+        "required": ["subject", "short", "long", "createdAt"],
+        "properties": {
+          "subject": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The emoji, with the cid of the image the explanation was written for."
+          },
+          "short": {
+            "type": "ref",
+            "ref": "com.suibari.nagi.getEmojiExplanations#shortText"
+          },
+          "long": {
+            "type": "ref",
+            "ref": "com.suibari.nagi.getEmojiExplanations#longText"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When the explanation was written (not when the record was written). Rewriting the same explanation keeps the same record cid."
+          }
+        }
+      }
+    }
+  }
+}

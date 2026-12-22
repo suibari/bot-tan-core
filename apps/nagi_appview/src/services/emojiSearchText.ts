@@ -54,7 +54,10 @@ export const CUSTOM_EMOJI_EMBED_VERSION = 2;
 /**
  * 解説（埋め込み文の材料）を書き換える UPDATE に混ぜる。埋め込みは消さずに版だけを古くし、
  * EmbeddingWorker に作り直させる（作り直すまでは前の埋め込みで意味検索に出続ける）。
- * 解説の公開・確認待ちの承認・取り下げ・作り直しのための取り下げの各経路で使う。
+ * 入れるのは公開の列を書く3か所だけ: explanationWriteSet（db モードの生成・承認）と
+ * hiddenExplanationSet（取り下げ・作り直し）（services/emojiExplanationSource.ts）、
+ * onExplanationTextChanged（pds モードで取り込んで公開の列が変わったとき、
+ * ingest/emojiExplanationIngest.ts）。
  */
 export const STALE_EMOJI_EMBEDDING = { embeddingVersion: null } as const;
 

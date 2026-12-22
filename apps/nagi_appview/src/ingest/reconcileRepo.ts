@@ -6,6 +6,7 @@ import {
   nagiRadioShares,
   nagiOmikujiDraws,
   nagiChannels,
+  nagiEmojiComments,
   nagiEmojis,
   nagiNews,
   nagiPosts,
@@ -103,10 +104,13 @@ const USER_COLLECTIONS = [
   // ゼンカツの提出。クライアントは createRecord 直後に ensureRecord を呼び、
   // Jetstream の到着を待たずに記録へ反映させる。
   NAGI.zenkatsu,
+  // えもじずかんのコメント。クライアントは createRecord 直後に ensureRecord を呼ぶ。
+  NAGI.emojiExplanationComment,
 ] as const;
 
 // 日記は PDS に置かない（AppView にだけある）ので、照合の対象にしない。
-const BOT_COLLECTIONS = [...USER_COLLECTIONS, NAGI.news] as const;
+// 絵文字の解説は botたんのリポジトリのものだけを取り込む（#385）。
+const BOT_COLLECTIONS = [...USER_COLLECTIONS, NAGI.news, NAGI.emojiExplanation] as const;
 
 export const isReconcilableCollection = (
   did: string,
@@ -242,6 +246,15 @@ async function localRecords(
       rows.map((row) => [row.uri, { cid: row.cid, active: true }]),
     );
   }
+  if (collection === NAGI.emojiExplanationComment) {
+    const rows = await db
+      .select({ uri: nagiEmojiComments.uri, cid: nagiEmojiComments.cid })
+      .from(nagiEmojiComments)
+      .where(eq(nagiEmojiComments.did, did));
+    return new Map(
+      rows.map((row) => [row.uri, { cid: row.cid, active: true }]),
+    );
+  }
   if (collection === NAGI.channel) {
     const rows = await db
       .select({
@@ -276,6 +289,18 @@ async function localRecords(
         row.uri,
         { cid: row.cid, active: isNormalizedBluemojiFormats(row.formats) },
       ]),
+    );
+  }
+  if (collection === NAGI.emojiExplanation) {
+    // 取り込んで出典として覚えているレコード。PDS から消えていれば照合で削除として流し、外す。
+    const rows = await db
+      .select({ uri: nagiEmojis.explanationRecordUri, cid: nagiEmojis.explanationRecordCid })
+      .from(nagiEmojis)
+      .where(like(nagiEmojis.explanationRecordUri, `at://${did}/${collection}/%`));
+    return new Map(
+      rows
+        .filter((row): row is { uri: string; cid: string } => row.uri !== null && row.cid !== null)
+        .map((row) => [row.uri, { cid: row.cid, active: true }]),
     );
   }
   if (collection === NAGI.news) {

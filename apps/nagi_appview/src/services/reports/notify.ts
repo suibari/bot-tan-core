@@ -29,10 +29,11 @@ const REASON_LABEL: Record<ReportReason, string> = {
 
 /**
  * 措置のボタンが対象を読み戻すための情報（API-19・API-20）。discord_bot が embed のフッターに書く。
- * t: 対象の種類、u: 投稿または絵文字の URI、r: リアクションの送り手、a: 絵文字の作者（候補から外す対象）。
+ * t: 対象の種類、u: 投稿・絵文字・えもじずかんのコメントの URI、r: リアクションの送り手、
+ * a: 絵文字の作者（候補から外す対象）。
  */
 export type ReportActionSubject = {
-  t: "post" | "reaction" | "emoji";
+  t: "post" | "reaction" | "emoji" | "emoji_comment";
   u: string;
   r?: string;
   a?: string[];
@@ -42,8 +43,11 @@ export type ReportNotice = {
   reporterDid: string;
   reason: ReportReason;
   comment: string;
-  /** space / spaceMember は Nagi Space の Space とその参加者。emoji は絵文字そのもの。 */
-  subjectType: "post" | "reaction" | "emoji" | "space" | "spaceMember";
+  /**
+   * space / spaceMember は Nagi Space の Space とその参加者。emoji は絵文字そのもの。
+   * emojiComment はえもじずかんのコメント（contextText・contextUri にコメント先の絵文字）。
+   */
+  subjectType: "post" | "reaction" | "emoji" | "emojiComment" | "space" | "spaceMember";
   subjectUri: string;
   /** 対象の作者（リアクションならリアクションした人）。 */
   authorDid: string;
@@ -158,9 +162,11 @@ export function buildReportPayload(notice: ReportNotice) {
         ? "リアクション"
         : notice.subjectType === "emoji"
           ? "カスタム絵文字"
-          : notice.subjectType === "space"
-            ? "Nagi Space の Space"
-            : "Nagi Space の参加者";
+          : notice.subjectType === "emojiComment"
+            ? "えもじずかんのコメント"
+            : notice.subjectType === "space"
+              ? "Nagi Space の Space"
+              : "Nagi Space の参加者";
   const isSpace = notice.subjectType === "space" || notice.subjectType === "spaceMember";
   const subjectUrl = notice.subjectType === "post" ? nagiRecordUrl(notice.subjectUri) : undefined;
   const contextUrl = notice.contextUri ? nagiRecordUrl(notice.contextUri) : undefined;
@@ -177,13 +183,25 @@ export function buildReportPayload(notice: ReportNotice) {
       isSpace ? "URL" : "URI",
       subjectUrl ? `${subjectUrl}\n${notice.subjectUri}` : notice.subjectUri,
     ),
-    quoted(isSpace ? "Space のタイトル" : notice.subjectType === "post" ? "本文" : "絵文字", notice.content, 900),
+    quoted(
+      isSpace
+        ? "Space のタイトル"
+        : notice.subjectType === "post" || notice.subjectType === "emojiComment"
+          ? "本文"
+          : "絵文字",
+      notice.content,
+      900,
+    ),
     ...(notice.parent ? [relatedField("元ポスト（返信先）", notice.parent)] : []),
     ...(notice.root ? [relatedField("スレッドのルート", notice.root)] : []),
     ...(notice.contextText !== undefined
       ? [
           quoted(
-            isSpace ? "Space" : "リアクション先の投稿",
+            isSpace
+              ? "Space"
+              : notice.subjectType === "emojiComment"
+                ? "コメント先の絵文字"
+                : "リアクション先の投稿",
             notice.contextText,
             600,
             notice.contextUri ? `${contextUrl ?? notice.contextUri}\n` : "",

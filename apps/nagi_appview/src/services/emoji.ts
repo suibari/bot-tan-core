@@ -48,6 +48,7 @@ import { operatorHiddenEmojis } from "../queries/reportActions.js";
  */
 const {
   embedding: _embedding,
+  embeddingVersion: _embeddingVersion,
   searchText: _searchText,
   searchTextCid: _searchTextCid,
   explanationShortJa: _explanationShortJa,
@@ -58,12 +59,21 @@ const {
   explanationSources: _explanationSources,
   explanationSearches: _explanationSearches,
   explanationReview: _explanationReview,
+  desiredShortJa: _desiredShortJa,
+  desiredShortEn: _desiredShortEn,
+  desiredLongJa: _desiredLongJa,
+  desiredLongEn: _desiredLongEn,
+  desiredCid: _desiredCid,
+  desiredWrittenAt: _desiredWrittenAt,
+  explanationRecordUri: _explanationRecordUri,
+  explanationRecordCid: _explanationRecordCid,
   ...emojiColumnSet
 } = getTableColumns(nagiEmojis);
 export const emojiColumns = emojiColumnSet;
 export type EmojiRow = Omit<
   typeof nagiEmojis.$inferSelect,
   | "embedding"
+  | "embeddingVersion"
   | "searchText"
   | "searchTextCid"
   | "explanationShortJa"
@@ -74,6 +84,14 @@ export type EmojiRow = Omit<
   | "explanationSources"
   | "explanationSearches"
   | "explanationReview"
+  | "desiredShortJa"
+  | "desiredShortEn"
+  | "desiredLongJa"
+  | "desiredLongEn"
+  | "desiredCid"
+  | "desiredWrittenAt"
+  | "explanationRecordUri"
+  | "explanationRecordCid"
 >;
 export type EmojiAliasRequest = { name: string; preferredUri?: string };
 export type EmojiAliasResolution = { name: string; emoji?: EmojiView };

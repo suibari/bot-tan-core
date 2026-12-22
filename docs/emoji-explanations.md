@@ -5,7 +5,7 @@ nagi_client issue #480・#481。カスタム絵文字に、botたんが書いた
 絵文字にホバー（タッチは長押し）したときに短い版を出し、えもじずかんでは長い版を一覧に添える。
 仕様の正本は nagi_client の OpenSpec（EMOJI-09・EMOJI-11・API-32〜API-35）。
 
-解説を botたんの PDS レコードにして、利用者がコメントできるようにする設計（#382、未実装）は [emoji-explanation-records.md](emoji-explanation-records.md)。
+解説を botたんの PDS レコードにして、利用者がコメントできるようにする設計（#382。段階1は #384、段階2の正本の切り替えは #385）は [emoji-explanation-records.md](emoji-explanation-records.md)。
 
 ## 何をどこに持つか
 
@@ -14,17 +14,48 @@ nagi_client issue #480・#481。カスタム絵文字に、botたんが書いた
 | `nagi.emojis.explanation_short_ja` / `explanation_short_en` | 短い版（ホバー・タップ・長押し）。ja 100字・en 260文字まで（Lexicon の上限と同じ） |
 | `nagi.emojis.explanation_long_ja` / `explanation_long_en` | 長い版（えもじずかん）。ja 140字・en 400文字まで（Lexicon の上限と同じ） |
 | `nagi.emojis.explanation_cid` | 解説を書いたときの cid。今の cid と違えば返さず、書き直す |
+| `nagi.emojis.explanation_written_at` | 公開の列の解説を書いた時刻（生成した時刻。承認したものは確認に回した `heldAt`）。null の行（列を足す前の解説）は `indexed_at` を使う。botたんの PDS の解説レコードの `createdAt` になる（#384） |
+| `nagi.emojis.desired_*`（`desired_short_ja/en`・`desired_long_ja/en`・`desired_cid`・`desired_written_at`） | 公開したい解説（#385）。生成・承認の結果を書き、調整ワーカーがここから botたんの解説レコードを作る。API には出さない |
+| `nagi.emojis.explanation_record_uri` / `explanation_record_cid` | 公開の列と同じ中身の botたんの解説レコード（取り込んだもの）。`getEmojiExplanations` の `record` に出す |
 | `nagi.emojis.explanation_sources` | 根拠（検索語・Web 検索の回数・裏の取れた作品名と人物名・根拠の URL とドメイン）。API には出さない |
 | `nagi.emojis.explanation_searches` | この絵文字に使った Web 検索の累計。保存に至らなかった回も足す。上限の計算に使う |
 | `nagi.emojis.explanation_review` | 公開せず運営の確認に回した解説（両方の版・理由・根拠・状態・作り直しに添えたヒント・正しい言葉・描写）と、書けないまま打ち切った記録（`failed`）。API には出さない（後述） |
-| `com.suibari.nagi.getEmojiExplanations` | URI（最大50件）を渡すと、解説のある絵文字の分だけ `short`・`long`（それぞれ `ja`・`en`）で返す。認証不要、公開キャッシュ5分 |
+| `com.suibari.nagi.getEmojiExplanations` | URI（最大50件）を渡すと、解説のある絵文字の分だけ `short`・`long`（それぞれ `ja`・`en`）で返す。出典の解説レコードを取り込んでいれば `record`（`uri`・`cid` の strongRef）も添える。認証不要、公開キャッシュ5分 |
+| `com.suibari.nagi.emojiExplanation`（botたんの PDS） | 公開中の解説の写し（段階1、#384）。段階2（#385）では `NAGI_EMOJI_EXPLANATION_SOURCE=pds` でこちらを正本にできる（既定は公開の列のまま）。書くのは indexer の調整ワーカー（`emojiExplanationPublisher`）だけ。設計は [emoji-explanation-records.md](emoji-explanation-records.md) |
+| `nagi.emoji_explanation_records` / `nagi.emoji_explanation_history` | PDS に書いたレコードの印（絵文字の削除・退会でも消さない）と、解説の公開の履歴（本文・取り下げの印）。API には出さない |
 | `nagi.emoji_explanation_reports` | 利用者からの解説の報告（絵文字・報告した人・解説の cid・理由・記入された元ネタ（hint）・運営が閉じた時刻）。1人1解説1行。API には出さない（後述） |
 | `com.suibari.nagi.reportEmojiExplanation` | 解説の報告。要認証（permission set に入れる）。理由は `wrongOrigin`・`hurtful`・`other`、正しい元ネタを任意で書ける（`hint`、500文字まで）。解説は消さない |
 | `com.suibari.nagi.getEmojiGuide` | えもじずかん。`recent`（最近登録された絵文字。新しい順、解説ありを先に選ぶ。既定6・上限12）と `popular`（直近90日のリアクションで使った人の多い絵文字。選んだ後は無作為の順。既定30・上限120）を返す。同じ絵文字は `recent` にだけ入れる。判定 allow だけ。回数・順位は返さない。認証不要、公開キャッシュ60秒 |
 
 解説を書くのも返すのも、判定が allow の絵文字だけ（`suggestableEmoji`。判定待ち・label・reject・成人向け・
 全体非表示・作者単位の全体非表示を除く）。判定は後から変わりうるので、返すときにも毎回確かめる。
+返すのは、作者のアカウントが有効な絵文字の解説だけ（停止・凍結・deactivated は返さない。#330 の `nagi.actors.status`、
+2026-12-22 オーナー決定、#384）。条件は `publishableExplanation`（`services/emojiExplanations.ts`）の1か所で、
+botたんの PDS の解説レコードを置く条件と同じ。
 ミュートは本人の設定なので AppView では除かず、クライアントが除く。
+
+### 公開の列を書く経路と正本の切り替え（#385、[emoji-explanation-records.md](emoji-explanation-records.md) 5節）
+
+生成・承認の結果は、まず「公開したい解説」（`desired_*`）に書く。公開の列（`explanation_short_*` など）を書く経路は、
+`NAGI_EMOJI_EXPLANATION_SOURCE`（API と indexer で同じ値にする）で決まる。
+
+| 設定 | 公開の列を書くとき |
+| --- | --- |
+| `db`（既定） | 生成・承認のときに直に書く（段階1までの動き）。取り込みは、公開の列と同じ中身のレコードを出典（`record`）として覚えるだけ |
+| `pds` | botたんの解説レコード（`com.suibari.nagi.emojiExplanation`）を取り込んだときだけ（`ingest/emojiExplanationIngest.ts`） |
+
+- 書き先の切り替えは `services/emojiExplanationSource.ts` の1か所。公開の列を書くのはここと取り込みだけで、
+  `test/emojiExplanationWrites.test.ts` が固定している。
+- **隠す方向はその場で**：取り下げ・作り直しは、どちらの設定でも公開したい解説と公開の列を一緒に空にする（PDS の削除の取り込みを待たない）。
+  判定・全体非表示・画像の差し替えは、これまでどおり返すときの確認で即座に効く。
+- `pds` の取り込みが公開するのは、botたんのリポジトリのレコードで、rkey が絵文字から決まる値と同じで、判定が allow、
+  `subject.cid` が今の画像の cid と同じ、中身が公開したい解説と同じものだけ。公開したい解説が空で、運営の確認が今の画像に何も
+  決めていないとき（DB を失って PDS から作り直すとき）だけは、レコードの中身を公開したい解説にも写して公開する。
+  公開したら、レコードの cid が変わったときだけ公開の履歴に1行足す。削除が届いたら公開の列を空にする。
+- 公開したい解説は設定によらず常に書くので、`db` と `pds` を行き来してもデータの移し替えは要らず、レコードも消さない。
+  `pds` へ切り替えるのは、段階1の全件突き合わせが一致したのをオーナーが確かめてから。
+- 列を足す前から公開している解説は、indexer の起動時に公開したい解説へ写す（`backfillDesiredExplanations`。何度やっても同じ）。
+- 公開の文が変わったとき（空になったときも）は `onExplanationTextChanged` を通る。ここで埋め込みの版を古くし、解説入りの埋め込みを作り直させる（#380）。
 
 ### よく使われている絵文字の集計
 
@@ -555,8 +586,10 @@ gateway のキャッシュ（`emoji-explain`、30日）はディスクにも残�
 
 - EmbeddingWorker は、埋め込みの無い行を先に、版の古い行を後に拾う。版の古い行は **埋め込みを残したまま** 作り直すので、
   作り直しの間も前の埋め込みで意味検索に出続ける。
-- 解説の公開（生成）・確認待ちの承認・取り下げ（作り直しのための取り下げを含む）は、同じ UPDATE で版を NULL に戻す
-  （`STALE_EMOJI_EMBEDDING`）。埋め込みは消さない。
+- 公開の列の解説が変わる経路は、版を NULL に戻す（`STALE_EMOJI_EMBEDDING`）。埋め込みは消さない。入れるのは3か所だけ:
+  `explanationWriteSet`（正本が `db` の生成・承認。同じ UPDATE）、`hiddenExplanationSet`（取り下げ・作り直しのための取り下げ。
+  同じ UPDATE）、`onExplanationTextChanged`（正本が `pds` で、取り込んで公開の列が変わったとき。同じトランザクション）。
+  正本が `pds` で「公開したい解説」だけを書くときは公開の列がまだ変わらないので、版は古くしない。
 - 埋め込んでいる間に解説・読み取り文・cid が変わっていたら書かない（版は古いまま残り、次の回に新しい文で作り直す）。
 - 導入前の行は版が NULL なので、デプロイ後に全件（約1,200件）が一度だけ作り直される。手で流す処理は無い。
   16件ずつ、投稿・プロフィール・ニュースの埋め込みが片付いた後に回る。
