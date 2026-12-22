@@ -7,8 +7,10 @@ import { explanationFailureVersion, explanationVersion } from "../emojiExplanati
  * 運用者向けの Discord 通知。
  *
  * AppView と discord_bot は同じホストで動くので、outbox もポーラーも挟まず
- * discord_bot の内部 HTTP（解除ボタン付き）を直接叩き、繋がらなければ Webhook へ送る。判定は取り込みと非同期なので、ここが失敗しても
- * 取り込み・投稿は一切影響を受けない（ログだけ残す）。
+ * discord_bot の内部 HTTP（解除ボタン付き）を直接叩き、繋がらなければ Webhook へ送る。
+ * 絵文字の解説の通知（explanation_subject 付き）だけは、専用のチャンネル・Webhook があればそちらへ出る
+ * （discord_bot の DISCORD_EMOJI_EXPLANATION_CHANNEL_ID、NAGI_EMOJI_EXPLANATION_DISCORD_WEBHOOK_URL）。
+ * 判定は取り込みと非同期なので、ここが失敗しても取り込み・投稿は一切影響を受けない（ログだけ残す）。
  */
 
 const TIMEOUT_MS = 10_000;
@@ -147,7 +149,11 @@ async function post(
   action?: NoticeAction,
   explanation?: ExplanationNoticeSubject,
 ): Promise<void> {
-  const webhook = config.moderation?.discordWebhookUrl;
+  // 絵文字の解説の通知は専用の Webhook へ（未設定ならモデレーション用と同じ値が入っている）。
+  // discord_bot 側も explanation_subject の有無で同じように投稿先のチャンネルを分ける。
+  const webhook = explanation
+    ? config.moderation?.explanationDiscordWebhookUrl
+    : config.moderation?.discordWebhookUrl;
   const botUrl = config.moderation?.discordBotInternalUrl ?? "";
   if (!webhook && !botUrl) return;
   try {

@@ -424,7 +424,7 @@ Wikipedia は gateway の無料の口で、失敗しても続ける。Web 検索
 
 ## 解説なし（最終失敗）の通知と作り直し（2026-12-21 オーナー決定）
 
-自動ではもう書き直さなくなったときだけ、運営の Discord（確認待ちの通知と同じ先）に知らせる。
+自動ではもう書き直さなくなったときだけ、運営の Discord（確認待ちの通知と同じ先。「[Discord の通知先](#discord-の通知先)」）に知らせる。
 
 **最終失敗**は「失敗した回の検索を足した結果、もう1回分（2回）が絵文字ごとの上限（6回＋作り直しで足した分）に
 入らなくなった」こと。検索の回数の加算と `explanation_review` の `status: failed`（理由・ヒント・cid）を1つの UPDATE で
@@ -481,12 +481,37 @@ Wikipedia は gateway の無料の口で、失敗しても続ける。Web 検索
 - **片方の版だけが当たっても両方を止める**。判定は2つの版の文をまとめて見る。同じ根拠から書いた版なので、
   片方だけを出すと、止めた意味がもう片方に残ったまま公開されうる。承認すると両方を公開する。API・えもじずかんは公開の列しか
   読まないので、確認待ちは外に出ず、いくら溜まっても公開側の処理は変わらない。
-- 運営の Discord（モデレーションの通知と同じ先。`NAGI_MODERATION_DISCORD_WEBHOOK_URL` か discord_bot）に
+- 運営の Discord（絵文字の解説の通知先。「[Discord の通知先](#discord-の通知先)」）に
   「絵文字の解説を確認待ちにしました」を送る。理由・日英の文と、承認・却下・作り直しのボタンが付く
   （discord_bot が落ちているときは Webhook になりボタンが無いので、コマンドも載せてある）。
   送れなくても生成は止めない。
 - **同じ画像では作り直さない**：`pending`・`rejected` の間、同じ cid の絵文字はワーカーが拾わない（検索の枠を
   使わない）。作り直すのは、運営が作り直しを選んだときか、画像が差し替わって cid が変わったときだけ。
+
+### Discord の通知先
+
+絵文字の解説の通知は、通常のモデレーション通知（投稿の判定・判定の連続失敗）や利用者の通報とは別のチャンネルへ
+出せる。対象は次の4つで、どれも `services/moderation/notify.ts` から送る。
+
+| 通知 | 関数 | 送るとき |
+| --- | --- | --- |
+| 確認待ち | `notifyEmojiExplanationHeld` | 危険語で公開を止めたとき |
+| 解説への報告 | `notifyEmojiExplanationReported` | その解説への最初の報告と、まだ届いていない元ネタが書かれたとき |
+| 作り直して公開した | `notifyEmojiExplanationRegenerated` | 運営が選んだ作り直しが書けたとき |
+| 解説なし（最終失敗） | `notifyEmojiExplanationFailed` | 書けないまま絵文字ごとの上限に達したとき |
+
+| 経路 | 設定（どのサービスの env か） | 未設定のとき |
+| --- | --- | --- |
+| ふだん（discord_bot 経由、ボタン付き） | `DISCORD_EMOJI_EXPLANATION_CHANNEL_ID`（discord_bot） | `DISCORD_MODERATION_CHANNEL_ID` |
+| discord_bot が落ちているとき（Webhook、ボタンなし） | `NAGI_EMOJI_EXPLANATION_DISCORD_WEBHOOK_URL`（AppView） | `NAGI_MODERATION_DISCORD_WEBHOOK_URL` |
+
+- 振り分けの基準は、AppView が discord_bot へ送る `explanation_subject` の有無。AppView（Webhook の選択）と
+  discord_bot（チャンネルの選択）の両方がこれで決める。上の4つ以外の通知は付けないので、送り先は変わらない。
+- どちらも未設定なら、分ける前と同じモデレーションのチャンネルへ届く（通知は消えない）。分けるときは両方を
+  同じ専用チャンネルにそろえる。片方だけだと、ふだんと discord_bot が落ちたときで届くチャンネルが変わる。
+- `DISCORD_EMOJI_EXPLANATION_CHANNEL_ID` が効くのは `DISCORD_MODERATION_CHANNEL_ID` を設定しているときだけ
+  （通知の受け口がそれで動く）。bot には専用チャンネルの閲覧と投稿の権限が要る。
+- 分ける前にモデレーションのチャンネルへ出た解説の通知のボタンも、そのまま押せる。
 
 ### 運営の操作（Discord のボタン）
 
@@ -737,8 +762,8 @@ DB は読み取り専用、`--samples` で組を出す）。0.34〜0.40 は約4�
 1. オーナーがサンプル（PR の本文）を確認している。
 2. この PR と nagi_client の各 PR がマージ・デプロイされ、DB に列（`0123_nagi_emoji_explanations.sql`）が
    入っている。マージで deploy.sh が `drizzle:push` と lexicon の公開を行う。
-3. 運営の Discord 通知（`NAGI_MODERATION_DISCORD_WEBHOOK_URL` か discord_bot）が届く。確認待ちの通知は
-   ここに来る。
+3. 運営の Discord 通知が届く。確認待ちの通知は、絵文字の解説の通知先（「[Discord の通知先](#discord-の通知先)」。
+   未設定ならモデレーションの通知と同じ先）に来る。
 
 ### 順序
 

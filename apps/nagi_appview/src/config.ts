@@ -105,12 +105,23 @@ function moderationConfig() {
     discordWebhookUrl: notificationsAllowed
       ? process.env.NAGI_MODERATION_DISCORD_WEBHOOK_URL || ""
       : "",
+    // 絵文字の解説の通知（確認待ち・報告・作り直し・解説なし）を discord_bot が落ちているときに送る先。
+    // 専用の Webhook が無ければモデレーション通知と同じ Webhook（通報の reports と同じ扱い）。
+    // discord_bot 経由（ボタン付き）の投稿先は discord_bot の DISCORD_EMOJI_EXPLANATION_CHANNEL_ID が決める。
+    explanationDiscordWebhookUrl: notificationsAllowed
+      ? emojiExplanationDiscordWebhookUrl(process.env)
+      : "",
     // 解除ボタン付きで投稿するため discord_bot の内部 HTTP を先に叩く。
     // 繋がらなければ discordWebhookUrl（ボタン無し）へフォールバックする。
     discordBotInternalUrl: notificationsAllowed
       ? `${discordBotInternalUrl()}/moderation/notices`
       : "",
   };
+}
+
+/** 絵文字の解説の通知の Webhook。専用が未設定ならモデレーション用へフォールバックする。 */
+export function emojiExplanationDiscordWebhookUrl(env: Record<string, string | undefined>): string {
+  return env.NAGI_EMOJI_EXPLANATION_DISCORD_WEBHOOK_URL || env.NAGI_MODERATION_DISCORD_WEBHOOK_URL || "";
 }
 
 /** 開発用AppViewが本番通知先へ送らないための既定値。 */
