@@ -10,24 +10,31 @@ set -euo pipefail
 : "${POSTGRES_PORT:?}"
 : "${GITHUB_ENV:?}"
 
-psql_exec() { docker exec -i "$POSTGRES_CONTAINER" "$@"; }
+# -i を付けるのは標準入力を渡すときだけ。下の while ループの中で付けると、DB の一覧（heredoc）を
+# docker exec が読み切ってしまい、最初の1件しか作られない（テストは黙って skip になる）。
+psql_stdin() { docker exec -i "$POSTGRES_CONTAINER" "$@"; }
+psql_exec() { docker exec "$POSTGRES_CONTAINER" "$@" </dev/null; }
 url_for() { printf 'postgres://postgres:postgres@127.0.0.1:%s/%s' "$POSTGRES_PORT" "$1"; }
 
-psql_exec psql -U postgres -d template1 -v ON_ERROR_STOP=1 < packages/database/dev/init.sql
+psql_stdin psql -U postgres -d template1 -v ON_ERROR_STOP=1 < packages/database/dev/init.sql
 
 SCHEMA_TEMPLATE=ci_schema_template
 psql_exec createdb -U postgres "$SCHEMA_TEMPLATE"
 DATABASE_URL="$(url_for "$SCHEMA_TEMPLATE")" pnpm --filter @bsky-affirmative-bot/database drizzle:push
 
+expected=0
+written=0
 # 変数名 DB名 スキーマ（schema=drizzle:push 済み / empty=拡張だけ）
 while read -r variable database kind; do
   [ -z "$variable" ] && continue
+  expected=$((expected + 1))
   if [ "$kind" = schema ]; then
     psql_exec createdb -U postgres -T "$SCHEMA_TEMPLATE" "$database"
   else
     psql_exec createdb -U postgres "$database"
   fi
   printf '%s=%s\n' "$variable" "$(url_for "$database")" >> "$GITHUB_ENV"
+  written=$((written + 1))
 done <<'DATABASES'
 BOT_MEMORY_TEST_DATABASE_URL bot_memory_phase1_test schema
 CHRONICLE_TEST_DATABASE_URL chronicle_sync_test empty
@@ -50,3 +57,10 @@ NAGI_REPORT_TEST_DATABASE_URL nagi_report_test empty
 NAGI_SEASONAL_TEST_DATABASE_URL nagi_seasonal_test empty
 ZENKATSU_TEST_DATABASE_URL zenkatsu_test empty
 DATABASES
+
+# 全部作れたかを確かめる。足りなくても、DB を使うテストは skip になるだけで失敗しない。
+if [ "$written" -ne "$expected" ] || [ "$written" -ne 20 ]; then
+  echo "::error::テスト DB を ${written} 件しか作れなかった（一覧は ${expected} 件、期待は20件）"
+  exit 1
+fi
+echo "テスト DB を ${written} 件作った"
