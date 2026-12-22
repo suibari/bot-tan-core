@@ -41,14 +41,45 @@ export function formatEmojiSearchText(caption: {
   ].join("\n");
 }
 
-/** カスタム絵文字の埋め込み文。名前の区切りは空白にして語として読ませる。 */
+/**
+ * カスタム絵文字の埋め込み文の版。文の組み立て方を変えたら上げる。
+ * `nagi.emojis.embedding_version` がこれと違う行は、EmbeddingWorker が古い埋め込みを
+ * 残したまま（意味検索から消さずに）作り直す。
+ *
+ * 1: 名前 + alt + 画像の読み取り文
+ * 2: 1 + 解説の短い版（日英、#380）
+ */
+export const CUSTOM_EMOJI_EMBED_VERSION = 2;
+
+/**
+ * 解説（埋め込み文の材料）を書き換える UPDATE に混ぜる。埋め込みは消さずに版だけを古くし、
+ * EmbeddingWorker に作り直させる（作り直すまでは前の埋め込みで意味検索に出続ける）。
+ * 解説の公開・確認待ちの承認・取り下げ・作り直しのための取り下げの各経路で使う。
+ */
+export const STALE_EMOJI_EMBEDDING = { embeddingVersion: null } as const;
+
+/**
+ * カスタム絵文字の埋め込み文。名前の区切りは空白にして語として読ませる。
+ *
+ * 解説は短い版だけを入れる（#380 オーナー決定。長い版は「ひとこと」まで入って意味が薄まる）。
+ * 画像を差し替えた後の古い解説を混ぜないよう、解説の cid が今の cid と同じで、
+ * 日英が揃っているときだけ入れる。英語の解説が入ることで、英語のクエリ・文章からも
+ * 日本語のカスタム絵文字に届く。語彙一致（searchCustomLexical）には解説を足さない。
+ */
 export function customEmojiEmbedText(row: {
   name: string;
   alt: string | null;
   searchText: string | null;
+  cid?: string;
+  explanationCid?: string | null;
+  explanationShortJa?: string | null;
+  explanationShortEn?: string | null;
 }): string {
   const name = row.name.replace(/^:|:$/g, "").replace(/[_-]+/g, " ").trim();
-  return [name, row.alt?.trim(), row.searchText?.trim()]
+  const ja = row.explanationShortJa?.trim();
+  const en = row.explanationShortEn?.trim();
+  const explained = row.cid !== undefined && row.explanationCid === row.cid && ja && en;
+  return [name, row.alt?.trim(), row.searchText?.trim(), ...(explained ? [ja, en] : [])]
     .filter(Boolean)
     .join("\n");
 }

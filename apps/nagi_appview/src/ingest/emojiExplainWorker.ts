@@ -32,6 +32,7 @@ import {
   notifyEmojiExplanationRegenerated,
 } from "../services/moderation/notify.js";
 import { loadEmojiImage } from "./emojiCaptionWorker.js";
+import { STALE_EMOJI_EMBEDDING } from "../services/emojiSearchText.js";
 
 /**
  * カスタム絵文字の解説（意味・使う場面・確信のある元ネタ・botたんのひとこと、日英）を書く（nagi_client #480）。
@@ -178,6 +179,7 @@ export async function explainPendingEmojis(): Promise<number> {
           explanationLongEn: explanation.long.en,
           explanationCid: row.cid,
           explanationSources: explanation.sources,
+          ...STALE_EMOJI_EMBEDDING,
         })
         // 書いている間に画像が差し替わっていたら書かない（次の回に新しい cid で書き直す）。
         .where(and(eq(nagiEmojis.uri, row.uri), eq(nagiEmojis.cid, row.cid)))

@@ -2,6 +2,7 @@ import { db, nagiEmojis } from "@bsky-affirmative-bot/database";
 import type { EmojiExplanationText, EmojiExplanationVersions } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { suggestableEmoji } from "./emoji.js";
+import { STALE_EMOJI_EMBEDDING } from "./emojiSearchText.js";
 
 /**
  * 運営の確認に回した絵文字の解説（nagi_client #480、2026-12-21 オーナー決定）。
@@ -204,6 +205,7 @@ export async function approveHeldExplanation(uri: string): Promise<ReviewOutcome
       explanationCid: review.cid,
       explanationSources: review.sources,
       explanationReview: decided(review, "approved"),
+      ...STALE_EMOJI_EMBEDDING,
     })
     .where(and(eq(nagiEmojis.uri, uri), eq(nagiEmojis.cid, review.cid), undecidedSince(review)))
     .returning({ uri: nagiEmojis.uri });

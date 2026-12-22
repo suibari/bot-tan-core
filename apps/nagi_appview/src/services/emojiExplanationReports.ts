@@ -9,6 +9,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { reportRetryAfterMs, takeReportSlot } from "../queries/reports.js";
 import { suggestableEmoji } from "./emoji.js";
+import { STALE_EMOJI_EMBEDDING } from "./emojiSearchText.js";
 import {
   extraSearchAllowance,
   previousDescription,
@@ -290,6 +291,8 @@ async function takeDown(
       // これまでの作り直しで足した検索の上限は引き継ぐ。
       explanationReview: sql`${JSON.stringify(record)}::jsonb
         || jsonb_build_object('extraSearches', ${extraSearchAllowance} + ${extraSearches}::int)`,
+      // 外した解説を意味検索に残さない。
+      ...STALE_EMOJI_EMBEDDING,
     })
     .where(
       and(

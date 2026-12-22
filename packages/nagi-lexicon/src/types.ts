@@ -274,6 +274,15 @@ export type EmojiGuideItem = {
 /** えもじずかんの応答。recent は新しい順、popular は無作為の順。同じ絵文字は片方にだけ入る。 */
 export type EmojiGuideView = { recent: EmojiGuideItem[]; popular: EmojiGuideItem[] };
 /**
+ * 文章・ポストから選んだ絵文字の候補1件（suggestEmojis、#380）。距離・順位・利用回数は持たない。
+ * explanation は解説の短い版（日英）で、解説の無い絵文字は省く。
+ */
+export type EmojiSuggestion = { emoji: EmojiView; explanation?: EmojiExplanationText };
+/** Unicode 絵文字の候補（searchEmojis の unicode と同じ形）。 */
+export type UnicodeEmojiSuggestion = { emoji: string; labelJa: string; labelEn: string };
+/** suggestEmojis の応答。意味の近い順。unicode は includeUnicode のときだけ。 */
+export type EmojiSuggestionsView = { emojis: EmojiSuggestion[]; unicode?: UnicodeEmojiSuggestion[] };
+/**
  * botたんが書くユーザーの日記。本人だけが読むので PDS には置かず、AppView にだけ作る。
  * rkey は `${subject の ":" を "_" にしたもの}-${date}` で決定論的にする。
  */

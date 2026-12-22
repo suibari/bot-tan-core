@@ -83,6 +83,11 @@ export const NAGI = {
   getEmojiGuide: "com.suibari.nagi.getEmojiGuide",
   /** 絵文字の解説を報告する。解説は消さず、運営の確認の一覧に載せる。1人1絵文字1件。要認証。 */
   reportEmojiExplanation: "com.suibari.nagi.reportEmojiExplanation",
+  /**
+   * 文章（書きかけ）か投稿・ブログの URI から、意味の合うカスタム絵文字の候補を返す（#380）。
+   * 本文を受け取るので GET の URL に載せず procedure にし、要認証・no-store・DID ごとの枠を付ける。
+   */
+  suggestEmojis: "com.suibari.nagi.suggestEmojis",
   getDiaries: "com.suibari.nagi.getDiaries",
   /** 感情グラフの点（自分の投稿の気分）を本人が直す。valence を省くと LLM の値に戻す。 */
   setPostMood: "com.suibari.nagi.setPostMood",

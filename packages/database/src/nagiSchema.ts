@@ -651,9 +651,15 @@ export const nagiEmojis = nagiSchema.table(
     searchText: text("search_text"),
     /** searchText を作ったときの cid。cid と違えば作り直す（画像の差し替え）。 */
     searchTextCid: text("search_text_cid"),
-    // 名前 + alt + searchText の埋め込み。searchText を書き直すときに NULL へ戻し、
-    // EmbeddingWorker が埋め直す。
+    // 名前 + alt + searchText + 解説の短い版（日英、#380）の埋め込み。searchText を書き直すときに
+    // NULL へ戻し、EmbeddingWorker が埋め直す。
     embedding: vector("embedding", { dimensions: 1024 }),
+    /**
+     * embedding を作ったときの埋め込み文の版（CUSTOM_EMOJI_EMBED_VERSION）。今の版と違う行は、
+     * embedding を残したまま（意味検索から消さずに）EmbeddingWorker が作り直す。解説の公開・取り下げで
+     * NULL に戻す。導入前の行は NULL なので、デプロイ後に全件が一度だけ作り直される。
+     */
+    embeddingVersion: integer("embedding_version"),
     // 絵文字の解説（botたんの解説、nagi_client #480）。判定が allow の絵文字にだけ
     // EmojiExplainWorker が書く。返すときも allow を確かめる（判定は後から変わりうる）。
     // 短い版（ホバー・長押し）と長い版（えもじずかん）を同じ根拠から書き、4列とも揃えて書く。

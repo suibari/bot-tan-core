@@ -78,6 +78,7 @@ import {
 import { normalizePushLocale } from "../services/pushPayload.js";
 import { translatePost, translatePosts } from "../services/translation.js";
 import { generatePostAssist } from "../services/postAssist.js";
+import { suggestEmojis } from "../services/emojiSuggest.js";
 import { generateTrilinesAssist } from "../services/trilinesAssist.js";
 import { ApiError } from "../middleware/errors.js";
 import { deleteAccountData } from "../services/deleteAccountData.js";
@@ -2132,6 +2133,20 @@ xrpc.post(
       res
         .set("Cache-Control", "private, no-store")
         .json(await generatePostAssist(req.viewerDid!, req.body));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 書きかけの本文か投稿の URI を受け取る。本文を扱うので generatePostAssist と同じく要認証・no-store。
+xrpc.post(
+  `/${NAGI.suggestEmojis}`,
+  requiredServiceAuth(NAGI.suggestEmojis),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await suggestEmojis(req.viewerDid!, req.body));
     } catch (e) {
       next(e);
     }

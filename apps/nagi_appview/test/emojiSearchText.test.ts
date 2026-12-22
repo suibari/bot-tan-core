@@ -38,6 +38,30 @@ test("読み取り文は1行目が画像の文字、2行目が説明、残りが
   );
 });
 
+test("埋め込み文には、いまの画像について書いた解説の短い版を日英とも足す（#380）", () => {
+  const base = { name: ":omedetou:", alt: null, searchText: "おめでとう", cid: "cid-2" };
+  const explanation = {
+    explanationShortJa: " お祝いの言葉だよ。 ",
+    explanationShortEn: "A word of congratulations.",
+  };
+  assert.equal(
+    customEmojiEmbedText({ ...base, ...explanation, explanationCid: "cid-2" }),
+    "omedetou\nおめでとう\nお祝いの言葉だよ。\nA word of congratulations.",
+  );
+  // 画像を差し替えた後の古い解説は混ぜない。
+  assert.equal(customEmojiEmbedText({ ...base, ...explanation, explanationCid: "cid-1" }), "omedetou\nおめでとう");
+  // 片方の言語しか無い解説は入れない（公開の条件と同じく揃っているときだけ）。
+  assert.equal(
+    customEmojiEmbedText({ ...base, ...explanation, explanationShortEn: null, explanationCid: "cid-2" }),
+    "omedetou\nおめでとう",
+  );
+  // 取り下げた（列が空の）解説も入らない。
+  assert.equal(
+    customEmojiEmbedText({ ...base, explanationShortJa: null, explanationShortEn: null, explanationCid: null }),
+    "omedetou\nおめでとう",
+  );
+});
+
 test("Unicode 絵文字の行は ja/en を結合し、検索キーを正規化する", () => {
   const [row] = buildUnicodeEmojiRows(
     [{ emoji: "🐱", annotation: "ねこの顔", tags: ["ねこ", "動物"], order: 5 }],
