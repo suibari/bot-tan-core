@@ -31,28 +31,40 @@ const GUARDED: Record<string, string[]> = {
 
 /** 利用者の投稿を材料に、本人のことを書く。語る経路向けの正本とガードを両方通す。 */
 const NARRATIVE: Record<string, string[]> = {
+  "packages/bot_brain/src/ai/generateAnalyzeResult.ts": ["BSKY_ANALYZE"],
+  "packages/bot_brain/src/ai/generateCheerResult.ts": ["BSKY_CHEER_RESULT"],
+  "packages/bot_brain/src/ai/generateChronicleMonth.ts": ["NAGI_CHRONICLE_MONTH"],
+  "packages/bot_brain/src/ai/generateGoodNight.ts": ["BIORHYTHM_GOOD_NIGHT"],
+  "packages/bot_brain/src/ai/generateNagiAnalysis.ts": ["NAGI_ANALYSIS"],
+  "packages/bot_brain/src/ai/generateNagiRadioComment.ts": ["COMMON_MOOD_SONG_LOCAL"],
+  "packages/bot_brain/src/ai/generateRecommendedSong.ts": ["BSKY_RECOMMENDED_SONG"],
+  "packages/bot_brain/src/ai/generateRoomWelcomeMessage.ts": ["BSKY_ROOM_WELCOME"],
+  "packages/bot_brain/src/ai/generateZenkatsuComment.ts": ["NAGI_ZENKATSU"],
+  "packages/bot_brain/src/ai/moodSong.ts": ["COMMON_MOOD_SONG_LOCAL"],
   "packages/bot_brain/src/ai/generateAnniversary.ts": ["BSKY_ANNIVERSARY"],
   "packages/bot_brain/src/ai/generateOmikuji.ts": ["BSKY_OMIKUJI"],
   "packages/bot_brain/src/ai/generateRecapResult.ts": ["BSKY_RECAP"],
   "packages/bot_brain/src/ai/generateWrappedReview.ts": ["NAGI_WRAPPED_REVIEW"],
 };
 
-/** 利用者の投稿を材料に本人について語るが、まだ正本を通していない。#366 で扱う。**足さないこと。** */
-const PENDING_366: Record<string, string[]> = {
-  "packages/bot_brain/src/ai/generateAnalyzeResult.ts": ["BSKY_ANALYZE"],
-  "packages/bot_brain/src/ai/generateCheerResult.ts": ["BSKY_CHEER_RESULT"],
-  "packages/bot_brain/src/ai/generateGoodNight.ts": ["BIORHYTHM_GOOD_NIGHT"],
-  "packages/bot_brain/src/ai/generateNagiAnalysis.ts": ["NAGI_ANALYSIS"],
-  "packages/bot_brain/src/ai/generateRoomWelcomeMessage.ts": ["BSKY_ROOM_WELCOME"],
+/**
+ * 日記。生成とガードが別のファイルにある（ガードは既存の再試行に乗せるので、再試行の側に置く）。
+ * 自前の流れなので withNarrativeCareGuard は通さない。動きは careNarrativeRoutes.test.ts が見る。
+ */
+const DIARY: Record<string, string[]> = {
   "packages/bot_brain/src/ai/generateUserDiary.ts": ["COMMON_USER_DIARY"],
   "packages/bot_brain/src/ai/generateUserDiaryResilient.ts": [
     "COMMON_DIARY_ATTEMPT_EARLY", "COMMON_DIARY_ATTEMPT_LATE", "COMMON_DIARY_ATTEMPT_MID",
   ],
-  "packages/bot_brain/src/ai/generateZenkatsuComment.ts": ["NAGI_ZENKATSU"],
-  "packages/bot_brain/src/ai/generateNagiRadioComment.ts": ["COMMON_MOOD_SONG_LOCAL"],
-  "packages/bot_brain/src/ai/generateRecommendedSong.ts": ["BSKY_RECOMMENDED_SONG"],
+};
+
+/** 文章は書かないが、つらい話の扱いを自分で決めている。応援してよい投稿かの判定。 */
+const CARE_JUDGE: Record<string, string[]> = {
   "packages/bot_brain/src/ai/judgeCheerSubject.ts": ["BSKY_CHEER_SUBJECT"],
-  "packages/bot_brain/src/ai/generateChronicleMonth.ts": ["NAGI_CHRONICLE_MONTH"],
+};
+
+/** 配慮が要るが、まだ正本を通していない。別の issue で扱う（#372）。**足さないこと。** */
+const PENDING: Record<string, string[]> = {
   "packages/bot_brain/src/ai/generateWhimsicalPost.ts": ["BIORHYTHM_WHIMSICAL_POST_PLAN", "BIORHYTHM_WHIMSICAL_POST_WRITE"],
 };
 
@@ -116,7 +128,6 @@ const INTERNAL: Record<string, string[]> = {
   "packages/bot_brain/src/ai/judgeDrawing.ts": ["BSKY_DRAWING_REQUEST", "NAGI_DRAWING_GIFT"],
   "packages/bot_brain/src/ai/knownSongTags.ts": ["COMMON_MOOD_SONG_LOCAL"],
   "packages/bot_brain/src/ai/liveResearch.ts": ["BSKY_AFFIRMATIVE_REPLY"],
-  "packages/bot_brain/src/ai/moodSong.ts": ["COMMON_MOOD_SONG_LOCAL"],
   "packages/bot_brain/src/ai/moodSprite.ts": ["BIORHYTHM_SPRITE_SCENE"],
   "packages/bot_brain/src/ai/nagiRadioPostContext.ts": ["COMMON_MOOD_SONG_LOCAL"],
   "packages/bot_brain/src/ai/newsInterestTopics.ts": ["OLLAMA_NEWS_INTEREST_TOPICS"],
@@ -165,7 +176,7 @@ function scan(): Record<string, string[]> {
 }
 
 test("文章を生成するコードは、配慮が要るかどうかがすべて分類されている", () => {
-  const groups = [GUARDED, NARRATIVE, PENDING_366, OTHER_SPEECH, INTERNAL];
+  const groups = [GUARDED, NARRATIVE, DIARY, CARE_JUDGE, PENDING, OTHER_SPEECH, INTERNAL];
   const files = groups.flatMap((group) => Object.keys(group));
   assert.equal(new Set(files).size, files.length, "同じファイルが2つの分類にある");
   const sort = (value: Record<string, string[]>) =>
@@ -190,6 +201,14 @@ test("配慮が要ると分類した経路は、正本のルールとガード�
   }
 });
 
+test("日記と応援の判定は、共通のガードの外で配慮している", () => {
+  const read = (file: string) => readFileSync(`${root}packages/bot_brain/src/ai/${file}`, "utf8");
+  assert.match(read("generateUserDiary.ts"), /careNarrativeRules\(/);
+  assert.match(read("generateUserDiaryResilient.ts"), /findNarrativeCareRisks\(/);
+  assert.match(read("generateUserDiaryResilient.ts"), /dropNarrativeCareParagraphs\(/);
+  assert.match(read("judgeCheerSubject.ts"), /告白そのものが主題/);
+});
+
 /** 自分では生成せず、配慮済みの生成関数へモデルの段だけを渡すキー。 */
 const ROUTED_THROUGH = ["NAGI_REPLY_ATTEMPT_EARLY", "NAGI_REPLY_ATTEMPT_LATE", "NAGI_REPLY_ATTEMPT_MID"];
 
@@ -198,6 +217,6 @@ test("ファイルの分類と、機能キーの分類表（careClassification.t
     [...new Set(groups.flatMap((group) => Object.values(group).flat()))].sort();
   const careOf = (key: string) => CARE_CLASSIFICATION[key as keyof typeof CARE_CLASSIFICATION].care;
   const required = AI_FEATURE_KEYS.filter((key) => careOf(key) === "required").sort();
-  assert.deepEqual(keysOf(GUARDED, NARRATIVE, PENDING_366, { routed: ROUTED_THROUGH }), required);
+  assert.deepEqual(keysOf(GUARDED, NARRATIVE, DIARY, CARE_JUDGE, PENDING, { routed: ROUTED_THROUGH }), required);
   for (const key of keysOf(OTHER_SPEECH)) assert.notEqual(careOf(key), "required", key);
 });

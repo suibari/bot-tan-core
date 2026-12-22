@@ -52,8 +52,8 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
   BIORHYTHM_GOOD_NIGHT: required("おやすみ。その日の投稿を名前付きで紹介する"),
   COMMON_MOOD_SONG_LOCAL: required("ラジオの紹介文。同じキーの選曲とタグ付けは文章を書かない"),
   BSKY_RECOMMENDED_SONG: required("DJ の曲紹介"),
-  BIORHYTHM_WHIMSICAL_POST_PLAN: required("気まぐれポストの企画。フォロワーの返信が材料"),
-  BIORHYTHM_WHIMSICAL_POST_WRITE: required("気まぐれポストの執筆。フォロワーの返信が材料"),
+  BIORHYTHM_WHIMSICAL_POST_PLAN: required("気まぐれポストの企画。フォロワーの返信が材料（未対応、#372）"),
+  BIORHYTHM_WHIMSICAL_POST_WRITE: required("気まぐれポストの執筆。フォロワーの返信が材料（未対応、#372）"),
 
   // ── 目的に合った配慮を別に持つ ──
   NAGI_WRAPPED_BUZZWORD: partial("流行語大賞。センシティブな話題を選ばない指示がある"),

@@ -9,6 +9,7 @@ export type DiaryFailureReason =
   | "excerpt_type"
   | "excerpt_short"
   | "excerpt_mismatch"
+  | "care"
   | "empty";
 
 export class DiaryValidationError extends Error {

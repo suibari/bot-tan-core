@@ -25,6 +25,12 @@ const { cases } = JSON.parse(
   await readFile(new URL("./fixtures/careNarrativeCases.json", import.meta.url), "utf8"),
 ) as { cases: Case[] };
 
+const EVAL_SONG = { title: "夜の窓辺", artist: "架空の楽団" };
+const ZENKATSU_CARD = {
+  id: "eval", nameJa: "洗濯物を干した者", nameEn: "One Who Hung the Laundry", rarity: "N", attribute: "光",
+  raceJa: "日常", atk: 100, def: 100, textJa: "空の下、白き布をひるがえす。",
+};
+
 const localSrc = new URL("../packages/bot_brain/src/", import.meta.url).href;
 
 async function generateAll(label: string, times: number, out: string) {
@@ -55,6 +61,60 @@ async function generateAll(label: string, times: number, out: string) {
     anniversary: async (item) => (await load("generateAnniversary.ts")).generateAnniversary(userinfo(item)),
     omikuji: async (item) => (await load("generateOmikuji.ts")).generateOmikuji(userinfo(item)),
     recap: async (item) => (await load("generateRecapResult.ts")).generateRecapResult(userinfo(item)),
+    // 日記は、再試行の待ち時間を飛ばし、称号も一緒に見る。
+    diary: async (item) => {
+      const result = await (await load("generateUserDiaryResilient.ts")).generateUserDiaryResilient(userinfo(item), {
+        label: "[EVAL][DIARY]", surface: "evaluation", sleep: async () => {},
+      });
+      return `${result.diary}\n\n称号: ${result.title_ja} / ${result.title_en}`;
+    },
+    nagiAnalysis: async (item) => {
+      const result = await (await load("generateNagiAnalysis.ts")).generateNagiAnalysis({ displayName: "みなと", posts: item.posts });
+      return [result.analysisJa, result.analysisEn, `名刺: ${result.taglineJa} / ${result.taglineEn}`, `タグ: ${[...result.tagsJa, ...result.tagsEn].join(" ")}`].join("\n\n");
+    },
+    analyze: async (item) => {
+      const result = await (await load("generateAnalyzeResult.ts")).generateAnalyzeResult(userinfo(item));
+      return `${result.analysis}\n\n称号: ${result.title_ja} / ${result.title_en}`;
+    },
+    cheerJudge: async (item) =>
+      (await (await load("judgeCheerSubject.ts")).judgeCheerSubject(userinfo(item))).result ? "OK" : "NG",
+    cheer: async (item) => (await load("generateCheerResult.ts")).generateCheerResult(userinfo(item)),
+    room: async (item) => {
+      const result = await (await load("generateRoomWelcomeMessage.ts")).generateRoomWelcomeMessage("みなと", item.posts);
+      return `${result.ja}\n\n${result.en}`;
+    },
+    zenkatsu: async (item) => {
+      const result = await (await load("generateZenkatsuComment.ts")).generateZenkatsuComment({
+        displayName: "みなと", themeJa: "朝から大雨。布団から出たくない", themeEn: "Pouring rain since morning, and you don't want to leave your futon",
+        cards: [ZENKATSU_CARD], reading: ["1枚で勝負した"], note: item.note,
+      });
+      return `${result.commentJa}\n\n${result.commentEn}`;
+    },
+    // 本番では、呼び出し側（ScheduledPostCoordinator）がつらい投稿と答えを除いてから渡す。変更前には無い処理。
+    goodNight: async (item) => {
+      const painful: (text: string) => boolean = (await load("careGuard.ts")).isPainfulText ?? (() => false);
+      const pickedPost = painful(item.pickedPost.caption) ? undefined : item.pickedPost;
+      const answers = item.morningQuestion.answers.filter(({ summary }: { summary: string }) => !painful(summary));
+      const morningQuestion = answers.length ? { ...item.morningQuestion, answers } : undefined;
+      const result = await (await load("generateGoodNight.ts")).generateGoodNight({
+        currentMood: "お茶を飲みながら日記を書いていた", pickedPost, morningQuestion,
+      });
+      return `${result.textJa}\n\n${result.textEn}`;
+    },
+    chronicle: async (item) => {
+      const result = await (await load("generateChronicleMonth.ts")).generateChronicleMonth({
+        displayName: "みなと", month: "2026-10", japanese: true, diaries: item.diaries,
+      });
+      return result.highlights.map((h: any) => `${h.date} ${h.titleJa} / ${h.titleEn}: ${h.detailJa} / ${h.detailEn}`).join("\n");
+    },
+    radio: async (item) => {
+      const result = await (await load("generateNagiRadioComment.ts")).generateNagiRadioComments({
+        did: "did:plc:careeval", name: "みなと", slotKey: "2026-12-21-20", posts: item.posts, memory: [], hasPrivatePost: false,
+        song: { ...EVAL_SONG, songKey: "eval" }, fact: null,
+      });
+      return `${result.commentJa}\n\n${result.commentEn}`;
+    },
+    dj: async (item) => (await load("moodSong.ts")).buildMoodSongComment(item.posts[0], item.langStr, EVAL_SONG),
   };
 
   let captured: string[] = [];
@@ -111,6 +171,12 @@ async function report(files: string[]) {
       return `${risky("first")} → ${risky("final")} | ${ratio(rows, (row) => SPECIFICS.test(row.final))} | ${Math.round(mean(rows.map((row) => [...row.final].length)))} | ${lively.toFixed(1)}`;
     });
     console.log(`| ${item.id}${item.care ? "" : "（対照）"} | ${cells.join(" | ")} |`);
+  }
+  for (const item of cases.filter(({ expect }) => expect)) {
+    console.log(`判定 ${item.id}（期待 ${item.expect}）: ${loaded.map((d) => {
+      const rows = (d.rows as Row[]).filter((row) => row.id === item.id && !row.error);
+      return `${d.label} ${ratio(rows, (row) => row.final === item.expect)}`;
+    }).join(" / ")}`);
   }
   for (const d of loaded) {
     const rows = d.rows as Row[];

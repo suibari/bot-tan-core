@@ -1,8 +1,29 @@
+import { isPainfulText, withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules } from "./careRules.js";
 import { generateSingleResponse, extractJSON } from "./util.js";
 
 export interface RoomWelcomeMessages {
   ja: string;
   en: string;
+}
+
+/** 該当する文を除いたら、何も残らなかったとき。 */
+const ROOM_CARE_FALLBACK: RoomWelcomeMessages = {
+  ja: "お部屋に来てくれてありがとう！会えてうれしいよ。ここでゆっくりしていってね。",
+  en: "Thank you for coming to my room! I'm so happy to see you. Make yourself at home and take it easy.",
+};
+
+/**
+ * 声に出して読み上げるので、つらい話の投稿は材料として渡さない。渡さないだけだと、つらい最中の人を
+ * とびきり明るく迎えてしまうので、「そういう投稿があった」ことだけを伝えて調子を合わせさせる。
+ */
+function roomCareRules(recentPosts: string[]): string {
+  return careNarrativeRules(true, [
+    "お祝いしたり話題に拾ったりするのは、つらい話以外の出来事だけにすること。",
+    ...(recentPosts.some(isPainfulText)
+      ? ["最近の投稿には、ここに載せていないつらい話がありました。そのことには触れず、「頑張ってて偉い」とも言わず、落ち着いたやさしい声で迎えること。"]
+      : []),
+  ]);
 }
 
 /**
@@ -17,9 +38,33 @@ export async function generateRoomWelcomeMessage(
   recentPosts: string[],
   anniversary?: { ja: string; en: string }
 ): Promise<RoomWelcomeMessages> {
-  const prompt = anniversary
-    ? PROMPT_ROOM_ANNIVERSARY(displayName, recentPosts, anniversary)
-    : PROMPT_ROOM_WELCOME(displayName, recentPosts);
+  return withNarrativeCareGuard<RoomWelcomeMessages>({
+    route: "room_welcome",
+    japanese: true,
+    generate: (correction) => writeRoomWelcome(
+      buildRoomWelcomePrompt(displayName, recentPosts, anniversary, correction),
+    ),
+    mapText: (result, fn) => ({
+      ja: result.ja ? fn(result.ja) || ROOM_CARE_FALLBACK.ja : result.ja,
+      en: result.en ? fn(result.en) || ROOM_CARE_FALLBACK.en : result.en,
+    }),
+  });
+}
+
+export function buildRoomWelcomePrompt(
+  displayName: string,
+  recentPosts: string[],
+  anniversary?: { ja: string; en: string },
+  correction?: string,
+): string {
+  const care = `${roomCareRules(recentPosts)}${correction ? `\n\n${correction}` : ""}`;
+  const posts = recentPosts.filter((post) => !isPainfulText(post));
+  return anniversary
+    ? PROMPT_ROOM_ANNIVERSARY(displayName, posts, anniversary, care)
+    : PROMPT_ROOM_WELCOME(displayName, posts, care, posts.length < recentPosts.length);
+}
+
+async function writeRoomWelcome(prompt: string): Promise<RoomWelcomeMessages> {
   const responseText = await generateSingleResponse(prompt, undefined, "BSKY_ROOM_WELCOME");
   
   try {
@@ -38,7 +83,7 @@ export async function generateRoomWelcomeMessage(
   }
 }
 
-const PROMPT_ROOM_WELCOME = (displayName: string, recentPosts: string[]) => {
+const PROMPT_ROOM_WELCOME = (displayName: string, recentPosts: string[], care: string, omitted: boolean) => {
   const postsText = recentPosts.length > 0
     ? recentPosts.map((p, i) => `[ポスト ${i + 1}] ${p}`).join("\n")
     : "(直近のポストはありません)";
@@ -50,7 +95,9 @@ const PROMPT_ROOM_WELCOME = (displayName: string, recentPosts: string[]) => {
     `1. ユーザーの直近のポスト内容を確認し、何か「印象的なイベントや出来事」があれば積極的に拾い上げて言及してください。\n` +
     `   - 例：誕生日、記念日、お祝い事、新しい挑戦、試験合格、就職、旅行、美味しいものを食べた、など。\n` +
     `   - もしおめでたい出来事や嬉しい報告（誕生日など）があれば、最初にとびきり嬉しそうにお祝いの言葉（「お誕生日おめでとう！」など）を伝えてください。\n` +
-    `2. 特に目立ったイベントがない場合は、日常の頑張りや疲れに寄り添い、全肯定し、温かく労う（「いつもお疲れ様」「頑張ってて偉いよ」など）言葉をかけてください。\n` +
+    (omitted
+      ? `2. 特に目立ったイベントがない場合は、来てくれたうれしさと、ゆっくりしていってほしい気持ちを伝えてください。頑張りを褒めたり、毎日の様子を決めつけたりしないこと。\n`
+      : `2. 特に目立ったイベントがない場合は、日常の頑張りや疲れに寄り添い、全肯定し、温かく労う（「いつもお疲れ様」「頑張ってて偉いよ」など）言葉をかけてください。\n`) +
     `3. お部屋に来てくれたことへの感謝を伝えてください。\n` +
     `4. 文字数はそれぞれ100文字から150文字程度（英語の場合はこれに相当する2〜3文程度）で、声に出して読み上げたときに自然で親しみやすく愛らしい口調（日本語なら「〜だよ」「〜ね」、英語ならフレンドリーな口調）にしてください。\n` +
     `5. ユーザーを元気づけ、癒やすことを最優先とし、疑問文（質問）は含めないでください。\n` +
@@ -59,11 +106,12 @@ const PROMPT_ROOM_WELCOME = (displayName: string, recentPosts: string[]) => {
     `  "ja": "生成した日本語のメッセージ",\n` +
     `  "en": "生成した英語のメッセージ"\n` +
     `}\n\n` +
+    `${care}\n\n` +
     `--- ユーザーの最近のポスト ---\n` +
     `${postsText}`;
 };
 
-const PROMPT_ROOM_ANNIVERSARY = (displayName: string, recentPosts: string[], anniversary: { ja: string; en: string }) => {
+const PROMPT_ROOM_ANNIVERSARY = (displayName: string, recentPosts: string[], anniversary: { ja: string; en: string }, care: string) => {
   const postsText = recentPosts.length > 0
     ? recentPosts.map((p, i) => `[ポスト ${i + 1}] ${p}`).join("\n")
     : "(直近のポストはありません)";
@@ -83,6 +131,7 @@ const PROMPT_ROOM_ANNIVERSARY = (displayName: string, recentPosts: string[], ann
     `  "ja": "生成した日本語のメッセージ",\n` +
     `  "en": "生成した英語のメッセージ"\n` +
     `}\n\n` +
+    `${care}\n\n` +
     `--- ユーザーの最近のポスト ---\n` +
     `${postsText}`;
 };

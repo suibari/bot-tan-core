@@ -1,4 +1,5 @@
 import { ollamaChat } from "../ollamaChat.js";
+import { isPainfulText } from "./careGuard.js";
 
 type RadioPostItem = { text: string; postIndex: number; sourceExcerpt: string };
 const MAX_INPUT = 3_400;
@@ -21,7 +22,7 @@ function groupItems(items: RadioPostItem[]): RadioPostItem[][] {
   return groups;
 }
 
-/** 全投稿を楽曲選びに反映し、コメントには印象的な1件を残す。 */
+/** つらい話を除く全投稿を楽曲選びに反映し、コメントには印象的な1件を残す。 */
 export async function selectNagiRadioPostContext(
   posts: string[],
   language: "日本語" | "English",
@@ -30,7 +31,11 @@ export async function selectNagiRadioPostContext(
   commentPostIndex: number; commentPostText: string }> {
   if (!posts.length) throw new Error("No radio posts");
   // 長文ブログも末尾まで対象にする。各断片は元の投稿番号を保つ。
+  // つらい話の投稿は、コメントで取り上げる1件に選ばせない。全部がつらい話なら、曲の気分にだけ使う
+  // （本文へ渡す前に generateNagiRadioComments が除く）。
+  const speakable = posts.some((text) => !isPainfulText(text));
   let items = posts.flatMap((text, postIndex) => {
+    if (speakable && isPainfulText(text)) return [];
     const chunks: RadioPostItem[] = [];
     for (let offset = 0; offset < text.length; offset += 900)
       chunks.push({ text: text.slice(offset, offset + 900), postIndex,

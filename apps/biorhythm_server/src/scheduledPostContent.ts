@@ -1,3 +1,5 @@
+import { isPainfulText } from "@bsky-affirmative-bot/bot-brain";
+
 export interface WhimsicalPostTexts {
   nagiJa: string;
   nagiEn: string;
@@ -128,6 +130,8 @@ export function summarizeQuestionAnswers(
     if (typeof value !== "string") continue;
     const summary = value.trim();
     if (!summary || summary.length > MAX_QUESTION_ANSWER_LENGTH || UNSAFE_ANSWER.test(summary)) continue;
+    // つらい答えは、数にも入れず材料から外す。おやすみポストは全員が読む。
+    if (isPainfulText(summary)) continue;
     counts.set(summary, (counts.get(summary) ?? 0) + 1);
   }
   if (counts.size === 0) return undefined;

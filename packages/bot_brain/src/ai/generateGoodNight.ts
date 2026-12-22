@@ -8,6 +8,8 @@ import {
   normalizeUrlSpacing,
   stripJsonFences,
 } from "./util.js";
+import { withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules } from "./careRules.js";
 import { assertSourcedUrls, createUrlAllowance } from "./urlGuard.js";
 
 /** 今日の会話で覚えた言葉。DB の印象語（bot_memory_impressions）から来る。 */
@@ -75,8 +77,38 @@ export interface GoodNightResult {
 /** 明日のひとことの上限。予定表の activity（40字）に収まる粒度にしておく。 */
 export const GOOD_NIGHT_TOMORROW_MAX_LENGTH = 40;
 
+/** 該当する文を除いたら、何も残らなかったとき。 */
+const GOOD_NIGHT_CARE_FALLBACK = {
+  ja: "今日も一緒にいてくれてありがとう。みんな、おやすみなさい🌙",
+  en: "Thank you for being with me today. Good night, everyone 🌙",
+};
+
+/** 動画の紹介は「必ず書く」と指示しているので、優先順位をはっきりさせる。 */
+const GOOD_NIGHT_CARE_RULES = [
+  "紹介する投稿、今朝の質問の答え、もらったプレゼントがつらい話なら、「必ず」と書かれていても、その紹介ごと省くこと。",
+];
+
+/**
+ * 材料の投稿と答えは、渡す前に呼び出し側（ScheduledPostCoordinator）でも除いている。それでも
+ * ガードに当たったら、人の投稿から来た材料を外して1回だけ書き直す。動画の RP・添付は変わらない。
+ */
 export async function generateGoodNight(param: GoodNightInfo): Promise<GoodNightResult> {
-  const prompt = buildGoodNightPrompt(param);
+  return withNarrativeCareGuard<GoodNightResult>({
+    route: "good_night",
+    japanese: true,
+    generate: (correction) => writeGoodNight(
+      correction ? { ...param, pickedPost: undefined, morningQuestion: undefined } : param, correction,
+    ),
+    mapText: (result, fn) => ({
+      ...result,
+      textJa: fn(result.textJa) || GOOD_NIGHT_CARE_FALLBACK.ja,
+      textEn: fn(result.textEn) || GOOD_NIGHT_CARE_FALLBACK.en,
+    }),
+  });
+}
+
+async function writeGoodNight(param: GoodNightInfo, correction?: string): Promise<GoodNightResult> {
+  const prompt = buildGoodNightPrompt(param, correction);
 
   const response = await generateContentWithRetry({
     feature: "BIORHYTHM_GOOD_NIGHT",
@@ -200,7 +232,7 @@ const LEARNED_RELATION_LABELS: Record<GoodNightLearnedTerm["relation"], string> 
   discussed: "話題に出た",
 };
 
-export const buildGoodNightPrompt = (param: GoodNightInfo) => {
+export const buildGoodNightPrompt = (param: GoodNightInfo, correction?: string) => {
   let milestoneInstruction = "";
   if (param.followerMilestone) {
     const isTenThousand = param.followerMilestone % 10000 === 0;
@@ -288,5 +320,7 @@ export const buildGoodNightPrompt = (param: GoodNightInfo) => {
     `* **絶対厳守**: textJaとtextEnのテキストにマークダウン記法を一切使わないでください。見出し(#)、太字(**)、斜体(*)、リスト(-)、リンク([text](url))などは禁止です。` +
     `* **URLは、この指示の中で書くよう示されたもの以外は一切書かないでください。** ユーザ名から X(Twitter) などのSNSアカウントのURLを推測して作ることも禁止です。ユーザに触れるときは表示名を名前として書いてください。` +
     `\n# 口調\n紹介するポストがどんな文体でも、textJa は必ずあなた自身の口調にしてください。\n${TONE_RULES_JA}\n` +
+    `\n${careNarrativeRules(true, GOOD_NIGHT_CARE_RULES)}\n` +
+    (correction ? `\n${correction}\n` : "") +
     formatBotContext(param.botContext, "日本語", { purpose: "scheduledPost" });
 }

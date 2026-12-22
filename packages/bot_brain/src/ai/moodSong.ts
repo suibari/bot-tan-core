@@ -21,6 +21,8 @@ import { isSearxngConfigured, searxngSearch } from "../api/searxng/index.js";
 import { fetchReadableText } from "@bsky-affirmative-bot/nagi-linkcard";
 import { ollamaChat } from "../ollamaChat.js";
 import { songIdentityKey, songIdentityPart } from "./songIdentity.js";
+import { withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules } from "./careRules.js";
 
 export const MOOD_TAGS = [
   "acoustic", "ambient", "autumn", "calm", "cheerful", "chill", "dance",
@@ -557,11 +559,34 @@ export async function buildMoodSongComment(
   },
   deps: { chat?: typeof ollamaChat } = {},
 ) {
+  const japanese = langStr === "日本語";
+  return withNarrativeCareGuard<string>({
+    route: "dj",
+    japanese,
+    generate: (correction) => writeMoodSongComment(postText, langStr, song, deps, correction),
+    mapText: (comment, fn) => fn(comment) || (japanese
+      ? `${song.artist}の「${song.title}」を選んだよ。ゆっくり聴いてね。`
+      : `I picked "${song.title}" by ${song.artist} for you. Take it easy and enjoy.`),
+  });
+}
+
+async function writeMoodSongComment(
+  postText: string,
+  langStr: LanguageName,
+  song: Parameters<typeof buildMoodSongComment>[2],
+  deps: { chat?: typeof ollamaChat },
+  correction?: string,
+): Promise<string> {
+  const japanese = langStr === "日本語";
   const content = await (deps.chat ?? ollamaChat)("COMMON_MOOD_SONG_LOCAL", [
     {
       role: "system",
       content: `${SYSTEM_INSTRUCTION}
 
+${careNarrativeRules(japanese, [japanese
+  ? "投稿がつらい話なら、投稿とのつながりは書かず、曲の音や雰囲気だけを静かに紹介すること。"
+  : "If the post is about a painful topic, do not connect the song to it. Quietly introduce only the sound and mood of the song."])}
+${correction ? `\n${correction}\n` : ""}
 # 選曲コメント
 選曲は確定済みなので変更せず、投稿とのつながりを紹介する短いコメントだけを書いてください。
 歌詞や曲の背景を知らない場合は断定せず、音や雰囲気について控えめに述べてください。
@@ -577,7 +602,13 @@ export async function buildMoodSongComment(
       : `\n「${song.selectionBasis.label}」を手掛かりに曲名・タグ検索で見つけた曲です。題材との具体的な関係や曲の雰囲気を、確認できていないのに断定しないでください。`
     : ""}`,
     },
-    { role: "user", content: postText.trim().slice(0, 4_000) },
+    {
+      role: "user",
+      // 書き直しでは投稿を渡さない。つらい話を見せなければ、結び付けようがない。
+      content: correction
+        ? (japanese ? "投稿の内容は渡しません。曲の紹介だけを書いてください。" : "The post is not provided. Introduce only the song.")
+        : postText.trim().slice(0, 4_000),
+    },
   ], {
     maxTokens: 120,
     temperature: 0.6,
