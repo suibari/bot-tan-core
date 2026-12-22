@@ -203,6 +203,8 @@ export async function approveHeldExplanation(uri: string): Promise<ReviewOutcome
       explanationLongEn: review.long.en,
       explanationCid: review.cid,
       explanationSources: review.sources,
+      // 書いた時刻は、承認した時刻ではなく生成した時刻（確認に回した heldAt、2026-12-22 オーナー決定）。
+      explanationWrittenAt: new Date(review.heldAt),
       explanationReview: decided(review, "approved"),
     })
     .where(and(eq(nagiEmojis.uri, uri), eq(nagiEmojis.cid, review.cid), undecidedSince(review)))

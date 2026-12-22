@@ -4,7 +4,8 @@ bot-tan-core issue #382。カスタム絵文字の解説（[emoji-explanations.m
 AppView の中だけで持つのをやめ、**botたんの PDS にレコードとして置く**。利用者はそのレコードを参照して、
 自分の PDS からコメントを付けられるようにする。みんなでつくる図鑑にしていくための土台。
 
-この文書は設計の記録で、実装はまだ無い。実装は末尾の「後続 issue の切り出し案」で分けて行う。
+この文書は設計の記録。実装は末尾の「後続 issue の切り出し案」で分けて行う。段階1（#384）の実装と、設計から変えた点は
+[12節](#12-段階1の実装との対応384)にまとめた。
 設計が固まるまで、#380・nagi_client #491・#381・nagi_client #494 のうち、解説の保存・参照に触れる部分は実装しない（#382）。
 
 ## 1. 背景と現状
@@ -124,7 +125,8 @@ PDS のレコードは公開なので、**Nagi 以外のクライアントやツ
 4. 公開してよい解説がある。確認待ち・却下・取り下げ・打ち切りは含まない。
 5. その解説を書いたときの cid が、今の画像の cid と同じ（決定2）。
 
-AppView の API はいまも同じ条件で返しているので、レコードの有無と API の返り値は同じ条件で揃う。
+AppView の API も同じ条件で返す（3 の作者のアカウント状態は #384 で API にも足した。2026-12-22 オーナー決定）。
+条件は `publishableExplanation`（`services/emojiExplanations.ts`）の1か所で、レコードの有無と API の返り値が揃う。
 
 ### 状態ごとの対応
 
@@ -368,3 +370,23 @@ PDS への書き込みはこのワーカー1か所にまとめる。生成・承
 | 3 | bot-tan-core | コメントの Lexicon（`subject` は絵文字の URI）・取り込み・自動判定・通報（`createReport`）・非表示・一覧の API（区切りを含む）・前の解説を引く API・退会と絵文字の削除での削除・文字数の関数・`translatePosts` へのコメントの追加 | 1（区切りに公開の履歴が要る） |
 | 4 | nagi_client | コメントの UI（えもじずかん・図鑑カード、区切りの表示と前の解説の開閉、`TranslateToggle` による自動翻訳、入力欄下の保存先の説明とプライバシーポリシーの追記）、OAuth のスコープ（permission set）に collection を追加、`langs` の付与、共有パッケージの文字数関数による確認、OpenSpec の change | 3（解説の `uri`・`cid` を出すなら 2 も） |
 | 5 | bot-tan-core / nagi_client | 修正提案（段階2）：報告への接続、UI | 3・4、運用の様子を見てから |
+
+## 12. 段階1の実装との対応（#384）
+
+2026-12-22 のオーナー決定と、実装で決めたこと。
+
+- **書いた時刻**：`nagi.emojis.explanation_written_at` を足した。生成ワーカーは書いた時刻、承認は生成した時刻（確認に回した `heldAt`）を入れる。
+  列を足す前の解説（null）は各行の `indexed_at` を使う（`coalesce`。移行のための書き込みは無い）。取り下げ・作り直しで公開の列を外すときは null に戻す。
+- **作者の停止・凍結**：API（`getEmojiExplanations`・えもじずかんの解説）でも返さない。`publishableExplanation` に `activeAuthorVisibility` を入れた。
+- **書いた印**：`nagi.emoji_explanation_records`（絵文字の URI・rkey・レコードの cid・書いた時刻）。`nagi.emojis` の列にしないのは、
+  絵文字の削除・退会で行が消えてもレコードを消す手がかりを残すため。
+- **公開の履歴**：`nagi.emoji_explanation_history`。書いた後、絵文字の行を `FOR UPDATE` で読み直し、書いた中身が今もあるべき状態のときだけ足す。
+  取り下げ（`withdrawReportedExplanation`）は公開の列を外すのと同じトランザクションで印（`withdrawn_at`）を付けるので、
+  書いている最中に取り下げられても、印の無い版が履歴に残らない。絵文字の削除と退会では履歴も消す（同じ URI で作り直された絵文字に前の解説を付けないため）。
+- **有効化**：`NAGI_EMOJI_EXPLANATION_RECORDS=true` のときだけ動く（既定は止める）。戻すときは false にしてから `emoji:explanation-records:purge`（5節の手順）。
+- **起こす合図は足していない**。写しは利用者を待たせないので、15秒ごとの tick で拾う（AGENTS.md「定期ワーカーの回し方」の間隔の決め方）。
+- **取り込みの目印は段階1では使わない**：この collection は段階1では Jetstream の購読外なので、書いた後に `botWriteWatch.expect` と `ensurePdsRecord` を呼ばない。
+  届かない目印を登録すると、Jetstream の遅延と誤って判定して接続先を切り替えるため。取り込みを足す段階2（#385）で足す。
+- **監視**：公開漏れの件数（`unexpected`・`missing`・`stale`）は indexer の heartbeat の `detail.emojiExplanationRecords` に載せる。
+  監視ダッシュボード（biorhythm_server）の部品はまだ足していない（bot-tan.com のステータス履歴の部品 ID を増やすことになるため）。
+- **全件の突き合わせ**：`pnpm --filter nagi-appview emoji:explanation-records:audit`（表示だけ）。

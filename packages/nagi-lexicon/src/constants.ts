@@ -200,6 +200,12 @@ export const NAGI = {
    * リアクションの subject が実在の PDS レコードを要るから。
    */
   announcement: "com.suibari.nagi.announcement",
+  /**
+   * botたんの絵文字の解説（日英）。botたんの repo に絵文字ごとに1つ置く写し（段階1、bot-tan-core #384）。
+   * 正本は AppView の nagi.emojis で、書くのは indexer の調整ワーカーだけ。rkey は emojiExplanationRkey。
+   * 段階1では取り込まない（NAGI_INGEST_COLLECTIONS に入れない）。
+   */
+  emojiExplanation: "com.suibari.nagi.emojiExplanation",
   /** 運営からのお知らせ。 */
   getAnnouncements: "com.suibari.nagi.getAnnouncements",
   /** お知らせに付いたリアクション。 */

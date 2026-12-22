@@ -288,6 +288,18 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 両方が積む。積むかどうかの判定は `decideNagiReplyJob`（bot-runtime）の1か所に置き、
 片方だけ条件を変えないこと。
 
+## 絵文字の解説レコード（botたんの PDS）
+
+**`com.suibari.nagi.emojiExplanation` を PDS へ書くのは、indexer の調整ワーカー
+（`apps/nagi_appview/src/ingest/emojiExplanationPublisher.ts`）だけ。** 生成・承認・取り下げ・判定などの経路は
+DB を変えるだけにし、PDS を直に触らない（#384、`docs/emoji-explanation-records.md`）。
+
+- 解説を外へ出す条件は `publishableExplanation`（`services/emojiExplanations.ts`）の1か所。API とレコードの両方がこれを使う。
+  条件を変えるときは、片方だけ変えないこと。
+- 公開の列（`explanation_short_*` など）を書く経路を足すときは、`explanation_written_at` も書く（レコードの createdAt。
+  書き込んだ時刻ではなく、解説を書いた時刻）。取り下げは `markExplanationWithdrawn` を同じトランザクションで呼ぶ。
+- 段階1を戻すときの写しの削除（`emoji:explanation-records:purge --apply`）を、エージェントが本番で実行しないこと。
+
 ## Nagi AppView の停止と起動
 
 **AppView の停止にかかる時間は、そのまま API の到達不能時間になる。** 停止処理で何かを

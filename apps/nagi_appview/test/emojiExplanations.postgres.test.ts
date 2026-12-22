@@ -126,6 +126,9 @@ before(async () => {
     database.nagiEmojis,
     database.nagiOperatorActions,
     database.nagiReactions,
+    // 解説を返す条件に作者のアカウント状態が入り（#384）、取り下げで公開の履歴に印を付ける。
+    database.nagiActors,
+    database.nagiEmojiExplanationHistory,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
@@ -151,7 +154,7 @@ beforeEach(async () => {
   // 使われ方の集計はプロセスに持つので、試験ごとに捨てる。
   emojiUsage.reset();
   if (!testUrl) return;
-  await client`truncate nagi.emojis, nagi.operator_actions, nagi.reactions, nagi.emoji_explanation_reports`;
+  await client`truncate nagi.emojis, nagi.operator_actions, nagi.reactions, nagi.emoji_explanation_reports, nagi.actors, nagi.emoji_explanation_history`;
   reports.resetReportRateLimit();
   ollamaPrompts = [];
   webQueries = [];

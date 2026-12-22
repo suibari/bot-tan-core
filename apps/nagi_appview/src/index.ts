@@ -16,6 +16,11 @@ import { startEmbeddingWorker } from "./ingest/embeddingWorker.js";
 import { startModerationWorker } from "./ingest/moderationWorker.js";
 import { startEmojiCaptionWorker } from "./ingest/emojiCaptionWorker.js";
 import { startEmojiExplainWorker } from "./ingest/emojiExplainWorker.js";
+import {
+  emojiExplanationRecordStats,
+  startEmojiExplanationPublisher,
+  stopEmojiExplanationPublisher,
+} from "./ingest/emojiExplanationPublisher.js";
 import { startBlueskyMoodImportWorker } from "./ingest/blueskyMoodImportWorker.js";
 import { syncUnicodeEmojis } from "./services/unicodeEmojiIndex.js";
 import { startActorResolveWorker } from "./ingest/actorResolveWorker.js";
@@ -103,6 +108,8 @@ const shutdown = async (signal: string) => {
     process.exit(1);
   }, SHUTDOWN_DEADLINE_MS).unref();
   for (const timer of timers) clearInterval(timer);
+  // 書き込みの途中でも、次の1件の手前で抜ける（冪等なので残りは次の起動でやり直す）。
+  stopEmojiExplanationPublisher();
   const [, , reconcileStopped, ingestStopped] = await Promise.all([
     server ? closeHttpServer(server, SHUTDOWN_GRACE_MS) : undefined,
     internalServer
@@ -128,7 +135,11 @@ process.on("SIGINT", () => void shutdown("SIGINT"));
 const healthService = appviewHealthService();
 const heartbeat = setInterval(() => {
   // indexer は、投稿済みなのに AppView に無い botたんの返信数を添える。監視ダッシュボードが読む。
-  reportHeartbeat(healthService, runsIndexer ? { ...unindexedBotReplies() } : undefined).catch(
+  // 絵文字の解説レコードの公開漏れの監視の件数（あるべきでないのにある・無い・書き遅れ）も添える。
+  reportHeartbeat(
+    healthService,
+    runsIndexer ? { ...unindexedBotReplies(), ...emojiExplanationRecordStats() } : undefined,
+  ).catch(
     (error) => console.error("[ERROR][APPVIEW] Failed to report heartbeat:", error),
   );
 }, 30_000);
@@ -163,6 +174,8 @@ const startIndexerWorkers = () => {
   timers.push(startEmojiCaptionWorker());
   // 絵文字の解説（botたんのひとこと、nagi_client #480）。判定 allow と読み取りが済んだものから書く。
   timers.push(startEmojiExplainWorker());
+  // 絵文字の解説の写しを botたんの PDS に置く（bot-tan-core #384、段階1）。NAGI_EMOJI_EXPLANATION_RECORDS=true のときだけ。
+  timers.push(startEmojiExplanationPublisher({ botDid: config.botDid }));
   // Bluesky 過去投稿の感情グラフ取り込み（オプトイン、nagi_client#365）。採点はローカル Ollama。
   const blueskyMoodImport = startBlueskyMoodImportWorker();
   if (blueskyMoodImport) timers.push(blueskyMoodImport);

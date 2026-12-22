@@ -64,6 +64,7 @@ import {
   nagiNotifications,
   nagiReactionNoticeLedger,
   nagiEmojiExplanationReports,
+  nagiEmojiExplanationHistory,
   nagiEmojiGenerations,
   nagiNews,
   nagiNewsApprovals,
@@ -272,6 +273,11 @@ async function purgeAccountData(did: string) {
           like(nagiEmojiExplanationReports.emojiUri, `at://${did}/%`),
         ),
       );
+    // 本人の絵文字の解説の公開の履歴（bot-tan-core #384）。botたんの PDS のレコードの印
+    // （emoji_explanation_records）は消さない。調整ワーカーがレコードを消してから外す。
+    await tx
+      .delete(nagiEmojiExplanationHistory)
+      .where(like(nagiEmojiExplanationHistory.emojiUri, `at://${did}/%`));
     await tx.delete(nagiEmojiGenerations).where(eq(nagiEmojiGenerations.did, did));
     await tx.delete(nagiDiaries).where(eq(nagiDiaries.subjectDid, did));
     await tx.delete(nagiRadioReadStates).where(eq(nagiRadioReadStates.subjectDid, did));
