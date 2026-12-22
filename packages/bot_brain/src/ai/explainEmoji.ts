@@ -1347,7 +1347,11 @@ export async function writeEmojiExplanation(
     parts,
     phrase: context.phrase,
     characters,
-    operator: { ...(operatorPhrase ? { words: operatorPhrase } : {}), ...(sayable ? { description: sayable } : {}) },
+    operator: {
+      ...(operatorPhrase ? { words: operatorPhrase } : {}),
+      ...(sayable ? { description: sayable } : {}),
+      ...("byOperator" in stated && input.hint ? { origin: input.hint } : {}),
+    },
   });
   return {
     short,
