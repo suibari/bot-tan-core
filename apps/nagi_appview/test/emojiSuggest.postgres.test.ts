@@ -246,6 +246,9 @@ test("埋め込みが取れなければ 503、同じ人の同時の呼び出し�
   await emoji(":yatta:", { distance: 0.4 });
   embedAvailable = false;
   await assert.rejects(suggestEmojis("did:plc:offline", { text: "やった" }), { status: 503 });
+  // 失敗で開いた cooldown（この試験では1ms）が明ける前に次を呼ぶと、実装どおり
+  // 埋め込みを送らずに503になる。明けてから同時呼び出しの試験に入る。
+  while (!database.isEmbeddingAvailable()) await new Promise((resolve) => setTimeout(resolve, 1));
 
   embedAvailable = true;
   let release!: () => void;
