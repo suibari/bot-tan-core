@@ -52,6 +52,18 @@ sql`${currentTime}::timestamptz < scheduled_end_at`;
 - 可能な限り、Drizzleとpostgres.jsの実ドライバ境界を通るテストを追加する。
 - raw SQLが必要な場合は、ISO文字列への変換と明示キャストをテスト対象にする。
 
+## DB マイグレーション（#348）
+
+**スキーマ定義（`packages/database/src/schema.ts`・`src/nagiSchema.ts`）を変えたら、
+`pnpm --filter @bsky-affirmative-bot/database drizzle:generate` の SQL・snapshot・journal を同じ PR に含めること。**
+CI の `drizzle:check-generated` が生成漏れで落ちる。運用の全体は [docs/database-migrations.md](docs/database-migrations.md)。
+
+- 生成済みのマイグレーションを書き換えない。`drizzle/legacy/` は履歴で、編集も参照の追加もしない。
+- DROP・RENAME などの破壊的な変更は expand-contract の2段階にし、PR に `destructive-migration` ラベルを付ける。
+- データ移行は `drizzle:generate --custom` の SQL に書く。
+- 移行期間中（マーク投入〜切替 PR まで）はスキーマ変更 PR のマージを凍結している。
+- 本番DBへの適用済みマーク投入（`drizzle:mark-sql`）と migrate は、オーナーが手で行う。エージェントが本番DBで実行しないこと。
+
 ## Ollama の num_ctx
 
 **Ollama へのリクエストに `options.num_ctx` を入れてはいけない。**

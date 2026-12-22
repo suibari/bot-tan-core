@@ -59,7 +59,7 @@ before(async () => {
   for (const file of ["0119_actor_apps.sql", "0120_actor_apps_choices.sql"])
     await client.unsafe(
       await readFile(
-        new URL(`../../../packages/database/drizzle/${file}`, import.meta.url),
+        new URL(`../../../packages/database/drizzle/legacy/${file}`, import.meta.url),
         "utf8",
       ),
     );

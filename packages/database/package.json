@@ -15,7 +15,12 @@
     "build": "tsc",
     "test": "tsx --test --test-concurrency=1 test/*.test.ts",
     "drizzle:prepare": "node ./scripts/prepareDrizzlePush.mjs",
-    "drizzle:push": "pnpm drizzle:prepare && pnpm drizzle-kit push --config=./drizzle.config.cjs"
+    "drizzle:push": "pnpm drizzle:prepare && pnpm drizzle-kit push --config=./drizzle.config.cjs",
+    "drizzle:generate": "drizzle-kit generate --config=./drizzle.config.cjs",
+    "drizzle:migrate": "drizzle-kit migrate --config=./drizzle.config.cjs",
+    "drizzle:check-generated": "bash ./scripts/checkGenerated.sh",
+    "drizzle:verify-migrations": "node ./scripts/verifyMigrations.mjs",
+    "drizzle:mark-sql": "node ./scripts/printMigrationMarkSql.mjs"
   },
   "dependencies": {
     "@bsky-affirmative-bot/shared-configs": "workspace:*",

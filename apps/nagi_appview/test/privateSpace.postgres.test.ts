@@ -60,7 +60,7 @@ before(async () => {
   await client.unsafe(
     readFileSync(
       new URL(
-        "../../../packages/database/drizzle/0108_nagi_private_spaces.sql",
+        "../../../packages/database/drizzle/legacy/0108_nagi_private_spaces.sql",
         import.meta.url,
       ),
       "utf8",

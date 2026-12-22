@@ -95,3 +95,44 @@ jobs:
       - name: Run Nagi PDS operation script tests
         if: ${{ !cancelled() }}
         run: python3 scripts/test/nagiPds.test.py
+
+  # DB マイグレーション（#348）。test ジョブとは別のDBサーバで、使い捨てのDBだけを作って消す。
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check that migrations are generated for the schema
+        # スキーマ定義を変えたのに drizzle:generate の SQL・snapshot・journal が無ければ失敗する。
+        # stdin は閉じ、時間でも打ち切る（rename の質問で止まらないように）。
+        timeout-minutes: 4
+        run: pnpm --filter @bsky-affirmative-bot/database drizzle:check-generated
+      - name: Verify migrations on empty and existing databases
+        # 空DBへの全適用と再実行、既存DB（push 時代）の模擬へ適用済みマークを入れたときのスキップ。
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          MIGRATION_VERIFY_ADMIN_URL: postgres://postgres:postgres@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+        run: pnpm --filter @bsky-affirmative-bot/database drizzle:verify-migrations

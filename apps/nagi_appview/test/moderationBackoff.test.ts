@@ -83,7 +83,7 @@ test("the three moderation_version sentinels are distinct", () => {
 test("existing rows are marked legacy by the migration instead of being backfilled", async () => {
   const migration = await readFile(
     new URL(
-      "../../../packages/database/drizzle/0055_nagi_moderation.sql",
+      "../../../packages/database/drizzle/legacy/0055_nagi_moderation.sql",
       import.meta.url,
     ),
     "utf8",

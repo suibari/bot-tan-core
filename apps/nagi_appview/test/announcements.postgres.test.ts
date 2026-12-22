@@ -51,7 +51,7 @@ before(async () => {
   }
   await client`drop table if exists nagi.announcement_closures, nagi.announcement_pushes`;
   const migration = readFileSync(
-    new URL("../../../packages/database/drizzle/0121_announcements.sql", import.meta.url),
+    new URL("../../../packages/database/drizzle/legacy/0121_announcements.sql", import.meta.url),
     "utf8",
   );
   for (const statement of migration.split("--> statement-breakpoint"))

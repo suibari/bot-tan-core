@@ -320,7 +320,7 @@ Bluesky 側を壊す。
 
 日時の比較は AGENTS.md に従い、型付き演算子で書く（`claimFediReplySlot` は `lte` で判定と更新を1文で行う）。
 NG 語は返信しないだけで足りるので、Bluesky の24時間ブラックリストに当たる列は持たない（Fedi は常に定型文）。
-手動適用用の SQL は `packages/database/drizzle/0107_fedi_followers.sql`。
+手動適用用の SQL は `packages/database/drizzle/legacy/0107_fedi_followers.sql`。
 
 Gemini の日次上限（`checkRPD`）と biorhythm のカウンタは Bluesky と共有する。
 

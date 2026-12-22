@@ -9,7 +9,7 @@ const schema = readFileSync(
   "utf8",
 );
 const migration = readFileSync(
-  new URL("../../../packages/database/drizzle/0049_nagi_guest_card_draws.sql", import.meta.url),
+  new URL("../../../packages/database/drizzle/legacy/0049_nagi_guest_card_draws.sql", import.meta.url),
   "utf8",
 );
 
