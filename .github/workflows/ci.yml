@@ -5,8 +5,108 @@ on: [push]
 permissions:
   contents: read
 
+# パッケージごとにジョブを分けて並列に回す。
+#
+# 以前は1ジョブで `pnpm -r --workspace-concurrency=1 test` を直列に回していた。複数のパッケージが
+# 同じテスト DB でテーブルを作り直すため。いまは DB を使うジョブがそれぞれ自分の Postgres
+# サービス（別コンテナ）を持つので、ジョブ同士で DB もスキーマも共有しない。
+# ジョブの中では従来どおり、DB を使うパッケージは1つずつ、nagi_appview と database はファイルも1つずつ回す。
+
 jobs:
+  # 全パッケージの型検査（tsc）。テストのジョブは自分が使う依存しかビルドしないので、ここで全部を確かめる。
+  build:
+    name: build（全パッケージ）・ルートのスクリプトテスト
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - name: FFmpeg と Noto フォントの導入を待つ
+        run: .github/scripts/ci-apt.sh wait
+      - name: Run embedding evaluation tests
+        if: ${{ !cancelled() }}
+        run: pnpm test:embedding
+      - name: Run subscriber CLI tests
+        if: ${{ !cancelled() }}
+        run: pnpm test:subscriber
+
+  scripts-python:
+    name: デプロイ・運用スクリプトのテスト（Python）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run SearXNG deployment script tests
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test/deploySearxng.test.py
+      - name: Run deploy notification and fail-fast tests
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test/deployNotify.test.py
+      - name: Run Nagi PDS operation script tests
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test/nagiPds.test.py
+
+  # テスト DB を使わないパッケージ。
   test:
+    name: test (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NAGI_BOT_DID: did:plc:bot
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: bot-brain
+            build: --filter @bsky-affirmative-bot/bot-brain^...
+            test: --filter @bsky-affirmative-bot/bot-brain
+          - name: biorhythm-server
+            build: --filter biorhythm-server^...
+            test: --filter biorhythm-server
+          - name: bsky-bot-server
+            build: --filter bsky-bot-server^...
+            test: --filter bsky-bot-server
+          # 数秒で終わるものはまとめる（ジョブを分けても準備の時間のほうが長い）。
+          # nagi-lexicon のテストは自分の dist を読むので、自分もビルドする。
+          - name: small packages
+            build: >-
+              --filter @bsky-affirmative-bot/nagi-lexicon
+              --filter @bsky-affirmative-bot/shared-configs
+              --filter @bsky-affirmative-bot/nagi-linkcard^...
+              --filter @bsky-affirmative-bot/bot-runtime^...
+              --filter @bsky-affirmative-bot/clients^...
+              --filter fedi-bot-server^...
+              --filter @bsky-affirmative-bot/discord-bot^...
+            test: >-
+              --filter @bsky-affirmative-bot/nagi-lexicon
+              --filter @bsky-affirmative-bot/shared-configs
+              --filter @bsky-affirmative-bot/nagi-linkcard
+              --filter @bsky-affirmative-bot/bot-runtime
+              --filter @bsky-affirmative-bot/clients
+              --filter fedi-bot-server
+              --filter @bsky-affirmative-bot/discord-bot
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          build-args: ${{ matrix.build }}
+      - name: FFmpeg と Noto フォントの導入を待つ
+        run: .github/scripts/ci-apt.sh wait
+      - name: Run workspace tests
+        env:
+          TEST_ARGS: ${{ matrix.test }}
+        # shellcheck disable=SC2086
+        run: pnpm $TEST_ARGS --workspace-concurrency=1 --no-bail test
+
+  # テスト DB を使うパッケージ。ジョブごとに専用の Postgres を立てる。
+  test-db:
+    name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -23,75 +123,50 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # database のテストは @bsky-affirmative-bot/database を名前で import する（dist を読む）ので、自分もビルドする。
+          - name: database
+            build: --filter @bsky-affirmative-bot/database...
+            test: --filter @bsky-affirmative-bot/database
+            shard: 1/1
+          - name: nagi-bot-server
+            build: --filter nagi-bot-server^...
+            test: --filter nagi-bot-server
+            shard: 1/1
+          # nagi_appview はテストファイルが最も多いので、ファイル単位で3つに分ける（node --test-shard）。
+          # 分けた先もそれぞれ自分の Postgres を持つ。
+          - name: nagi-appview 1/3
+            build: --filter nagi-appview^...
+            test: --filter nagi-appview
+            shard: 1/3
+          - name: nagi-appview 2/3
+            build: --filter nagi-appview^...
+            test: --filter nagi-appview
+            shard: 2/3
+          - name: nagi-appview 3/3
+            build: --filter nagi-appview^...
+            test: --filter nagi-appview
+            shard: 3/3
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
+      - uses: ./.github/actions/setup-workspace
         with:
-          version: 11.5.0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: pnpm
-      - name: Install FFmpeg and fallback fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-noto-core
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+          build-args: ${{ matrix.build }}
       - name: Create test databases
-        shell: bash
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
-        run: |
-          docker exec -i "$POSTGRES_CONTAINER" psql -U postgres -d template1 -v ON_ERROR_STOP=1 < packages/database/dev/init.sql
-          while read -r variable database; do
-            docker exec "$POSTGRES_CONTAINER" createdb -U postgres "$database"
-            printf '%s=postgres://postgres:postgres@127.0.0.1:%s/%s\n' "$variable" "$POSTGRES_PORT" "$database" >> "$GITHUB_ENV"
-          done <<'DATABASES'
-          BOT_MEMORY_TEST_DATABASE_URL bot_memory_phase1_test
-          CHRONICLE_TEST_DATABASE_URL chronicle_sync_test
-          NAGI_ACTOR_APPS_TEST_DATABASE_URL nagi_actor_apps_test
-          NAGI_ADVENT_TEST_DATABASE_URL nagi_advent_test
-          NAGI_ANNOUNCEMENT_TEST_DATABASE_URL nagi_announcement_test
-          NAGI_CARD_NEWS_TEST_DATABASE_URL nagi_card_news_test
-          NAGI_DRAFT_TEST_DATABASE_URL nagi_draft_test
-          NAGI_EMOJI_TEST_DATABASE_URL nagi_emoji_test
-          NAGI_EMOJI_COMMENT_TEST_DATABASE_URL nagi_emoji_comment_test
-          NAGI_EMOJI_RECORD_TEST_DATABASE_URL nagi_emoji_record_test
-          NAGI_MOOD_TEST_DATABASE_URL nagi_mood_test
-          NAGI_NOTICE_TEST_DATABASE_URL nagi_notice_test
-          NAGI_PROFILE_TEST_DATABASE_URL nagi_profile_test
-          NAGI_PUSH_TEST_DATABASE_URL nagi_push_test
-          NAGI_RECOMMENDED_TEST_DATABASE_URL nagi_recommended_test
-          NAGI_REGISTRATION_TEST_DATABASE_URL nagi_registration_test
-          NAGI_REPLY_GATE_TEST_DATABASE_URL nagi_reply_gate_test
-          NAGI_REPORT_TEST_DATABASE_URL nagi_report_test
-          NAGI_SEASONAL_TEST_DATABASE_URL nagi_seasonal_test
-          ZENKATSU_TEST_DATABASE_URL zenkatsu_test
-          DATABASES
-      - name: Apply schema for tests that require it
-        run: |
-          for test_url in "$BOT_MEMORY_TEST_DATABASE_URL" "$NAGI_RECOMMENDED_TEST_DATABASE_URL" "$NAGI_REPLY_GATE_TEST_DATABASE_URL" "$NAGI_REGISTRATION_TEST_DATABASE_URL" "$NAGI_EMOJI_COMMENT_TEST_DATABASE_URL" "$NAGI_EMOJI_RECORD_TEST_DATABASE_URL"; do
-            DATABASE_URL="$test_url" pnpm --filter @bsky-affirmative-bot/database drizzle:push
-          done
+        run: .github/scripts/ci-test-databases.sh
+      - name: FFmpeg と Noto フォントの導入を待つ
+        run: .github/scripts/ci-apt.sh wait
       - name: Run workspace tests
-        # Some test suites in different packages recreate tables in the same test database.
-        run: pnpm -r --workspace-concurrency=1 --no-bail test
-      - name: Run embedding evaluation tests
-        if: ${{ !cancelled() }}
-        run: pnpm test:embedding
-      - name: Run subscriber CLI tests
-        if: ${{ !cancelled() }}
-        run: pnpm test:subscriber
-      - name: Run SearXNG deployment script tests
-        if: ${{ !cancelled() }}
-        run: python3 scripts/test/deploySearxng.test.py
-      - name: Run deploy notification and fail-fast tests
-        if: ${{ !cancelled() }}
-        run: python3 scripts/test/deployNotify.test.py
-      - name: Run Nagi PDS operation script tests
-        if: ${{ !cancelled() }}
-        run: python3 scripts/test/nagiPds.test.py
+        env:
+          TEST_ARGS: ${{ matrix.test }}
+          TEST_SHARD: ${{ matrix.shard }}
+        # shellcheck disable=SC2086
+        run: pnpm $TEST_ARGS --workspace-concurrency=1 --no-bail test

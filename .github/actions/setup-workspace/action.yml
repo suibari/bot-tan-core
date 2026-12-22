@@ -1,0 +1,39 @@
+name: ワークスペースの準備
+description: pnpm と Node を用意し、依存を入れて、指定したパッケージだけをビルドする
+inputs:
+  build-args:
+    description: pnpm build に渡す filter（空なら全パッケージをビルドする）
+    required: false
+    default: ''
+  apt:
+    description: FFmpeg と Noto フォントの導入をバックグラウンドで始める（待つのは ci-apt.sh wait）
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: FFmpeg と Noto フォントの導入を裏で始める
+      if: ${{ inputs.apt == 'true' }}
+      shell: bash
+      run: .github/scripts/ci-apt.sh start
+    - uses: pnpm/action-setup@v6
+      with:
+        version: 11.5.0
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '22'
+        cache: pnpm
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    - name: ビルド
+      shell: bash
+      env:
+        BUILD_ARGS: ${{ inputs.build-args }}
+      run: |
+        if [ -z "$BUILD_ARGS" ]; then
+          pnpm build
+        else
+          # 例: --filter nagi-appview^...（依存だけ）。word splitting で filter ごとに分ける。
+          # shellcheck disable=SC2086
+          pnpm $BUILD_ARGS build
+        fi
