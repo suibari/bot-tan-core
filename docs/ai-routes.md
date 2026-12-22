@@ -43,10 +43,18 @@ YouTube検索を必須にせず、日次枠を定期ポスト用に残す。出�
 
 - **iTunes のジャンル別ランキング**（旧RSS `itunes.apple.com/{jp,us}/rss/topsongs/.../genre=<id>/json`）。
   鮮度を担う。日本語は日本のストア、英語は米国のストア。対応表は `ITUNES_GENRE_IDS`。
-- **実績プール**（`affirmative_bot.bot_known_songs`、botたんが覚えている曲）。公開した選曲に
+- **実績プール**（`affirmative_bot.bot_known_songs`、botたんが覚えている曲）。確定した選曲に
   Ollama でムード・ジャンル・歌唱言語のタグを付けたもの。`pnpm known-songs:tag` で
-  `bot_song_selections` から足してタグを付ける（下記）。iTunes に対応ジャンルが無いタグ
+  `bot_song_selections` の `status = 'published'` の行を曲ごとに集計する（下記）。
+  定期ポストと Bluesky DJ に加え、本人限定の Nagi ラジオも放送枠を確定すると選曲がこの状態になる。
+  本人が放送を公開・引用したかどうかにかかわらず、タグ付け後は別の利用者の選曲にも使う。
+  iTunes に対応ジャンルが無いタグ
   （vocaloid・city pop・idol・visual kei・shibuya-kei）は実績プールだけで扱う。
+
+実績プールには曲キー・曲名・歌手名・曲ごとの選曲回数と最終選曲時刻を保存し、曲名・歌手名からタグを付ける。
+候補の絞り込みや順位付けにはタグや選曲回数を使う。元の投稿本文、利用者の DID、放送枠への参照、DJ コメント、
+本人の放送履歴は実績プールに取り込まない。ラジオの現在枠と履歴を取得する API は service auth で認証した
+本人の放送だけを返す。本人が個別の回を公開・引用する機能では、その回の曲や DJ コメントを表示できる。
 
 占いのラッキー曲も iTunes のジャンル別ランキングから選ぶ。
 
@@ -58,7 +66,7 @@ YouTube検索を必須にせず、日次枠を定期ポスト用に残す。出�
 実績プールのタグ付け:
 
 ```sh
-# 書き込まない。公開済みの選曲を読み、タグを JSON に書き出す（評価用）
+# DB には書き込まない。確定済みの選曲を読み、タグを JSON に書き出す（評価用）
 pnpm known-songs:tag --out=tmp/known-songs.json
 # bot_song_selections から実績プールへ足し、未タグの行に付ける（本番はこちら）
 pnpm known-songs:tag --apply
