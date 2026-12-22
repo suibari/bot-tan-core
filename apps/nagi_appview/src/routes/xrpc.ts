@@ -132,6 +132,7 @@ import {
   putBookmarkFolder,
 } from "../queries/bookmarks.js";
 import { createReport, getReactionSenders } from "../queries/reports.js";
+import { getEmojiComments, getEmojiExplanationHistory } from "../queries/emojiComments.js";
 import { reportEmojiExplanation } from "../services/emojiExplanationReports.js";
 import { getEmojiCard } from "../services/emojiCard.js";
 import { getAnnouncementReactions, parseAnnouncementUris } from "../queries/announcements.js";
@@ -806,6 +807,38 @@ xrpc.get(
     }
   },
 );
+// えもじずかんのコメント（#386、docs/emoji-explanation-records.md 7.3節）。認証は任意で、認証した閲覧者には
+// ミュートした人のコメントを除いて返すので、その応答は共有キャッシュに載せない。書いた直後に見えるよう、
+// 未認証の共有キャッシュも短くする。
+xrpc.get(
+  `/${NAGI.getEmojiComments}`,
+  optionalServiceAuth(NAGI.getEmojiComments),
+  async (req, res, next) => {
+    try {
+      const result = await getEmojiComments({
+        uri: req.query.uri,
+        limit: req.query.limit,
+        cursor: req.query.cursor,
+        ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+      });
+      res
+        .set("Cache-Control", req.viewerDid ? "private, no-store" : "public, max-age=30")
+        .json(result);
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 区切りから開く前の解説（#386）。閲覧者に依らないので認証は不要。運営の取り下げが早く効くよう短めにする。
+xrpc.get(`/${NAGI.getEmojiExplanationHistory}`, async (req, res, next) => {
+  try {
+    res
+      .set("Cache-Control", "public, max-age=60")
+      .json(await getEmojiExplanationHistory(req.query.uri, req.query.cid));
+  } catch (e) {
+    next(e);
+  }
+});
 // えもじずかん（nagi_client #481）。新着とよく使われている絵文字。並びを混ぜるので、共有キャッシュは短くする。
 xrpc.get(
   `/${NAGI.getEmojiGuide}`,

@@ -1,0 +1,103 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getEmojiComments",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "えもじずかんのコメントを、書かれた順（古い順）に返す。コメントは解説の版ではなく絵文字そのものに付くので、解説が作り直されても残る。解説が作り直された時点には「解説が更新されました」の区切り（#explanationUpdate）を挟む。その絵文字に今公開している解説が無いときは何も返さない。件数・順位は返さない。認証は任意で、認証した閲覧者にはミュートした人のコメントを除いて返す。",
+      "parameters": {
+        "type": "params",
+        "required": ["uri"],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "絵文字の URI（blue.moji.collection.item）。"
+          },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 },
+          "cursor": { "type": "string" }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["items"],
+          "properties": {
+            "items": {
+              "type": "array",
+              "description": "古い順。区切りはコメントとコメントの間と、最後のページの末尾にだけ入る（最初のコメントより前の更新には入れない）。コメントの無い区間で何度も更新されていたら1つにまとめる。",
+              "items": { "type": "union", "refs": ["#commentView", "#explanationUpdate"] }
+            },
+            "cursor": {
+              "type": "string",
+              "description": "続きがあるときだけ付く。"
+            }
+          }
+        }
+      }
+    },
+    "commentView": {
+      "type": "object",
+      "required": ["uri", "cid", "author", "text", "createdAt"],
+      "properties": {
+        "uri": { "type": "string", "format": "at-uri" },
+        "cid": { "type": "string", "format": "cid" },
+        "author": {
+          "type": "unknown",
+          "description": "書いた人。{ did, handle, displayName?, avatar?, isBot? }（ほかの一覧の author と同じ形）。"
+        },
+        "text": { "type": "string", "maxLength": 1500, "maxGraphemes": 150 },
+        "langs": {
+          "type": "array",
+          "maxLength": 3,
+          "items": { "type": "string", "format": "language" },
+          "description": "翻訳の原文言語。訳文は translatePosts にコメントの URI を渡して取る。"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "並びに使う時刻。レコードの createdAt と AppView が受け取った時刻の早いほう（未来の時刻は受け取った時刻になる）。"
+        }
+      }
+    },
+    "explanationUpdate": {
+      "type": "object",
+      "description": "「解説が更新されました」の区切り。ここで置き換わった前の解説の版を、新しい順に並べる。本文は持たず、getEmojiExplanationHistory で開いたときに取る。",
+      "required": ["updatedAt", "replaced"],
+      "properties": {
+        "updatedAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "この区切りの中でいちばん新しい更新（公開）の時刻。"
+        },
+        "replaced": {
+          "type": "array",
+          "minLength": 1,
+          "items": { "type": "ref", "ref": "#replacedExplanation" }
+        }
+      }
+    },
+    "replacedExplanation": {
+      "type": "object",
+      "required": ["cid", "publishedAt", "replacedAt", "withdrawn", "previousImage"],
+      "properties": {
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "前の版の解説レコードの cid。getEmojiExplanationHistory に渡す。"
+        },
+        "publishedAt": { "type": "string", "format": "datetime", "description": "この版を公開した時刻。" },
+        "replacedAt": { "type": "string", "format": "datetime", "description": "次の版に置き換わった時刻。" },
+        "withdrawn": {
+          "type": "boolean",
+          "description": "運営が取り下げた版。本文は返さないので、開けずに「運営が取り下げた解説です」とだけ出す。"
+        },
+        "previousImage": {
+          "type": "boolean",
+          "description": "今と違う画像について書いた版（画像の差し替え前の解説）。"
+        }
+      }
+    }
+  }
+}
