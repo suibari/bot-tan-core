@@ -21,6 +21,13 @@ nagi-lexicon の `NAGI_FEATURE_SWITCHES` のキーと同じ文字列。CHECK 制
 | `setBotFeatureEnabled(did, feature, enabled)` | 本人の設定（Nagi の putPreferences）からだけ呼ぶ |
 | `deleteNagiBotFeatureSwitches(did, tx)` | 退会（`deleteAccountData`）。動画選出は残す |
 
+## Spaces へ移した人（#421）
+
+非公開データと設定を本人の space へ移した人は、`com.suibari.nagi.private.featureSwitch`（1スイッチ1レコード）が正本で、
+この表は同期コピー。判定は変わらず表を見る。取り込みは切り替わったスイッチだけを `services/featureSwitches.ts` の書き込みに通す。
+移した人からの ON は 409（space へ書いてもらう）、OFF は同期の失敗に備えて受け付ける。詳しくは
+[atproto-spaces-migration.md](atproto-spaces-migration.md) 2.5。
+
 ## 設定の受け渡し
 
 Nagi は `getPreferences` / `putPreferences` の `featureSwitches`（#407 と同じ口）。キーは

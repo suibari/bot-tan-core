@@ -74,7 +74,8 @@ export async function pausedActivityAnalysisDids(dids: readonly string[]): Promi
  * 切り替える。すでにその状態なら何もしない。変わったら true。
  * 止める・再開するは本人の設定（putPreferences）からだけ呼ぶ。
  *
- * 期間は束ねない。止めるたびに1行で、件数の上限も置かない（台帳259 はオーナー判断で、Nagi の
+ * 期間は束ねない。止めるたびに1行で、件数の上限も置かない。space から取り込む期間（replaceActivityAnalysisPauses）は
+ * 本人が何件でも書けるので、取り込み側で normalizeActivityAnalysisPauses を通す（#421）。（台帳259 はオーナー判断で、Nagi の
  * 利用登録が無い DID を featureSwitches.ts で弾くことで閉じた。登録者本人の行が増えるのは受け入れる）。
  */
 export async function setActivityAnalysisEnabled(
@@ -119,5 +120,95 @@ export async function setActivityAnalysisEnabled(
       .onConflictDoNothing()
       .returning({ did: pauses.did });
     return inserted.length > 0;
+  });
+}
+
+/** 止めていた期間。endedAt が null なら今も止めている。 */
+export type ActivityAnalysisPausePeriod = { startedAt: Date; endedAt: Date | null };
+
+/**
+ * 本人の space から取り込む停止期間の上限（#421）。ほかの非公開データ（非公開リスト200人・下書き30など）と同じく、
+ * 本人が space に何件でも書けるので取り込みで上限を設ける。超えた分は落とさずに、古い側から1つに束ねる
+ * （normalizeActivityAnalysisPauses）。
+ */
+export const ACTIVITY_ANALYSIS_PAUSE_LIMIT = 100;
+
+/**
+ * 停止期間を整える。重なる・隣り合う期間は1つにまとめ、上限を超えたら古い側から1つに束ねる。
+ *
+ * 束ねると、そのあいだの止めていなかった時間も止めていた扱いになる。材料が減る方向にだけ倒れるので、
+ * 止めていた期間の投稿が解析の材料に戻ることはない（黙って落とすと戻る）。束ねた期間の数は
+ * bundled として返し、本人に見せる。
+ *
+ * 結果は開始の古い順で、終わっていない期間は最後の1つだけになる（一意索引 nagi_activity_analysis_pauses_open_idx）。
+ */
+export function normalizeActivityAnalysisPauses(
+  periods: readonly ActivityAnalysisPausePeriod[],
+  limit: number = ACTIVITY_ANALYSIS_PAUSE_LIMIT,
+): { periods: ActivityAnalysisPausePeriod[]; bundled: number } {
+  const end = (period: ActivityAnalysisPausePeriod) => period.endedAt?.getTime() ?? Number.POSITIVE_INFINITY;
+  const sorted = periods
+    .filter((period) => period.endedAt === null || period.endedAt.getTime() >= period.startedAt.getTime())
+    .map((period) => ({ startedAt: new Date(period.startedAt), endedAt: period.endedAt && new Date(period.endedAt) }))
+    .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime());
+  const merged: ActivityAnalysisPausePeriod[] = [];
+  for (const period of sorted) {
+    const last = merged.at(-1);
+    if (last && period.startedAt.getTime() <= end(last)) {
+      if (end(period) > end(last)) last.endedAt = period.endedAt;
+      continue;
+    }
+    merged.push(period);
+  }
+  if (merged.length <= limit) return { periods: merged, bundled: 0 };
+  const count = merged.length - limit + 1;
+  const oldest = merged.slice(0, count);
+  const bundle = { startedAt: oldest[0]!.startedAt, endedAt: oldest.at(-1)!.endedAt };
+  return { periods: [bundle, ...merged.slice(count)], bundled: count };
+}
+
+/** 1人ぶんの停止期間（開始の古い順）。 */
+export async function listActivityAnalysisPauses(did: string): Promise<ActivityAnalysisPausePeriod[]> {
+  return db
+    .select({ startedAt: pauses.startedAt, endedAt: pauses.endedAt })
+    .from(pauses)
+    .where(eq(pauses.did, did))
+    .orderBy(pauses.startedAt);
+}
+
+const samePeriods = (a: readonly ActivityAnalysisPausePeriod[], b: readonly ActivityAnalysisPausePeriod[]) =>
+  a.length === b.length &&
+  a.every(
+    (period, index) =>
+      period.startedAt.getTime() === b[index]!.startedAt.getTime() &&
+      (period.endedAt?.getTime() ?? null) === (b[index]!.endedAt?.getTime() ?? null),
+  );
+
+/**
+ * 停止期間を、本人の space から取り込んだもの（normalizeActivityAnalysisPauses 済み）で置き換える（#421）。
+ * 正本が space の人の取り込みからだけ呼ぶ。本人が space で期間を消す・縮めたときも、そのとおりにする。
+ * 同じなら何もしない。いま止めているかの前後を返すので、呼び出し側は止めたときの後始末に使う。
+ */
+export async function replaceActivityAnalysisPauses(
+  did: string,
+  periods: readonly ActivityAnalysisPausePeriod[],
+): Promise<{ changed: boolean; wasPaused: boolean; isPaused: boolean }> {
+  return db.transaction(async (tx) => {
+    // setActivityAnalysisEnabled と同じロック。設定画面からの切り替えと重ならないようにする。
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`activity_analysis:${did}`}))`);
+    const current = await tx
+      .select({ startedAt: pauses.startedAt, endedAt: pauses.endedAt })
+      .from(pauses)
+      .where(eq(pauses.did, did))
+      .orderBy(pauses.startedAt);
+    const wasPaused = current.some((period) => period.endedAt === null);
+    const isPaused = periods.some((period) => period.endedAt === null);
+    if (samePeriods(current, periods)) return { changed: false, wasPaused, isPaused };
+    await tx.delete(pauses).where(eq(pauses.did, did));
+    if (periods.length)
+      await tx.insert(pauses).values(
+        periods.map((period) => ({ did, startedAt: period.startedAt, endedAt: period.endedAt })),
+      );
+    return { changed: true, wasPaused, isPaused };
   });
 }

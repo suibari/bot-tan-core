@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import express from "express";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 
 const testUrl = process.env.NAGI_DRAFT_TEST_DATABASE_URL;
@@ -11,6 +10,7 @@ if (testUrl) {
   process.env.DATABASE_URL = testUrl;
 } else process.env.DATABASE_URL = "postgres://user:pass@localhost:5432/nagi_draft_test";
 const { client } = await import("@bsky-affirmative-bot/database");
+const { createPrivateSpaceTables } = await import("./privateSpaceTables.js");
 const { putDraft, getDraft, getDrafts, deleteDraft } = await import("../src/queries/drafts.js");
 
 before(async () => {
@@ -21,13 +21,7 @@ before(async () => {
     created_at timestamptz not null, updated_at timestamptz not null
   )`;
   // putDraft は書き込み前に非公開データの保存先（space へ移った人か）を確かめる。
-  await client`drop table if exists nagi.private_spaces`;
-  await client.unsafe(
-    readFileSync(
-      new URL("../../../packages/database/drizzle/0108_nagi_private_spaces.sql", import.meta.url),
-      "utf8",
-    ),
-  );
+  await createPrivateSpaceTables(client);
 });
 after(() => client.end());
 

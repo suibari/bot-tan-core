@@ -30,6 +30,13 @@ export const storageMode = (row: StorageRow | undefined): PrivateStorageMode =>
   (row?.storage as PrivateStorageMode | undefined) ?? "appview";
 
 /**
+ * botたんの自動機能の ON/OFF とアクティビティ解析の停止期間（featureSwitches）の正本が space か（#421）。
+ * 保存先が space でも、設定を移し終える（照合が一致する）までは AppView の表が正本。
+ */
+export const settingsInSpace = (row: StorageRow | undefined): boolean =>
+  storageMode(row) === "space" && row?.settingsMovedAt != null;
+
+/**
  * 従来の書き込み API が受け付けてよいか。appview 以外なら投げる。
  *
  * - migrating: 423。移行が終わるか戻すまで待ってもらう（クライアントは書き込みを保留する）。

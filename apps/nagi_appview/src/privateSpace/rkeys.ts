@@ -29,6 +29,10 @@ export const bookmarkRkey = (subjectUri: string) =>
 export const reactionRkey = (subjectUri: string, emojiKey: string) =>
   digest("reaction", `${subjectUri}\u0000${emojiKey}`);
 
+/** 停止期間（#421）。同じ開始の期間は同じレコードになる。開始はミリ秒までの ISO 8601。 */
+export const activityAnalysisPauseRkey = (startedAt: Date) =>
+  digest("activityAnalysisPause", startedAt.toISOString());
+
 /** 1人1件の設定レコード。 */
 export const SELF_RKEY = "self";
 

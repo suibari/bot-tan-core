@@ -11,13 +11,16 @@ import { ApiError } from "../middleware/errors.js";
 import { applySpaceSnapshot } from "./apply.js";
 import { lexToJson } from "@atproto/lex-json";
 import { diffSnapshots, isSameSnapshot } from "./compare.js";
-import { loadPrivateStorage, storageMode, type StorageRow } from "./guard.js";
+import { loadPrivateStorage, settingsInSpace, storageMode, type StorageRow } from "./guard.js";
 import {
   InvalidPrivateRecord,
+  isPrivateSettingsRecord,
   parsePrivateSpaceRecord,
+  toPrivateSettingsRecords,
   toPrivateSpaceRecords,
   type ParsedPrivateRecord,
 } from "./records.js";
+import { applySpaceSettings } from "./settings.js";
 import { applySpaceReactions, type SpaceReaction } from "./reactions.js";
 import { forgetSpaceSession, getSpaceSession, setSpaceSession } from "./sessions.js";
 import {
@@ -29,7 +32,7 @@ import {
   SpaceRequestError,
   type SpaceNotify,
 } from "./spaceClient.js";
-import { loadPrivateRows, statusView } from "./storage.js";
+import { loadPrivateRows, loadSettingsRows, SETTINGS_IN_APPVIEW, statusView } from "./storage.js";
 
 /**
  * 本人の space から AppView のコピーへの取り込み。docs/atproto-spaces-migration.md 3.3 / 3.4。
@@ -150,7 +153,9 @@ async function syncLocked(did: string): Promise<SyncOutcome> {
   }
   try {
     const latest = await fetchLatestCommit(session.target, session.credential);
-    if ((latest?.rev ?? null) === row.syncedRev) {
+    // 受け付けた OFF（#421）が残っている間は、rev が同じでも読み直して解消できるか確かめる。
+    const pendingOffs = settingsInSpace(row) && Object.keys(row.pendingFeatureOffs ?? {}).length > 0;
+    if ((latest?.rev ?? null) === row.syncedRev && !pendingOffs) {
       await db
         .update(nagiPrivateSpaces)
         .set({ dirtyAt: null, syncedAt: new Date(), lastError: null })
@@ -164,6 +169,9 @@ async function syncLocked(did: string): Promise<SyncOutcome> {
     const result =
       scope === "all" ? await applySpaceSnapshot(row, parsed) : { applied: 0, skipped: 0 };
     if (!result) return "not_space";
+    // 設定（#421）は、設定も space へ移し終えた人だけ取り込む。移し終えていない人の space には
+    // 設定のレコードが無い（か古い）ので、読むと AppView の表で止めている機能が ON に戻ってしまう。
+    if (scope === "all" && settingsInSpace(row)) await applySpaceSettings(row, parsed);
     await applySpaceReactions(did, reactions);
     await db
       .update(nagiPrivateSpaces)
@@ -210,7 +218,11 @@ export async function syncPrivateSpace(
 export async function completePrivateSpaceMigration(
   did: string,
   delegationToken: unknown,
+  scope: unknown = "all",
 ): Promise<CompletePrivateSpaceMigrationView> {
+  if (scope === "settings") return completeSettingsMigration(did, delegationToken);
+  if (scope !== "all" && scope !== undefined)
+    throw new ApiError(400, "invalid_request", "Invalid scope");
   return withPrivateSpaceLock(did, async () => {
     if (storageMode(await loadPrivateStorage(did)) !== "migrating")
       throw new ApiError(409, "not_migrating", "Begin the migration first");
@@ -251,10 +263,71 @@ export async function completePrivateSpaceMigration(
         dirtyAt: null,
         lastError: null,
         skippedRecords: 0,
+        // 照合には設定（#421）も入っているので、設定の正本も一緒に space へ切り替える。
+        ...SETTINGS_IN_APPVIEW,
+        settingsMovedAt: new Date(),
       })
       .where(and(eq(nagiPrivateSpaces.did, did), eq(nagiPrivateSpaces.storage, "migrating")))
       .returning();
     return { ...statusView(updated ?? (await loadPrivateStorage(did))), mismatched: 0 };
+  });
+}
+
+/**
+ * 移行済みの人の、設定（#421）だけの移行の仕上げ。クライアントが AppView の表を書き出して space へ書いた後に呼ぶ。
+ * space の設定を読み戻して表と照合し、一致すれば設定の正本を space へ切り替え、そのまま取り込む。
+ *
+ * 表の書き込み（putFeatureSwitches）は同じ鍵で直列になるので、照合してから切り替えるまでの間に止めた分が
+ * space に無いまま切り替わることはない。照合の前に変わっていれば食い違いになり、書き直してもらう。
+ */
+async function completeSettingsMigration(
+  did: string,
+  delegationToken: unknown,
+): Promise<CompletePrivateSpaceMigrationView> {
+  return withPrivateSpaceLock(did, async () => {
+    const row = await loadPrivateStorage(did);
+    if (storageMode(row) !== "space" || settingsInSpace(row))
+      throw new ApiError(409, "not_migrating", "Settings are not waiting to move");
+    await handOff(did, delegationToken);
+    const session = getSpaceSession(did);
+    if (!session)
+      throw new ApiError(400, "space_authorization_failed", "Space credential expired");
+    let fetched;
+    try {
+      fetched = await fetchRepo(session.target, session.credential);
+    } catch (error) {
+      await recordError(did, error);
+      throw new ApiError(502, "upstream_unavailable", describe(error));
+    }
+    const fromSpace = parseAll(did, fetched.records);
+    const expected = parseAll(
+      did,
+      toPrivateSettingsRecords(await loadSettingsRows(did)).map(
+        (write) =>
+          ({ collection: write.collection, rkey: write.rkey, record: write.value }) as unknown as VerifiedRecord,
+      ),
+    );
+    const diff = diffSnapshots(
+      expected.parsed.filter(isPrivateSettingsRecord),
+      fromSpace.parsed.filter(isPrivateSettingsRecord),
+    );
+    if (!isSameSnapshot(diff)) {
+      await db
+        .update(nagiPrivateSpaces)
+        .set({ lastError: `settings mismatch: ${JSON.stringify(diff).slice(0, 400)}` })
+        .where(eq(nagiPrivateSpaces.did, did));
+      return {
+        ...statusView(await loadPrivateStorage(did)),
+        mismatched: diff.missing.length + diff.extra.length + diff.changed.length,
+      };
+    }
+    await db
+      .update(nagiPrivateSpaces)
+      .set({ ...SETTINGS_IN_APPVIEW, settingsMovedAt: new Date(), lastError: null })
+      .where(and(eq(nagiPrivateSpaces.did, did), eq(nagiPrivateSpaces.storage, "space")));
+    // 書いた分で rev が進んでいるので、ここで取り込んでおく（停止期間の整理と束ねた数もここで決まる）。
+    await syncLocked(did);
+    return { ...statusView(await loadPrivateStorage(did)), mismatched: 0 };
   });
 }
 
@@ -311,6 +384,7 @@ export async function handleSpaceNotice(
           syncedRev: null,
           dirtyAt: null,
           lastError: "space deleted",
+          ...SETTINGS_IN_APPVIEW,
         })
         .where(eq(nagiPrivateSpaces.did, row.did));
     });

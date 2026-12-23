@@ -260,6 +260,7 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 - 表示（称号・関心タグ・おすすめ理由・ふりかえり）は止めているあいだ出さない。
 - Bluesky の日記（`is_diary`）は止めない。面の決め方は `decideDiarySurface` の1か所。
 - 記録を消すのは退会（`deleteAccountData`）のときだけ。途中削除の口を足さない。
+- 非公開データと設定を本人の space へ移した人は、space の停止期間が正本で、表は同期コピー（#421、下の「設定の Spaces 同期」）。
 
 ## botたんの自動機能の ON/OFF（#405）
 
@@ -273,6 +274,20 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 - 自動リアクションは `reactAfterBotPost` の1か所で見る（ようこそ・ゼンカツ総評後も同じ）。別の入口を足さない。
 - 動画選出は DID 単位で Nagi・Bluesky の両方に効く。候補の SQL は bot-tan-youtuber にある（表名と値を変えるなら両方）。
 - 退会（`deleteAccountData`）では Nagi だけの機能の行を消し、動画選出は残す。
+
+### 設定の Spaces 同期（#421）
+
+非公開データと設定を本人の space へ移した人（`nagi.private_spaces.settings_moved_at` がある人）は、
+`com.suibari.nagi.private.featureSwitch`（1スイッチ1レコード）と `com.suibari.nagi.private.activityAnalysisPause`
+（1期間1レコード）が正本で、`feature_opt_outs`・`activity_analysis_pauses` は同期コピー。bot 側の判定は今までどおり表を見る
+（[docs/atproto-spaces-migration.md](docs/atproto-spaces-migration.md) 2.5）。
+
+- 取り込み（`privateSpace/settings.ts`）は表を丸ごと置き換えない。切り替わったスイッチだけを `services/featureSwitches.ts` の
+  書き込みに通す（名刺を隠す・作り直す、引き継ぎを取り消すなどの後始末を二重にも漏れにもしない）。スイッチの書き込みを足すときもここを通す。
+- 設定を移し終えていない人（`settings_moved_at` が null）の space の設定は読まない。読むと AppView で止めている機能が ON に戻る。
+- 停止期間は重なり・隣り合いをまとめ、100期間を超えたら古い側から1つに束ねる。黙って落とさない（止めていた期間の投稿が材料に戻る）。
+- 移した人からの ON は 409、OFF は受け付けて `pending_feature_offs` に残し、space に新しい記録が入るまで止めた状態を優先する。
+- 名刺の候補・解析結果などサーバーが作るものは space へ移さない。
 
 ## 名刺の公開（#406）
 

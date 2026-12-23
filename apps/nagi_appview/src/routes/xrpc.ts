@@ -2311,7 +2311,13 @@ xrpc.post(
     try {
       res
         .set("Cache-Control", "private, no-store")
-        .json(await completePrivateSpaceMigration(req.viewerDid!, req.body?.delegationToken));
+        .json(
+          await completePrivateSpaceMigration(
+            req.viewerDid!,
+            req.body?.delegationToken,
+            req.body?.scope ?? "all",
+          ),
+        );
     } catch (e) {
       next(e);
     }
@@ -2341,7 +2347,7 @@ xrpc.get(
     try {
       res
         .set("Cache-Control", "private, no-store")
-        .json(await exportPrivateData(req.viewerDid!));
+        .json(await exportPrivateData(req.viewerDid!, req.query.scope ?? "all"));
     } catch (e) {
       next(e);
     }

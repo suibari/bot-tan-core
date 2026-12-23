@@ -70,6 +70,7 @@ import {
 } from "../services/notificationPreferences.js";
 import { refreshBlueskyPushRecipient } from "../services/blueskyPush.js";
 import {
+  assertFeatureSwitchesWritable,
   getFeatureSwitches,
   parseFeatureSwitches,
   putFeatureSwitches,
@@ -754,6 +755,8 @@ export async function putPreferences(
   // space へ移った（移行中の）人からは、space へ移る項目を受け付けない。
   // 一部だけ書いて残りを弾くと端末ごとに結果が食い違うので、書き込みを始める前に丸ごと止める。
   await assertPreferencesWritable(did, input);
+  // 設定を space へ移した人（#421）は、ON にするのを space への書き込みだけで受け付ける。
+  await assertFeatureSwitchesWritable(did, featureSwitches);
 
   // 生年月日は他の設定と違って上書きできない。2度目以降は declareBirthDate が 409。
   if (input.birthDate !== undefined)

@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "移行の仕上げ。space に書いた内容を読み戻して AppView の行と照合し、一致すれば正本を space へ切り替える。食い違えば移行中のまま mismatched に件数を返す。",
+      "description": "移行の仕上げ。space に書いた内容を読み戻して AppView の行と照合し、一致すれば正本を space へ切り替える。食い違えば移行中のまま mismatched に件数を返す。scope が settings のときは、移行済みの人の botたんの自動機能の設定だけを照合し、一致すれば設定の正本を space へ切り替える。",
       "input": {
         "encoding": "application/json",
         "schema": {
@@ -17,6 +17,14 @@
               "type": "string",
               "maxLength": 8192,
               "description": "本人の PDS の com.atproto.space.getDelegationToken で取った token（1回限り・60秒）。AppView はこれを space credential に換える。"
+            },
+            "scope": {
+              "type": "string",
+              "knownValues": [
+                "all",
+                "settings"
+              ],
+              "description": "省略は all（移行中の全データ）。settings は保存先が space で、設定をまだ移していない人だけ。"
             }
           }
         }
@@ -79,6 +87,27 @@
         "mismatched": {
           "type": "integer",
           "minimum": 0
+        },
+        "settingsStorage": {
+          "type": "string",
+          "knownValues": [
+            "appview",
+            "space"
+          ],
+          "description": "botたんの自動機能の ON/OFF とアクティビティ解析の停止期間の正本。storage が space でも、設定を space へ移し終えるまでは appview。"
+        },
+        "pendingFeatureOffs": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "com.suibari.nagi.getPrivateSpaceStatus#pendingFeatureOff"
+          },
+          "description": "space への書き込みに失敗したときに AppView が受け付けた OFF。space に反映されるまで、止めた状態を優先する。"
+        },
+        "bundledPausePeriods": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "停止期間が100を超えたため、古い側から1つに束ねた期間の数。0 なら束ねていない。"
         }
       }
     }
