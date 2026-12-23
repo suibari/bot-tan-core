@@ -68,10 +68,21 @@ after(() => client.end());
 
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.actors, nagi.registrations, nagi.actor_apps, nagi.indexer_requests, nagi.posts, nagi.operator_actions`;
+  await client`truncate nagi.actors, nagi.registrations, nagi.actor_apps, nagi.indexer_requests, nagi.posts, nagi.reactions, nagi.operator_actions`;
   await client`insert into nagi.actors (did, handle, pds_url, status) values (${ALICE}, 'alice.test', 'https://pds.test', 'active')`;
   await client`insert into nagi.registrations (did, registered_at, terms_version) values (${ALICE}, now(), 'test')`;
+  // 定期の巡回は直近に活動した人だけを見る（#411）。ALICE は NOW に活動していることにする。
+  await react(ALICE, NOW);
 });
+
+let reactionSeq = 0;
+/** did が at にリアクションした（取り込みも同時刻）。indexedAt を変えれば取り込みだけずらせる。 */
+const react = async (did: string, at: Date, indexedAt: Date = at) => {
+  const n = reactionSeq++;
+  await client`insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_key, created_at, indexed_at)
+    values (${`at://${did}/com.suibari.nagi.reaction/${n}`}, 'cid', ${did}, ${`at://did:plc:other/p/${n}`},
+      '👍', '👍', ${at.toISOString()}, ${indexedAt.toISOString()})`;
+};
 
 const diary = async (
   rkey: string,
@@ -156,6 +167,7 @@ test("判定は登録済みの人だけを対象に保存し、読めなけれ�
   assert.deepEqual(await ids(ALICE, muchLater), ["attrpg"]);
 
   // 読めて何も無ければ消える。
+  await react(ALICE, muchLater);
   await actorAppsTick(muchLater, async () => found({}));
   assert.deepEqual(await ids(ALICE, NOW), []);
 });
@@ -333,6 +345,7 @@ test("ほかの開発元のアプリは、選ぶまで本人の設定にだけ�
 
   // 判定し直しても選択は残り、使わなくなったアプリは設定にだけ残る。
   const later = new Date(NOW.getTime() + 100 * 86_400_000);
+  await react(ALICE, later);
   await actorAppsTick(later, async () => found({}));
   assert.deepEqual(await ids(ALICE, later), []);
   assert.deepEqual(await optional(later), [["tangled", true]]);
@@ -373,10 +386,100 @@ test("姉妹アプリは既定で出し、1つずつ止めて戻せる", { skip 
 
   // 判定し直しても止めたまま。使わなくなっても、止めたものだけは設定に残す。
   const later = new Date(NOW.getTime() + 100 * 86_400_000);
+  await react(ALICE, later);
   await actorAppsTick(later, async () => found({}));
   assert.deepEqual(await choices(later), [["trilinesat", false], ["meyasuat", false]]);
 
   await putProfileAppChoice(ALICE, { id: "trilinesat", shown: true });
   assert.deepEqual(await ids(ALICE, NOW), ["trilinesat"]);
   assert.deepEqual(await choices(later), [["meyasuat", false]]);
+});
+
+// #411: 定期の巡回は、直近1ヶ月（NAGI_ACTIVITY_WINDOW）に活動した人だけを見る。
+const register = async (did: string) => {
+  await client`insert into nagi.actors (did, handle, pds_url, status) values (${did}, ${did}, 'https://pds.test', 'active')`;
+  await client`insert into nagi.registrations (did, registered_at, terms_version) values (${did}, now(), 'test')`;
+};
+let postSeq = 0;
+const post = async (
+  did: string,
+  createdAt: Date,
+  opts: { indexedAt?: Date; kossori?: boolean; deleted?: boolean } = {},
+) => {
+  const n = postSeq++;
+  await client`insert into nagi.posts (uri, cid, rkey, did, text, kossori, record_created_at, indexed_at, deleted_at)
+    values (${`at://${did}/com.suibari.nagi.post/${n}`}, 'cid', ${String(n)}, ${did}, 'ひとこと', ${opts.kossori ?? false},
+      ${createdAt.toISOString()}, ${(opts.indexedAt ?? createdAt).toISOString()}, ${opts.deleted ? NOW.toISOString() : null})`;
+};
+const at = (days: number) => new Date(NOW.getTime() - days * 86_400_000);
+const dueDids = async (now = NOW) =>
+  (await selectDueActors(now, { limit: 100 })).map(({ did }) => did).sort();
+
+test("直近1ヶ月に投稿もリアクションも無い人は、定期の巡回に出ない", { skip }, async () => {
+  await register("did:plc:dormant");
+  await post("did:plc:dormant", at(40));
+  await react("did:plc:dormant", at(40));
+  await register("did:plc:silent");
+  assert.deepEqual(await dueDids(), [ALICE]);
+  const seen: string[] = [];
+  await actorAppsTick(NOW, async ({ did }) => {
+    seen.push(did);
+    return found({});
+  });
+  assert.deepEqual(seen, [ALICE]);
+});
+
+test("直近1ヶ月の投稿・こっそり投稿・削除済みの投稿・リアクションは、どれも活動として数える", { skip }, async () => {
+  await client`truncate nagi.reactions`;
+  const people = {
+    "did:plc:poster": () => post("did:plc:poster", at(3)),
+    "did:plc:kossori": () => post("did:plc:kossori", at(20), { kossori: true }),
+    "did:plc:deleted": () => post("did:plc:deleted", at(10), { deleted: true }),
+    "did:plc:reactor": () => react("did:plc:reactor", at(1)),
+    "did:plc:edge": () => react("did:plc:edge", at(27)),
+  };
+  for (const [did, act] of Object.entries(people)) {
+    await register(did);
+    await act();
+  }
+  assert.deepEqual(await dueDids(), Object.keys(people).sort());
+});
+
+test("取り込み時刻と作成日時の片方だけが新しい活動では、定期の巡回に出ない", { skip }, async () => {
+  await client`truncate nagi.reactions`;
+  // 照合で最近取り込んだが、書かれたのは2ヶ月前。
+  await post(ALICE, at(60), { indexedAt: at(0) });
+  // createdAt は未来だが、取り込んだのは2ヶ月前。
+  await register("did:plc:future");
+  await post("did:plc:future", at(-30), { indexedAt: at(60) });
+  await register("did:plc:backfilled-reaction");
+  await react("did:plc:backfilled-reaction", at(60), at(0));
+  assert.deepEqual(await dueDids(), []);
+});
+
+test("期間外の人も、プロフィールを開かれたとき（dids 指定）は従来どおり判定する", { skip }, async () => {
+  await register("did:plc:dormant");
+  await react("did:plc:dormant", at(60));
+  assert.deepEqual(
+    (await selectDueActors(NOW, { dids: ["did:plc:dormant"] })).map(({ did }) => did),
+    ["did:plc:dormant"],
+  );
+  await requestAppsCheck("did:plc:dormant", NOW);
+  assert.deepEqual(await requested(), ["did:plc:dormant"]);
+  assert.equal(await requestedAppsTick(() => NOW, async () => found({ ankiat: daysAgo(2) })), 1);
+  assert.deepEqual(await ids("did:plc:dormant", NOW), ["ankiat"]);
+});
+
+test("期間外になっても判定結果は残り、戻って活動すれば古い順にまた巡回に出る", { skip }, async () => {
+  await actorAppsTick(NOW, async () => found({ ankiat: daysAgo(2) }));
+  // 40日後。ALICE の活動は NOW のリアクションだけなので期間外。
+  const later = new Date(NOW.getTime() + 40 * 86_400_000);
+  assert.deepEqual(await dueDids(later), []);
+  assert.equal(await actorAppsTick(later, async () => assert.fail("期間外の人を読んだ")), 0);
+  const [row] = await client`select last_used, checked_at from nagi.actor_apps where did = ${ALICE}`;
+  assert.deepEqual(Object.keys(row.last_used), ["ankiat"]);
+  assert.equal(new Date(row.checked_at).toISOString(), NOW.toISOString());
+  // 見直しの間隔（6時間）は変えていない。戻って活動した直後に、古い判定として拾われる。
+  await react(ALICE, later);
+  assert.deepEqual(await dueDids(later), [ALICE]);
 });

@@ -91,6 +91,7 @@ export * from './replyFreq.js';
 export * from './nagiEmojiModeration.js';
 export * from './moodSprites.js';
 export * from './botWeather.js';
+export * from './nagiActivity.js';
 export { embedSearchQuery, filterRelatedHistory, generateEmbedding, generateEmbeddings, isEmbeddingAvailable, searchQueryPrefix, splitEmbeddingBatches, type EmbeddingRequestOptions } from './ollamaEmbed.js';
 export { createEmbeddingRetryBackoff, type EmbeddingRetryBackoff } from './embeddingRetryBackoff.js';
 export { expandSearchQuery, filterAliases, queryExpansionEnabled, resetQueryExpansionState } from './queryExpansion.js';
