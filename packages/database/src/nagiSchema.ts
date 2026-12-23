@@ -1741,6 +1741,22 @@ export const nagiPrivateSpaces = nagiSchema.table(
     lastError: text("last_error"),
     /** 直近の取り込みで検証に通らず飛ばしたレコード数。 */
     skippedRecords: integer("skipped_records").default(0).notNull(),
+    /**
+     * botたんの自動機能の ON/OFF とアクティビティ解析の停止期間（#421）も space へ移し、照合が一致した時刻。
+     * null のあいだは storage が space でも設定の正本は AppView の表で、取り込みは space の設定を読まない
+     * （段階移行前の人の OFF が、空の space で消えないようにする）。appview に戻すと null に戻す。
+     */
+    settingsMovedAt: timestamp("settings_moved_at", { withTimezone: true }),
+    /**
+     * space への書き込みに失敗したクライアントから AppView が受け付けた OFF（キー → 受け付けた時刻の ISO 文字列）。
+     * space にその時刻以降の記録が入るまで、取り込みは止めた状態を優先する。
+     */
+    pendingFeatureOffs: jsonb("pending_feature_offs")
+      .$type<Record<string, string>>()
+      .default({})
+      .notNull(),
+    /** 直近の取り込みで、停止期間が上限を超えたため古い側から1つに束ねた期間の数。 */
+    bundledPausePeriods: integer("bundled_pause_periods").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

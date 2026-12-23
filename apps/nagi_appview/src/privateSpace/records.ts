@@ -1,4 +1,10 @@
+import {
+  BOT_FEATURE_SWITCHES,
+  type BotFeatureSwitch,
+} from "@bsky-affirmative-bot/database";
 import type {
+  nagiActivityAnalysisPauses,
+  botFeatureOptOuts,
   nagiBookmarkFolders,
   nagiBookmarkPreferences,
   nagiBookmarks,
@@ -46,6 +52,7 @@ import { normalizeMuteSubject } from "../queries/mutes.js";
 import { normalizeTag } from "../queries/tags.js";
 import { parseNotificationPreferences } from "../services/notificationPreferences.js";
 import {
+  activityAnalysisPauseRkey,
   bookmarkRkey,
   listMemberRkey,
   muteRkey,
@@ -82,6 +89,10 @@ export type PrivateRows = {
   emojiFavorites?: Row<typeof nagiEmojiFavorites>;
   tagFavorites?: Row<typeof nagiTagFavorites>;
   feedTabs?: Row<typeof nagiFeedTabs>;
+  /** botたんの自動機能を止めている行（#405・#406）。#421 で space へ移す設定。 */
+  featureOptOuts?: Row<typeof botFeatureOptOuts>[];
+  /** アクティビティ解析を止めていた期間（#407）。#421 で space へ移す設定。 */
+  activityAnalysisPauses?: Row<typeof nagiActivityAnalysisPauses>[];
 };
 
 const iso = (date: Date) => date.toISOString();
@@ -229,8 +240,46 @@ export function toPrivateSpaceRecords(rows: PrivateRows): PrivateSpaceRecordWrit
       }),
     );
   }
+  records.push(...toPrivateSettingsRecords(rows));
   return records;
 }
+
+const isBotFeatureSwitch = (key: string): key is BotFeatureSwitch =>
+  (BOT_FEATURE_SWITCHES as readonly string[]).includes(key);
+
+/**
+ * botたんの自動機能の ON/OFF とアクティビティ解析の停止期間（#421）。移行（toPrivateSpaceRecords）にも、
+ * 移行済みの人が設定だけを後から移すとき（scope: settings）にも使う。
+ *
+ * スイッチは止めているものだけを書く（レコードが無ければ ON）。updatedAt は止めた時刻。
+ */
+export function toPrivateSettingsRecords(
+  rows: Pick<PrivateRows, "featureOptOuts" | "activityAnalysisPauses">,
+): PrivateSpaceRecordWrite[] {
+  const records: PrivateSpaceRecordWrite[] = [];
+  for (const row of rows.featureOptOuts ?? []) {
+    if (!isBotFeatureSwitch(row.feature)) continue;
+    records.push(
+      write(NAGI_PRIVATE.featureSwitch, row.feature, {
+        enabled: false,
+        updatedAt: iso(row.created_at),
+      }),
+    );
+  }
+  for (const row of rows.activityAnalysisPauses ?? []) {
+    records.push(
+      write(NAGI_PRIVATE.activityAnalysisPause, activityAnalysisPauseRkey(row.startedAt), {
+        startedAt: iso(row.startedAt),
+        ...(row.endedAt ? { endedAt: iso(row.endedAt) } : {}),
+      }),
+    );
+  }
+  return records;
+}
+
+/** 設定（#421）のレコードか。移行済みの人の取り込みでは、設定を移し終えるまで読まない。 */
+export const isPrivateSettingsRecord = (record: ParsedPrivateRecord) =>
+  record.kind === "featureSwitch" || record.kind === "activityAnalysisPause";
 
 /** 取り込めないレコード。取り込みワーカーはこれを数えてログに出し、そのレコードだけ飛ばす。 */
 export class InvalidPrivateRecord extends Error {
@@ -289,6 +338,8 @@ export type ParsedPrivateRecord =
   | { kind: "emojiFavorites"; choices: EmojiFavorite[]; updatedAt: Date }
   | { kind: "tagFavorites"; tags: string[]; updatedAt: Date }
   | { kind: "feedTabs"; tabs: FeedTab[]; updatedAt: Date }
+  | { kind: "featureSwitch"; feature: BotFeatureSwitch; enabled: boolean; updatedAt: Date }
+  | { kind: "activityAnalysisPause"; startedAt: Date; endedAt: Date | null }
   | {
       /**
        * 非公開のリアクション。中身の検証（絵文字・Bluemoji の解決）と取り込みは、公開の
@@ -578,6 +629,25 @@ export function parsePrivateSpaceRecord(
         tabs: guard(() => parseFeedTabs(record.tabs)),
         updatedAt: date("updatedAt"),
       };
+    case NAGI_PRIVATE.featureSwitch: {
+      // activityAnalysis は停止期間のレコードで持つので、ここでは受け付けない。
+      if (!isBotFeatureSwitch(rkey)) fail("rkey must be a feature switch");
+      if (typeof record.enabled !== "boolean") fail("enabled must be a boolean");
+      return {
+        kind: "featureSwitch",
+        feature: rkey as BotFeatureSwitch,
+        enabled: record.enabled as boolean,
+        updatedAt: date("updatedAt"),
+      };
+    }
+    case NAGI_PRIVATE.activityAnalysisPause: {
+      // rkey は確かめない。本人が開始を書き換えたレコードを捨てると、止めていた期間が材料に戻るため。
+      // 同じ期間が2レコードに分かれても、取り込みで1つにまとめる（normalizeActivityAnalysisPauses）。
+      const startedAt = date("startedAt");
+      const endedAt = record.endedAt === undefined ? null : date("endedAt");
+      if (endedAt && endedAt.getTime() < startedAt.getTime()) fail("endedAt is before startedAt");
+      return { kind: "activityAnalysisPause", startedAt, endedAt };
+    }
     case NAGI_PRIVATE.reaction: {
       const subject = record.subject as { uri?: unknown; cid?: unknown } | undefined;
       if (

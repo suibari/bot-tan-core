@@ -1939,6 +1939,13 @@ export type PutAdventReadInput = {
 
 /** 本人の非公開データの正本の置き場所。docs/atproto-spaces-migration.md 3.5。 */
 export type PrivateStorageMode = "appview" | "migrating" | "space";
+/**
+ * botたんの自動機能の ON/OFF とアクティビティ解析の停止期間（featureSwitches）の正本（#421）。
+ * storage が space でも、設定を space へ移し終える（照合が一致する）までは appview。
+ */
+export type PrivateSettingsStorage = "appview" | "space";
+/** space への書き込みに失敗したときに AppView が受け付けた OFF。space に反映されるまで止めた状態を優先する。 */
+export type PendingFeatureOff = { feature: NagiFeatureSwitch; at: string };
 export type PrivateSpaceStatusView = {
   /** AppView が移行を受け付けているか（NAGI_PRIVATE_SPACE_ENABLED）。 */
   enabled: boolean;
@@ -1947,12 +1954,20 @@ export type PrivateSpaceStatusView = {
   changedAt?: string;
   /** space から最後に取り込んだ時刻。 */
   syncedAt?: string;
+  /** 設定（featureSwitches）の正本。旧 AppView は返さない（appview として扱う）。 */
+  settingsStorage?: PrivateSettingsStorage;
+  pendingFeatureOffs?: PendingFeatureOff[];
+  /** 停止期間が100を超えたため、古い側から1つに束ねた期間の数。 */
+  bundledPausePeriods?: number;
 };
+/** exportPrivateData / completePrivateSpaceMigration の対象。settings は移行済みの人の設定だけ。 */
+export type PrivateDataScope = "all" | "settings";
 export type SyncPrivateSpaceInput = { delegationToken: string };
 export type CompletePrivateSpaceMigrationView = PrivateSpaceStatusView & {
   /** 照合で食い違ったレコードの数。0 なら space へ切り替わっている。 */
   mismatched: number;
 };
+export type CompletePrivateSpaceMigrationInput = { delegationToken: string; scope?: PrivateDataScope };
 export type BeginPrivateSpaceMigrationInput = { space: string };
 /** space へそのまま applyWrites できる1件。 */
 export type PrivateSpaceRecordWrite = {

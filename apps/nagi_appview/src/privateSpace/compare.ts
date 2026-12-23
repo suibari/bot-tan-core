@@ -19,6 +19,10 @@ export function recordIdentity(record: ParsedPrivateRecord): string {
       return `bookmark:${record.subjectUri}`;
     case "draft":
       return `draft:${record.id}`;
+    case "featureSwitch":
+      return `featureSwitch:${record.feature}`;
+    case "activityAnalysisPause":
+      return `activityAnalysisPause:${record.startedAt.toISOString()}`;
     default:
       return record.kind;
   }

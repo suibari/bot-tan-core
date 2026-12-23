@@ -34,6 +34,7 @@ const status = (code: number) => (error: unknown) =>
 before(async () => {
   if (!testUrl) return;
   await client`create schema if not exists nagi`;
+  await client`create schema if not exists affirmative_bot`;
   await client`drop table if exists nagi.private_spaces, nagi.mutes, nagi.drafts`;
   // 書き出しが読むだけのテーブル。列だけあればよい。
   for (const table of [
@@ -48,6 +49,7 @@ before(async () => {
     database.nagiEmojiFavorites,
     database.nagiTagFavorites,
     database.nagiFeedTabs,
+    database.nagiActivityAnalysisPauses,
   ]) {
     const { name, columns } = getTableConfig(table);
     await client.unsafe(`drop table if exists nagi."${name}"`);
@@ -66,6 +68,15 @@ before(async () => {
       "utf8",
     ),
   );
+  // #421 で足した列（drizzle:push の追加だけ）。
+  await client`alter table nagi.private_spaces
+    add column settings_moved_at timestamptz,
+    add column pending_feature_offs jsonb not null default '{}'::jsonb,
+    add column bundled_pause_periods integer not null default 0`;
+  await client`drop table if exists affirmative_bot.feature_opt_outs`;
+  await client`create table affirmative_bot.feature_opt_outs (
+    did text not null, feature text not null, created_at timestamptz not null default now(),
+    primary key (did, feature))`;
   await client`create table nagi.mutes (
     muter_did text not null, subject_type text not null, subject text not null,
     created_at timestamptz not null default now(),
@@ -76,7 +87,8 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.private_spaces, nagi.mutes, nagi.drafts`;
+  await client`truncate nagi.private_spaces, nagi.mutes, nagi.drafts,
+    nagi.activity_analysis_pauses, affirmative_bot.feature_opt_outs`;
 });
 after(() => client.end());
 

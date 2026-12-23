@@ -50,6 +50,8 @@ lexicon 正本の `bluesky-social/atproto` `permissioned-data` ブランチ（`l
 | `emoji_favorites` | 69 | `com.suibari.nagi.private.emojiFavorites` | `self` |
 | `tag_favorites` | 2 | `com.suibari.nagi.private.tagFavorites` | `self` |
 | `feed_tabs` | 11 | `com.suibari.nagi.private.feedTabs` | `self` |
+| `affirmative_bot.feature_opt_outs`（#405・#406） | — | `com.suibari.nagi.private.featureSwitch` | スイッチの名前（2.5） |
+| `activity_analysis_pauses`（#407） | — | `com.suibari.nagi.private.activityAnalysisPause` | 開始時刻の sha256（2.5） |
 
 設定は**今のテーブルの分け方のまま、1テーブル1レコード**にする。space の `putRecord` には
 `swapRecord` が無いので、複数の設定を1レコードにまとめると、別々の端末が別々の設定を
@@ -119,6 +121,36 @@ space のレコードは blob を参照できるので、space に移った人�
 
 完全非公開化（2026-08-18）より前のこっそり投稿 43件（7人分）は、今も本人の公開 repo にあり、
 `listRecords` で誰でも読める。Spaces とは別に、本人に知らせて非公開側へ移す導線を検討する。
+
+### 2.5 botたんの自動機能とアクティビティ解析の設定（#421、2026-12-24 オーナー決定）
+
+自動機能の ON/OFF（#405）、名刺の ON/OFF（#406）、アクティビティ解析の停止期間（#407）も、ほかの非公開データと
+同じく space を正本にし、AppView の表を同期コピーにする。**bot 側の判定は変えない**（今までどおり
+`feature_opt_outs`・`activity_analysis_pauses` を見る）。名刺の候補・解析結果などサーバーが作るものは移さない。
+
+- **レコード**：`com.suibari.nagi.private.featureSwitch` は1スイッチ1レコード（rkey はスイッチ名、`{ enabled, updatedAt }`、
+  レコードが無ければ ON）。対象は activityAnalysis 以外の全スイッチ（spacesBadge・videoSelection を含む）。
+  アクティビティ解析は `com.suibari.nagi.private.activityAnalysisPause`（1期間1レコード、`{ startedAt, endedAt? }`）で、
+  終わっていない期間があれば止めている。スイッチの真偽だけでなく期間を持つのは #407 と同じ理由。
+- **取り込み**（`privateSpace/settings.ts`）：表を丸ごと置き換えない。今の表と比べて切り替わったスイッチだけを、
+  設定画面と同じ書き込み（`services/featureSwitches.ts`）に通す。名刺を隠す・候補を作り直す・引き継ぎを取り消す
+  といった後始末が、取り込みのたびに重なったり、space 経由の切り替えで漏れたりしないようにするため。
+  停止期間は space のとおりに置き換える（本人が消す・縮めるのも正本どおり受け入れる）。止まったときの後始末は同じ関数を通す。
+- **停止期間の上限**：重なる・隣り合う期間は1つにまとめる。100期間を超えたら、古い側から1つに束ねる
+  （束ねた間の止めていなかった時間も止めていた扱いになる＝材料が減る方向）。黙って落とすと止めていた期間の投稿が
+  材料に戻るので落とさない。束ねた期間の数は `getPrivateSpaceStatus.bundledPausePeriods` で本人に見せる。
+- **移行済みの人**：`nagi.private_spaces.settings_moved_at` が「設定も移したか」の印。null のあいだは storage が space でも
+  設定の正本は AppView の表で、取り込みは space の設定を読まない（段階移行の前の人の OFF が、空の space で消えないように）。
+  クライアントは次に開いたとき、`exportPrivateData(scope: settings)` で今の値を受け取って space へ書き、
+  `completePrivateSpaceMigration(scope: settings)` で照合してから正本を切り替える。照合と表の書き込みは同じ鍵で直列にするので、
+  照合してから切り替えるまでの間に止めた分が space に無いまま切り替わることはない。新しく移行する人は、移行の書き出しと照合に
+  設定が入るので、移行の完了と同時に切り替わる。「Nagi に戻す」と space の削除で印を外す（表がそのまま正本に戻る）。
+- **同期に失敗したとき**：設定を移した人からも、OFF（止める）だけは AppView の `putPreferences` が受け付けて表へ即時に反映し、
+  `pending_feature_offs` に受け付けた時刻を残す（ON は 409）。取り込みは、そのスイッチの space のレコードが受け付けた時刻以降に
+  更新されるまで（アクティビティ解析はその時刻を含む期間が入るまで）止めた状態を優先する。クライアントは開いたときに、残っている
+  OFF を space へ書き直す。「止める」は押した瞬間に効く必要があり、PDS の不調で止められない時間を作らないため。
+- **再認可**：space type の `collections` に2つ足したので、すでに移行した人の OAuth セッションでは書き込みが権限不足に
+  なりうる（3段の注記と同じ）。そのときは設定を移さず AppView のままにし、再認可へ案内する。
 
 ---
 

@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import {
+  botFeatureOptOuts,
   db,
+  nagiActivityAnalysisPauses,
   nagiBookmarkFolders,
   nagiBookmarkPreferences,
   nagiBookmarks,
@@ -17,16 +19,19 @@ import {
   nagiTagFavorites,
 } from "@bsky-affirmative-bot/database";
 import {
+  NAGI_FEATURE_SWITCHES,
   nagiPrivateSpaceUri,
   type ExportPrivateDataView,
+  type NagiFeatureSwitch,
+  type PendingFeatureOff,
   type PrivateSpaceStatusView,
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { asc, eq, sql } from "drizzle-orm";
 import { config } from "../config.js";
 import { withPrivateSpaceLock } from "../ingest/didLock.js";
 import { ApiError } from "../middleware/errors.js";
-import { toPrivateSpaceRecords, type PrivateRows } from "./records.js";
-import { loadPrivateStorage, storageMode, type StorageRow } from "./guard.js";
+import { toPrivateSettingsRecords, toPrivateSpaceRecords, type PrivateRows } from "./records.js";
+import { loadPrivateStorage, settingsInSpace, storageMode, type StorageRow } from "./guard.js";
 import { forgetSpaceSession } from "./sessions.js";
 
 /**
@@ -36,12 +41,41 @@ import { forgetSpaceSession } from "./sessions.js";
  * space からの取り込みと移行の完了は sync.ts。
  */
 
-export const statusView = (row: StorageRow | undefined): PrivateSpaceStatusView => ({
-  enabled: config.privateSpaceEnabled,
-  storage: storageMode(row),
-  ...(row ? { space: row.spaceUri, changedAt: row.changedAt.toISOString() } : {}),
-  ...(row?.syncedAt ? { syncedAt: row.syncedAt.toISOString() } : {}),
-});
+/** 受け付けた OFF（列の jsonb）を、知っているキーだけ時刻の古い順に並べる。 */
+export function pendingFeatureOffs(row: StorageRow | undefined): PendingFeatureOff[] {
+  const raw = row?.pendingFeatureOffs ?? {};
+  return Object.entries(raw)
+    .filter(
+      (entry): entry is [NagiFeatureSwitch, string] =>
+        (NAGI_FEATURE_SWITCHES as readonly string[]).includes(entry[0]) &&
+        typeof entry[1] === "string" &&
+        !Number.isNaN(Date.parse(entry[1])),
+    )
+    .map(([feature, at]) => ({ feature, at }))
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+export const statusView = (row: StorageRow | undefined): PrivateSpaceStatusView => {
+  const pending = settingsInSpace(row) ? pendingFeatureOffs(row) : [];
+  return {
+    enabled: config.privateSpaceEnabled,
+    storage: storageMode(row),
+    ...(row ? { space: row.spaceUri, changedAt: row.changedAt.toISOString() } : {}),
+    ...(row?.syncedAt ? { syncedAt: row.syncedAt.toISOString() } : {}),
+    settingsStorage: settingsInSpace(row) ? "space" : "appview",
+    ...(pending.length ? { pendingFeatureOffs: pending } : {}),
+    ...(settingsInSpace(row) && row!.bundledPausePeriods
+      ? { bundledPausePeriods: row!.bundledPausePeriods }
+      : {}),
+  };
+};
+
+/** 設定（#421）を AppView 保存へ戻すときの列。移行を始める・戻す・space が消えたときに使う。 */
+export const SETTINGS_IN_APPVIEW = {
+  settingsMovedAt: null,
+  pendingFeatureOffs: {},
+  bundledPausePeriods: 0,
+} as const;
 
 export async function getPrivateSpaceStatus(did: string) {
   return statusView(await loadPrivateStorage(did));
@@ -75,7 +109,7 @@ export async function beginPrivateSpaceMigration(
       .values({ did, storage: "migrating", spaceUri, notifyToken: randomBytes(24).toString("base64url") })
       .onConflictDoUpdate({
         target: nagiPrivateSpaces.did,
-        set: { storage: "migrating", spaceUri, changedAt: new Date() },
+        set: { storage: "migrating", spaceUri, changedAt: new Date(), ...SETTINGS_IN_APPVIEW },
       })
       .returning();
     return statusView(row);
@@ -95,7 +129,8 @@ export async function abortPrivateSpaceMigration(
     forgetSpaceSession(did);
     const [row] = await tx
       .update(nagiPrivateSpaces)
-      .set({ storage: "appview", changedAt: new Date(), dirtyAt: null })
+      // 設定も AppView の表が正本に戻る。表は space から取り込んだコピー（受け付けた OFF を含む）のまま。
+      .set({ storage: "appview", changedAt: new Date(), dirtyAt: null, ...SETTINGS_IN_APPVIEW })
       .where(eq(nagiPrivateSpaces.did, did))
       .returning();
     return statusView(row);
@@ -118,6 +153,7 @@ export async function loadPrivateRows(did: string): Promise<PrivateRows> {
     emojiFavorites,
     tagFavorites,
     feedTabs,
+    settings,
   ] = await Promise.all([
     db.select().from(nagiMutes).where(eq(nagiMutes.muterDid, did)),
     db
@@ -168,6 +204,7 @@ export async function loadPrivateRows(did: string): Promise<PrivateRows> {
     single(db.select().from(nagiEmojiFavorites).where(eq(nagiEmojiFavorites.did, did))),
     single(db.select().from(nagiTagFavorites).where(eq(nagiTagFavorites.did, did))),
     single(db.select().from(nagiFeedTabs).where(eq(nagiFeedTabs.did, did))),
+    loadSettingsRows(did),
   ]);
   return {
     mutes,
@@ -183,15 +220,44 @@ export async function loadPrivateRows(did: string): Promise<PrivateRows> {
     emojiFavorites,
     tagFavorites,
     feedTabs,
+    ...settings,
   };
+}
+
+/** 設定（#421）の行。 */
+export async function loadSettingsRows(
+  did: string,
+): Promise<Required<Pick<PrivateRows, "featureOptOuts" | "activityAnalysisPauses">>> {
+  const [featureOptOuts, activityAnalysisPauses] = await Promise.all([
+    db.select().from(botFeatureOptOuts).where(eq(botFeatureOptOuts.did, did)),
+    db
+      .select()
+      .from(nagiActivityAnalysisPauses)
+      .where(eq(nagiActivityAnalysisPauses.did, did))
+      .orderBy(asc(nagiActivityAnalysisPauses.startedAt)),
+  ]);
+  return { featureOptOuts, activityAnalysisPauses };
 }
 
 /**
  * 移行中だけ、AppView の行を space へ書く形で返す。移行中は書き込みを止めているので、
  * ここで返した内容と space に書いた内容のあいだに AppView 側の更新は入らない。
  */
-export async function exportPrivateData(did: string): Promise<ExportPrivateDataView> {
-  if (storageMode(await loadPrivateStorage(did)) !== "migrating")
+export async function exportPrivateData(
+  did: string,
+  scope: unknown = "all",
+): Promise<ExportPrivateDataView> {
+  const row = await loadPrivateStorage(did);
+  if (scope === "settings") {
+    // 移行済みで、設定（#421）をまだ移していない人だけ。表の書き込みは止めないので、書き出してから
+    // 照合するまでに設定が変わったら、照合の食い違いで気づいて書き直してもらう。
+    if (storageMode(row) !== "space" || settingsInSpace(row))
+      throw new ApiError(409, "not_migrating", "Settings are not waiting to move");
+    return { records: toPrivateSettingsRecords(await loadSettingsRows(did)) };
+  }
+  if (scope !== "all" && scope !== undefined)
+    throw new ApiError(400, "invalid_request", "Invalid scope");
+  if (storageMode(row) !== "migrating")
     throw new ApiError(409, "not_migrating", "Begin the migration first");
   return { records: toPrivateSpaceRecords(await loadPrivateRows(did)) };
 }

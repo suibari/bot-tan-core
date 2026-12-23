@@ -558,6 +558,10 @@ export const NAGI_PRIVATE = {
   tagFavorites: "com.suibari.nagi.private.tagFavorites",
   feedTabs: "com.suibari.nagi.private.feedTabs",
   reaction: "com.suibari.nagi.private.reaction",
+  /** botたんの自動機能の ON/OFF（#405・#406）。1スイッチ1レコード、rkey はスイッチの名前（#421）。 */
+  featureSwitch: "com.suibari.nagi.private.featureSwitch",
+  /** アクティビティ解析を止めていた期間（#407）。1期間1レコード（#421）。 */
+  activityAnalysisPause: "com.suibari.nagi.private.activityAnalysisPause",
 } as const;
 export type NagiPrivateCollection = (typeof NAGI_PRIVATE)[keyof typeof NAGI_PRIVATE];
 export const NAGI_PRIVATE_COLLECTIONS = Object.values(NAGI_PRIVATE) as NagiPrivateCollection[];

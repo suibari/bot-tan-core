@@ -46,6 +46,12 @@
 - アドカレ・おやすみ紹介などの公開選出（#405 で再検討）。止めていた期間の投稿には感情スコアが
   付かないので、気分を条件にする選出からは自然に外れる。
 
+## Spaces へ移した人（#421）
+
+非公開データと設定を本人の space へ移した人は、`com.suibari.nagi.private.activityAnalysisPause`（1期間1レコード）が正本で、
+この表は同期コピー。本人が space で期間を消す・縮めるのも受け入れる。重なる・隣り合う期間はまとめ、100期間を超えたら
+古い側から1つに束ねる（落とさない）。詳しくは [atproto-spaces-migration.md](atproto-spaces-migration.md) 2.5。
+
 ## 設定の受け渡し
 
 `getPreferences` は `featureSwitches: { activityAnalysis: boolean }`（全キー）を返す。`putPreferences` は

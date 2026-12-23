@@ -1,0 +1,28 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.private.activityAnalysisPause",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "アクティビティ解析を止めていた期間。1期間1レコード。endedAt が無いレコードがあるあいだは止めている。止めていた期間に書いた投稿は、再開した後も解析の材料にしない。rkey は \"activityAnalysisPause\" + U+0000 + startedAt（ISO 8601）の UTF-8 を SHA-256 にかけた小文字16進。AppView は重なる・隣り合う期間を1つにまとめ、100期間を超えた分は古い側から1つに束ねて取り込む。",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "startedAt"
+        ],
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "endedAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "再開した時刻。startedAt より前は不正として取り込まない。"
+          }
+        }
+      }
+    }
+  }
+}
