@@ -58,6 +58,33 @@ const MIN_PROBE_POSTS = 5;
 const MIN_HASHTAG_POSTS = 2;
 const MAX_HASHTAG_THEMES = 8;
 const LOG_PREFIX = "[nagi-theme]";
+/**
+ * テーマ抽出とニュース突合の対象にする活動期間（#408）。
+ *
+ * 離脱した人まで毎日テーマ抽出・6時間ごとに突合を受け続けていたので、直近の活動で絞る。
+ * 期間外になっても既存のテーマ・ジャンル・理由は消さない（表示は残る）。戻ってきて投稿か
+ * リアクションをすれば、TTL 切れとしてまた対象になる。
+ */
+const ACTIVITY_WINDOW = "1 month";
+
+/**
+ * 直近 ACTIVITY_WINDOW 以内に本人が投稿（こっそり・返信・削除済みも含む）またはリアクションしたか。
+ *
+ * 活動の有無だけを見るので、材料になる投稿かどうかは問わない。時刻は取り込んだ時刻と
+ * レコードの createdAt の両方が期間内であることを求める。片方だけだと、後から照合で取り込んだ
+ * 古い投稿や、createdAt を未来にした投稿で、いつまでも対象に残る。
+ * 投稿側は nagi_posts_actor_idx (did, indexed_at) に乗る。
+ */
+const recentlyActive = sql`(
+  exists (select 1 from nagi.posts rp
+           where rp.did = a.did
+             and rp.indexed_at >= now() - interval '${sql.raw(ACTIVITY_WINDOW)}'
+             and rp.record_created_at >= now() - interval '${sql.raw(ACTIVITY_WINDOW)}')
+  or exists (select 1 from nagi.reactions rr
+              where rr.did = a.did
+                and rr.indexed_at >= now() - interval '${sql.raw(ACTIVITY_WINDOW)}'
+                and rr.created_at >= now() - interval '${sql.raw(ACTIVITY_WINDOW)}')
+)`;
 
 /**
  * テーマが未抽出、または TTL 切れのユーザー。
@@ -65,14 +92,16 @@ const LOG_PREFIX = "[nagi-theme]";
  * 2つの条件が要る。動的枠自体が出ない人（埋め込み投稿が少ない）は対象にしても意味が無く、
  * 素材が足りない人（返信・こっそり・短文ばかり）は呼んでも必ず0件になるため。
  * 後者は refreshThemes / extractActorInterests と同じ数え方にしておくこと。
+ * 加えて、直近に活動していない人は対象にしない（recentlyActive）。
  */
-async function actorsNeedingThemes(limit: number): Promise<string[]> {
+export async function actorsNeedingThemes(limit: number): Promise<string[]> {
   const rows = await db.execute<{ did: string }>(sql`
     select a.did
       from nagi.actors a
      where a.status = 'active'
        and (a.themes_checked_at is null
             or a.themes_checked_at < now() - interval '${sql.raw(String(THEME_TTL_HOURS))} hours')
+       and ${recentlyActive}
        and (select count(*) from (
               select 1 from nagi.posts
                where did = a.did and deleted_at is null and embedding is not null
@@ -199,7 +228,9 @@ export async function refreshThemes(
   };
 }
 
-/** 突合が古い／未実施のユーザー。関心ジャンルを1つ以上持っている人だけが対象。 */
+/**
+ * 突合が古い／未実施のユーザー。関心ジャンルを1つ以上持っていて、直近に活動した人だけが対象。
+ */
 export async function actorsNeedingReasons(limit: number): Promise<string[]> {
   const rows = await db.execute<{ did: string }>(sql`
     select a.did
@@ -207,6 +238,7 @@ export async function actorsNeedingReasons(limit: number): Promise<string[]> {
      where a.status = 'active'
        and (a.news_reasons_checked_at is null
             or a.news_reasons_checked_at < now() - interval '${sql.raw(String(REASON_TTL_HOURS))} hours')
+       and ${recentlyActive}
        and exists (select 1 from nagi.actor_interest_genres g where g.did = a.did)
      order by a.news_reasons_attempted_at asc nulls first, a.did asc
      limit ${limit}
