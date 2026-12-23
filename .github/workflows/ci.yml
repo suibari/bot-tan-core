@@ -32,6 +32,34 @@ jobs:
         if: ${{ !cancelled() }}
         run: pnpm test:subscriber
 
+  # Lexicon を仕様に照らして検める。公開（`goat lex publish`）はデプロイで行い、そこで初めて落ちると
+  # 他の更新は済んだのに Lexicon だけ公開できない状態になる（#406 の format: "uuid"）。
+  # `goat lex parse` は未知の format を通すので lint を使う。lint は認証もネットワークも要らない。
+  # 警告（説明の不足など）は既存の Lexicon に多いので、エラーだけで落とす。
+  # goat の版は本番機・開発機に置いたものに合わせる。
+  lexicon-lint:
+    name: Lexicon の検証（goat lex lint）
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GOAT_VERSION: 0.2.10
+      GOAT_SHA256: ad8f77d8a6df21ded5798adfcf41f34ce3b472cbafb1fe3f2e3fc5a3377218ac
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: goat を入れる
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/goat.tar.gz" \
+            "https://github.com/bluesky-social/goat/releases/download/v${GOAT_VERSION}/goat_Linux_x86_64.tar.gz"
+          echo "${GOAT_SHA256}  $RUNNER_TEMP/goat.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/goat"
+          tar xzf "$RUNNER_TEMP/goat.tar.gz" -C "$RUNNER_TEMP/goat" goat
+          echo "$RUNNER_TEMP/goat" >> "$GITHUB_PATH"
+      - name: goat lex lint
+        working-directory: packages/nagi-lexicon
+        run: goat lex lint --lint-level error lexicons
+
   scripts-python:
     name: デプロイ・運用スクリプトのテスト（Python）
     runs-on: ubuntu-latest
