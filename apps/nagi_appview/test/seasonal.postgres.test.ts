@@ -33,6 +33,7 @@ before(async () => {
     database.nagiWrappedResults,
     database.nagiSeasonalReadStates,
     database.nagiOmikujiDraws,
+    database.nagiActivityAnalysisPauses,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     await client.unsafe(`create schema if not exists ${quote(schema)}`);
@@ -58,7 +59,8 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.actors, nagi.profiles, nagi.mutes, nagi.wrapped_results, nagi.seasonal_read_states, nagi.omikuji_draws`;
+  await client`truncate nagi.actors, nagi.profiles, nagi.mutes, nagi.wrapped_results, nagi.seasonal_read_states, nagi.omikuji_draws,
+    nagi.activity_analysis_pauses`;
 });
 after(() => client.end());
 
@@ -333,4 +335,24 @@ test("項目ごとの一言を、その項目の欄に返す（SEASON-10）", { 
     [["study", "学びが実る"], ["wish", "願いが叶う"], ["love", "縁がある"]],
   );
   assert.equal(view.commentJa, "締め");
+});
+
+// アクティビティ解析（#407）。ふりかえりはその一部なので、止めているあいだは本人にもシェア先にも出さない。
+test("アクティビティ解析を止めているあいだは、ふりかえりを出さず、新しくシェアもできない", { skip }, async () => {
+  await actor("did:plc:a");
+  await wrapped("did:plc:a", "ready", true);
+  await database.setActivityAnalysisEnabled("did:plc:a", false);
+  for (const viewerDid of ["did:plc:a", "did:plc:b"])
+    await assert.rejects(
+      getWrapped({ did: "did:plc:a", year: 2026, viewerDid, now: afterSnapshot }),
+      (error: any) => error.status === 404,
+    );
+  assert.equal(await getSharedWrappedYear("did:plc:a"), 2026);
+  await assert.rejects(putWrappedShare("did:plc:a", 2026, true), (error: any) => error.status === 409);
+  // 取り消しは受け付ける。
+  assert.deepEqual(await putWrappedShare("did:plc:a", 2026, false), { shared: false });
+
+  await database.setActivityAnalysisEnabled("did:plc:a", true);
+  const view = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:a", now: afterSnapshot });
+  assert.equal(view.status, "ready");
 });

@@ -1093,6 +1093,18 @@ export type DiaryDayPreferences = {
   /** まだ有効になっていない変更。effectiveFrom の日の日記から反映される。 */
   pending?: { timezone: string; startHour: number; effectiveFrom: string };
 };
+/**
+ * 本人が止められる botたんの機能（#407、#405・#406 もここへ足す）。キーごとに ON/OFF を持ち、
+ * 既定はすべて ON。クライアントはキーを見てメニューの入口を出し入れする。
+ *
+ * - activityAnalysis: アクティビティ解析。日記・感情グラフ・自分年表・ふりかえり・関心テーマ
+ *   （プロフィールの関心タグ・ニュースのおすすめ理由）と、Bluesky からの感情グラフの引き継ぎ。
+ *   止めていた期間の投稿は、再開した後も解析しない。記録は退会のときだけ消す。
+ */
+export const NAGI_FEATURE_SWITCHES = ["activityAnalysis"] as const;
+export type NagiFeatureSwitch = (typeof NAGI_FEATURE_SWITCHES)[number];
+/** getPreferences は全キーを返す。旧 AppView は featureSwitches 自体を返さない（すべて ON として扱う）。 */
+export type FeatureSwitches = Record<NagiFeatureSwitch, boolean>;
 export type PreferencesView = {
   /** 年ごとに最後に読んだ内容ハッシュ。1アカウント・1年につき1件。 */
   chronicleReadYears?: ChronicleReadYear[];
@@ -1146,6 +1158,8 @@ export type PreferencesView = {
   };
   /** 日記の1日の区切り。旧 AppView は返さない。 */
   diaryDay?: DiaryDayPreferences;
+  /** botたんの機能の ON/OFF。旧 AppView は返さない（すべて ON として扱う）。 */
+  featureSwitches?: FeatureSwitches;
 };
 export type PutPreferencesInput = {
   /**
@@ -1183,6 +1197,8 @@ export type PutPreferencesInput = {
   showProfileApps?: boolean;
   /** 1アプリだけ出す・止める。ほかのアプリの状態は変えない。 */
   profileAppChoice?: { id: string; shown: boolean };
+  /** 機能の ON/OFF。送ったキーだけを変える。知らないキーは 400。 */
+  featureSwitches?: Partial<FeatureSwitches>;
   /**
    * botたんに呼んでほしい名前。空文字を送ると登録を解除して表示名に戻す。
    * 送らなければ変更しない（他の項目と同じく差分更新）。

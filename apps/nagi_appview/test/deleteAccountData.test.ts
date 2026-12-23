@@ -88,6 +88,11 @@ test("退会で Bluesky 過去投稿の感情グラフ（ジョブと結果）�
   assert.deepEqual(deletes[moods].params, [did]);
   // 取得中のワーカーが scoring へ進めないよう、ジョブ行を先に消す。
   assert.ok(jobs < moods, "ジョブ行を結果より先に消す");
+  // アクティビティ解析を止めていた期間（#407）も、退会でだけ消す。
+  assert.deepEqual(
+    deletes.find(({ table }) => table === "activity_analysis_pauses")?.params,
+    [did],
+  );
 });
 
 test("退会は実行中の Space 同期を待ち、終了時に credential を消す", async (t) => {

@@ -43,6 +43,7 @@ import { eq, desc, sql, gte, lte, and, gt, inArray, lt, isNull, exists, or } fro
 import { alias } from 'drizzle-orm/pg-core';
 import { generateEmbedding } from './ollamaEmbed.js';
 import { tryUpsertBotMemoryDocument } from './botMemory.js';
+import { isActivityAnalysisPaused, outsideActivityAnalysisPauses } from './activityAnalysis.js';
 import { LanguageName, LIMIT_REQUEST_PER_DAY_GEMINI, DailyReport, Stats } from '@bsky-affirmative-bot/shared-configs';
 
 export { initializeDatabases, db, client, createSideClient, subscribers, followers, diaryJobs };
@@ -81,6 +82,7 @@ export * from './diaryDay.js';
 export * from './diaryJobs.js';
 export * from './fediFollowers.js';
 export * from './nagiRegistration.js';
+export * from './activityAnalysis.js';
 export * from './replyFreq.js';
 export * from './nagiEmojiModeration.js';
 export * from './moodSprites.js';
@@ -448,8 +450,11 @@ export class MemoryService {
    * 指定ユーザーが since 以降に Nagi へ投稿したポスト（日記の材料）。
    * こっそり投稿も材料に含める（本人の1日を書くものなので外さない）。そのぶん、
    * 1つでも混ざった日の日記は本人だけのものになる — 呼び出し元は kossori を見て判断する。
+   *
+   * 日記の材料にするときは analyzableOnly を付ける。アクティビティ解析を止めていた期間（#407）の
+   * 投稿を外す（再開した後も材料にしない）。
    */
-  static async getNagiPostsSince(did: string, since: Date) {
+  static async getNagiPostsSince(did: string, since: Date, options: { analyzableOnly?: boolean } = {}) {
     return db
       .select({
         uri: nagiPosts.uri,
@@ -464,6 +469,9 @@ export class MemoryService {
           eq(nagiPosts.did, did),
           isNull(nagiPosts.deletedAt),
           gte(nagiPosts.recordCreatedAt, since),
+          options.analyzableOnly
+            ? outsideActivityAnalysisPauses(nagiPosts.did, nagiPosts.recordCreatedAt)
+            : undefined,
         ),
       )
       .orderBy(nagiPosts.recordCreatedAt);
@@ -500,8 +508,12 @@ export class MemoryService {
         )))));
   }
 
-  /** 本人の関心ジャンルとテーマ・ハッシュタグ（NagiThemeWorker が作る）。選曲の軸に使う。 */
+  /**
+   * 本人の関心ジャンルとテーマ・ハッシュタグ（NagiThemeWorker が作る）。選曲の軸に使う。
+   * アクティビティ解析を止めている人（#407）には返さない（行は残し、再開したらまた使う）。
+   */
   static async getNagiInterestLabels(did: string): Promise<string[]> {
+    if (await isActivityAnalysisPaused(did)) return [];
     const [genres, keywords] = await Promise.all([
       db.select({ label: nagiActorInterestGenres.genre }).from(nagiActorInterestGenres)
         .where(eq(nagiActorInterestGenres.did, did)),

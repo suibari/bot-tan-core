@@ -33,6 +33,8 @@ before(async () => {
     database.nagiWrappedResults,
     // 使っているアプリ（PROFILE-13）はプロフィールで引く。
     database.nagiActorApps,
+    // アクティビティ解析の ON/OFF（#407）は称号・関心タグ・ふりかえりで引く。
+    database.nagiActivityAnalysisPauses,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';

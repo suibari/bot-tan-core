@@ -4,6 +4,7 @@ import {
   db,
   decideDiaryJobs,
   finishDiaryJob,
+  isActivityAnalysisPaused,
   loadDiaryDayHistory,
   type DiaryJob,
   type DiaryJobOutcome,
@@ -130,6 +131,12 @@ export async function processNagiDiary(
   try {
     console.log(`[INFO][NAGI][${userDid}] Processing diary...`);
 
+    // 決めた後にアクティビティ解析を止めた人（#407）の分は書かない。
+    if (await isActivityAnalysisPaused(userDid)) {
+      console.log(`[INFO][NAGI][${userDid}] activity analysis is paused, skipping diary`);
+      return "skipped";
+    }
+
     let day = window;
     if (!day) {
       const now = new Date();
@@ -145,7 +152,10 @@ export async function processNagiDiary(
     const since = day.start;
     const until = day.end;
     // getNagiPostsSince は下限しか持たないので、窓の両端はここで切る。
-    const recentPosts = (await MemoryService.getNagiPostsSince(userDid, since)).filter(
+    // 解析を止めていた期間の投稿は、再開した後も材料にしない（#407）。
+    const recentPosts = (
+      await MemoryService.getNagiPostsSince(userDid, since, { analyzableOnly: true })
+    ).filter(
       (post) => post.recordCreatedAt && isInDiaryDayWindow(post.recordCreatedAt, day),
     );
     if (recentPosts.length === 0) {

@@ -59,6 +59,8 @@ before(async () => {
     database.nagiAnnouncementClosures,
     database.nagiDiaryDayPreferences,
     database.nagiDiaryDaySchedules,
+    // アクティビティ解析の ON/OFF（#407）も getPreferences が読む。
+    database.nagiActivityAnalysisPauses,
     database.nagiDiaries,
     database.nagiPosts,
     database.nagiProfiles,

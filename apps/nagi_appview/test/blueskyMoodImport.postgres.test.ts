@@ -21,6 +21,7 @@ const { POST_MOOD_VERSION } = await import("@bsky-affirmative-bot/shared-configs
 const service = await import("../src/services/blueskyMoodImport.js");
 const { ApiError } = await import("../src/middleware/errors.js");
 const { getDiaries } = await import("../src/queries/diaries.js");
+const { putFeatureSwitches } = await import("../src/services/featureSwitches.js");
 
 const skip = testUrl ? false : "NAGI_BLUESKY_MOOD_TEST_DATABASE_URL が未設定";
 const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
@@ -50,7 +51,8 @@ before(async () => {
 after(() => client.end());
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.bluesky_mood_imports, nagi.bluesky_post_moods, nagi.registrations, nagi.posts`;
+  await client`truncate nagi.bluesky_mood_imports, nagi.bluesky_post_moods, nagi.registrations, nagi.posts,
+    nagi.activity_analysis_pauses`;
 });
 
 async function register(did: string) {
@@ -277,4 +279,47 @@ test("利用登録の無い人は始められず、待ちが上限なら断る",
   await assert.rejects(service.startBlueskyMoodImport(ME, NOW), (error) =>
     error instanceof ApiError && error.status === 429 && error.error === "queue_full",
   );
+});
+
+// アクティビティ解析（#407）。止めているあいだは始めない。途中なら残さず止め、完了した分は残す。
+test("アクティビティ解析を止めると、途中の取り込みは何も残さず止まり、止めている間は始められない", { skip }, async () => {
+  await register(ME);
+  await service.startBlueskyMoodImport(ME, NOW);
+  const deps = {
+    now: fixedNow,
+    fetchPosts: async () => posts(30),
+    score: async () => ({ valence: 2, expressive: true }),
+  };
+  await service.fetchNextImport(deps);
+  assert.equal(await service.scorePendingBlueskyMoods(deps, 5), 5);
+
+  await putFeatureSwitches(ME, { activityAnalysis: false }, NOW);
+  const stopped = await service.getBlueskyMoodImport(ME, NOW);
+  assert.equal(stopped.state, "canceled");
+  assert.equal(stopped.postCount, 0);
+  assert.equal(await service.scorePendingBlueskyMoods(deps), 0);
+
+  const later = new Date(NOW.getTime() + 2 * 3_600_000);
+  await assert.rejects(service.startBlueskyMoodImport(ME, later), (error) =>
+    error instanceof ApiError && error.status === 409 && error.error === "activity_analysis_paused",
+  );
+  await putFeatureSwitches(ME, { activityAnalysis: true }, later);
+  assert.equal((await service.startBlueskyMoodImport(ME, later)).state, "queued");
+});
+
+test("完了した取り込みは、アクティビティ解析を止めても残す", { skip }, async () => {
+  await register(ME);
+  await service.startBlueskyMoodImport(ME, NOW);
+  const deps = {
+    now: fixedNow,
+    fetchPosts: async () => posts(6),
+    score: async () => ({ valence: 2, expressive: true }),
+  };
+  await service.runBlueskyMoodImportTick(deps);
+  assert.equal((await service.getBlueskyMoodImport(ME, NOW)).state, "done");
+
+  await putFeatureSwitches(ME, { activityAnalysis: false }, NOW);
+  const kept = await service.getBlueskyMoodImport(ME, NOW);
+  assert.equal(kept.state, "done");
+  assert.equal(kept.scoredCount, 6);
 });

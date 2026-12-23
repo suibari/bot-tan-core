@@ -120,7 +120,7 @@ for (const did of candidates) {
     continue;
   }
 
-  const posts = (await MemoryService.getNagiPostsSince(did, window.start)).filter(
+  const posts = (await MemoryService.getNagiPostsSince(did, window.start, { analyzableOnly: true })).filter(
     (post) => post.recordCreatedAt && isInDiaryDayWindow(post.recordCreatedAt, window),
   );
   if (posts.length === 0) {

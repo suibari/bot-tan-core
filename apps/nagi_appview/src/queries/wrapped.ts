@@ -1,4 +1,10 @@
-import { db, nagiActors, nagiProfiles, nagiWrappedResults } from "@bsky-affirmative-bot/database";
+import {
+  db,
+  isActivityAnalysisPaused,
+  nagiActors,
+  nagiProfiles,
+  nagiWrappedResults,
+} from "@bsky-affirmative-bot/database";
 import type { ActorView, WrappedPersonView, WrappedView } from "@bsky-affirmative-bot/nagi-lexicon";
 import {
   WRAPPED_MIN_YEAR,
@@ -178,6 +184,10 @@ export async function getWrapped(input: {
   now?: Date;
 }): Promise<WrappedView> {
   const owner = input.viewerDid === input.did;
+  // ふりかえりはアクティビティ解析の一部（#407）。止めているあいだは本人にもシェア先にも出さない。
+  // シェアの状態は消さないので、再開するとシェアしていた分はまた見える。
+  if (await isActivityAnalysisPaused(input.did))
+    throw new ApiError(404, "not_found", "Wrapped not found");
   const [row] = await db
     .select()
     .from(nagiWrappedResults)
@@ -203,6 +213,9 @@ export async function getWrapped(input: {
 
 /** シェアする・取り消す。結果ができていないうちはシェアできない。 */
 export async function putWrappedShare(did: string, year: number, shared: boolean) {
+  // 止めているあいだに新しくシェアしない。取り消し（shared=false）は受け付ける。
+  if (shared && (await isActivityAnalysisPaused(did)))
+    throw new ApiError(409, "activity_analysis_paused", "Activity analysis is paused");
   const [row] = await db
     .select({ state: nagiWrappedResults.state })
     .from(nagiWrappedResults)
