@@ -64,8 +64,11 @@ test("関心テーマの材料とハッシュタグから、止めていた期�
 test("止めている人は、記事との突合の対象にしない", { skip }, async () => {
   await actor(alice);
   await actor(bob);
-  for (const did of [alice, bob])
+  for (const did of [alice, bob]) {
     await client`insert into nagi.actor_interest_genres (did, genre, updated_at) values (${did}, '暮らし', now())`;
+    // 突合は直近に活動した人だけが対象（#408）。両方とも活動している状態で、止めた人だけが外れることを見る。
+    await post(did, "きょうの投稿", new Date().toISOString());
+  }
   await database.setActivityAnalysisEnabled(alice, false);
   assert.deepEqual(await actorsNeedingReasons(10), [bob]);
   await database.setActivityAnalysisEnabled(alice, true);
