@@ -3008,3 +3008,31 @@ export const nagiDiaryDaySchedules = nagiSchema.table(
     ),
   ],
 );
+
+/**
+ * アクティビティ解析（日記・感情グラフ・自分年表・ふりかえり・関心テーマ）を止めていた期間（#407）。
+ * **解析してよいかの正本はこの表。** ended_at が null の行があるあいだは止めている。
+ *
+ * 止めていた期間に書いた投稿は、再開した後も解析の材料にしない。だからスイッチの真偽だけでなく
+ * 期間を残す。行は退会（deleteAccountData）でだけ消す。
+ */
+export const nagiActivityAnalysisPauses = nagiSchema.table(
+  "activity_analysis_pauses",
+  {
+    did: text("did").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    /** 再開した時刻。null なら今も止めている。 */
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.did, t.startedAt] }),
+    // 止めている期間は1人1つだけ。
+    uniqueIndex("nagi_activity_analysis_pauses_open_idx")
+      .on(t.did)
+      .where(sql`${t.endedAt} is null`),
+    check(
+      "nagi_activity_analysis_pauses_range",
+      sql`${t.endedAt} IS NULL OR ${t.endedAt} >= ${t.startedAt}`,
+    ),
+  ],
+);

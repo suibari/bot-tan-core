@@ -1,6 +1,7 @@
 import {
   MemoryService,
   db,
+  isActivityAnalysisPaused,
   nagiActorInterestKeywords,
   nagiActors,
   nagiDiaries,
@@ -217,6 +218,8 @@ const diaryTitle = (row: { titleJa: string | null; titleEn: string | null }, lan
 async function loadPostAssistNews(
   did: string,
   lang: PostAssistLang,
+  /** アクティビティ解析を止めているなら、関心ジャンルの当たり（news_reasons）を使わない。 */
+  useReasons = true,
 ): Promise<PostAssistMaterials["news"]> {
   const since = new Date(Date.now() - NEWS_DAYS * 24 * 60 * 60 * 1000);
   const mutes = await loadMutes(did);
@@ -235,7 +238,11 @@ async function loadPostAssistNews(
     .leftJoin(nagiActors, eq(nagiActors.did, nagiNews.did))
     .leftJoin(
       nagiNewsReasons,
-      and(eq(nagiNewsReasons.newsUri, nagiNews.uri), eq(nagiNewsReasons.did, did)),
+      and(
+        eq(nagiNewsReasons.newsUri, nagiNews.uri),
+        eq(nagiNewsReasons.did, did),
+        useReasons ? undefined : sql`false`,
+      ),
     )
     .where(
       and(
@@ -275,8 +282,12 @@ export async function loadPostAssistMaterials(
     (date): date is string => Boolean(date),
   );
   const draft = input.text.trim();
+  // 日記と関心テーマはアクティビティ解析の結果（#407）。止めているあいだは材料にしない。
+  const analysisPaused = await isActivityAnalysisPaused(did);
   const [anniversaryRows, recentRows, interestRows, news, embedding] = await Promise.all([
-    anniversaryDates.length
+    analysisPaused
+      ? Promise.resolve([])
+      : anniversaryDates.length
       ? db
           .select()
           .from(nagiDiaries)
@@ -287,24 +298,28 @@ export async function loadPostAssistMaterials(
             ),
           )
       : Promise.resolve([]),
-    db
-      .select()
-      .from(nagiDiaries)
-      .where(
-        and(
-          eq(nagiDiaries.subjectDid, did),
-          gte(nagiDiaries.diaryDate, dates.recentFrom),
-          lt(nagiDiaries.diaryDate, input.today),
-        ),
-      )
-      .orderBy(desc(nagiDiaries.diaryDate))
-      .limit(RECENT_DIARY_LIMIT),
-    db
-      .select({ keyword: nagiActorInterestKeywords.keyword })
-      .from(nagiActorInterestKeywords)
-      .where(eq(nagiActorInterestKeywords.did, did)),
+    analysisPaused
+      ? Promise.resolve([])
+      : db
+          .select()
+          .from(nagiDiaries)
+          .where(
+            and(
+              eq(nagiDiaries.subjectDid, did),
+              gte(nagiDiaries.diaryDate, dates.recentFrom),
+              lt(nagiDiaries.diaryDate, input.today),
+            ),
+          )
+          .orderBy(desc(nagiDiaries.diaryDate))
+          .limit(RECENT_DIARY_LIMIT),
+    analysisPaused
+      ? Promise.resolve([])
+      : db
+          .select({ keyword: nagiActorInterestKeywords.keyword })
+          .from(nagiActorInterestKeywords)
+          .where(eq(nagiActorInterestKeywords.did, did)),
     // ニュースは雑談の種の1つにすぎないので、引けなくても声かけは続ける。
-    loadPostAssistNews(did, input.lang).catch(() => []),
+    loadPostAssistNews(did, input.lang, !analysisPaused).catch(() => []),
     // 埋め込みが取れない（Ollama 不通・空の書きかけ）なら、関連投稿なしで続ける。
     draft ? embedQuery(draft).catch(() => null) : Promise.resolve(null),
   ]);

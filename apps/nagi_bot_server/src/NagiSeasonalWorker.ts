@@ -1,5 +1,10 @@
 import { and, asc, eq, lte, or } from "drizzle-orm";
-import { db, nagiOmikujiDraws, nagiWrappedResults } from "@bsky-affirmative-bot/database";
+import {
+  activityAnalysisActiveNow,
+  db,
+  nagiOmikujiDraws,
+  nagiWrappedResults,
+} from "@bsky-affirmative-bot/database";
 import { NAGI_OMIKUJI_PROMPT_VERSION, generateNagiOmikuji } from "@bsky-affirmative-bot/bot-brain";
 import { wrappedYear } from "@bsky-affirmative-bot/shared-configs";
 import { sweepWrapped, writeWrappedReview } from "./NagiWrappedFeature.js";
@@ -37,6 +42,8 @@ export async function processWrappedReview(now = new Date()): Promise<boolean> {
         or(eq(nagiWrappedResults.state, "pending"), eq(nagiWrappedResults.state, "processing")),
         lte(nagiWrappedResults.nextAttemptAt, now),
         or(eq(nagiWrappedResults.state, "pending"), lte(nagiWrappedResults.leaseExpiresAt, now)),
+        // アクティビティ解析を止めている人（#407）の総評は書かない。再開したら書く。
+        activityAnalysisActiveNow(nagiWrappedResults.did),
       ),
     )
     .orderBy(asc(nagiWrappedResults.nextAttemptAt))

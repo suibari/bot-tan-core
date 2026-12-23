@@ -20,6 +20,7 @@ import {
   nagiBlueskyPostMoods,
   nagiBotAutoReactions,
   nagiActorAnalyses,
+  nagiActivityAnalysisPauses,
   nagiAnalysisJobs,
   nagiCardCommentJobs,
   nagiCardDraws,
@@ -462,6 +463,10 @@ async function purgeAccountData(did: string) {
     await tx
       .delete(nagiDiaryDaySchedules)
       .where(eq(nagiDiaryDaySchedules.did, did));
+    // アクティビティ解析を止めていた期間（#407）。記録と同じく退会のときだけ消す。
+    await tx
+      .delete(nagiActivityAnalysisPauses)
+      .where(eq(nagiActivityAnalysisPauses.did, did));
     await tx
       .delete(nagiModerationPreferences)
       .where(eq(nagiModerationPreferences.did, did));

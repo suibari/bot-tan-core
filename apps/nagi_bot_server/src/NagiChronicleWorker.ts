@@ -1,5 +1,6 @@
 import { and, asc, eq, lte, or } from "drizzle-orm";
 import {
+  activityAnalysisActiveNow,
   db,
   nagiChronicleJobs,
   nagiChronicleNews,
@@ -73,6 +74,8 @@ export function startNagiChronicleWorker() {
             eq(nagiChronicleJobs.state, "pending"),
             lte(nagiChronicleJobs.leaseExpiresAt, now),
           ),
+          // アクティビティ解析を止めている人（#407）の年表は作らない。ジョブは残し、再開したら作る。
+          activityAnalysisActiveNow(nagiChronicleJobs.subjectDid),
         ),
       )
       // 古い月から。年表が古い順に埋まるほうが、途中で見に来たときの見え方が自然。
@@ -213,6 +216,7 @@ async function runPendingWeek(now: Date): Promise<boolean> {
           eq(nagiChronicleWeekJobs.state, "pending"),
           lte(nagiChronicleWeekJobs.leaseExpiresAt, now),
         ),
+        activityAnalysisActiveNow(nagiChronicleWeekJobs.subjectDid),
       ),
     )
     // 古い週から（月次と同じ理由）。
