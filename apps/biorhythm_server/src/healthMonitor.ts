@@ -26,7 +26,7 @@ import { checkLlmOutage } from "./llmOutageAlert.js";
  */
 
 /** UI 上のタイル。中身は複数のプローブの集約。 */
-export type HealthTile = "jetstream" | "botServer" | "localLlm" | "webSearch" | "storage";
+export type HealthTile = "jetstream" | "botServer" | "localLlm" | "webSearch" | "storage" | "fedi";
 
 export interface DiskUsage {
   totalBytes: number;
@@ -67,6 +67,10 @@ export const HEALTH_PART_IDS = {
   searchGateway: "search-gateway",
   searchBudget: "search-budget",
   disk: "disk",
+  /** Misskey 版 botたん（fedi_bot_server）のプロセス。自前の部品。 */
+  fediBot: "fedi-bot",
+  /** fedi-bot から接続先 Misskey サーバーへのストリーミング接続。上流の部品。 */
+  misskeyStream: "misskey-stream",
 } as const;
 
 export type HealthPartId = (typeof HEALTH_PART_IDS)[keyof typeof HEALTH_PART_IDS];
@@ -818,6 +822,55 @@ export function ollamaPlacementPart(record: HeartbeatRecord | undefined): Health
       ? { lastError: detail.lastResult } : {}) };
 }
 
+/**
+ * fedi-bot を動かしている環境か。biorhythm_server が fedi-bot へ定期ポストを送る設定
+ * （FEDI_BOT_SERVER_URL、または SCHEDULED_POST_TARGETS の fedi）があれば、動かしているとみなす。
+ *
+ * FEDI_BOT_SERVER_URL は ScheduledPostService で既定値（localhost:3005）を持つので、
+ * 本番では書かずに SCHEDULED_POST_TARGETS=…,fedi だけで fedi-bot へ送っている。
+ * URL だけを見ると、動いている fedi-bot を「使ってない」と出してしまう。
+ */
+export function isFediConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.FEDI_BOT_SERVER_URL?.trim()) return true;
+  return (env.SCHEDULED_POST_TARGETS ?? "")
+    .split(",")
+    .some((target) => target.trim() === "fedi");
+}
+
+/**
+ * fedibot（Misskey）の2部品。fedi-bot プロセス（自前）と Misskey ストリーミング接続（上流）。
+ *
+ * #398 と同じく、自前と上流を混ぜない。タイルの state は fedi-bot だけで決め、
+ * Misskey サーバー側の不調では fedi タイルを悪くしない（misskey-stream は部品として別に出す）。
+ * 設定が無い環境では、2部品とも unconfigured にする。
+ */
+export function fediTile(
+  get: (service: HealthService) => HeartbeatRecord | undefined,
+  configured: boolean,
+): HealthTileStatus {
+  if (!configured) {
+    return {
+      state: "unconfigured",
+      parts: [
+        { id: HEALTH_PART_IDS.fediBot, name: "fedibot（Misskey）", state: "unconfigured" },
+        { id: HEALTH_PART_IDS.misskeyStream, name: "Misskey ストリーミング", state: "unconfigured" },
+      ],
+    };
+  }
+  const bot: HealthPart = {
+    id: HEALTH_PART_IDS.fediBot,
+    name: "fedibot（Misskey）",
+    ...partFromHeartbeat(get("fedi-bot")),
+  };
+  // ping は30秒ごと、書き込みは60秒に1回なので、既定の90秒では揺れる。Jetstream と同じ接続の鮮度で見る。
+  const stream: HealthPart = {
+    id: HEALTH_PART_IDS.misskeyStream,
+    name: "Misskey ストリーミング",
+    ...partFromHeartbeat(get("misskey-stream"), JETSTREAM_FRESH_MS, JETSTREAM_DOWN_MS),
+  };
+  return { state: bot.state, parts: [bot, stream] };
+}
+
 let cached: HealthSnapshot | null = null;
 
 /** composeHealthSnapshot に渡す、このプロセスが自分で測ったプローブの結果。 */
@@ -828,6 +881,8 @@ export interface HealthProbes {
   repoRelay: ProbeResult;
   nagiPds: ProbeResult;
   disk: ProbeResult & { disk?: DiskUsage };
+  /** fedi-bot を動かしている環境か（isFediConfigured）。プローブではなく設定の読み取り。 */
+  fediConfigured: boolean;
 }
 
 /**
@@ -870,6 +925,7 @@ export function composeHealthSnapshot(
       ...tile([partFromProbe(HEALTH_PART_IDS.disk, "Disk", probes.disk)]),
       ...(probes.disk.disk ? { disk: probes.disk.disk } : {}),
     },
+    fedi: fediTile(get, probes.fediConfigured),
   };
 }
 
@@ -883,6 +939,7 @@ export async function buildHealthSnapshot(): Promise<HealthSnapshot> {
     repoRelay: repoRelayProbe,
     nagiPds: nagiPdsProbe,
     disk: diskProbe,
+    fediConfigured: isFediConfigured(),
   });
   cached = snapshot;
   return snapshot;
