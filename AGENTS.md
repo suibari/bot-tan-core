@@ -282,7 +282,7 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 
 - `actor_analyses` へ直に insert / update する経路を足さない。黙って差し替える口（旧 `--silent`）も作らない。
 - `actor_analyses` を読んで外へ出す経路（プロフィール・ホバー・ひとこと・人物検索の埋め込みなど）は
-  `publishedBusinessCard()` を条件に入れる。やめた名刺・止めている人の名刺を出さないため。
+  `publishedBusinessCard()` を条件に入れる。非表示にした名刺・止めている人の名刺を出さないため。
 - 名刺の ON/OFF は `setBusinessCardEnabled` を通す（`setBotFeatureEnabled` を直に呼ぶと、今の名刺が隠れない）。
 - 候補の通知（`cardCandidate`）に Push を付けない。通知設定は名刺（`analysis`）に従う。
 

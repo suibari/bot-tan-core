@@ -17,7 +17,7 @@ import {
  *
  * - 自動の分析は候補（nagi.actor_card_candidates、1人1件）へ書く。公開する名刺
  *   （nagi.actor_analyses）は、本人が「これにする」を選んだときだけ変わる。
- * - 「名刺をやめる」（＝スイッチ OFF）で、今の名刺も出さなくなる（withdrawn_at）。行は消さない。
+ * - 「名刺を非表示にする」（＝スイッチ OFF）で、今の名刺も出さなくなる（withdrawn_at）。行は消さない。
  * - スイッチを ON に戻しても、前の名刺は出さない。新しい候補を作り、選ばれるまで空のまま。
  * - OFF の人には候補を作らない。
  *
@@ -55,7 +55,7 @@ export function isBusinessCardEnabled(did: string): Promise<boolean> {
 
 /**
  * 公開してよい名刺の行の条件（actor_analyses を引くときに and へ入れる）。
- * やめた名刺（withdrawn_at）と、スイッチを OFF にしている人の名刺を外す。
+ * 非表示にした名刺（withdrawn_at）と、スイッチを OFF にしている人の名刺を外す。
  */
 export function publishedBusinessCard(did: DidRef = analyses.did): SQL {
   return and(isNull(analyses.withdrawnAt), botFeatureEnabledFor(did, "businessCard"))!;
@@ -106,7 +106,7 @@ export async function saveBusinessCardCandidate(
 ): Promise<{ id: string; createdAt: Date } | undefined> {
   return db.transaction(async (tx) => {
     await lockCard(tx, did);
-    // 生成のあいだに「名刺をやめる」を選んだ人には残さない（ロックの中で確かめる）。
+    // 生成のあいだに「名刺を非表示にする」を選んだ人には残さない（ロックの中で確かめる）。
     const [optOut] = await tx
       .select({ did: feature_opt_outs.did })
       .from(feature_opt_outs)
@@ -238,7 +238,7 @@ async function enqueueBusinessCardRegeneration(tx: Tx, did: string, now: Date) {
     .onConflictDoNothing();
 }
 
-/** 候補か名刺（やめたものも含む）があるか。自動の発火で二重に作らないための判定。 */
+/** 候補か名刺（非表示にしたものも含む）があるか。自動の発火で二重に作らないための判定。 */
 export async function hasBusinessCardOrCandidate(
   did: string,
   executor: Pick<typeof db, "select"> = db,

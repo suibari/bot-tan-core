@@ -144,7 +144,7 @@ test("候補は選ぶまでプロフィールに出ず、通知と設定に最�
   assert.equal((await getActorProfile(ME)).tagline, "二つ目の紹介");
 });
 
-test("名刺をやめると今の名刺も消え、再開しても前の名刺は戻らない", { skip }, async () => {
+test("名刺を非表示にすると今の名刺も消え、再開しても前の名刺は戻らない", { skip }, async () => {
   await seed();
   // 既存の利用者（承認フローの前にできた名刺）は、そのまま出す。
   await client`insert into nagi.actor_analyses (did, analysis_ja, analysis_en, tagline_ja, tagline_en, source)
@@ -227,5 +227,5 @@ test("人物検索の埋め込みには、出している名刺のひとこと�
   await putPreferences(ME, { featureSwitches: { businessCard: false } });
   embedInputs = [];
   assert.equal(await embedPendingBatch("profiles"), 1);
-  assert.deepEqual(embedInputs, ["me"], "やめた名刺のひとことを入れない");
+  assert.deepEqual(embedInputs, ["me"], "非表示にした名刺のひとことを入れない");
 });

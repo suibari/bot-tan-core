@@ -76,7 +76,7 @@ const sources: EmbedSource[] = [
           analysisJa: nagiActorAnalyses.analysisJa,
         })
         .from(nagiProfiles)
-        // 出していない名刺（やめた・止めている・候補のまま）のひとことは人物検索に入れない（#406）。
+        // 出していない名刺（非表示にした・止めている・候補のまま）のひとことは人物検索に入れない（#406）。
         .leftJoin(
           nagiActorAnalyses,
           and(eq(nagiActorAnalyses.did, nagiProfiles.did), publishedBusinessCard()),

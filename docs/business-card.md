@@ -8,8 +8,8 @@
 - 自動の分析は**候補**として保存する。本人が「これにする」を選ぶまで、プロフィールの名刺は変わらない。
   初回は今の名刺が無いので、選ぶまで何も出さない。
 - 候補は1人1件（最新だけ）。選ばないまま次の分析が来たら置き換える。
-- 「名刺をやめる」で名刺を OFF にする。今の名刺も出さなくなる。何も選ばなければ今の名刺のまま。
-- 設定画面にも ON/OFF を置く（やめたあとに再開できるように）。ON に戻すと候補を作り直す。
+- 「名刺を非表示にする」で名刺を OFF にする。今の名刺も出さなくなる。何も選ばなければ今の名刺のまま。
+- 設定画面にも ON/OFF を置く（非表示にしたあとに再開できるように）。ON に戻すと候補を作り直す。
   **前の名刺は戻さない**。新しい候補を選ぶまで空のまま。
 - 作り直し（プロンプトを直したあとの再生成）も候補になる。名刺を黙って差し替える口は無くした
   （`analysis:backfill --silent` は廃止）。
@@ -18,12 +18,12 @@
 - 既存の利用者の名刺はそのまま出す。次の分析から候補の承認に乗る。
 - お知らせは出さない（出すなら文面承認の別 PR）。
 
-## 出さなくなるもの（名刺が OFF・やめた名刺）
+## 出さなくなるもの（名刺が OFF・非表示にした名刺）
 
 | 場所 | 扱い |
 |---|---|
 | プロフィールの名刺・ひとこと（`getProfile` の `comment` / `tagline` / `tags` / `cardUpdatedAt`） | 返さない。クライアントはこれが無いと虹色の輪もアバターホバーの名刺も出さない |
-| 人物検索の埋め込み（`embeddingWorker` の profiles） | ひとことを連結しない。やめた・選んだ時点で埋め込みを作り直させる |
+| 人物検索の埋め込み（`embeddingWorker` の profiles） | ひとことを連結しない。非表示にした・選んだ時点で埋め込みを作り直させる |
 | 候補（`getPreferences` / 通知） | 捨てる・返さない |
 
 判定は `publishedBusinessCard()`（`packages/database/src/businessCard.ts`）。`nagi.actor_analyses` を
@@ -34,7 +34,7 @@
 | 表 | 中身 |
 |---|---|
 | `nagi.actor_card_candidates` | 候補（1人1行、`did` が主キー）。列は `actor_analyses` と同じ。`id` は「見ていた候補」と「いまの候補」が同じかを確かめるためのもの |
-| `nagi.actor_analyses.withdrawn_at` | 名刺をやめた時刻。入っていればどこにも出さない。次に候補を選ぶと null に戻る |
+| `nagi.actor_analyses.withdrawn_at` | 名刺を非表示にした時刻。入っていればどこにも出さない。次に候補を選ぶと null に戻る |
 | `affirmative_bot.feature_opt_outs`（`feature = 'businessCard'`） | 名刺の ON/OFF（#405 と同じ表。行があれば OFF） |
 
 書き込みは `packages/database/src/businessCard.ts` だけで行う。どれも DID ごとの advisory lock の中で動く。
@@ -53,7 +53,7 @@
 - `putPreferences`：
   - `acceptBusinessCardCandidate: <候補の id>` で「これにする」。いまの候補と違えば 409 `card_candidate_replaced`
     （置き換わった・止めた）で、何も書かない。
-  - `featureSwitches.businessCard: false` で「名刺をやめる」、`true` で再開。
+  - `featureSwitches.businessCard: false` で「名刺を非表示にする」、`true` で再開。
 - `getNotifications`：種別 `cardCandidate`。`businessCardCandidate` に候補が入る。
 
 ## 通知

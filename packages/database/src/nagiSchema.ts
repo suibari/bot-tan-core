@@ -1231,7 +1231,7 @@ export const nagiActorAnalyses = nagiSchema.table("actor_analyses", {
     .defaultNow()
     .notNull(),
   /**
-   * 本人が名刺をやめた時刻（#406）。入っていれば、この行はどこにも出さない（プロフィール・
+   * 本人が名刺を非表示にした時刻（#406）。入っていれば、この行はどこにも出さない（プロフィール・
    * ホバー・ひとこと・人物検索の埋め込み）。行は消さない（削除は退会のときだけ）。
    * 名刺を再開しても null に戻さず、次に候補を「これにする」で選んだときに上書きされて戻る。
    * 読み書きは database の businessCard.ts を通す。

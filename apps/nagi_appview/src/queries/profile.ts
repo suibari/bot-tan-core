@@ -95,7 +95,7 @@ export async function getActorProfile(
         updatedAt: nagiActorAnalyses.updatedAt,
       })
       .from(nagiActorAnalyses)
-      // やめた名刺・名刺を止めている人の名刺は、ひとことも含めて出さない（#406）。
+      // 非表示にした名刺・名刺を止めている人の名刺は、ひとことも含めて出さない（#406）。
       .where(and(eq(nagiActorAnalyses.did, did), publishedBusinessCard())),
     db
       .select({ keyword: nagiActorInterestKeywords.keyword })
