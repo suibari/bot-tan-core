@@ -64,9 +64,6 @@ jobs:
           - name: bot-brain
             build: --filter @bsky-affirmative-bot/bot-brain^...
             test: --filter @bsky-affirmative-bot/bot-brain
-          - name: biorhythm-server
-            build: --filter biorhythm-server^...
-            test: --filter biorhythm-server
           - name: bsky-bot-server
             build: --filter bsky-bot-server^...
             test: --filter bsky-bot-server
@@ -135,6 +132,11 @@ jobs:
           - name: nagi-bot-server
             build: --filter nagi-bot-server^...
             test: --filter nagi-bot-server
+            shard: 1/1
+          # /health の往復テスト（healthEndpoint.postgres.test.ts）が BOT_MEMORY_TEST_DATABASE_URL を使う。
+          - name: biorhythm-server
+            build: --filter biorhythm-server^...
+            test: --filter biorhythm-server
             shard: 1/1
           # nagi_appview はテストファイルが最も多いので、ファイル単位で3つに分ける（node --test-shard）。
           # 分けた先もそれぞれ自分の Postgres を持つ。
