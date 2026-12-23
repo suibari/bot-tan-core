@@ -48,6 +48,24 @@ if [ "${#missing[@]}" -gt 0 ]; then
   exit 1
 fi
 
+# 同じテスト DB を2本以上のファイルが使うパッケージは、test スクリプトでファイルを直列にする（#415）。
+# node --test は既定でファイルを並列に流すので、片方の beforeEach の truncate がもう片方のテストの途中に
+# 入って落ちたり通ったりする。ここの単独実行は1本ずつなので、この食い合いはここでは再現しない。
+shared=()
+for package in "$@"; do
+  # ファイルごとに変数名を1回だけ数え、2ファイル以上に出てくるものを拾う。
+  duplicated="$(for f in "$package"/test/*.test.ts; do
+      { [ -e "$f" ] && grep -oE '[A-Z0-9_]+_TEST_DATABASE_URL' "$f" || true; } | sort -u
+    done | sort | uniq -d | tr '\n' ' ')"
+  [ -n "$duplicated" ] || continue
+  grep -qE '"test": *"[^"]*--test-concurrency=1' "$package/package.json" && continue
+  shared+=("$package（${duplicated% }）")
+done
+if [ "${#shared[@]}" -gt 0 ]; then
+  echo "::error::同じテスト DB を複数のファイルが使うのに、test スクリプトに --test-concurrency=1 が無い: ${shared[*]}"
+  exit 1
+fi
+
 failed=()
 ran=0
 for package in "$@"; do
