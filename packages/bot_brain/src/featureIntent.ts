@@ -15,6 +15,8 @@ import {
   PREDEFINEDMODE_RELEASE_TRIGGER,
   PREDEFINEDMODE_TRIGGER,
   RECAP_TRIGGER,
+  VIDEO_SELECTION_DISABLE_TRIGGER,
+  VIDEO_SELECTION_ENABLE_TRIGGER,
 } from "@bsky-affirmative-bot/shared-configs";
 import {
   isOllamaConfigured,
@@ -37,6 +39,8 @@ export const FEATURE_INTENTS = [
   "reply_frequency",
   "diary_on",
   "diary_off",
+  "video_selection_on",
+  "video_selection_off",
   "fortune",
   "analyze",
   "dj",
@@ -164,6 +168,24 @@ const INTENT_RULES: Record<FeatureIntent, IntentRule> = {
     requiresKeyword: false,
     keywords: DIARY_RELEASE_TRIGGER,
     description: "stop diary mode",
+  },
+  // 夜の動画の紹介候補（#405）。設定は DID 単位で、Nagi の投稿にも効く。誰でも使える（コミュニティ限定ではない）。
+  video_selection_on: {
+    requiresCall: true,
+    requiresCommunity: false,
+    requiresKeyword: false,
+    keywords: VIDEO_SELECTION_ENABLE_TRIGGER,
+    description:
+      "allow the bot to pick the author's posts again for its nightly short videos (undo an earlier opt-out)",
+  },
+  video_selection_off: {
+    requiresCall: true,
+    requiresCommunity: false,
+    requiresKeyword: false,
+    keywords: VIDEO_SELECTION_DISABLE_TRIGGER,
+    examples: ["動画に選ばないで", "わたしの投稿は動画で紹介しないでほしい", "don't feature me in videos"],
+    description:
+      "stop the bot from picking the author's posts for its nightly short videos (opt out of being featured with their name)",
   },
   fortune: {
     requiresCall: true,
@@ -364,7 +386,7 @@ Read the whole post and answer with JSON.
 feature: the one feature the author is asking the bot to perform now, or "none".
 A post that tells or asks the bot to do what a feature does IS a feature call, in any wording: commands and requests, casual or polite, hiragana or kanji, typos, stretched endings ("ー", "〜"), emoji, or "I want you to" forms (e.g. "うらなってー", "DJたのむ", "分析よろしく", "日記つけといて", "定型文モードにしてほしい", "今年のまとめおねがい"). This applies to every feature. The examples listed with each feature are only hints; paraphrases count too.
 Choose "none" only when the post does not ask the bot for anything: a feature word mentioned in passing or quoted, an opinion or impression about a feature (e.g. "占いって当たるよね"), somebody else's words, a past or hypothetical event (e.g. "昨日友達に占ってもらった"), a question about how a feature works, or ordinary chatting.
-Settings changes (modes, diary, anniversary on/off, reply frequency) must be requested explicitly; if you are unsure, choose "none".
+Settings changes (modes, diary, anniversary on/off, video selection on/off, reply frequency) must be requested explicitly; if you are unsure, choose "none".
 If the post asks for several features, choose the one the author most wants right now.
 
 Features:

@@ -3,6 +3,7 @@ import { AnniversaryFeature } from "./AnniversaryFeature.js";
 import { LimitedFeature } from "./LimitedFeature.js";
 import { FrequencyFeature } from "./FrequencyFeature.js";
 import { DiaryFeature } from "./DiaryFeature.js";
+import { VideoSelectionFeature } from "./VideoSelectionFeature.js";
 import { FortuneFeature } from "./FortuneFeature.js";
 import { AnalyzeFeature } from "./AnalyzeFeature.js";
 import { DJFeature } from "./DJFeature.js";
@@ -16,6 +17,7 @@ export const features: BotFeature[] = [
     new LimitedFeature(),
     new FrequencyFeature(),
     new DiaryFeature(),
+    new VideoSelectionFeature(),
     new FortuneFeature(),
     new AnalyzeFeature(),
     new DJFeature(),

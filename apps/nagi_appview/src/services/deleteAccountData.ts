@@ -21,6 +21,7 @@ import {
   nagiBotAutoReactions,
   nagiActorAnalyses,
   nagiActivityAnalysisPauses,
+  deleteNagiBotFeatureSwitches,
   nagiAnalysisJobs,
   nagiCardCommentJobs,
   nagiCardDraws,
@@ -467,6 +468,8 @@ async function purgeAccountData(did: string) {
     await tx
       .delete(nagiActivityAnalysisPauses)
       .where(eq(nagiActivityAnalysisPauses.did, did));
+    // botたんの自動機能を止めた記録（#405）。動画選出は Bluesky にも効くので残す。
+    await deleteNagiBotFeatureSwitches(did, tx);
     await tx
       .delete(nagiModerationPreferences)
       .where(eq(nagiModerationPreferences.did, did));

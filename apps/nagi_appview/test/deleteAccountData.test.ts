@@ -93,6 +93,12 @@ test("退会で Bluesky 過去投稿の感情グラフ（ジョブと結果）�
     deletes.find(({ table }) => table === "activity_analysis_pauses")?.params,
     [did],
   );
+  // botたんの自動機能を止めた記録（#405）。Nagi だけの機能を消し、動画選出（Bluesky にも効く）は残す。
+  const switches = deletes.find(({ table }) => table === "feature_opt_outs");
+  assert.ok(switches, "feature_opt_outs が消されていない");
+  assert.equal(switches.params[0], did);
+  assert.ok(switches.params.includes("drawingGift"));
+  assert.ok(!switches.params.includes("videoSelection"), "動画選出は退会で消さない");
 });
 
 test("退会は実行中の Space 同期を待ち、終了時に credential を消す", async (t) => {

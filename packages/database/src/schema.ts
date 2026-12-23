@@ -766,3 +766,22 @@ export const bot_mood_sprites = affirmativeBotSchema.table(
     ),
   ],
 );
+
+/**
+ * botたんの自動機能を本人が止めた記録（#405）。行があれば止めている、無ければ ON（既定）。
+ * DID 単位なので、動画選出（videoSelection）は Nagi と Bluesky の両方に効く。
+ * 判定と書き込みは botFeatureSwitches.ts だけに置く。
+ *
+ * feature の値は botFeatureSwitches.ts の BOT_FEATURE_SWITCHES。CHECK は付けない
+ * （スイッチを足すたびに制約の付け替えで drizzle:push を止めないため。値はコードで検める）。
+ * bot-tan-youtuber の候補 SQL も、この表を feature = 'videoSelection' で読む。
+ */
+export const feature_opt_outs = affirmativeBotSchema.table(
+  "feature_opt_outs",
+  {
+    did: text("did").notNull(),
+    feature: text("feature").notNull(),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.did, table.feature] })],
+);
