@@ -3,6 +3,7 @@ import {
   db,
   nagiActorApps,
   nagiActors,
+  nagiRecentlyActive,
   nagiRegistrations,
 } from "@bsky-affirmative-bot/database";
 import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
@@ -22,7 +23,14 @@ const REQUEST_STALE_MS = 60_000;
 
 type DueOptions = { staleMs?: number; dids?: string[]; limit?: number };
 
-/** 判定する人。利用登録済みで、表示しない設定にしていない人を、未判定・古い順に選ぶ。 */
+/**
+ * 判定する人。利用登録済みで、表示しない設定にしていない人を、未判定・古い順に選ぶ。
+ *
+ * dids を指定しない定期の巡回では、直近に活動した人（nagiRecentlyActive、#408 と同じ期間）に絞る（#411）。
+ * 離脱した人の PDS まで6時間ごとに読み続けないため。期間外でも既存の判定は消さず、
+ * 戻ってきて投稿かリアクションをすれば、古い順にまた対象になる。
+ * dids 指定（プロフィールを開かれたときの見直し）は、期間に関係なく従来どおり判定する。
+ */
 export function selectDueActors(
   now: Date,
   { staleMs = STALE_MS, dids, limit = BATCH_SIZE }: DueOptions = {},
@@ -44,7 +52,7 @@ export function selectDueActors(
     .leftJoin(nagiActorApps, eq(nagiActorApps.did, nagiRegistrations.did))
     .where(
       and(
-        dids && inArray(nagiActors.did, dids),
+        dids ? inArray(nagiActors.did, dids) : nagiRecentlyActive(nagiActors.did, now),
         or(isNull(nagiActorApps.hidden), eq(nagiActorApps.hidden, false)),
         or(
           isNull(nagiActorApps.checkedAt),

@@ -27,6 +27,7 @@ import {
   nagiActorInterestKeywords,
   nagiActors,
   nagiNewsReasons,
+  nagiRecentlyActive,
 } from "@bsky-affirmative-bot/database";
 import {
   extractActorInterests,
@@ -59,32 +60,14 @@ const MIN_HASHTAG_POSTS = 2;
 const MAX_HASHTAG_THEMES = 8;
 const LOG_PREFIX = "[nagi-theme]";
 /**
- * テーマ抽出とニュース突合の対象にする活動期間（#408）。
+ * テーマ抽出とニュース突合の対象を、直近に活動した人に絞る（#408）。
  *
  * 離脱した人まで毎日テーマ抽出・6時間ごとに突合を受け続けていたので、直近の活動で絞る。
  * 期間外になっても既存のテーマ・ジャンル・理由は消さない（表示は残る）。戻ってきて投稿か
  * リアクションをすれば、TTL 切れとしてまた対象になる。
+ * 期間と数え方は nagiRecentlyActive（packages/database）が持ち、アプリ判定の巡回（#411）と共通。
  */
-const ACTIVITY_WINDOW = "1 month";
-
-/**
- * 直近 ACTIVITY_WINDOW 以内に本人が投稿（こっそり・返信・削除済みも含む）またはリアクションしたか。
- *
- * 活動の有無だけを見るので、材料になる投稿かどうかは問わない。時刻は取り込んだ時刻と
- * レコードの createdAt の両方が期間内であることを求める。片方だけだと、後から照合で取り込んだ
- * 古い投稿や、createdAt を未来にした投稿で、いつまでも対象に残る。
- * 投稿側は nagi_posts_actor_idx (did, indexed_at) に乗る。
- */
-const recentlyActive = sql`(
-  exists (select 1 from nagi.posts rp
-           where rp.did = a.did
-             and rp.indexed_at >= now() - interval '${sql.raw(ACTIVITY_WINDOW)}'
-             and rp.record_created_at >= now() - interval '${sql.raw(ACTIVITY_WINDOW)}')
-  or exists (select 1 from nagi.reactions rr
-              where rr.did = a.did
-                and rr.indexed_at >= now() - interval '${sql.raw(ACTIVITY_WINDOW)}'
-                and rr.created_at >= now() - interval '${sql.raw(ACTIVITY_WINDOW)}')
-)`;
+const recentlyActive = nagiRecentlyActive(sql`a.did`);
 
 /**
  * テーマが未抽出、または TTL 切れのユーザー。
