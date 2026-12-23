@@ -72,6 +72,8 @@
 今までどおり（初回登録時の Bluesky 分析、Nagi 投稿10件、100件ごと）。10件と初回登録の発火は、名刺か候補が
 あれば撃たない（`hasBusinessCardOrCandidate`）。再開したときは、Nagi の投稿が10件以上なら Nagi の投稿で、
 足りなければ Bluesky の投稿で分析するジョブを積む（`<did>#resume#<時刻>`）。
+まだ掴まれていない（pending の）再開のジョブがあれば積まないので、OFF→ON を繰り返しても待ちは1件まで（台帳258）。
+Nagi の利用登録（`nagi.registrations`）が無い DID は、スイッチだけ戻してジョブは積まない。
 
 ## 退会
 

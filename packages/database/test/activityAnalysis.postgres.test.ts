@@ -120,6 +120,70 @@ test("止めていた期間の投稿だけを外す（開始を含み、再開�
   assert.equal(paused.length, 0);
 });
 
+const at = (base: string, ms: number) => new Date(new Date(base).getTime() + ms);
+const posted = async (did: string) => {
+  const condition = database.outsideActivityAnalysisPauses(nagiPosts.did, nagiPosts.recordCreatedAt);
+  return (
+    await db.select({ uri: nagiPosts.uri }).from(nagiPosts).where(and(eq(nagiPosts.did, did), condition)).orderBy(nagiPosts.uri)
+  ).map((row) => row.uri);
+};
+
+test("OFF→ON を短い間隔で繰り返しても、期間の行は1つのまま（台帳259）", { skip: !testUrl }, async () => {
+  const base = "2026-12-01T09:00:00Z";
+  for (let i = 0; i < 100; i++) {
+    assert.equal(await database.setActivityAnalysisEnabled(alice, false, at(base, i * 2_000)), true);
+    assert.equal(await database.setActivityAnalysisEnabled(alice, true, at(base, i * 2_000 + 1_000)), true);
+  }
+  assert.deepEqual(await periods(alice), [{ started_at: new Date(base), ended_at: at(base, 199_000) }]);
+  assert.equal(await database.isActivityAnalysisPaused(alice), false);
+});
+
+test("再開してから間を置いて止め直したら、別の期間になる（あいだの投稿は材料に戻る）", { skip: !testUrl }, async () => {
+  const window = database.ACTIVITY_ANALYSIS_PAUSE_MERGE_MS;
+  const base = "2026-12-01T09:00:00Z";
+  await database.setActivityAnalysisEnabled(alice, false, new Date(base));
+  await database.setActivityAnalysisEnabled(alice, true, at(base, 60_000));
+  // 再開からちょうど窓の長さ（境界は含む）なら開き直す。
+  await database.setActivityAnalysisEnabled(alice, false, at(base, 60_000 + window));
+  await database.setActivityAnalysisEnabled(alice, true, at(base, 120_000 + window));
+  assert.equal((await periods(alice)).length, 1);
+  // 窓を過ぎてから止めると、新しい期間を足す。
+  await database.setActivityAnalysisEnabled(alice, false, at(base, 120_000 + 2 * window + 1));
+  assert.deepEqual(await periods(alice), [
+    { started_at: new Date(base), ended_at: at(base, 120_000 + window) },
+    { started_at: at(base, 120_000 + 2 * window + 1), ended_at: null },
+  ]);
+  await client`insert into nagi.posts (uri, did, record_created_at)
+    values ('gap', ${alice}, ${at(base, 120_000 + window + 1).toISOString()})`;
+  assert.deepEqual(await posted(alice), ["gap"]);
+});
+
+test("期間の行は上限までで、超えたら古い期間をまとめる。止めていた期間の投稿は外したまま", { skip: !testUrl }, async () => {
+  const max = database.ACTIVITY_ANALYSIS_PAUSE_MAX_PERIODS;
+  const hour = 3_600_000;
+  const base = "2026-12-01T00:00:00Z";
+  const rounds = max + 10;
+  for (let i = 0; i < rounds; i++) {
+    // 止めて1時間後に再開、さらに1時間後にまた止める（窓より長いので、まとめなければ毎回1行増える）。
+    await database.setActivityAnalysisEnabled(alice, false, at(base, i * 2 * hour));
+    await database.setActivityAnalysisEnabled(alice, true, at(base, (i * 2 + 1) * hour));
+    await client`insert into nagi.posts (uri, did, record_created_at) values
+      (${`paused-${String(i).padStart(3, "0")}`}, ${alice}, ${at(base, i * 2 * hour + hour / 2).toISOString()}),
+      (${`resumed-${String(i).padStart(3, "0")}`}, ${alice}, ${at(base, (i * 2 + 1) * hour + hour / 2).toISOString()})`;
+  }
+  await database.setActivityAnalysisEnabled(alice, false, at(base, rounds * 2 * hour));
+  const rows = await periods(alice);
+  assert.equal(rows.length, max);
+  assert.equal(rows.at(-1)?.ended_at, null, "止めている期間はまとめない");
+  const kept = await posted(alice);
+  // 止めていた期間の投稿は1件も材料に戻らない。
+  assert.ok(kept.every((uri) => uri.startsWith("resumed-")));
+  // 最近の再開していた時間の投稿は、そのまま材料になる。
+  assert.ok(kept.includes(`resumed-${String(rounds - 1).padStart(3, "0")}`));
+  // ほかの人の期間には触らない。
+  assert.deepEqual(await periods(bob), []);
+});
+
 test("日記の面: 止めている人は Nagi にせず、日記モードなら Bluesky", () => {
   const decide = database.decideDiarySurface;
   assert.equal(decide({ hasNagiPosts: true, blueskyDiary: false }), "nagi");

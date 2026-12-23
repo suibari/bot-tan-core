@@ -1,4 +1,21 @@
-import { and, eq, gt, inArray, isNull, lte, notExists, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  notExists,
+  or,
+  sql,
+  type SQL,
+  type SQLWrapper,
+} from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "./db.js";
 import { nagiActivityAnalysisPauses } from "./nagiSchema.js";
@@ -71,8 +88,48 @@ export async function pausedActivityAnalysisDids(dids: readonly string[]): Promi
 }
 
 /**
+ * 再開してからこの時間のうちにまた止めたら、新しい行を足さずに前の期間を開き直す（台帳259）。
+ * あいだの短い時間に書いた投稿も「止めていた期間」に入る。外す側にしか倒れないので、
+ * 止めていた期間の投稿を材料にしない、は崩れない。
+ */
+export const ACTIVITY_ANALYSIS_PAUSE_MERGE_MS = 5 * 60_000;
+/**
+ * 1人ぶんの期間の行の上限。超えたら古い期間どうしを1つにまとめる（あいだも止めていた扱い）。
+ * 投稿を材料にする経路が投稿ごとにこの表を引くので、際限なく増やさない。
+ */
+export const ACTIVITY_ANALYSIS_PAUSE_MAX_PERIODS = 50;
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** 上限を超えた分、いちばん古い期間へその次からの期間を畳み込む（止めている期間は畳まない）。 */
+async function compactPauses(tx: Tx, did: string) {
+  const [counted] = await tx.select({ value: count() }).from(pauses).where(eq(pauses.did, did));
+  const excess = (counted?.value ?? 0) - ACTIVITY_ANALYSIS_PAUSE_MAX_PERIODS;
+  if (excess <= 0) return;
+  const oldest = await tx
+    .select({ startedAt: pauses.startedAt, endedAt: pauses.endedAt })
+    .from(pauses)
+    .where(and(eq(pauses.did, did), isNotNull(pauses.endedAt)))
+    .orderBy(asc(pauses.startedAt))
+    .limit(excess + 1);
+  if (oldest.length < 2) return;
+  const [first, ...rest] = oldest;
+  const last = rest[rest.length - 1]!;
+  await tx
+    .delete(pauses)
+    .where(and(eq(pauses.did, did), inArray(pauses.startedAt, rest.map((row) => row.startedAt))));
+  await tx
+    .update(pauses)
+    .set({ endedAt: last.endedAt! > first.endedAt! ? last.endedAt : first.endedAt })
+    .where(and(eq(pauses.did, did), eq(pauses.startedAt, first.startedAt)));
+}
+
+/**
  * 切り替える。すでにその状態なら何もしない。変わったら true。
  * 止める・再開するは本人の設定（putPreferences）からだけ呼ぶ。
+ *
+ * OFF→ON の繰り返しで行を量産しない（台帳259）。再開してすぐ止め直したら前の期間を開き直し、
+ * それでも行が上限を超えたら古い期間をまとめる。どちらも止めていた扱いの範囲を広げるだけで、狭めない。
  */
 export async function setActivityAnalysisEnabled(
   did: string,
@@ -98,7 +155,26 @@ export async function setActivityAnalysisEnabled(
       return true;
     }
     if (open) return false;
+    const [latest] = await tx
+      .select({ startedAt: pauses.startedAt })
+      .from(pauses)
+      .where(
+        and(
+          eq(pauses.did, did),
+          gte(pauses.endedAt, new Date(now.getTime() - ACTIVITY_ANALYSIS_PAUSE_MERGE_MS)),
+        ),
+      )
+      .orderBy(desc(pauses.endedAt))
+      .limit(1);
+    if (latest) {
+      await tx
+        .update(pauses)
+        .set({ endedAt: null })
+        .where(and(eq(pauses.did, did), eq(pauses.startedAt, latest.startedAt)));
+      return true;
+    }
     await tx.insert(pauses).values({ did, startedAt: now }).onConflictDoNothing();
+    await compactPauses(tx, did);
     return true;
   });
 }

@@ -9,6 +9,12 @@
 スイッチの真偽だけでなく期間を残すのは、**止めていた期間に書いた投稿を、再開した後も解析しない**ため。
 行は退会（`deleteAccountData`）でだけ消す。途中で記録を消す手段は用意しない。
 
+止める・再開するの繰り返しで行を量産しない（台帳259）。再開から5分以内に止め直したら前の期間を開き直し、
+1人50行を超えたら古い期間どうしを1つにまとめる（`ACTIVITY_ANALYSIS_PAUSE_MERGE_MS` /
+`ACTIVITY_ANALYSIS_PAUSE_MAX_PERIODS`）。どちらも、あいだの時間を止めていた扱いに広げるだけで、
+止めていた期間の投稿が材料に戻ることはない。止める・再開するは Nagi の利用登録（`nagi.registrations`）が
+ある DID だけが受け付ける（`featureSwitches.ts`）。
+
 判定と切り替えは `packages/database/src/activityAnalysis.ts` に集めた。
 
 | 関数 | 使いどころ |
