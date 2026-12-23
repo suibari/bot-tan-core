@@ -1,6 +1,7 @@
 import { getSharedWrappedYear } from "./wrapped.js";
 import {
   db,
+  isActivityAnalysisPaused,
   nagiActorAnalyses,
   nagiActorInterestKeywords,
   nagiActors,
@@ -69,6 +70,7 @@ export async function getActorProfile(
     zenkatsuChief,
     sharedWrappedYear,
     apps,
+    activityAnalysisPaused,
   ] = await Promise.all([
     db.select().from(nagiActors).where(eq(nagiActors.did, did)),
     db.select().from(nagiProfiles).where(eq(nagiProfiles.did, did)),
@@ -106,6 +108,7 @@ export async function getActorProfile(
     isZenkatsuChief(did, now),
     getSharedWrappedYear(did),
     getActiveApps(did, now),
+    isActivityAnalysisPaused(did),
   ]);
   if (!actor && !profile && !stats?.postCount)
     throw new ApiError(404, "not_found", "Actor not found");
@@ -157,9 +160,11 @@ export async function getActorProfile(
     comment,
     tagline,
     tags,
-    interestKeywords: profileInterestKeywords(interestKeywords),
+    // 関心タグとふりかえりはアクティビティ解析の一部（#407）。止めているあいだは出さない
+    // （行は残すので、再開するとまた出る）。名刺のタグ（tags）は名刺の設定で決める（#406）。
+    interestKeywords: activityAnalysisPaused ? [] : profileInterestKeywords(interestKeywords),
     cardUpdatedAt: analysis?.updatedAt?.toISOString(),
-    ...(sharedWrappedYear !== undefined ? { sharedWrappedYear } : {}),
+    ...(sharedWrappedYear !== undefined && !activityAnalysisPaused ? { sharedWrappedYear } : {}),
     ...(apps.length ? { apps } : {}),
   };
 }

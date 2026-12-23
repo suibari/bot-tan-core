@@ -43,6 +43,8 @@ import { eq, desc, sql, gte, lte, and, gt, inArray, lt, isNull, exists, or } fro
 import { alias } from 'drizzle-orm/pg-core';
 import { generateEmbedding } from './ollamaEmbed.js';
 import { tryUpsertBotMemoryDocument } from './botMemory.js';
+import { isActivityAnalysisPaused, outsideActivityAnalysisPauses } from './activityAnalysis.js';
+import { botFeatureEnabledFor } from './botFeatureSwitches.js';
 import { LanguageName, LIMIT_REQUEST_PER_DAY_GEMINI, DailyReport, Stats } from '@bsky-affirmative-bot/shared-configs';
 
 export { initializeDatabases, db, client, createSideClient, subscribers, followers, diaryJobs };
@@ -63,6 +65,8 @@ export {
   bot_song_selections,
   bot_known_songs,
 };
+// botたんの自動機能を止めた記録（#405）。読み書きは botFeatureSwitches.ts を通す。テストの表作り用。
+export { feature_opt_outs as botFeatureOptOuts } from './schema.js';
 export * from './nagiSchema.js';
 export * from './health.js';
 export * from './botMemory.js';
@@ -81,6 +85,8 @@ export * from './diaryDay.js';
 export * from './diaryJobs.js';
 export * from './fediFollowers.js';
 export * from './nagiRegistration.js';
+export * from './activityAnalysis.js';
+export * from './botFeatureSwitches.js';
 export * from './replyFreq.js';
 export * from './nagiEmojiModeration.js';
 export * from './moodSprites.js';
@@ -449,8 +455,11 @@ export class MemoryService {
    * 指定ユーザーが since 以降に Nagi へ投稿したポスト（日記の材料）。
    * こっそり投稿も材料に含める（本人の1日を書くものなので外さない）。そのぶん、
    * 1つでも混ざった日の日記は本人だけのものになる — 呼び出し元は kossori を見て判断する。
+   *
+   * 日記の材料にするときは analyzableOnly を付ける。アクティビティ解析を止めていた期間（#407）の
+   * 投稿を外す（再開した後も材料にしない）。
    */
-  static async getNagiPostsSince(did: string, since: Date) {
+  static async getNagiPostsSince(did: string, since: Date, options: { analyzableOnly?: boolean } = {}) {
     return db
       .select({
         uri: nagiPosts.uri,
@@ -465,6 +474,9 @@ export class MemoryService {
           eq(nagiPosts.did, did),
           isNull(nagiPosts.deletedAt),
           gte(nagiPosts.recordCreatedAt, since),
+          options.analyzableOnly
+            ? outsideActivityAnalysisPauses(nagiPosts.did, nagiPosts.recordCreatedAt)
+            : undefined,
         ),
       )
       .orderBy(nagiPosts.recordCreatedAt);
@@ -486,6 +498,7 @@ export class MemoryService {
    * 休眠中の人に記憶だけで放送を作り続けると、数件の記憶を使い回して同じ曲調ばかりになる
    * （2026-10 に2か月投稿のない人へ1日3回、記憶2件から放送していた）。
    * 対象になった人の、前回放送以降に新規投稿がない回は記憶から作る。
+   * ラジオを止めている人（#405）は対象にしない。
    */
   static async getNagiRadioAudience(since: Date): Promise<string[]> {
     return (await MemoryService.buildNagiRadioAudienceQuery(since)).map((row) => row.did);
@@ -494,6 +507,7 @@ export class MemoryService {
   static buildNagiRadioAudienceQuery(since: Date) {
     return db.select({ did: nagiActors.did }).from(nagiActors)
       .where(and(eq(nagiActors.status, "active"),
+        botFeatureEnabledFor(nagiActors.did, "radio"),
         exists(db.select({ uri: nagiPosts.uri }).from(nagiPosts).where(and(
           eq(nagiPosts.did, nagiActors.did), isNull(nagiPosts.deletedAt),
           gte(nagiPosts.recordCreatedAt, since),
@@ -501,8 +515,12 @@ export class MemoryService {
         )))));
   }
 
-  /** 本人の関心ジャンルとテーマ・ハッシュタグ（NagiThemeWorker が作る）。選曲の軸に使う。 */
+  /**
+   * 本人の関心ジャンルとテーマ・ハッシュタグ（NagiThemeWorker が作る）。選曲の軸に使う。
+   * アクティビティ解析を止めている人（#407）には返さない（行は残し、再開したらまた使う）。
+   */
   static async getNagiInterestLabels(did: string): Promise<string[]> {
+    if (await isActivityAnalysisPaused(did)) return [];
     const [genres, keywords] = await Promise.all([
       db.select({ label: nagiActorInterestGenres.genre }).from(nagiActorInterestGenres)
         .where(eq(nagiActorInterestGenres.did, did)),

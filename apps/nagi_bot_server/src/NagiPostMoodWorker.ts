@@ -8,7 +8,12 @@
  * ユーザーは結果を待っていない（グラフは後から見返すもの）ので即時起動の口は持たない。
  * AGENTS.md「間隔の決め方」のとおり、間隔を詰めても速くならず Ollama の並列が増えるだけ。
  */
-import { db, nagiPostMoods, nagiPosts } from "@bsky-affirmative-bot/database";
+import {
+  db,
+  nagiPostMoods,
+  nagiPosts,
+  outsideActivityAnalysisPauses,
+} from "@bsky-affirmative-bot/database";
 import {
   POST_MOOD_VERSION,
   isOllamaConfigured,
@@ -34,6 +39,8 @@ export type PendingMoodPost = { uri: string; did: string; cid: string; text: str
 /**
  * botたん自身の投稿（全員への返信など）は除く。感情グラフは利用者の日記のためのもので、
  * 開発DBでは投稿の半分以上（4,964件中2,811件）が bot の返信だった。
+ *
+ * アクティビティ解析を止めていた期間の投稿（#407）も除く。再開した後も採点しない。
  */
 export async function pendingMoodPosts(limit: number): Promise<PendingMoodPost[]> {
   const botDid = process.env.NAGI_BOT_DID;
@@ -50,6 +57,7 @@ export async function pendingMoodPosts(limit: number): Promise<PendingMoodPost[]
       and(
         isNull(nagiPosts.deletedAt),
         botDid ? ne(nagiPosts.did, botDid) : undefined,
+        outsideActivityAnalysisPauses(nagiPosts.did, nagiPosts.recordCreatedAt),
         or(
           isNull(nagiPostMoods.postUri),
           ne(nagiPostMoods.cid, nagiPosts.cid),

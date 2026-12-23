@@ -1,4 +1,12 @@
-import { db, embeddingProfile, embedSearchQuery, nagiEmojis, nagiMutes, nagiPosts } from "@bsky-affirmative-bot/database";
+import {
+  db,
+  embeddingProfile,
+  embedSearchQuery,
+  isBotFeatureEnabled,
+  nagiEmojis,
+  nagiMutes,
+  nagiPosts,
+} from "@bsky-affirmative-bot/database";
 import type { EmojiSuggestion, EmojiSuggestionsView } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { config, perApiInstance } from "../config.js";
@@ -235,10 +243,14 @@ export async function suggestEmojis(viewerDid: string, body: unknown): Promise<E
   if (input.kind === "text" && !input.text.trim()) return empty();
   if (inFlight.has(viewerDid))
     throw rateLimitedError("rate_limited", "Emoji suggestion rate limit exceeded", 1_000);
-  if (!quota.take(viewerDid, 1))
-    throw rateLimitedError("rate_limited", "Emoji suggestion rate limit exceeded", quota.retryAfterMs(viewerDid));
+  // 設定を読む間も1本ずつに数える（読み終わる前に次の呼び出しを通さない）。
   inFlight.add(viewerDid);
   try {
+    // 絵文字の候補は「おたすけ」と一緒に止まる（#405）。止めている人には探さずに空を返す（枠も使わない）。
+    // 新しいクライアントは止めていれば呼ばない。古いクライアントは空なら何も出さない。
+    if (!(await isBotFeatureEnabled(viewerDid, "postAssist"))) return empty();
+    if (!quota.take(viewerDid, 1))
+      throw rateLimitedError("rate_limited", "Emoji suggestion rate limit exceeded", quota.retryAfterMs(viewerDid));
     const text =
       input.kind === "text" ? draftQueryText(input.text) : await loadPostQueryText(viewerDid, input.uri);
     if (text === undefined) throw new ApiError(404, "not_found", "Post not found");

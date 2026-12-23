@@ -345,7 +345,7 @@ export function startNagiReplyWorker() {
                   sourcePost.embedImages as any,
                 )
               : [];
-            enqueueNagiDrawingGift({
+            await enqueueNagiDrawingGift({
               sourceUri: job.sourceUri,
               authorDid: job.authorDid,
               text: record.text,

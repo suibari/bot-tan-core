@@ -1,4 +1,5 @@
 import {
+  activityAnalysisActiveNow,
   db,
   nagiDiaryDayPreferences,
   nagiPostMoods,
@@ -7,6 +8,7 @@ import {
   nagiReactions,
   nagiRegistrations,
   nagiWrappedResults,
+  outsideActivityAnalysisPauses,
 } from "@bsky-affirmative-bot/database";
 import {
   NAGI_WRAPPED_PROMPT_VERSION,
@@ -76,6 +78,7 @@ async function loadWrappedInteractions(did: string, from: Date, until: Date): Pr
     notKossori(nagiPosts, ownRoot),
     gte(nagiPosts.recordCreatedAt, from),
     lt(nagiPosts.recordCreatedAt, until),
+    outsideActivityAnalysisPauses(nagiPosts.did, nagiPosts.recordCreatedAt),
   );
   const [reactionRows, replyRows, quoteRows] = await Promise.all([
     db
@@ -90,6 +93,7 @@ async function loadWrappedInteractions(did: string, from: Date, until: Date): Pr
           notKossori(target, targetRoot),
           gte(nagiReactions.createdAt, from),
           lt(nagiReactions.createdAt, until),
+          outsideActivityAnalysisPauses(nagiReactions.did, nagiReactions.createdAt),
         ),
       ),
     db
@@ -139,6 +143,8 @@ export async function loadWrappedMaterial(did: string, year: number): Promise<Wr
           or(isNull(nagiPosts.replyRootUri), eq(sql`coalesce(${root.kossori}, false)`, false)),
           gte(nagiPosts.recordCreatedAt, from),
           lt(nagiPosts.recordCreatedAt, until),
+          // アクティビティ解析を止めていた期間（#407）の投稿・リアクションは、再開した後も数えない。
+          outsideActivityAnalysisPauses(nagiPosts.did, nagiPosts.recordCreatedAt),
         ),
       )
       .orderBy(asc(nagiPosts.recordCreatedAt)),
@@ -150,6 +156,7 @@ export async function loadWrappedMaterial(did: string, year: number): Promise<Wr
           eq(nagiReactions.did, did),
           gte(nagiReactions.createdAt, from),
           lt(nagiReactions.createdAt, until),
+          outsideActivityAnalysisPauses(nagiReactions.did, nagiReactions.createdAt),
         ),
       ),
     loadWrappedInteractions(did, from, until),
@@ -284,11 +291,15 @@ export async function sweepWrapped(year: number, now: Date, limit: number): Prom
     .select({ did: nagiRegistrations.did })
     .from(nagiRegistrations)
     .where(
-      notExists(
-        db
-          .select({ one: sql`1` })
-          .from(nagiWrappedResults)
-          .where(and(eq(nagiWrappedResults.did, nagiRegistrations.did), eq(nagiWrappedResults.year, year))),
+      and(
+        notExists(
+          db
+            .select({ one: sql`1` })
+            .from(nagiWrappedResults)
+            .where(and(eq(nagiWrappedResults.did, nagiRegistrations.did), eq(nagiWrappedResults.year, year))),
+        ),
+        // アクティビティ解析を止めている人（#407）の集計は作らない。再開したら、その時点で作る。
+        activityAnalysisActiveNow(nagiRegistrations.did),
       ),
     )
     .limit(limit);

@@ -23,6 +23,9 @@ Nagi の最新の投稿の言語、Bluesky の最新の投稿の言語、UTC。
 2. なければ、日記モードがオンのコミュニティメンバー（または開発者）は `bsky`。
 3. それ以外は `none` / `skipped` として記録する。
 
+アクティビティ解析を止めている人（#407、[activity-analysis.md](activity-analysis.md)）は、Nagi の投稿が
+あっても `nagi` にしない。日記モードなら `bsky` に戻る。止めていた期間の投稿は、再開した後も数えない。
+
 Bluesky 側は1時間ごとに最新の投稿の言語を `followers.diary_bsky_lang` に記録する。
 Bluesky に材料があるかは実行時に API で調べ、窓の中に投稿がなければ `skipped`。
 Nagi で選んだ設定は、Bluesky だけを使うようになっても有効。

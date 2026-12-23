@@ -12,13 +12,13 @@ if (testUrl) {
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
-const { storePostMood } = await import("../src/NagiPostMoodWorker.js");
+const { pendingMoodPosts, storePostMood } = await import("../src/NagiPostMoodWorker.js");
 
 const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
 before(async () => {
   if (!testUrl) return;
   await client`create extension if not exists vector`;
-  for (const table of [database.nagiPosts, database.nagiPostMoods]) {
+  for (const table of [database.nagiPosts, database.nagiPostMoods, database.nagiActivityAnalysisPauses]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     await client.unsafe(`create schema if not exists ${quote(schema)}`);
     await client.unsafe(`drop table if exists ${quote(schema)}.${quote(name)}`);
@@ -34,7 +34,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.posts, nagi.post_moods`;
+  await client`truncate nagi.posts, nagi.post_moods, nagi.activity_analysis_pauses`;
 });
 after(() => client.end());
 
@@ -68,4 +68,20 @@ test("採点し直しでも同じ cid なら本人の修正を残し、編集後
   assert.equal(row.cid, "cid2");
   assert.equal(row.user_valence, null);
   assert.equal(row.user_edited_at, null);
+});
+
+// アクティビティ解析（#407）。止めていた期間の投稿は、再開した後も採点しない。
+test("止めていた期間の投稿は、再開した後も採点の対象にしない", { skip: !testUrl }, async () => {
+  const at = (rkey: string, time: string) => client`insert into nagi.posts
+    (uri, cid, rkey, did, text, record_created_at, indexed_at,
+     moderation_labels, self_labels, moderation_version, kossori, record_json)
+    values (${`at://${did}/com.suibari.nagi.post/${rkey}`}, 'cid', ${rkey}, ${did}, 'text', ${time}, ${time},
+      '{}', '{}', 'legacy', false, '{}')`;
+  await at("before", "2026-12-01T08:00:00Z");
+  await database.setActivityAnalysisEnabled(did, false, new Date("2026-12-01T09:00:00Z"));
+  await at("during", "2026-12-01T12:00:00Z");
+  assert.deepEqual((await pendingMoodPosts(10)).map((post) => post.uri.split("/").pop()), ["before"]);
+  await database.setActivityAnalysisEnabled(did, true, new Date("2026-12-01T18:00:00Z"));
+  await at("after", "2026-12-01T20:00:00Z");
+  assert.deepEqual((await pendingMoodPosts(10)).map((post) => post.uri.split("/").pop()), ["after", "before"]);
 });

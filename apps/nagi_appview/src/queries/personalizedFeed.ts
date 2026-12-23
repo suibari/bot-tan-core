@@ -7,7 +7,7 @@
  *
  * 採点に重心（平均ベクトル）を使わない理由は nearestOwnPost のコメントを参照。
  */
-import { db, nagiNewsReasons } from "@bsky-affirmative-bot/database";
+import { db, isActivityAnalysisPaused, nagiNewsReasons } from "@bsky-affirmative-bot/database";
 import { and, eq, inArray, isNotNull, sql, type SQLWrapper } from "drizzle-orm";
 import { viewerIsAdult } from "../services/ageAssurance.js";
 import { loadMutes } from "./mutes.js";
@@ -79,6 +79,8 @@ export { nearestOwnPost };
  * ここで距離計算も LLM 呼び出しもしない。前者は尺度が合わず嘘の理由が出るため、
  * 後者はリクエスト経路が詰まるため（保存してから判定、というモデレーションと同じ形）。
  * 未判定の記事は理由なしで出す。
+ *
+ * アクティビティ解析を止めている人（#407）には理由を出さない（判定の行は残す）。
  */
 export async function loadNewsGenres(
   viewerDid: string,
@@ -86,6 +88,7 @@ export async function loadNewsGenres(
   newsUris: string[] | null,
 ): Promise<Map<string, string>> {
   if (newsUris && !newsUris.length) return new Map();
+  if (await isActivityAnalysisPaused(viewerDid)) return new Map();
   const rows = await db
     .select({
       newsUri: nagiNewsReasons.newsUri,

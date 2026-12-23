@@ -1093,6 +1093,34 @@ export type DiaryDayPreferences = {
   /** まだ有効になっていない変更。effectiveFrom の日の日記から反映される。 */
   pending?: { timezone: string; startHour: number; effectiveFrom: string };
 };
+/**
+ * 本人が止められる botたんの機能（#407・#405、#406 もここへ足す）。キーごとに ON/OFF を持ち、
+ * 既定はすべて ON。クライアントはキーを見てメニューの入口を出し入れする。
+ *
+ * - activityAnalysis: アクティビティ解析。日記・感情グラフ・自分年表・ふりかえり・関心テーマ
+ *   （プロフィールの関心タグ・ニュースのおすすめ理由）と、Bluesky からの感情グラフの引き継ぎ。
+ *   止めていた期間の投稿は、再開した後も解析しない。記録は退会のときだけ消す。
+ * - drawingGift: プレゼントお絵描き（気持ちが大きく動いた投稿へ贈る絵）。依頼のお絵描きは止めない。
+ * - postAssist: おたすけbotたん（書きかけへのひとこと）。絵文字の候補（suggestEmojis）も一緒に止まる。
+ * - autoReaction: botたんの最初の1件のリアクション（返信前・ゼンカツ総評後・ようこそ）。
+ * - radio: botたんラジオ。メニューから外し、自動選曲もしない。過去の選曲は残す。
+ * - spacesBadge: ナビの Space に付く「開催中」の印。保存だけで、出し入れはクライアント。
+ * - videoSelection: 夜の動画の紹介候補。DID 単位で Nagi と Bluesky の両方の投稿に効く。
+ *
+ * activityAnalysis 以外の保存先は affirmative_bot.feature_opt_outs（database の botFeatureSwitches.ts）。
+ */
+export const NAGI_FEATURE_SWITCHES = [
+  "activityAnalysis",
+  "drawingGift",
+  "postAssist",
+  "autoReaction",
+  "radio",
+  "spacesBadge",
+  "videoSelection",
+] as const;
+export type NagiFeatureSwitch = (typeof NAGI_FEATURE_SWITCHES)[number];
+/** getPreferences は全キーを返す。旧 AppView は featureSwitches 自体を返さない（すべて ON として扱う）。 */
+export type FeatureSwitches = Record<NagiFeatureSwitch, boolean>;
 export type PreferencesView = {
   /** 年ごとに最後に読んだ内容ハッシュ。1アカウント・1年につき1件。 */
   chronicleReadYears?: ChronicleReadYear[];
@@ -1146,6 +1174,8 @@ export type PreferencesView = {
   };
   /** 日記の1日の区切り。旧 AppView は返さない。 */
   diaryDay?: DiaryDayPreferences;
+  /** botたんの機能の ON/OFF。旧 AppView は返さない（すべて ON として扱う）。 */
+  featureSwitches?: FeatureSwitches;
 };
 export type PutPreferencesInput = {
   /**
@@ -1183,6 +1213,8 @@ export type PutPreferencesInput = {
   showProfileApps?: boolean;
   /** 1アプリだけ出す・止める。ほかのアプリの状態は変えない。 */
   profileAppChoice?: { id: string; shown: boolean };
+  /** 機能の ON/OFF。送ったキーだけを変える。知らないキーは 400。 */
+  featureSwitches?: Partial<FeatureSwitches>;
   /**
    * botたんに呼んでほしい名前。空文字を送ると登録を解除して表示名に戻す。
    * 送らなければ変更しない（他の項目と同じく差分更新）。

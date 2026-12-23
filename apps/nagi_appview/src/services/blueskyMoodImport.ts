@@ -15,6 +15,7 @@
  */
 import {
   db,
+  isActivityAnalysisPaused,
   isNagiRegistered,
   nagiBlueskyMoodImports,
   nagiBlueskyPostMoods,
@@ -173,6 +174,9 @@ export async function startBlueskyMoodImport(
   // Nagi の利用者だけ（正本は nagi.registrations、AGENTS.md「Nagi の利用登録」）。
   if (!(await isNagiRegistered(did)))
     throw new ApiError(403, "not_registered", "Nagi registration is required");
+  // アクティビティ解析を止めているあいだは始めない（#407）。止めたときに途中の分は取り消している。
+  if (await isActivityAnalysisPaused(did))
+    throw new ApiError(409, "activity_analysis_paused", "Activity analysis is paused");
   await db.transaction(async (tx) => {
     await lockDid(tx, did);
     const [row] = await tx

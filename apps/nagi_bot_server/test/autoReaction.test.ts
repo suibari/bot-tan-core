@@ -5,6 +5,7 @@ process.env.DATABASE_URL ??= "postgres://user:pass@localhost:5432/test";
 process.env.NAGI_BOT_DID ??= "did:plc:bot";
 
 const {
+  authorSkipReason,
   buildAutoReactionRecord,
   autoReactionCandidates,
   emojiDescription,
@@ -153,4 +154,20 @@ test("同じ人へ直近に付けた絵文字は候補から外す", () => {
   );
   // 全部直近に使っていたら候補は空（Unicode には倒さず、付けずに終える）。
   assert.deepEqual(autoReactionCandidates(custom, [":suteki:", ":wakaru:"]), []);
+});
+
+test("自動リアクションを止めている人には付けない（ようこそ・ゼンカツ総評後も同じ入口、#405）", async () => {
+  const asked: string[] = [];
+  const deps = (enabled: boolean, muted = false) => ({
+    autoReactionEnabled: async (did: string) => (asked.push(did), enabled),
+    isMutedByAuthor: async () => muted,
+  });
+  assert.equal(await authorSkipReason("did:plc:off", deps(false)), "turned_off");
+  // 止めていればミュートより先に理由になる。止めていなければ従来どおり。
+  assert.equal(await authorSkipReason("did:plc:off", deps(false, true)), "turned_off");
+  assert.equal(await authorSkipReason("did:plc:on", deps(true, true)), "muted");
+  assert.equal(await authorSkipReason("did:plc:on", deps(true)), undefined);
+  assert.deepEqual(asked, ["did:plc:off", "did:plc:off", "did:plc:on", "did:plc:on"]);
+  // 設定で止めたことは待っても変わらないので、台帳に積まない一時状態ではない。
+  assert.equal(TRANSIENT_SKIP_REASONS.includes("turned_off"), false);
 });

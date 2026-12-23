@@ -249,6 +249,31 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 - ルールの文面を変えたら、返信は `pnpm care:evaluate`、語る経路と気まぐれポスト・状況文は `pnpm care:evaluate:narratives` で
   変更前後を比べる（開発機の Ollama。CI では回さない）。
 
+## アクティビティ解析の ON/OFF（#407）
+
+**本人の投稿から日記・感情スコア・年表・ふりかえり・関心テーマを作る経路、その結果を出す経路は、
+`packages/database/src/activityAnalysis.ts` の判定を通すこと**（[docs/activity-analysis.md](docs/activity-analysis.md)）。
+正本は `nagi.activity_analysis_pauses`（止めていた期間）。
+
+- 投稿を材料にするときは `outsideActivityAnalysisPauses` で、止めていた期間の投稿を外す。再開した後も材料にしない。
+- ワーカーの選び出しは `activityAnalysisActiveNow` で、いま止めている人を外す。結果の行は消さない（再開したら戻る）。
+- 表示（称号・関心タグ・おすすめ理由・ふりかえり）は止めているあいだ出さない。
+- Bluesky の日記（`is_diary`）は止めない。面の決め方は `decideDiarySurface` の1か所。
+- 記録を消すのは退会（`deleteAccountData`）のときだけ。途中削除の口を足さない。
+
+## botたんの自動機能の ON/OFF（#405）
+
+**プレゼントお絵描き・おたすけ（絵文字の候補を含む）・自動リアクション・ラジオ・Space の開催中の印・動画選出を
+新しい経路から動かすときは、`packages/database/src/botFeatureSwitches.ts` の判定を通すこと**
+（[docs/bot-feature-switches.md](docs/bot-feature-switches.md)）。正本は `affirmative_bot.feature_opt_outs`
+（行があれば止めている）。既定は全部 ON。
+
+- 贈り物は「積む前・判定の前・投稿の直前」の3か所で見る。待っている間や描いている間に止めた人にも贈らない。
+  依頼のお絵描きは止めない。
+- 自動リアクションは `reactAfterBotPost` の1か所で見る（ようこそ・ゼンカツ総評後も同じ）。別の入口を足さない。
+- 動画選出は DID 単位で Nagi・Bluesky の両方に効く。候補の SQL は bot-tan-youtuber にある（表名と値を変えるなら両方）。
+- 退会（`deleteAccountData`）では Nagi だけの機能の行を消し、動画選出は残す。
+
 ## 定期ワーカーの回し方
 
 **`setInterval` で tick を直に回してはいけない。**

@@ -3,6 +3,7 @@ import {
   bot_song_selections,
   db,
   djSongSelectionScope,
+  isBotFeatureEnabled,
   MemoryService,
   nagiActors,
   nagiPreferredNames,
@@ -39,6 +40,9 @@ export async function generateNagiRadioForUser(
   // カタログ（iTunes / Deezer）が両方とも遮断中は曲カードを作れない。枠を掴まず、LLM も回さずに抜け、
   // 遮断明けの tick に任せる。
   if (!options.preferredSong && !isCatalogAvailable()) return false;
+  // ラジオを止めている人（#405）には作らない。対象の一覧（getNagiRadioAudience）からも外しているが、
+  // 一覧を取ってから順番が来るまでの間に止めた人と、手動の生成スクリプトのためにここでも見る。
+  if (!(await isBotFeatureEnabled(did, "radio"))) return false;
   const slotKey = currentRadioSlotKey(now);
   const stale = new Date(now.getTime() - LEASE_MS);
   const [claim] = await db.insert(nagiRadioTracks).values({

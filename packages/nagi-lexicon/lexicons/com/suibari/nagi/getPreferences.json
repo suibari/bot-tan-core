@@ -22,6 +22,20 @@
               "knownValues": ["short", "normal", "long"],
               "description": "Nagiの通常の投稿・返信へのbotたんの返事の長さ。未設定はnormal。"
             },
+            "featureSwitches": {
+              "type": "object",
+              "required": ["activityAnalysis", "drawingGift", "postAssist", "autoReaction", "radio", "spacesBadge", "videoSelection"],
+              "properties": {
+                "activityAnalysis": { "type": "boolean" },
+                "drawingGift": { "type": "boolean" },
+                "postAssist": { "type": "boolean" },
+                "autoReaction": { "type": "boolean" },
+                "radio": { "type": "boolean" },
+                "spacesBadge": { "type": "boolean" },
+                "videoSelection": { "type": "boolean" }
+              },
+              "description": "botたんの機能の ON/OFF（すべてのキーを返す）。activityAnalysis はアクティビティ解析（日記・感情グラフ・自分年表・ふりかえり・関心テーマ）。drawingGift はプレゼントお絵描き、postAssist はおたすけ（絵文字の候補を含む）、autoReaction は最初の1件のリアクション、radio はラジオ、spacesBadge は Space の開催中の印、videoSelection は夜の動画の紹介候補（Bluesky の投稿にも効く）。旧 AppView は返さない（すべて ON として扱う）。"
+            },
             "showProfileApps": {
               "type": "boolean",
               "description": "プロフィールに使っているアプリを出すか。未設定は true。"

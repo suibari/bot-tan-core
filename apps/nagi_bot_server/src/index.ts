@@ -4,6 +4,7 @@ import {
   reportHealthFailure,
   reportHeartbeat,
 } from "@bsky-affirmative-bot/clients";
+import { isActivityAnalysisPaused } from "@bsky-affirmative-bot/database";
 import { NAGI, STANDARD_SITE_DOCUMENT, TRILINES } from "@bsky-affirmative-bot/nagi-lexicon";
 import { initAgent } from "./agent.js";
 import {
@@ -220,6 +221,10 @@ async function start() {
       const week = String(req.body?.week ?? "");
       if (!did.startsWith("did:")) {
         res.status(400).json({ error: "did is required" });
+        return;
+      }
+      if (await isActivityAnalysisPaused(did)) {
+        res.status(409).json({ error: "activity analysis is paused" });
         return;
       }
       if (week) {

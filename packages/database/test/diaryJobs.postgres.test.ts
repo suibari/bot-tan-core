@@ -31,6 +31,7 @@ before(async () => {
     database.followers,
     database.subscribers,
     database.diaryJobs,
+    database.nagiActivityAnalysisPauses,
   ]) {
     const { schema = "public", name, columns, primaryKeys } = getTableConfig(table);
     await client.unsafe(`create schema if not exists ${quote(schema)}`);
@@ -58,7 +59,8 @@ before(async () => {
 beforeEach(async () => {
   if (!testUrl) return;
   await client`truncate nagi.posts, nagi.diaries, nagi.diary_day_schedules,
-    affirmative_bot.followers, affirmative_bot.subscribers, affirmative_bot.diary_jobs`;
+    affirmative_bot.followers, affirmative_bot.subscribers, affirmative_bot.diary_jobs,
+    nagi.activity_analysis_pauses`;
 });
 after(() => client.end());
 
@@ -260,4 +262,52 @@ test("書き先の判定も窓の開始を含まず、終了を含む", { skip: 
   await nagiPost(bob, "2026-11-06T22:00:00+09:00");
   await database.decideDiaryJobs(new Date("2026-11-06T22:10:00+09:00"));
   assert.deepEqual((await jobs()).map((job) => [job.did, job.surface]), [[alice, "bsky"], [bob, "nagi"]]);
+});
+
+// アクティビティ解析（#407）。止めた人は Nagi の日記を書かず、Bluesky の日記モードならそちらへ戻る。
+test("アクティビティ解析を止めた人は、Nagi に投稿があっても Nagi の日記にしない", { skip: !testUrl }, async () => {
+  await nagiPost(alice, "2026-11-06T12:00:00+09:00");
+  assert.equal(await database.setActivityAnalysisEnabled(alice, false, new Date("2026-11-06T13:00:00+09:00")), true);
+  await database.decideDiaryJobs(new Date("2026-11-06T22:10:00+09:00"));
+  const [job] = await jobs();
+  assert.equal(job.surface, "none");
+  assert.equal(job.status, "skipped");
+});
+
+test("止めた人が Bluesky の日記モードなら、その日から Bluesky の日記に戻る", { skip: !testUrl }, async () => {
+  await blueskyDiaryUser(alice, "ja");
+  await nagiPost(alice, "2026-11-06T12:00:00+09:00");
+  await database.setActivityAnalysisEnabled(alice, false, new Date("2026-11-06T13:00:00+09:00"));
+  await database.decideDiaryJobs(new Date("2026-11-06T22:10:00+09:00"));
+  const [job] = await jobs();
+  assert.equal(job.surface, "bsky");
+  assert.equal(job.status, "pending");
+  assert.equal((await database.claimDiaryJobs("nagi", new Date("2026-11-06T22:10:00+09:00"))).length, 0);
+});
+
+test("再開した後も、止めていた期間の投稿は数えない。再開後の投稿からまた Nagi に決まる", { skip: !testUrl }, async () => {
+  await database.setActivityAnalysisEnabled(alice, false, new Date("2026-11-06T09:00:00+09:00"));
+  await nagiPost(alice, "2026-11-06T12:00:00+09:00");
+  await database.setActivityAnalysisEnabled(alice, true, new Date("2026-11-06T18:00:00+09:00"));
+  await database.decideDiaryJobs(new Date("2026-11-06T22:10:00+09:00"));
+  assert.deepEqual((await jobs()).map((job) => [job.diary_date, job.surface]), [["2026-11-06", "none"]]);
+
+  await nagiPost(alice, "2026-11-07T12:00:00+09:00");
+  await database.decideDiaryJobs(new Date("2026-11-07T22:10:00+09:00"));
+  assert.deepEqual((await jobs()).at(-1)?.surface, "nagi");
+});
+
+test("日記の材料（analyzableOnly）から、止めていた期間の投稿だけを外す", { skip: !testUrl }, async () => {
+  await nagiPost(alice, "2026-11-06T08:00:00+09:00");
+  await database.setActivityAnalysisEnabled(alice, false, new Date("2026-11-06T09:00:00+09:00"));
+  await nagiPost(alice, "2026-11-06T12:00:00+09:00");
+  await database.setActivityAnalysisEnabled(alice, true, new Date("2026-11-06T18:00:00+09:00"));
+  await nagiPost(alice, "2026-11-06T20:00:00+09:00");
+  const since = new Date("2026-11-06T00:00:00+09:00");
+  const times = async (analyzableOnly: boolean) =>
+    (await database.MemoryService.getNagiPostsSince(alice, since, { analyzableOnly })).map((post) =>
+      post.recordCreatedAt.toISOString(),
+    );
+  assert.equal((await times(false)).length, 3);
+  assert.deepEqual(await times(true), ["2026-11-05T23:00:00.000Z", "2026-11-06T11:00:00.000Z"]);
 });

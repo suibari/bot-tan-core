@@ -3,6 +3,7 @@ import test from "node:test";
 import { hasDrawingHint } from "@bsky-affirmative-bot/shared-configs";
 import {
   createNagiDrawingQueue,
+  enqueueNagiDrawingGift,
   giftSourceText,
   giftWriting,
   isNagiDrawingRequestAddressed,
@@ -44,6 +45,10 @@ function fakeDeps(overrides: Partial<NagiDrawingDeps> = {}) {
   const checks: string[] = [];
   const sleeps: number[] = [];
   const deps: NagiDrawingDeps = {
+    // 既定は止めていない人。呼ばれた回数は calls に残さない（従来の呼び出し順の検証を変えない）。
+    async giftEnabled() {
+      return true;
+    },
     async hasDrawnToday() {
       calls.push("hasDrawnToday");
       return false;
@@ -539,4 +544,67 @@ test("贈り物の判定機会: 画像を読めなくても本文だけで判定
   );
   assert.equal(await offerNagiDrawingGiftWithoutReply({ ...post, record: {} }, deps), false);
   assert.equal(enqueued.length, 1);
+});
+
+// ---------------------------------------------------------------------------
+// 贈り物を止めた人（#405）
+// ---------------------------------------------------------------------------
+
+test("プレゼントを止めている人の投稿は積まない。描けない状態なら設定も見ない", async () => {
+  const enqueued: NagiDrawingJob[] = [];
+  const asked: string[] = [];
+  const input = { ...thread, text: "第一志望に合格した！！" };
+  const deps = (enabled: boolean, available = true) => ({
+    available: () => available,
+    giftEnabled: async (did: string) => (asked.push(did), enabled),
+    enqueue: (job: NagiDrawingJob) => (enqueued.push(job), true),
+  });
+  assert.equal(await enqueueNagiDrawingGift(input, deps(false)), false);
+  assert.deepEqual(enqueued, []);
+  assert.deepEqual(asked, [thread.authorDid]);
+  assert.equal(await enqueueNagiDrawingGift(input, deps(true, false)), false);
+  assert.deepEqual(asked, [thread.authorDid]);
+  assert.equal(await enqueueNagiDrawingGift(input, deps(true)), true);
+  assert.equal(enqueued.length, 1);
+  assert.equal(enqueued[0].kind, "gift");
+});
+
+test("待っている間に止められた贈り物は、判定の LLM も描画も回さない", async () => {
+  const { deps, calls, published } = fakeDeps({ giftEnabled: async () => false });
+  assert.equal(await processNagiDrawingJob(gift(), deps), "disabled");
+  assert.deepEqual(calls, []);
+  assert.equal(published.length, 0);
+});
+
+test("描いている間に止められたら、描き上がった絵を投稿せず枠を返す", async () => {
+  let enabled = true;
+  const { deps, calls, published } = fakeDeps({
+    giftEnabled: async () => enabled,
+    async draw() {
+      calls.push("draw");
+      enabled = false; // 描いている間に設定で OFF にした
+      return image;
+    },
+  });
+  assert.equal(await quiet(() => processNagiDrawingJob(gift(), deps)), "disabled");
+  assert.ok(calls.includes("draw"));
+  assert.ok(calls.includes(`release:${thread.sourceUri}:2026-09-14`));
+  assert.equal(published.length, 0);
+});
+
+test("返信確率 0% でもプレゼントが ON なら従来どおり贈る（設定は贈り物だけを止める）", async () => {
+  // 返信確率で見送った投稿の入口（offerNagiDrawingGiftWithoutReply）から積まれた贈り物も、ふつうに描く。
+  const { deps, published } = fakeDeps();
+  assert.equal(await processNagiDrawingJob(gift(), deps), "drawn");
+  assert.equal(published.length, 1);
+});
+
+test("依頼のお絵描きは、プレゼントを止めていても描く", async () => {
+  const { deps, published } = fakeDeps({
+    giftEnabled: async () => {
+      throw new Error("依頼では見ない");
+    },
+  });
+  assert.equal(await processNagiDrawingJob(request(), deps), "drawn");
+  assert.equal(published.length, 1);
 });
