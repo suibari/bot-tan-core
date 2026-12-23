@@ -18,10 +18,19 @@ psql_exec() { docker exec "$POSTGRES_CONTAINER" "$@" </dev/null; }
 url_for() { printf 'postgres://postgres:postgres@127.0.0.1:%s/%s' "$POSTGRES_PORT" "$1"; }
 
 LIST="$(cd "$(dirname "$0")" && pwd)/ci-test-databases.txt"
+# skip があっても失敗にしないファイル。それ以外は skip が1件でもあれば落とす（#413）。
+SKIP_ALLOWED="$(cd "$(dirname "$0")" && pwd)/ci-skip-allowed.txt"
+skip_allowed() { grep -vE '^\s*(#|$)' "$SKIP_ALLOWED" | grep -qxF "$1"; }
+
+# 除外リストに、もう無いファイルが残っていたら止める（消し忘れで、別のファイルを同じ名前で足したときに素通りさせない）。
+while read -r allowed; do
+  [ -e "$allowed" ] || { echo "::error::ci-skip-allowed.txt のファイルが無い: ${allowed}"; exit 1; }
+done < <(grep -vE '^\s*(#|$)' "$SKIP_ALLOWED")
+
 SCHEMA_TEMPLATE=ci_schema_template
 
 # 一覧のうち、指定した変数名の DB だけを消して作り直し、接続先を環境変数に入れる。
-# 一覧に無い変数を使うファイルは、CI では skip になる（ここでも同じ）。
+# 一覧に無い変数は ci-test-databases.sh（ci-test-database-vars.sh）の段階で CI を落としている。
 reset_databases() {
   local wanted=" $* "
   while read -r variable database kind; do
@@ -49,6 +58,7 @@ if [ "${#missing[@]}" -gt 0 ]; then
 fi
 
 failed=()
+skipped_files=()
 ran=0
 for package in "$@"; do
   # 名前に .postgres が付かなくても、テスト DB を使うファイルは対象にする。
@@ -63,7 +73,16 @@ for package in "$@"; do
     # パッケージのテストと同じく、そのパッケージのディレクトリから tsx --test で流す。
     if (cd "$package" && pnpm exec tsx --test --test-concurrency=1 "test/$(basename "$file")") >"$log" 2>&1; then
       skipped="$(grep -E '^# skipped ' "$log" | awk '{print $3}')"
-      echo "ok   $file（skipped ${skipped:-?}）"
+      if skip_allowed "$file"; then
+        echo "ok   $file（skipped ${skipped:-?}、ci-skip-allowed.txt で許可）"
+      elif [ "${skipped:-}" = 0 ]; then
+        echo "ok   $file（skipped 0）"
+      else
+        # 件数が読めないときも落とす（出力の形が変わって数えられていないなら、確かめられていない）。
+        echo "SKIP $file（skipped ${skipped:-?}）"
+        grep -E '# SKIP' "$log" | sort -u | head -20 || true
+        skipped_files+=("$file")
+      fi
     else
       echo "FAIL $file"
       grep -E '^not ok|PostgresError|does not exist' "$log" | sort -u | head -20 || true
@@ -74,7 +93,13 @@ for package in "$@"; do
 done
 
 echo "単独で ${ran} 本を実行"
+status=0
 if [ "${#failed[@]}" -gt 0 ]; then
   echo "::error::ほかのテストが残した DB の状態に頼っているファイルがある: ${failed[*]}"
-  exit 1
+  status=1
 fi
+if [ "${#skipped_files[@]}" -gt 0 ]; then
+  echo "::error::DB を使うのに skip されたテストがある: ${skipped_files[*]}（実行できるようにする。できない理由があれば ci-skip-allowed.txt に理由つきで載せる）"
+  status=1
+fi
+exit "$status"

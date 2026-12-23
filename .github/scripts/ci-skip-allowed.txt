@@ -1,0 +1,7 @@
+# ci-postgres-isolation.sh で、skip があっても失敗にしないテストファイルの一覧（リポジトリ直下からのパス）。
+# DB を使うファイルは、ここに無い限り skip が1件でもあれば CI を落とす（#413）。
+# 載せるときは、CI で実行できない理由を上の行に書くこと。「落ちるから」は理由にしない（直す）。
+
+# 本物の PDS（@atproto/pds の Spaces）とローカルの PLC が要る（NAGI_SPACE_TEST_PDS_URL / NAGI_SPACE_TEST_PLC_URL）。
+# CI ではまだ立てていない。手元での立て方は docs/atproto-spaces-migration.md 8章。
+apps/nagi_appview/test/privateSpace.pds.test.ts
