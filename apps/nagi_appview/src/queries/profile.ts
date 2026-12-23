@@ -13,6 +13,7 @@ import {
   nagiPosts,
   nagiProfiles,
   nagiReactions,
+  publishedBusinessCard,
 } from "@bsky-affirmative-bot/database";
 import type {
   ProfileDetail,
@@ -94,7 +95,8 @@ export async function getActorProfile(
         updatedAt: nagiActorAnalyses.updatedAt,
       })
       .from(nagiActorAnalyses)
-      .where(eq(nagiActorAnalyses.did, did)),
+      // 非表示にした名刺・名刺を止めている人の名刺は、ひとことも含めて出さない（#406）。
+      .where(and(eq(nagiActorAnalyses.did, did), publishedBusinessCard())),
     db
       .select({ keyword: nagiActorInterestKeywords.keyword })
       .from(nagiActorInterestKeywords)
@@ -161,7 +163,7 @@ export async function getActorProfile(
     tagline,
     tags,
     // 関心タグとふりかえりはアクティビティ解析の一部（#407）。止めているあいだは出さない
-    // （行は残すので、再開するとまた出る）。名刺のタグ（tags）は名刺の設定で決める（#406）。
+    // （行は残すので、再開するとまた出る）。名刺のタグ（tags）は名刺の設定で決める（#406、上の publishedBusinessCard）。
     interestKeywords: activityAnalysisPaused ? [] : profileInterestKeywords(interestKeywords),
     cardUpdatedAt: analysis?.updatedAt?.toISOString(),
     ...(sharedWrappedYear !== undefined && !activityAnalysisPaused ? { sharedWrappedYear } : {}),

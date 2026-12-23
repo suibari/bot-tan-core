@@ -5,7 +5,8 @@ import {
   db,
   isNagiRegistered,
   loadReplyFreq,
-  nagiActorAnalyses,
+  BUSINESS_CARD_FIRST_NAGI_POSTS,
+  hasBusinessCardOrCandidate,
   nagiAnalysisJobs,
   nagiBotReplyJobs,
   nagiCardGets,
@@ -103,7 +104,7 @@ import {
  * 自動分析（名刺）を撃つ Nagi 投稿数の節目。10 → 100 → 200 → 300 → …。
  * 10 は初回登録時の Bluesky 分析が成立しなかった人の受け皿で、分析が無いときだけ撃つ。
  */
-const FIRST_NAGI_ANALYSIS_POSTS = 10;
+const FIRST_NAGI_ANALYSIS_POSTS = BUSINESS_CARD_FIRST_NAGI_POSTS;
 const NAGI_ANALYSIS_POSTS_INTERVAL = 100;
 
 /** 日記など、投稿以外のプッシュ本文用に長い本文を詰める。 */
@@ -692,13 +693,9 @@ export async function applyMutation(
           // 10件は「初回登録時の Bluesky 分析が成立しなかった人」の受け皿。Bluesky に投稿が
           // 無い Nagi 専用ユーザーや、bot がブロックされていて読めない人は初回がスキップされ、
           // 従来は100件まで名刺が出なかった。既に分析があるなら不要なので、そのときは撃たない。
+          // 選ばれるのを待っている候補があるときも撃たない（#406）。
           if (!shouldQueue && count === FIRST_NAGI_ANALYSIS_POSTS) {
-            const existingAnalysis = await tx
-              .select({ did: nagiActorAnalyses.did })
-              .from(nagiActorAnalyses)
-              .where(eq(nagiActorAnalyses.did, did))
-              .limit(1);
-            shouldQueue = !existingAnalysis[0];
+            shouldQueue = !(await hasBusinessCardOrCandidate(did, tx));
           }
           if (shouldQueue) {
             await tx
@@ -1164,12 +1161,8 @@ export async function applyMutation(
         // 初回登録（プロフィール新規作成）時のみ、Bluesky 投稿を対象に自動分析をキューする。
         // 既に分析済みなら再登録でも再実行しない（job id と分析行の両方で冪等）。
         if (!existingProfile[0] && did !== config.botDid) {
-          const existingAnalysis = await tx
-            .select({ did: nagiActorAnalyses.did })
-            .from(nagiActorAnalyses)
-            .where(eq(nagiActorAnalyses.did, did))
-            .limit(1);
-          if (!existingAnalysis[0]) {
+          // 名刺の候補があるときも撃たない（#406）。名刺を止めている人はワーカーが飛ばす。
+          if (!(await hasBusinessCardOrCandidate(did, tx))) {
             await tx
               .insert(nagiAnalysisJobs)
               .values({ id: `${did}#first`, did, source: "bluesky" })

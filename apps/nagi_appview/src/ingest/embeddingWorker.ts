@@ -10,6 +10,7 @@ import {
   nagiPosts,
   nagiProfiles,
   nagiUnicodeEmojis,
+  publishedBusinessCard,
 } from "@bsky-affirmative-bot/database";
 import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { CUSTOM_EMOJI_EMBED_VERSION, customEmojiEmbedText } from "../services/emojiSearchText.js";
@@ -75,7 +76,11 @@ const sources: EmbedSource[] = [
           analysisJa: nagiActorAnalyses.analysisJa,
         })
         .from(nagiProfiles)
-        .leftJoin(nagiActorAnalyses, eq(nagiActorAnalyses.did, nagiProfiles.did))
+        // 出していない名刺（非表示にした・止めている・候補のまま）のひとことは人物検索に入れない（#406）。
+        .leftJoin(
+          nagiActorAnalyses,
+          and(eq(nagiActorAnalyses.did, nagiProfiles.did), publishedBusinessCard()),
+        )
         .where(isNull(nagiProfiles.embedding))
         .orderBy(desc(nagiProfiles.indexedAt))
         .limit(limit);

@@ -134,15 +134,18 @@ export function ensureNagiBotRecordIndexed(record: {
   return postInternal("/internal/bot-records/ensure", record, "ENSURE_RECORD");
 }
 
-/** 名刺（自動分析）が更新されたことを伝えて通知を作らせる。 */
-export function notifyAnalysisUpdated(
+/**
+ * 名刺の候補ができたことを伝えて通知を作らせる（#406）。Push は送らない。
+ * AppView はいまの候補と id が合うときだけ作る。
+ */
+export function notifyBusinessCardCandidate(
   did: string,
-  updatedAt: string,
+  candidateId: string,
 ): Promise<boolean> {
   return postInternal(
-    "/internal/notifications/analysis",
-    { did, updatedAt },
-    "ANALYSIS",
+    "/internal/notifications/card-candidate",
+    { did, candidateId },
+    "CARD_CANDIDATE",
   );
 }
 

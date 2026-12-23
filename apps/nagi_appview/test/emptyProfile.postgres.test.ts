@@ -35,6 +35,8 @@ before(async () => {
     database.nagiActorApps,
     // アクティビティ解析の ON/OFF（#407）は称号・関心タグ・ふりかえりで引く。
     database.nagiActivityAnalysisPauses,
+    // 名刺の ON/OFF（#406）はプロフィールの名刺で引く。
+    database.botFeatureOptOuts,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';

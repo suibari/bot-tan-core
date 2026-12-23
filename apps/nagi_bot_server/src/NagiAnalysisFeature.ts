@@ -1,11 +1,12 @@
 import { AtpAgent } from "@atproto/api";
 import {
   db,
-  nagiActorAnalyses,
+  isBusinessCardEnabled,
   nagiAnalysisJobs,
   nagiPosts,
   nagiProfiles,
   nagiReactions,
+  saveBusinessCardCandidate,
 } from "@bsky-affirmative-bot/database";
 import {
   generateNagiAnalysis,
@@ -19,7 +20,7 @@ import { agent } from "./agent.js";
 import { getConcatAuthorFeed } from "./bsky/getConcatAuthorFeed.js";
 import { getConcatPosts } from "./bsky/getConcatPosts.js";
 import { getPds } from "./bsky/getPds.js";
-import { notifyAnalysisUpdated } from "./appviewInternal.js";
+import { notifyBusinessCardCandidate } from "./appviewInternal.js";
 import { saveBlueskyInterestProbes, selectProbeTexts } from "./interestProbes.js";
 
 export type AnalysisSource = "bluesky" | "nagi";
@@ -197,36 +198,36 @@ async function gatherNagiInput(did: string): Promise<NagiAnalysisInput> {
 
 /** runNagiAnalysis の結果。--sync 実行で中身を目視するために返す。 */
 export type NagiAnalysisRunResult =
-  | { skipped: true; reason: "no posts" }
+  | { skipped: true; reason: "no posts" | "card disabled" }
   | { skipped: false; result: NagiAnalysisResult; updatedAt: string };
 
 /** runNagiAnalysis の任意指定。 */
 export interface NagiAnalysisRunOptions {
   /**
-   * 本人への通知（Nagi の通知行 + Web Push）を出すか。既定は出す。
-   *
-   * 通知は「名刺ができたよ」という本人向けのお知らせなので、初回生成や100投稿ごとの
-   * 更新では出したい。一方、プロンプトを直したあとに中身だけ静かに差し替える作り直しでは、
-   * 本人に「また更新された」と鳴らす意味が無い。呼び出し側が選べるようにする。
-   */
-  notify?: boolean;
-  /**
    * 生成だけして DB には一切書かない。通知も出さない。
    *
    * プロンプトを直したあと、本番の材料で何が出てくるかを **書き込む前に** 見るための口。
-   * 名刺は本人のプロフィールに出るものなので、出来上がりを確認せずに上書きしたくない。
    */
   dryRun?: boolean;
 }
 
 /**
  * 1件の分析ジョブを処理する。投稿を集め、botたんの「ひとこと」と名刺用の短文・タグを
- * ja/en で生成し、nagi.actor_analyses に did 単位で upsert する（最新で上書き）。
+ * ja/en で生成し、名刺の**候補**として nagi.actor_card_candidates に保存する（#406）。
+ *
+ * 公開する名刺（nagi.actor_analyses）はここでは変えない。本人が通知か設定画面で
+ * 「これにする」を選んだときだけ変わる（database の businessCard.ts）。プロンプトを直したあとの
+ * 作り直しも同じで、本人が選ぶまで今の名刺のまま。名刺を止めている人には作らない。
  */
 export async function runNagiAnalysis(
   job: AnalysisJobLike,
   options: NagiAnalysisRunOptions = {},
 ): Promise<NagiAnalysisRunResult> {
+  // 止めている人の投稿は集めない（材料を読む前に確かめる）。
+  if (!(await isBusinessCardEnabled(job.did))) {
+    console.log(`[INFO][NAGI][ANALYSIS] Business card is off; skipping.`);
+    return { skipped: true, reason: "card disabled" };
+  }
   const input: NagiAnalysisInput & { probeTexts?: string[] } =
     job.source === "bluesky"
       ? await gatherBlueskyInput(job.did)
@@ -246,55 +247,37 @@ export async function runNagiAnalysis(
   }
 
   if (options.dryRun) {
-    // ここから下（upsert・埋め込みリセット・通知）を全部やらない。
+    // ここから下（候補の保存・通知）を全部やらない。
     return { skipped: false, result, updatedAt: new Date().toISOString() };
   }
 
   const now = new Date();
-  // 名刺用の4項目は v1 プロンプト時代の行では NULL。生成できなかったときも
-  // 空配列/空文字ではなく NULL に倒し、「未生成」と「生成した結果が空」を区別できるようにする。
-  const cardFields = {
-    taglineJa: result.taglineJa || null,
-    taglineEn: result.taglineEn || null,
-    tagsJa: result.tagsJa.length ? result.tagsJa : null,
-    tagsEn: result.tagsEn.length ? result.tagsEn : null,
-  };
-  await db
-    .insert(nagiActorAnalyses)
-    .values({
-      did: job.did,
+  // 名刺用の4項目は、生成できなかったときも空配列/空文字ではなく NULL に倒し、
+  // 「未生成」と「生成した結果が空」を区別できるようにする。
+  const saved = await saveBusinessCardCandidate(
+    job.did,
+    {
       analysisJa: result.analysisJa,
       analysisEn: result.analysisEn,
-      ...cardFields,
+      taglineJa: result.taglineJa || null,
+      taglineEn: result.taglineEn || null,
+      tagsJa: result.tagsJa.length ? result.tagsJa : null,
+      tagsEn: result.tagsEn.length ? result.tagsEn : null,
       source: job.source,
       postCountAt: job.postCountAt,
       model: aiModel("NAGI_ANALYSIS"),
       promptVersion: NAGI_ANALYSIS_PROMPT_VERSION,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: nagiActorAnalyses.did,
-      set: {
-        analysisJa: result.analysisJa,
-        analysisEn: result.analysisEn,
-        ...cardFields,
-        source: job.source,
-        postCountAt: job.postCountAt,
-        model: aiModel("NAGI_ANALYSIS"),
-        promptVersion: NAGI_ANALYSIS_PROMPT_VERSION,
-        updatedAt: now,
-      },
-    });
-
-  // 分析(analysisJa)は意味検索のプロフィール埋め込みソースなので、更新したら該当ユーザーの
-  // 埋め込みを NULL に戻し、AppView の EmbeddingWorker に新しい分析込みで再生成させる。
-  await db
-    .update(nagiProfiles)
-    .set({ embedding: null })
-    .where(eq(nagiProfiles.did, job.did));
+    },
+    now,
+  );
+  if (!saved) {
+    // 生成しているあいだに名刺を止めた。候補は残さない。
+    return { skipped: true, reason: "card disabled" };
+  }
 
   if (input.probeTexts?.length) {
-    // 失敗しても名刺は出す。材料が無ければおすすめが反応の候補だけになるだけ。
+    // おすすめの興味の材料で、名刺ではない（名刺を選ぶかどうかに関係なく使う）。
+    // 失敗しても候補は出す。材料が無ければおすすめが反応の候補だけになるだけ。
     try {
       await saveBlueskyInterestProbes(job.did, input.probeTexts);
     } catch (error) {
@@ -305,8 +288,8 @@ export async function runNagiAnalysis(
     }
   }
 
-  const updatedAt = now.toISOString();
-  if (options.notify !== false) await notifyAnalysisUpdated(job.did, updatedAt);
+  // 候補の通知（Push は送らない）。届かなくても候補は設定画面から選べる。
+  await notifyBusinessCardCandidate(job.did, saved.id);
 
-  return { skipped: false, result, updatedAt };
+  return { skipped: false, result, updatedAt: now.toISOString() };
 }

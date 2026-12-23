@@ -52,9 +52,15 @@
                 "autoReaction": { "type": "boolean" },
                 "radio": { "type": "boolean" },
                 "spacesBadge": { "type": "boolean" },
-                "videoSelection": { "type": "boolean" }
+                "videoSelection": { "type": "boolean" },
+                "businessCard": { "type": "boolean" }
               },
               "description": "botたんの機能の ON/OFF。送ったキーだけを変える。知らないキーは 400。"
+            },
+            "acceptBusinessCardCandidate": {
+              "type": "string",
+              "format": "uuid",
+              "description": "名刺の候補を「これにする」。値は getPreferences / getNotifications が返した候補の id。いまの候補と違えば（置き換わっていれば）409 CardCandidateReplaced で、何も書かない。"
             },
             "showProfileApps": {
               "type": "boolean",
@@ -195,7 +201,7 @@
             },
             "featureSwitches": {
               "type": "object",
-              "required": ["activityAnalysis", "drawingGift", "postAssist", "autoReaction", "radio", "spacesBadge", "videoSelection"],
+              "required": ["activityAnalysis", "drawingGift", "postAssist", "autoReaction", "radio", "spacesBadge", "videoSelection", "businessCard"],
               "properties": {
                 "activityAnalysis": { "type": "boolean" },
                 "drawingGift": { "type": "boolean" },
@@ -203,9 +209,15 @@
                 "autoReaction": { "type": "boolean" },
                 "radio": { "type": "boolean" },
                 "spacesBadge": { "type": "boolean" },
-                "videoSelection": { "type": "boolean" }
+                "videoSelection": { "type": "boolean" },
+                "businessCard": { "type": "boolean" }
               },
-              "description": "botたんの機能の ON/OFF（すべてのキーを返す）。activityAnalysis はアクティビティ解析（日記・感情グラフ・自分年表・ふりかえり・関心テーマ）。drawingGift はプレゼントお絵描き、postAssist はおたすけ（絵文字の候補を含む）、autoReaction は最初の1件のリアクション、radio はラジオ、spacesBadge は Space の開催中の印、videoSelection は夜の動画の紹介候補（Bluesky の投稿にも効く）。旧 AppView は返さない（すべて ON として扱う）。"
+              "description": "botたんの機能の ON/OFF（すべてのキーを返す）。activityAnalysis はアクティビティ解析（日記・感情グラフ・自分年表・ふりかえり・関心テーマ）。drawingGift はプレゼントお絵描き、postAssist はおたすけ（絵文字の候補を含む）、autoReaction は最初の1件のリアクション、radio はラジオ、spacesBadge は Space の開催中の印、videoSelection は夜の動画の紹介候補（Bluesky の投稿にも効く）、businessCard は名刺（止めると候補を作らず、今の名刺も出さない。再開しても前の名刺は戻らない）。旧 AppView は返さない（すべて ON として扱う）。"
+            },
+            "businessCardCandidate": {
+              "type": "ref",
+              "ref": "com.suibari.nagi.getPreferences#businessCardCandidate",
+              "description": "まだ選んでいない名刺の候補（最新の1件だけ）。名刺を止めているとき・候補が無いときは付かない。"
             },
             "showProfileApps": {
               "type": "boolean",
@@ -299,7 +311,8 @@
       },
       "errors": [
         { "name": "AuthRequired" },
-        { "name": "InvalidRequest" }
+        { "name": "InvalidRequest" },
+        { "name": "CardCandidateReplaced", "description": "acceptBusinessCardCandidate の候補が、もういまの候補ではない（新しい候補に置き換わった・名刺を止めた）。" }
       ]
     }
   }

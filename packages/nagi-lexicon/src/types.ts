@@ -757,6 +757,10 @@ export type NotificationView = {
   /** "chronicle" は年表に週のトピックが載った。actor は常に botたん、post も diary も付かない。 */
   /** "mood" は新しく始めた人の最初の気持ちが感情グラフに載った。actor は常に botたん、post も diary も付かない。 */
   /** "advent" はアドベントカレンダーのカードに選ばれた。actor は常に botたん。reasonUri の末尾が日付（at://did/advent/2026-12-03）。 */
+  /**
+   * "cardCandidate" は名刺の候補ができた（#406）。actor は常に botたん、businessCardCandidate に候補が入る。
+   * いまの候補の通知だけを返す（選んだ・置き換わった候補の通知は返さない）。通知設定は analysis（名刺）に従う。
+   */
   type:
     | "reply"
     | "reaction"
@@ -767,7 +771,8 @@ export type NotificationView = {
     | "emoji"
     | "chronicle"
     | "mood"
-    | "advent";
+    | "advent"
+    | "cardCandidate";
   actor: ActorView;
   post?: PostView;
   /** type が "diary" のときの日記本体。post は付かない。 */
@@ -787,6 +792,8 @@ export type NotificationView = {
    * これが無いと「リアクションされた」とだけ出て何にされたのか分からなくなる。
    */
   cardSubject?: NotificationCardSubject;
+  /** type が "cardCandidate" のときの候補。 */
+  businessCardCandidate?: BusinessCardCandidateView;
   subjectUri: string;
   reasonUri: string;
   createdAt: string;
@@ -1059,6 +1066,7 @@ export const NOTIFICATION_PREFERENCE_CATEGORIES = [
   "reaction",
   "botInteraction",
   "diary",
+  /** 名刺。名刺の候補（cardCandidate、#406）もこの設定に従う。候補の通知は Push しない。 */
   "analysis",
   "chronicle",
   "mood",
@@ -1106,6 +1114,8 @@ export type DiaryDayPreferences = {
  * - radio: botたんラジオ。メニューから外し、自動選曲もしない。過去の選曲は残す。
  * - spacesBadge: ナビの Space に付く「開催中」の印。保存だけで、出し入れはクライアント。
  * - videoSelection: 夜の動画の紹介候補。DID 単位で Nagi と Bluesky の両方の投稿に効く。
+ * - businessCard: 名刺（#406）。止めると候補を作らず、今の名刺（プロフィールの名刺・ひとこと・ホバー）も
+ *   出さない。再開しても前の名刺は戻らず、新しい候補を選ぶまで空のまま。
  *
  * activityAnalysis 以外の保存先は affirmative_bot.feature_opt_outs（database の botFeatureSwitches.ts）。
  */
@@ -1117,10 +1127,31 @@ export const NAGI_FEATURE_SWITCHES = [
   "radio",
   "spacesBadge",
   "videoSelection",
+  "businessCard",
 ] as const;
 export type NagiFeatureSwitch = (typeof NAGI_FEATURE_SWITCHES)[number];
 /** getPreferences は全キーを返す。旧 AppView は featureSwitches 自体を返さない（すべて ON として扱う）。 */
 export type FeatureSwitches = Record<NagiFeatureSwitch, boolean>;
+/** 名刺の候補の、1言語ぶんの中身。 */
+export type BusinessCardCandidateText = {
+  /** botたんのひとこと（プロフィールの吹き出し）。 */
+  comment: string;
+  /** 名刺の短い紹介文。無ければ comment から詰める。 */
+  tagline?: string;
+  /** 名刺のハッシュタグ（`#` は含まない）。 */
+  tags: string[];
+};
+/**
+ * 名刺の候補（#406）。本人が「これにする」を選ぶまでプロフィールには出ない。1人1件（最新だけ）。
+ * 日英の両方を返す（通知と設定の取得は言語を受け取らないため）。
+ */
+export type BusinessCardCandidateView = {
+  /** putPreferences の acceptBusinessCardCandidate に渡す。置き換わると変わる。 */
+  id: string;
+  createdAt: string;
+  ja: BusinessCardCandidateText;
+  en: BusinessCardCandidateText;
+};
 export type PreferencesView = {
   /** 年ごとに最後に読んだ内容ハッシュ。1アカウント・1年につき1件。 */
   chronicleReadYears?: ChronicleReadYear[];
@@ -1176,6 +1207,8 @@ export type PreferencesView = {
   diaryDay?: DiaryDayPreferences;
   /** botたんの機能の ON/OFF。旧 AppView は返さない（すべて ON として扱う）。 */
   featureSwitches?: FeatureSwitches;
+  /** まだ選んでいない名刺の候補（#406）。名刺を止めているとき・候補が無いときは付かない。 */
+  businessCardCandidate?: BusinessCardCandidateView;
 };
 export type PutPreferencesInput = {
   /**
@@ -1215,6 +1248,11 @@ export type PutPreferencesInput = {
   profileAppChoice?: { id: string; shown: boolean };
   /** 機能の ON/OFF。送ったキーだけを変える。知らないキーは 400。 */
   featureSwitches?: Partial<FeatureSwitches>;
+  /**
+   * 名刺の候補を「これにする」（#406）。値は候補の id。いまの候補と違えば 409 card_candidate_replaced。
+   * 「名刺をやめる」は featureSwitches.businessCard: false。
+   */
+  acceptBusinessCardCandidate?: string;
   /**
    * botたんに呼んでほしい名前。空文字を送ると登録を解除して表示名に戻す。
    * 送らなければ変更しない（他の項目と同じく差分更新）。

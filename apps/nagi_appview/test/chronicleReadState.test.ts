@@ -63,6 +63,8 @@ before(async () => {
     database.nagiActivityAnalysisPauses,
     // botたんの自動機能の ON/OFF（#405）も getPreferences が読む。
     database.botFeatureOptOuts,
+    // 名刺の候補（#406）は getPreferences で引く。
+    database.nagiActorCardCandidates,
     database.nagiDiaries,
     database.nagiPosts,
     database.nagiProfiles,

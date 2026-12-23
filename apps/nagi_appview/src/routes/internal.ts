@@ -30,6 +30,7 @@ import {
 } from "../services/emojiExplanationActions.js";
 import { previousDescription } from "../services/emojiExplanationReview.js";
 import { dispatchPush } from "../services/pushDispatch.js";
+import { createBusinessCardCandidateNotification } from "../services/businessCard.js";
 import { resolveEmojiAliases } from "../services/emoji.js";
 import {
   isNagiPostUri,
@@ -182,55 +183,28 @@ internal.get("/moderation/emoji-author", async (req, res, next) => {
   }
 });
 
+// 名刺の更新通知（/notifications/analysis）は #406 で廃止した。名刺は本人が候補を選んだときだけ
+// 変わるので「更新しました」を知らせる場面が無い。過去の analysis 通知の行はそのまま出る。
+
 /**
- * 自動分析（名刺）の更新通知を作る。
+ * 名刺の候補ができたことの通知を作る（#406）。候補の保存は nagi_bot_server が行い、
+ * 前の候補の通知はそのとき消えている。いまの候補と id が合うときだけ作る。
  *
- * 他の通知はすべて Jetstream ingest が作るが、分析結果は PDS レコードではなく AppView の
- * Postgres にしか無いので ingest イベントが発生しない。生成側（nagi_bot_server）から
- * ここを叩いてもらうことで、通知行の挿入と Web Push の送出は AppView が持ち続ける。
+ * Push は送らない（2026-12-23 オーナー決定）。通知欄に出すかは名刺（analysis）の設定に従う。
  */
-internal.post("/notifications/analysis", async (req, res, next) => {
+internal.post("/notifications/card-candidate", async (req, res, next) => {
   try {
     const did = String(req.body?.did ?? "");
-    const updatedAt = String(req.body?.updatedAt ?? "");
+    const candidateId = String(req.body?.candidateId ?? "");
     if (!did.startsWith("did:")) {
       res.status(400).json({ error: "did is required" });
       return;
     }
-    if (!updatedAt || Number.isNaN(Date.parse(updatedAt))) {
-      res.status(400).json({ error: "updatedAt must be an ISO timestamp" });
+    if (!/^[0-9a-f-]{36}$/.test(candidateId)) {
+      res.status(400).json({ error: "candidateId must be a UUID" });
       return;
     }
-
-    // reasonUri に updatedAt を含めることで、(recipientDid, reasonUri) の unique index が
-    // そのまま「同じ分析では通知を増やさない」冪等性になる。分析が再実行されれば
-    // updatedAt が変わるので新しい通知が1件出る。
-    const inserted = await db
-      .insert(nagiNotifications)
-      .values({
-        recipientDid: did,
-        type: "analysis",
-        actorDid: config.botDid,
-        subjectUri: `at://${did}`,
-        reasonUri: `at://${did}/analysis/${updatedAt}`,
-      })
-      .onConflictDoNothing()
-      .returning({ id: nagiNotifications.id });
-
-    if (!inserted.length) {
-      res.status(200).json({ created: false });
-      return;
-    }
-
-    // ingest 側と同じく fire-and-forget。プッシュの失敗で通知そのものを取り消さない。
-    void dispatchPush({
-      recipientDid: did,
-      type: "analysis",
-      actorDid: config.botDid,
-      notificationId: inserted[0].id,
-    });
-
-    res.status(200).json({ created: true, notificationId: inserted[0].id });
+    res.status(200).json(await createBusinessCardCandidateNotification(did, candidateId));
   } catch (e) {
     next(e);
   }
