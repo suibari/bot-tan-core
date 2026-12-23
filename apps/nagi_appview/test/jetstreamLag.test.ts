@@ -207,12 +207,29 @@ test("遅延が解けたら ok、切り替え直後の追いつき待ちは wait
   assert.equal(policy.check().kind, "ok");
 });
 
-// ---- #398 追加: 遅延の範囲（botたんの分だけか、全部か） ----
+// ---- #398 / #402: 遅延の範囲（botたんの分だけか、全部か） ----
+//
+// 判定は全イベント（commit・#identity・#account）の time_us の最大（カーソル）が進んでいるか。
+// Nagi の他の利用者が書いているかには左右されない（#402）。
 
 const otherCommit = (timeUs: number) => ({
   did: "did:plc:other",
   time_us: timeUs,
+  kind: "commit",
   commit: { collection: "site.standard.document", rkey: "x", cid: "cidX", operation: "create" },
+});
+/** ネットワーク全体から届く #identity。Nagi とは無関係な DID。 */
+const identity = (timeUs: number) => ({
+  did: "did:plc:someone",
+  time_us: timeUs,
+  kind: "identity",
+  identity: { did: "did:plc:someone", seq: 1, time: new Date(timeUs / 1_000).toISOString() },
+});
+const account = (timeUs: number) => ({
+  did: "did:plc:someone",
+  time_us: timeUs,
+  kind: "account",
+  account: { active: true, did: "did:plc:someone", seq: 1, time: new Date(timeUs / 1_000).toISOString() },
 });
 
 test("他の利用者の commit が届き続けていて botたんの分だけ届かないなら bot-only", () => {
@@ -235,23 +252,90 @@ test("他の利用者の commit が届き続けていて botたんの分だけ�
   assert.equal(lag.snapshot().stallScope, undefined);
 });
 
-test("他の利用者の commit も途絶えていれば all（全停止）", () => {
+test("夜間で Nagi の commit が無くても、#identity / #account の時刻が進んでいれば bot-only（#402）", () => {
+  const clock = { now: 1_000 * MINUTE };
+  const lag = watch(clock);
+  // 最後の他の利用者の commit は依頼の直後。その後1時間、Nagi では誰も書かない。
+  const since = clock.now;
+  lag.expect(URI, "cid1");
+  lag.observe(otherCommit((since + 1_000) * 1_000));
+  for (let t = 40_000; t <= 60 * MINUTE; t += 40_000) {
+    clock.now = since + t;
+    lag.observe(t % 80_000 === 0 ? identity(clock.now * 1_000) : account(clock.now * 1_000));
+  }
+  // #398 の判定なら「他の利用者の commit が300秒以上前」で all に倒れていた。
+  assert.equal(lag.stallScope(), "bot-only");
+  const snapshot = lag.snapshot();
+  assert.equal(snapshot.stallScope, "bot-only");
+  assert.equal(snapshot.lastEventAt, new Date(clock.now).toISOString());
+  assert.equal(snapshot.streamTimeAt, new Date(clock.now).toISOString());
+  assert.equal(snapshot.streamAdvancedAt, new Date(clock.now).toISOString());
+  assert.equal(snapshot.lastOtherEventAt, new Date(since).toISOString());
+});
+
+test("イベント時刻そのものが止まっていれば all（全停止）", () => {
   const clock = { now: 1_000 * MINUTE };
   const lag = watch(clock);
   const since = clock.now;
-  lag.observe(otherCommit(since * 1_000 - 1));
   lag.expect(URI, "cid1");
-  clock.now = since + 6 * MINUTE;
-  // 最後に届いたのは依頼より前。
+  // 依頼の後もしばらくは配られていたが、そこで全部止まった。
+  for (let t = 10_000; t <= 60_000; t += 10_000) {
+    clock.now = since + t;
+    lag.observe(identity(clock.now * 1_000));
+  }
+  // 最後に進んだのは依頼の60秒後。そこから300秒を超えた。
+  clock.now = since + 7 * MINUTE;
   assert.equal(lag.stallScope(), "all");
-  // 依頼より後の commit が届いても、その後5分以上途絶えたら all に戻る。
-  lag.observe(otherCommit(clock.now * 1_000));
-  assert.equal(lag.stallScope(), "bot-only");
+  assert.equal(lag.snapshot().stallScope, "all");
+  // 何も受け取っていないときも all。
+  const silent = watch(clock);
+  silent.expect(URI, "cid1");
   clock.now += 6 * MINUTE;
-  assert.equal(lag.stallScope(), "all");
+  assert.equal(silent.stallScope(), "all");
 });
 
-test("切り替え直後に巻き戻しで再生した古い commit では bot-only にしない", () => {
+test("カーソルが進む／止まる境界は stallAfterMs（300秒）", () => {
+  const clock = { now: 1_000 * MINUTE };
+  const lag = watch(clock);
+  const since = clock.now;
+  lag.expect(URI, "cid1");
+  clock.now = since + 5 * MINUTE;
+  lag.observe(identity(clock.now * 1_000));
+  const advancedAt = clock.now;
+  clock.now = since + 6 * MINUTE;
+  assert.equal(lag.stallScope(), "bot-only");
+  // 最後に進んでからちょうど300秒まではまだ進んでいるとみなす。
+  clock.now = advancedAt + 5 * MINUTE;
+  assert.equal(lag.stallScope(), "bot-only");
+  clock.now = advancedAt + 5 * MINUTE + 1;
+  assert.equal(lag.stallScope(), "all");
+  // 進めば戻る。
+  lag.observe(account(clock.now * 1_000));
+  assert.equal(lag.stallScope(), "bot-only");
+});
+
+test("同じ時刻や古い時刻のイベントが届き続けても、カーソルは進んだことにならない", () => {
+  const clock = { now: 1_000 * MINUTE };
+  const lag = watch(clock);
+  const since = clock.now;
+  lag.expect(URI, "cid1");
+  clock.now = since + 30_000;
+  const frozen = clock.now * 1_000;
+  lag.observe(identity(frozen));
+  // 切り替え後に巻き戻して読み直す区間（frozen 以前）だけが延々と届く。
+  for (let t = 60_000; t <= 10 * MINUTE; t += 30_000) {
+    clock.now = since + t;
+    lag.observe(identity(frozen - t * 1_000));
+    lag.observe(account(frozen));
+  }
+  assert.equal(lag.stallScope(), "all");
+  // 受信はしているので lastEventAt は新しいが、streamAdvancedAt は止まったまま。
+  const snapshot = lag.snapshot();
+  assert.equal(snapshot.lastEventAt, new Date(clock.now).toISOString());
+  assert.equal(snapshot.streamAdvancedAt, new Date(since + 30_000).toISOString());
+});
+
+test("切り替え直後に巻き戻しで再生した古いイベントでは bot-only にしない", () => {
   const clock = { now: 1_000 * MINUTE };
   const lag = watch(clock);
   const since = clock.now;
@@ -259,16 +343,41 @@ test("切り替え直後に巻き戻しで再生した古い commit では bot-o
   clock.now = since + 6 * MINUTE;
   // 受信はいまだが、time_us は依頼より前（再生された過去のイベント）。
   lag.observe(otherCommit((since - 30_000) * 1_000));
+  lag.observe(identity((since - 10_000) * 1_000));
   assert.equal(lag.stallScope(), "all");
 });
 
-test("botたん自身の commit は他の利用者の受信として数えない", () => {
+test("botたん自身の別の commit も配信が進んでいる証拠に数えるが、他の利用者の受信には数えない", () => {
   const clock = { now: 1_000 * MINUTE };
   const lag = watch(clock);
   const since = clock.now;
   lag.expect(URI, "cid1");
   clock.now = since + 6 * MINUTE;
   lag.observe({ ...commitOf("other", "cidO"), time_us: clock.now * 1_000 });
-  assert.equal(lag.stallScope(), "all");
+  assert.equal(lag.stallScope(), "bot-only");
   assert.equal(lag.snapshot().lastOtherEventAt, undefined);
+});
+
+test("再起動直後はイベント時刻が進んでいても、遅れている目印が無ければ stallScope を出さない", () => {
+  const clock = { now: 1_000 * MINUTE };
+  const lag = watch(clock);
+  for (let t = 0; t <= 10 * MINUTE; t += 30_000) {
+    clock.now = 1_000 * MINUTE + t;
+    lag.observe(identity(clock.now * 1_000));
+  }
+  const snapshot = lag.snapshot();
+  // 監視側はこれを unknown（再起動後、到着をまだ確認していません）にする。上流不調とは出さない。
+  assert.equal(snapshot.botWriteConfirmed, false);
+  assert.equal(snapshot.stallScope, undefined);
+  assert.equal(lag.stallScope(), undefined);
+  // 期限前の目印があってもまだ出さない。
+  lag.expect(URI, "cid1");
+  clock.now += 4 * MINUTE;
+  lag.observe(identity(clock.now * 1_000));
+  assert.equal(lag.stallScope(), undefined);
+  // 期限を過ぎたら、未確認のままでも bot-only（監視側は stale を優先する）。
+  clock.now += 2 * MINUTE;
+  lag.observe(identity(clock.now * 1_000));
+  assert.equal(lag.stallScope(), "bot-only");
+  assert.equal(lag.snapshot().botWriteConfirmed, false);
 });

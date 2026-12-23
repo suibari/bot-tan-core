@@ -184,8 +184,8 @@ export async function startJetstream() {
 
   /**
    * 警告ログに載せる、全体の受信状況。botたんの分だけが止まっているのか、全部止まって
-   * いるのかをログだけで切り分けるため（#398）。lastEventAt は commit の受信でだけ進み、
-   * #account は数に入らない。
+   * いるのかをログだけで切り分けるため（#398）。lastEventAt・streamTimeAt は commit・
+   * #identity・#account のすべてで進む（#402）。
    */
   const receiveStatus = () => {
     const snapshot = botWriteWatch.snapshot();
@@ -301,9 +301,17 @@ export async function startJetstream() {
       started.onUpdate(collection, enqueue);
       started.onDelete(collection, enqueue);
     }
+    // #identity / #account は wantedCollections に関係なくネットワーク全体の分が届く。
+    // Nagi の利用者が誰も書いていない時間帯でも、これでイベント時刻が進んでいるかを
+    // 確かめられる（#402）。#identity は取り込まないので、時刻を測るためだけに受ける。
     started.on("account", (evt) => {
       if (started !== stream) return;
+      botWriteWatch.observe(evt);
       enqueueAccount(evt);
+    });
+    started.on("identity", (evt) => {
+      if (started !== stream) return;
+      botWriteWatch.observe(evt);
     });
     started.on("open", () => {
       // ローテーション後に旧接続の open が遅れて届いても、現行接続の状態を壊さない。
