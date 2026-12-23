@@ -8,6 +8,8 @@ import {
   classifyDiskUsage,
   classifyRepoRelay,
   composeHealthSnapshot,
+  fediTile,
+  isFediConfigured,
   HEALTH_PART_IDS,
   jetstreamActivityPart,
   jetstreamEndpointPart,
@@ -258,7 +260,7 @@ test("AppView の行は分離後のハートビートがあればそちらを見
   assert.equal(split[2].state, "ok");
 });
 
-const TILES: HealthTile[] = ["jetstream", "botServer", "localLlm", "webSearch", "storage"];
+const TILES: HealthTile[] = ["jetstream", "botServer", "localLlm", "webSearch", "storage", "fedi"];
 
 const probes = (): HealthProbes => ({
   localLlm: { state: "ok", lastOkAt: now() },
@@ -267,6 +269,7 @@ const probes = (): HealthProbes => ({
   repoRelay: { state: "unknown" },
   nagiPds: { state: "ok", lastOkAt: now() },
   disk: { state: "ok", lastOkAt: now(), disk: { totalBytes: 100, usedBytes: 10, availableBytes: 90, usedPercent: 10 } },
+  fediConfigured: true,
 });
 
 const heartbeats = (services: Partial<Record<HealthService, HeartbeatRecord>>) =>
@@ -286,6 +289,8 @@ function snapshots(): Record<"legacy" | "split", HealthSnapshot> {
     "jetstream-appview": appviewStream,
     "bsky-bot": ok,
     "nagi-bot": ok,
+    "fedi-bot": ok,
+    "misskey-stream": ok,
   } satisfies Partial<Record<HealthService, HeartbeatRecord>>;
   return {
     legacy: composeHealthSnapshot(
@@ -338,6 +343,7 @@ test("部品の並びとIDの対応は公開済みの値から変わらない", 
     localLlm: ["ollama-api", "ollama-placement"],
     webSearch: ["search-gateway", "search-budget"],
     storage: ["disk"],
+    fedi: ["fedi-bot", "misskey-stream"],
   };
   assert.deepEqual(idsByTile(legacy), {
     ...common,
@@ -374,6 +380,8 @@ test("部品の並びとIDの対応は公開済みの値から変わらない", 
     "search-gateway": "検索 gateway",
     "search-budget": "検索の無料枠",
     disk: "Disk",
+    "fedi-bot": "fedibot（Misskey）",
+    "misskey-stream": "Misskey ストリーミング",
   });
   assert.equal(
     allParts(legacy).find((part) => part.id === "nagi-appview")?.name,
@@ -405,6 +413,7 @@ test("状態が変わっても部品のIDは変わらない", () => {
     repoRelay: { state: "stale", lastError: "timeout" },
     nagiPds: { state: "down", lastError: "HTTP 503" },
     disk: { state: "down", lastError: "Disk probe failed" },
+    fediConfigured: true,
   });
   // 全ハートビートが古い（= 分離後の行も「ある」）ので分離後の並びになる。
   assert.deepEqual(idsByTile(down), idsByTile(snapshots().split));
@@ -664,4 +673,95 @@ test("全部止まっている・未確認・古いハートビートは上流�
     detail: { pendingBotWrites: 1, oldestPendingMs: 6 * 60_000, stallScope: "bot-only" },
   });
   assert.doesNotMatch(leftover.lastError ?? "", /上流/);
+});
+
+test("fedibot の2部品は、設定が無ければどちらも unconfigured", () => {
+  const okAt = now();
+  const ok: HeartbeatRecord = { at: okAt, lastOkAt: okAt };
+  // ハートビートが残っていても、動かしていない環境なら unconfigured
+  const tile = fediTile(() => ok, false);
+  assert.equal(tile.state, "unconfigured");
+  assert.deepEqual(
+    tile.parts.map((part) => [part.id, part.state]),
+    [
+      ["fedi-bot", "unconfigured"],
+      ["misskey-stream", "unconfigured"],
+    ],
+  );
+  const snapshot = composeHealthSnapshot(() => ok, { ...probes(), fediConfigured: false });
+  assert.deepEqual(snapshot.fedi, tile);
+});
+
+test("fedi の設定は FEDI_BOT_SERVER_URL か、定期ポストの送り先の fedi で判断する", () => {
+  assert.equal(isFediConfigured({}), false);
+  assert.equal(isFediConfigured({ FEDI_BOT_SERVER_URL: " " }), false);
+  assert.equal(isFediConfigured({ SCHEDULED_POST_TARGETS: "bsky,nagi" }), false);
+  assert.equal(isFediConfigured({ SCHEDULED_POST_TARGETS: "bsky,nagifedi" }), false);
+  assert.equal(isFediConfigured({ FEDI_BOT_SERVER_URL: "http://127.0.0.1:3005" }), true);
+  // 本番は URL を書かず（既定値で送る）、送り先に fedi を入れている
+  assert.equal(isFediConfigured({ SCHEDULED_POST_TARGETS: "bsky, nagi, fedi" }), true);
+});
+
+test("fedi-bot のハートビートは既定の鮮度（90秒で stale、180秒で down）で判定する", () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const state = (record: HeartbeatRecord | undefined) =>
+    fediTile((service) => (service === "fedi-bot" ? record : undefined), true).parts[0]!.state;
+  assert.equal(state(undefined), "unknown");
+  assert.equal(state({ at: ago(30_000), lastOkAt: ago(30_000) }), "ok");
+  assert.equal(state({ at: ago(120_000), lastOkAt: ago(120_000) }), "stale");
+  assert.equal(state({ at: ago(200_000), lastOkAt: ago(200_000) }), "down");
+});
+
+test("Misskey ストリーミングは接続の鮮度で見て、切断の記録があれば down", () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const stream = (record: HeartbeatRecord | undefined) =>
+    fediTile((service) => (service === "misskey-stream" ? record : undefined), true).parts[1]!;
+  // pong は30秒ごと、書き込みは60秒に1回。100秒前でも ok（既定の90秒だと揺れる）
+  assert.equal(stream({ at: ago(100_000), lastOkAt: ago(100_000) }).state, "ok");
+  assert.equal(stream({ at: ago(200_000), lastOkAt: ago(200_000) }).state, "stale");
+  assert.equal(stream({ at: ago(400_000), lastOkAt: ago(400_000) }).state, "down");
+  const closed = stream({
+    at: ago(1_000),
+    lastOkAt: ago(30_000),
+    lastErrorAt: ago(1_000),
+    lastError: "Misskey stream closed (code 1006)",
+  });
+  assert.equal(closed.state, "down");
+  assert.equal(closed.lastError, "Misskey stream closed (code 1006)");
+  // 張り直したら ok に戻り、古いエラー文は出さない
+  const reopened = stream({
+    at: ago(0),
+    lastOkAt: ago(0),
+    lastErrorAt: ago(1_000),
+    lastError: "Misskey stream closed (code 1006)",
+  });
+  assert.equal(reopened.state, "ok");
+  assert.equal(reopened.lastError, undefined);
+});
+
+test("Misskey 側（上流）の不調では fedi タイルも既存のタイルも悪くならない。fedi-bot が落ちれば fedi タイルが down", () => {
+  const okAt = now();
+  const ok: HeartbeatRecord = { at: okAt, lastOkAt: okAt, detail: { unindexedBotReplies: 0, lastEventAt: okAt } };
+  const failed: HeartbeatRecord = { at: okAt, lastOkAt: new Date(Date.now() - 5_000).toISOString(), lastErrorAt: okAt, lastError: "closed" };
+  // probes() は呼ぶたびに now() を取るので、比較する3つで同じものを使う
+  const base = probes();
+  const compose = (overrides: Partial<Record<HealthService, HeartbeatRecord>>) =>
+    composeHealthSnapshot((service) => overrides[service] ?? ok, base, okAt);
+
+  const healthy = compose({});
+  assert.equal(healthy.fedi.state, "ok");
+
+  const upstreamDown = compose({ "misskey-stream": failed });
+  assert.equal(upstreamDown.fedi.state, "ok");
+  assert.equal(upstreamDown.fedi.parts[1]!.state, "down");
+  const { fedi: _a, ...healthyRest } = healthy;
+  const { fedi: _b, ...upstreamRest } = upstreamDown;
+  assert.deepEqual(upstreamRest, healthyRest);
+
+  const botDown = compose({ "fedi-bot": failed });
+  assert.equal(botDown.fedi.state, "down");
+  assert.equal(botDown.fedi.parts[0]!.state, "down");
+  // 既存タイル（botServer など）は fedi-bot の状態で変わらない
+  const { fedi: _c, ...botDownRest } = botDown;
+  assert.deepEqual(botDownRest, healthyRest);
 });

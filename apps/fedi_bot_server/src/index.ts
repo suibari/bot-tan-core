@@ -21,6 +21,8 @@ import {
   MemoryService,
   releaseFediScheduledReply,
   releaseFediTimedSlot,
+  reportHealthFailure,
+  reportHeartbeat,
   setFediReplyFrequency,
   upsertFediFollower,
 } from "@bsky-affirmative-bot/database";
@@ -71,6 +73,9 @@ async function fetchEmojiImage(url: string) {
   if (buffer.length > MAX_EMOJI_IMAGE_BYTES) return undefined;
   return { buffer, mimeType };
 }
+
+/** fedi-bot のハートビート間隔。鮮度判定（DEFAULT_FRESH_MS = 90秒）はこの3倍を見る */
+const HEARTBEAT_INTERVAL_MS = 30_000;
 
 /** 定型文リプライは2分以上待たされたら捨てる（遅れて届くと不自然） */
 const MAX_REPLY_WAIT_MS = 2 * 60 * 1000;
@@ -268,8 +273,24 @@ async function main() {
     onReconnect: () => {
       void backfill().catch((error) => console.error("[ERROR][FEDI][STREAM] backfill failed:", error));
     },
+    // 接続先 Misskey サーバーとの接続（上流）。fedi-bot 自身の死活とは別の部品にする
+    onHealth: (event) => {
+      const report = event.ok
+        ? reportHeartbeat("misskey-stream", event.detail)
+        : reportHealthFailure("misskey-stream", event.error);
+      report.catch((error) => console.error("[ERROR][FEDI] Failed to report stream health:", error));
+    },
   });
   stream.start();
+
+  // このプロセス自体の死活（自前）。bot-tan.com のステータスボードの fedibot タイルが読む。
+  // 書き込みは reportHeartbeat 側で60秒に1回へ間引かれる（bsky-bot / nagi-bot と同じ）
+  startWorkerLoop({
+    name: "FEDI_HEARTBEAT",
+    intervalMs: HEARTBEAT_INTERVAL_MS,
+    tick: () => reportHeartbeat("fedi-bot"),
+    immediate: true,
+  }).unref();
 
   if (autoReactionEnabled) {
     startWorkerLoop({

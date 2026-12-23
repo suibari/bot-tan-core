@@ -300,6 +300,22 @@ Bluesky の `sanitizeBotPostFacets` に相当する処理が効かないので�
 - 本番以外での書き込みは `ALLOW_DEV_FEDI_WRITES=true` が無いと拒否する（Bluesky の `ALLOW_DEV_BOT_PDS_WRITES` と同じ）。
 - `FEDI_DRY_RUN=1` のときは生成までしてログに出し、投稿しない。
 
+## 死活監視
+
+bot-tan.com のステータスボードの fedibot タイル（bot-tan-com #14）向けに、`bot_state` の `health:*` へ2つ書く。
+fedi-bot を外へ公開せず、biorhythm_server の公開 `/health`（Tunnel 経由）に `fedi` タイルとして載せる。
+
+| 部品 ID | 書く場所 | 意味 | 鮮度 |
+|---|---|---|---|
+| `fedi-bot` | 起動後、`startWorkerLoop` で30秒ごとに `reportHeartbeat` | fedi-bot プロセス（自前） | 既定（90秒で stale、180秒で down） |
+| `misskey-stream` | `MisskeyStream` の open / pong で `reportHeartbeat`、error / close で `reportHealthFailure` | 接続先 Misskey サーバーとのストリーミング接続（上流） | Jetstream と同じ（120秒 / 300秒） |
+
+- 書き込みは `reportHeartbeat` が1サービス60秒に1回へ間引く（bsky-bot / nagi-bot と同じ）。
+- 停止のためにこちらから閉じた close は失敗にしない。`lastError` は公開されるので、トークンは伏せる。
+- `fedi` タイルの state は `fedi-bot` だけで決める（#398 と同じく、上流の不調で自前を悪く見せない）。
+- fedi-bot を動かしていない環境（`FEDI_BOT_SERVER_URL` が無く、`SCHEDULED_POST_TARGETS` に `fedi` も無い）では、
+  2部品とも `unconfigured`。本番は URL を書かず既定値で送っているので、送り先の `fedi` でも判断する。
+
 ## DB
 
 Bluesky の `followers` には入れず、新しいテーブル `fedi_followers` を作る。`followers` は
