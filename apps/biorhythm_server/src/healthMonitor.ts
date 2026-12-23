@@ -525,6 +525,8 @@ const minutes = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 
 /** 上流の Jetstream がbotたんの分だけ配っていないときの表示の頭。 */
 export const UPSTREAM_JETSTREAM_TROUBLE = "上流（Jetstream）不調";
+/** bot-only の根拠。Nagi の利用者の流量ではなく、Jetstream の配信そのものが進んでいること（#402）。 */
+const UPSTREAM_STREAM_ADVANCING = "Jetstream の配信（イベント時刻）は進んでいますが";
 
 /** 遅延測定が「いまの状態」として通用する期間。 */
 const BOT_WRITE_LAG_RECENT_MS = 300_000;
@@ -550,8 +552,10 @@ export function appviewDeliveryLagPart(
   const detail = record?.detail ?? {};
   const pending = Number(detail.oldestPendingMs);
   const lag = Number(detail.lastBotWriteLagMs);
-  // 他の利用者のイベントは届いているのに、botたんの書き込みだけが届かない（#398）。
-  // 接続も indexer の処理も動いているので、indexer ではなく上流（Jetstream）の不調として出す。
+  // Jetstream のイベント時刻（全イベントの time_us）は進んでいるのに、botたんの書き込みだけが
+  // 届かない（#398、判定は #402 で Nagi の流量に頼らない形にした）。接続も受信も動いているので、
+  // indexer ではなく上流（Jetstream）の不調として出す。イベント時刻ごと止まっているときは
+  // AppView が stallScope: "all" で失敗を書くので、indexer の行が down になる。
   // AppView はこのときもハートビートを送り続けるので、indexer の行は ok のまま。
   // 判定は鮮度の確かなハートビートに限る（古い detail の stallScope で表示し続けない）。
   if (
@@ -563,8 +567,8 @@ export function appviewDeliveryLagPart(
       name,
       state: "stale",
       lastError: Number.isFinite(pending)
-        ? `${UPSTREAM_JETSTREAM_TROUBLE}: 他の利用者のイベントは届いていますが、botたんの書き込みが${minutes(pending)}分届いていません`
-        : `${UPSTREAM_JETSTREAM_TROUBLE}: 他の利用者のイベントは届いていますが、botたんの書き込みが届いていません`,
+        ? `${UPSTREAM_JETSTREAM_TROUBLE}: ${UPSTREAM_STREAM_ADVANCING}、botたんの書き込みが${minutes(pending)}分届いていません`
+        : `${UPSTREAM_JETSTREAM_TROUBLE}: ${UPSTREAM_STREAM_ADVANCING}、botたんの書き込みが届いていません`,
     };
   }
   if (Number.isFinite(pending) && pending > BOT_WRITE_LAG_WARN_MS) {

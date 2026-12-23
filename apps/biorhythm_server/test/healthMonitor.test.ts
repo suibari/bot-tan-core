@@ -587,8 +587,11 @@ test("AppViewの再起動後、botたんの書き込みの到着を確かめる�
   );
 });
 
-test("他の利用者は届いていてbotたんの分だけ届かないときは、indexerではなく上流（Jetstream）不調として出す", () => {
+test("イベント時刻は進んでいてbotたんの分だけ届かないときは、indexerではなく上流（Jetstream）不調として出す", () => {
   const at = now();
+  // 夜間〜早朝で、Nagi の他の利用者の commit は1時間前が最後（#402）。判定は AppView の
+  // stallScope（全イベントの time_us の進み）に任せ、表示はこの値に左右されない。
+  const anHourAgo = new Date(Date.now() - 60 * 60_000).toISOString();
   const indexerOk: HeartbeatRecord = { at, lastOkAt: at, detail: { unindexedBotReplies: 0 } };
   // AppView は bot-only の遅延中もハートビートを送り続ける。
   const botOnly: HeartbeatRecord = {
@@ -599,14 +602,16 @@ test("他の利用者は届いていてbotたんの分だけ届かないとき�
       oldestPendingMs: 13 * 60_000,
       stallScope: "bot-only",
       botWriteConfirmed: false,
-      lastOtherEventAt: at,
+      lastOtherEventAt: anHourAgo,
+      streamTimeAt: at,
+      streamAdvancedAt: at,
     },
   };
   const lagPart = appviewDeliveryLagPart(botOnly);
   assert.equal(lagPart.state, "stale");
   assert.equal(
     lagPart.lastError,
-    "上流（Jetstream）不調: 他の利用者のイベントは届いていますが、botたんの書き込みが13分届いていません",
+    "上流（Jetstream）不調: Jetstream の配信（イベント時刻）は進んでいますが、botたんの書き込みが13分届いていません",
   );
   const parts = appviewParts((service) =>
     service === "nagi-appview-indexer"
@@ -623,7 +628,7 @@ test("他の利用者は届いていてbotたんの分だけ届かないとき�
 test("全部止まっている・未確認・古いハートビートは上流不調と混同しない", () => {
   const at = now();
   const earlier = new Date(Date.now() - 90_000).toISOString();
-  // 全停止（他の利用者も届かない）: AppView は従来どおり失敗を書き、ハートビートを止める。
+  // 全停止（イベント時刻ごと止まっている）: AppView は従来どおり失敗を書き、ハートビートを止める。
   const allStopped: HeartbeatRecord = {
     at,
     lastOkAt: earlier,
