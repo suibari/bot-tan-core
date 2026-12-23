@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { after, before, beforeEach, test } from "node:test";
 
 // 使い捨ての専用 DB でだけ走らせる。アプリの DB に対してフィクスチャを流さないこと。
@@ -16,6 +15,7 @@ process.env.NAGI_PRIVATE_SPACE_ENABLED = "true";
 
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
+const { createPrivateSpaceTables } = await import("./privateSpaceTables.js");
 const { getTableConfig } = await import("drizzle-orm/pg-core");
 const { NAGI_PRIVATE, nagiPrivateSpaceUri } = await import(
   "@bsky-affirmative-bot/nagi-lexicon"
@@ -34,7 +34,6 @@ const status = (code: number) => (error: unknown) =>
 before(async () => {
   if (!testUrl) return;
   await client`create schema if not exists nagi`;
-  await client`create schema if not exists affirmative_bot`;
   await client`drop table if exists nagi.private_spaces, nagi.mutes, nagi.drafts`;
   // 書き出しが読むだけのテーブル。列だけあればよい。
   for (const table of [
@@ -49,7 +48,6 @@ before(async () => {
     database.nagiEmojiFavorites,
     database.nagiTagFavorites,
     database.nagiFeedTabs,
-    database.nagiActivityAnalysisPauses,
   ]) {
     const { name, columns } = getTableConfig(table);
     await client.unsafe(`drop table if exists nagi."${name}"`);
@@ -59,24 +57,7 @@ before(async () => {
         .join(", ")})`,
     );
   }
-  await client.unsafe(
-    readFileSync(
-      new URL(
-        "../../../packages/database/drizzle/0108_nagi_private_spaces.sql",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  );
-  // #421 で足した列（drizzle:push の追加だけ）。
-  await client`alter table nagi.private_spaces
-    add column settings_moved_at timestamptz,
-    add column pending_feature_offs jsonb not null default '{}'::jsonb,
-    add column bundled_pause_periods integer not null default 0`;
-  await client`drop table if exists affirmative_bot.feature_opt_outs`;
-  await client`create table affirmative_bot.feature_opt_outs (
-    did text not null, feature text not null, created_at timestamptz not null default now(),
-    primary key (did, feature))`;
+  await createPrivateSpaceTables(client);
   await client`create table nagi.mutes (
     muter_did text not null, subject_type text not null, subject text not null,
     created_at timestamptz not null default now(),

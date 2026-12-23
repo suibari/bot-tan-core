@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
@@ -37,6 +36,7 @@ if (plcUrl) process.env.NAGI_PLC_URL = plcUrl;
 
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
+const { createPrivateSpaceTables } = await import("./privateSpaceTables.js");
 const { getTableConfig } = await import("drizzle-orm/pg-core");
 const { NAGI_PRIVATE, nagiPrivateSpaceUri } = await import("@bsky-affirmative-bot/nagi-lexicon");
 const storage = await import("../src/privateSpace/storage.js");
@@ -105,10 +105,7 @@ const quote = (id: string) => `"${id.replaceAll('"', '""')}"`;
 before(async () => {
   if (!enabled) return;
   await client`create schema if not exists nagi`;
-  await client`drop table if exists nagi.private_spaces`;
-  await client.unsafe(
-    readFileSync(new URL("../../../packages/database/drizzle/0108_nagi_private_spaces.sql", import.meta.url), "utf8"),
-  );
+  await createPrivateSpaceTables(client);
   for (const table of [
     database.nagiMutes,
     database.nagiPrivateListMembers,
