@@ -18,7 +18,7 @@ nagi-lexicon の `NAGI_FEATURE_SWITCHES` のキーと同じ文字列。CHECK 制
 | `isBotFeatureEnabled(did, feature)` | 1人ぶんの判定 |
 | `botFeatureEnabledFor(didColumn, feature)` | 一覧から止めている人を外す（相関サブクエリ。Date を渡さない） |
 | `botFeatureDisabledDids(dids, feature)` / `disabledBotFeatures(did)` | まとめて引く |
-| `setBotFeatureEnabled(did, feature, enabled)` | 本人の設定（Nagi の putPreferences・Bluesky の依頼文）からだけ呼ぶ |
+| `setBotFeatureEnabled(did, feature, enabled)` | 本人の設定（Nagi の putPreferences）からだけ呼ぶ |
 | `deleteNagiBotFeatureSwitches(did, tx)` | 退会（`deleteAccountData`）。動画選出は残す |
 
 ## 設定の受け渡し
@@ -27,9 +27,9 @@ Nagi は `getPreferences` / `putPreferences` の `featureSwitches`（#407 と同
 `drawingGift` / `postAssist` / `autoReaction` / `radio` / `spacesBadge` / `videoSelection`。
 保存先の登録は `apps/nagi_appview/src/services/featureSwitches.ts`。
 
-Bluesky だけの人は、動画選出だけを依頼文で切り替えられる（`video_selection_on` / `video_selection_off`、
-`apps/bsky_bot_server/src/features/VideoSelectionFeature.ts`）。botたんを呼んだ投稿で
-「動画に選ばないで」「動画に選んでいいよ」など。コミュニティ限定ではない。
+切り替えの入口は Nagi の設定画面だけ。Bluesky の依頼文では切り替えない（2026-12-23 オーナー決定）。
+Bluesky 側の動画の候補は実質サブスク（botたんのファン）だけなので、止めたい人には Nagi に登録して
+設定してもらう。止めた人の投稿は、Nagi・Bluesky のどちらの候補からも外す。
 
 ## 止めたときに止まるもの
 
@@ -50,8 +50,8 @@ Bluesky だけの人は、動画選出だけを依頼文で切り替えられる
 
 ## 退会
 
-Nagi の全データ削除では、Nagi だけの機能の行を消す。動画選出は Bluesky の投稿にも効き、Bluesky の依頼文からも
-切り替えられる設定なので残す（消すと、Bluesky の投稿がまた動画の候補に入る）。
+Nagi の全データ削除では、Nagi だけの機能の行を消す。動画選出は Bluesky の投稿にも効く
+設定なので残す（消すと、本人が止めた Bluesky の投稿がまた動画の候補に入る）。
 
 ## 本番 DB への適用
 

@@ -119,29 +119,6 @@ export const ANNIV_DISABLE_TRIGGER = [
   "turn off anniversary",
 ];
 
-/**
- * 夜の動画（bot-tan-youtuber）の紹介候補に入れるかの切り替え（#405）。Nagi では設定画面から、
- * Bluesky だけの人はこの依頼文で切り替える。解除（_OFF）の語が設定（_ON）の語を含まないようにする。
- */
-export const VIDEO_SELECTION_ENABLE_TRIGGER = [
-  "動画に選んでいいよ",
-  "動画に選んでもいいよ",
-  "動画で紹介していいよ",
-  "動画で紹介してもいいよ",
-  "feature me in videos",
-  "feature me in your videos",
-];
-
-export const VIDEO_SELECTION_DISABLE_TRIGGER = [
-  "動画に選ばないで",
-  "動画で紹介しないで",
-  "動画に出さないで",
-  "動画に載せないで",
-  "don't feature me in videos",
-  "do not feature me in videos",
-  "stop featuring me in videos",
-];
-
 export const RECAP_TRIGGER = [
   "一年をまとめ",
   "1年をまとめ",
