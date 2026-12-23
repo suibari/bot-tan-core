@@ -21,6 +21,8 @@ const {
 } = await import("../src/services/postAssist.js");
 
 const reportCall = () => {};
+/** おたすけを止めていない人（#405）。DB を見ない。 */
+const featureEnabled = async () => true;
 const emptyMaterials = {
   anniversaries: [],
   recentDiaries: [],
@@ -326,6 +328,7 @@ test("adds at most one emoji suggestion from the same draft while affirming", as
     { text: "帰り道の空がきれいだった", lang: "ja", today: "2026-12-22" },
     {
       reportCall,
+      featureEnabled,
       fetcher: assistLine,
       suggestEmoji: async (did, text) => {
         asked.push([did, text]);
@@ -341,7 +344,7 @@ test("returns the line alone when no emoji is confident enough or the lookup fai
   const none = await generatePostAssist(
     "did:plc:emoji-none",
     { text: "帰り道の空がきれいだった", lang: "ja", today: "2026-12-22" },
-    { reportCall, fetcher: assistLine, suggestEmoji: async () => undefined },
+    { reportCall, featureEnabled, fetcher: assistLine, suggestEmoji: async () => undefined },
   );
   assert.deepEqual(none, { message: "空の色まで書けていていいね", emojis: [] });
   const failed = await generatePostAssist(
@@ -349,6 +352,7 @@ test("returns the line alone when no emoji is confident enough or the lookup fai
     { text: "The sky was lovely on the way home", lang: "en", today: "2026-12-22" },
     {
       reportCall,
+      featureEnabled,
       fetcher: assistLine,
       suggestEmoji: async () => {
         throw new Error("embedding offline");
@@ -369,7 +373,36 @@ test("does not look for emoji when the draft is empty or the user is deleting", 
     ["did:plc:emoji-empty", { text: "", lang: "ja", today: "2026-12-22" }],
     ["did:plc:emoji-deleting", { text: "帰り道", mode: "question", lang: "ja", today: "2026-12-22" }],
   ] as const) {
-    await generatePostAssist(did, body, { reportCall, fetcher: assistLine, suggestEmoji }).catch(() => {});
+    await generatePostAssist(did, body, { reportCall, featureEnabled, fetcher: assistLine, suggestEmoji }).catch(() => {});
   }
+  assert.equal(asked, 0);
+});
+
+test("おたすけを止めている人には生成も絵文字探しもしない（#405）", async () => {
+  let generated = 0;
+  let asked = 0;
+  await assert.rejects(
+    generatePostAssist(
+      "did:plc:assist-off",
+      { text: "帰り道の空がきれいだった", lang: "ja", today: "2026-12-22" },
+      {
+        reportCall,
+        featureEnabled: async (did) => {
+          assert.equal(did, "did:plc:assist-off");
+          return false;
+        },
+        fetcher: async () => {
+          generated += 1;
+          return assistLine();
+        },
+        suggestEmoji: async () => {
+          asked += 1;
+          return suggestion;
+        },
+      },
+    ),
+    (error: any) => error.status === 409 && error.error === "post_assist_disabled",
+  );
+  assert.equal(generated, 0);
   assert.equal(asked, 0);
 });

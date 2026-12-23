@@ -69,6 +69,11 @@ before(async () => {
   await client`create type nagi.mute_subject_type as enum ('actor', 'channel', 'tag', 'post', 'reaction', 'emoji')`;
   await client`create table nagi.mutes (muter_did text not null, subject_type nagi.mute_subject_type not null,
     subject text not null, created_at timestamptz not null default now(), primary key (muter_did, subject_type, subject))`;
+  // おたすけの ON/OFF（#405）。本番と同じ主キーで作る（切り替えが on conflict で頼る）。
+  await client`create schema if not exists affirmative_bot`;
+  await client`drop table if exists affirmative_bot.feature_opt_outs`;
+  await client`create table affirmative_bot.feature_opt_outs (did text not null, feature text not null,
+    created_at timestamptz not null default now(), primary key (did, feature))`;
   for (const table of [
     database.nagiEmojis,
     database.nagiUnicodeEmojis,
@@ -97,7 +102,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.emojis, nagi.unicode_emojis, nagi.operator_actions, nagi.posts, nagi.actors, nagi.age_assurance, nagi.mutes`;
+  await client`truncate nagi.emojis, nagi.unicode_emojis, nagi.operator_actions, nagi.posts, nagi.actors, nagi.age_assurance, nagi.mutes, affirmative_bot.feature_opt_outs`;
   // 呼ぶ人は成人（導入前からの利用者）。未成年の扱いは個別の試験で外す。
   for (const did of [ALICE, BOB])
     await client`insert into nagi.age_assurance (did, source) values (${did}, 'legacy')`;
@@ -378,4 +383,17 @@ test("おたすけの絵文字は、空の書きかけ・埋め込みの失敗�
   assert.deepEqual(embedInputs, []);
   embedAvailable = false;
   assert.equal(await suggestAssistEmoji(ALICE, "やった"), undefined);
+});
+
+test("おたすけを止めている人には、埋め込まずに空を返す（#405）", { skip: !testUrl }, async () => {
+  await emoji(":yatta:", { distance: 0.1, explanation: { ja: "やった！", en: "Yay!" } });
+  await database.setBotFeatureEnabled(ALICE, "postAssist", false);
+  assert.deepEqual(await suggestEmojis(ALICE, { text: "やった！", includeUnicode: true }), { emojis: [], unicode: [] });
+  const visible = await post("assist-off", "やった！");
+  assert.deepEqual(await suggestEmojis(ALICE, { uri: visible }), { emojis: [] });
+  assert.deepEqual(embedInputs, []);
+  // ほかの人には効かない。戻せばまた返す。
+  assert.deepEqual(names(await suggestEmojis(BOB, { text: "やった！" })), [":yatta:"]);
+  await database.setBotFeatureEnabled(ALICE, "postAssist", true);
+  assert.deepEqual(names(await suggestEmojis(ALICE, { text: "やった！" })), [":yatta:"]);
 });

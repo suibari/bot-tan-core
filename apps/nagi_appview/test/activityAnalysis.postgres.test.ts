@@ -23,7 +23,17 @@ const { ApiError } = await import("../src/middleware/errors.js");
 const skip = testUrl ? false : "NAGI_RECOMMENDED_TEST_DATABASE_URL が未設定";
 const ME = "did:plc:me";
 const TABLES = `nagi.actors, nagi.profiles, nagi.posts, nagi.diaries, nagi.actor_interest_keywords,
-  nagi.news_reasons, nagi.activity_analysis_pauses, affirmative_bot.followers`;
+  nagi.news_reasons, nagi.activity_analysis_pauses, affirmative_bot.followers, affirmative_bot.feature_opt_outs`;
+
+/** botたんの自動機能（#405）は既定で ON。 */
+const BOT_FEATURES_ON = {
+  drawingGift: true,
+  postAssist: true,
+  autoReaction: true,
+  radio: true,
+  spacesBadge: true,
+  videoSelection: true,
+};
 
 const reset = () => client.unsafe(`truncate ${TABLES}`);
 beforeEach(async () => {
@@ -55,7 +65,7 @@ const assistInput = { text: "", lang: "ja" as const, today: "2026-12-22", previo
 
 test("featureSwitches は既定で ON。止めると全経路から解析の結果が消え、再開すると戻る", { skip }, async () => {
   await seed();
-  assert.deepEqual((await getPreferences(ME)).featureSwitches, { activityAnalysis: true });
+  assert.deepEqual((await getPreferences(ME)).featureSwitches, { activityAnalysis: true, ...BOT_FEATURES_ON });
   assert.equal((await getCurrentTitles([ME])).get(ME)?.ja, "ねぼすけ");
   assert.deepEqual((await getActorProfile(ME)).interestKeywords, ["散歩"]);
   assert.equal((await loadNewsGenres(ME, null)).size, 1);
@@ -64,7 +74,7 @@ test("featureSwitches は既定で ON。止めると全経路から解析の結�
   assert.deepEqual(before.interests, ["散歩"]);
 
   const off = await putPreferences(ME, { featureSwitches: { activityAnalysis: false } });
-  assert.deepEqual(off.featureSwitches, { activityAnalysis: false });
+  assert.deepEqual(off.featureSwitches, { activityAnalysis: false, ...BOT_FEATURES_ON });
   // 称号・関心タグ・おすすめの理由・おたすけの日記参照と関心テーマ。
   assert.equal((await getCurrentTitles([ME])).has(ME), false);
   const profile = await getActorProfile(ME);
@@ -82,17 +92,41 @@ test("featureSwitches は既定で ON。止めると全経路から解析の結�
   assert.equal(count, 1);
 
   const on = await putPreferences(ME, { featureSwitches: { activityAnalysis: true } });
-  assert.deepEqual(on.featureSwitches, { activityAnalysis: true });
+  assert.deepEqual(on.featureSwitches, { activityAnalysis: true, ...BOT_FEATURES_ON });
   assert.equal((await getCurrentTitles([ME])).get(ME)?.ja, "ねぼすけ");
   assert.deepEqual((await getActorProfile(ME)).interestKeywords, ["散歩"]);
   assert.equal((await loadNewsGenres(ME, null)).size, 1);
 });
 
 test("featureSwitches の不正な値は 400 で、何も書かない", { skip }, async () => {
-  for (const featureSwitches of [{ unknown: false }, { activityAnalysis: "off" }, [], null])
+  for (const featureSwitches of [{ unknown: false }, { activityAnalysis: "off" }, { radio: 0 }, [], null])
     await assert.rejects(
       putPreferences(ME, { featureSwitches } as never),
       (error) => error instanceof ApiError && error.status === 400,
     );
-  assert.deepEqual((await getPreferences(ME)).featureSwitches, { activityAnalysis: true });
+  assert.deepEqual((await getPreferences(ME)).featureSwitches, { activityAnalysis: true, ...BOT_FEATURES_ON });
+});
+
+test("botたんの自動機能（#405）は送ったキーだけを変え、ほかのスイッチと別に保存する", { skip }, async () => {
+  const off = await putPreferences(ME, { featureSwitches: { drawingGift: false, videoSelection: false } });
+  assert.deepEqual(off.featureSwitches, {
+    activityAnalysis: true,
+    ...BOT_FEATURES_ON,
+    drawingGift: false,
+    videoSelection: false,
+  });
+  // アクティビティ解析とは別の表。止めても解析の期間は作らない。
+  const [{ count }] = await client`select count(*)::int as count from nagi.activity_analysis_pauses`;
+  assert.equal(count, 0);
+  assert.equal(await database.isBotFeatureEnabled(ME, "videoSelection"), false);
+
+  const partly = await putPreferences(ME, { featureSwitches: { drawingGift: true, radio: false } });
+  assert.deepEqual(partly.featureSwitches, {
+    activityAnalysis: true,
+    ...BOT_FEATURES_ON,
+    radio: false,
+    videoSelection: false,
+  });
+  assert.deepEqual((await getPreferences(ME)).featureSwitches, partly.featureSwitches);
+  assert.deepEqual([...(await database.disabledBotFeatures(ME))].sort(), ["radio", "videoSelection"]);
 });

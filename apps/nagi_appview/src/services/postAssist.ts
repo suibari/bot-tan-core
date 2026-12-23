@@ -2,6 +2,7 @@ import {
   MemoryService,
   db,
   isActivityAnalysisPaused,
+  isBotFeatureEnabled,
   nagiActorInterestKeywords,
   nagiActors,
   nagiDiaries,
@@ -726,6 +727,10 @@ const defaultReportCall = (outcome: "ok" | "error") => {
   );
 };
 
+/** おたすけを止めている（#405）。 */
+export const postAssistDisabled = () =>
+  new ApiError(409, "post_assist_disabled", "Post assist is turned off");
+
 const upstream = (reason: string) =>
   new ApiError(503, "upstream_unavailable", `Post assist is unavailable (${reason})`);
 
@@ -793,16 +798,25 @@ export type PostAssistView = { message: string; emojis: EmojiSuggestion[] };
 export async function generatePostAssist(
   did: string,
   body: unknown,
-  dependencies: PostAssistRequestDependencies & { suggestEmoji?: typeof suggestAssistEmoji } = {},
+  dependencies: PostAssistRequestDependencies & {
+    suggestEmoji?: typeof suggestAssistEmoji;
+    /** おたすけを止めていないか（#405）。既定は feature_opt_outs を見る。 */
+    featureEnabled?: (did: string) => Promise<boolean>;
+  } = {},
 ): Promise<PostAssistView> {
   const input = parsePostAssistInput(body);
+  const enabled = dependencies.featureEnabled ?? ((viewer) => isBotFeatureEnabled(viewer, "postAssist"));
   // 同時実行は前の1本が終われば空くので、窓の残りではなく短い間隔で返す。
   if (inFlight.has(did))
     throw rateLimitedError("rate_limited", "Post assist rate limit exceeded", 1_000);
-  if (!quota.take(did, 1))
-    throw rateLimitedError("rate_limited", "Post assist rate limit exceeded", quota.retryAfterMs(did));
+  // 設定を読む間も1本ずつに数える。
   inFlight.add(did);
   try {
+    // 止めている人には生成しない（枠も使わない）。新しいクライアントはそもそも送らないので、
+    // ここへ来るのは古いクライアントだけ。古いクライアントは失敗を黙って消すので 409 でよい。
+    if (!(await enabled(did))) throw postAssistDisabled();
+    if (!quota.take(did, 1))
+      throw rateLimitedError("rate_limited", "Post assist rate limit exceeded", quota.retryAfterMs(did));
     const recent = history.get(did);
     const affirm = postAssistMode(input) === "affirm";
     // 絵文字の候補は書き進めているときだけ、生成と並べて同じ書きかけから探す（nagi_client #492）。
