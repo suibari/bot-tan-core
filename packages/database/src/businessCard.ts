@@ -1,4 +1,4 @@
-import { and, count, eq, isNull, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, count, eq, isNull, like, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "./db.js";
 import { botFeatureEnabledFor, isBotFeatureEnabled } from "./botFeatureSwitches.js";
@@ -177,6 +177,8 @@ export async function acceptBusinessCardCandidate(
  *
  * - OFF：今の名刺を出さなくする（withdrawn_at。行は残す）。候補とその通知は捨てる。
  * - ON：候補を作り直すジョブを積む。前の名刺は戻さない（withdrawn_at はそのまま）。
+ *   regenerate: false のときはスイッチだけ戻し、ジョブを積まない（Nagi の利用登録が無い DID。
+ *   呼び出し側が isNagiRegistered で決める）。
  *
  * 本人の設定（putPreferences）からだけ呼ぶ。
  */
@@ -184,6 +186,7 @@ export async function setBusinessCardEnabled(
   did: string,
   enabled: boolean,
   now: Date = new Date(),
+  { regenerate = true }: { regenerate?: boolean } = {},
 ): Promise<boolean> {
   return db.transaction(async (tx) => {
     await lockCard(tx, did);
@@ -209,16 +212,36 @@ export async function setBusinessCardEnabled(
       .where(and(eq(feature_opt_outs.did, did), eq(feature_opt_outs.feature, "businessCard")))
       .returning({ did: feature_opt_outs.did });
     if (!removed.length) return false;
-    await enqueueBusinessCardRegeneration(tx, did, now);
+    if (regenerate) await enqueueBusinessCardRegeneration(tx, did, now);
     return true;
   });
 }
+
+/** 再開のジョブの id は `<did>#resume#<時刻>`。 */
+const RESUME_JOB_INFIX = "#resume#";
+const escapeLike = (value: string) => value.replace(/[\\%_]/g, (char) => `\\${char}`);
 
 /**
  * 再開したときの候補づくり。Nagi の投稿が初回発火の件数に達していれば Nagi の投稿で、
  * 足りなければ Bluesky の投稿で分析する（登録時と同じ）。
  */
 async function enqueueBusinessCardRegeneration(tx: Tx, did: string, now: Date) {
+  // まだ掴まれていない再開のジョブがあれば、それで足りる（台帳258）。OFF→ON を何度繰り返しても
+  // 待っている再開のジョブは1件まで。材料はジョブを掴んだときに集めるので、古いジョブでも中身は新しい。
+  // 処理中（processing）のジョブは数えない。OFF のうちに掴まれて「止めている」で飛ばされたかもしれず、
+  // それに相乗りすると、ON に戻した人に候補が作られない。ロック（lockCard）の中なので同時の ON でも1件。
+  const [waiting] = await tx
+    .select({ id: nagiAnalysisJobs.id })
+    .from(nagiAnalysisJobs)
+    .where(
+      and(
+        eq(nagiAnalysisJobs.did, did),
+        eq(nagiAnalysisJobs.state, "pending"),
+        like(nagiAnalysisJobs.id, `${escapeLike(did)}${RESUME_JOB_INFIX}%`),
+      ),
+    )
+    .limit(1);
+  if (waiting) return;
   const [counted] = await tx
     .select({ value: count() })
     .from(nagiPosts)
@@ -228,8 +251,8 @@ async function enqueueBusinessCardRegeneration(tx: Tx, did: string, now: Date) {
   await tx
     .insert(nagiAnalysisJobs)
     .values({
-      // 再開のたびに積む（冪等キーを時刻で分ける）。ON/OFF の連打は本人の操作の速さでしか来ない。
-      id: `${did}#resume#${now.getTime()}`,
+      // 冪等キーは時刻で分ける（済んだ再開のジョブの行と別にするため）。積み増しは上で止めている。
+      id: `${did}${RESUME_JOB_INFIX}${now.getTime()}`,
       did,
       source: nagi ? "nagi" : "bluesky",
       postCountAt: nagi ? postCount : null,

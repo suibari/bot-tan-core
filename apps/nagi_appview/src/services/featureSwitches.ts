@@ -1,6 +1,7 @@
 import {
   disabledBotFeatures,
   isActivityAnalysisPaused,
+  isNagiRegistered,
   setActivityAnalysisEnabled,
   setBotFeatureEnabled,
   setBusinessCardEnabled,
@@ -39,6 +40,9 @@ const STORES: Record<NagiFeatureSwitch, FeatureSwitchStore> = {
   activityAnalysis: {
     read: async (did) => !(await isActivityAnalysisPaused(did)),
     write: async (did, enabled, now) => {
+      // Nagi の利用登録が無い DID は解析の対象ではない。期間の行も足さない（台帳259）。
+      // putPreferences 自体は署名だけで通るので、ここで登録（nagi.registrations）を見る。
+      if (!(await isNagiRegistered(did))) return;
       const changed = await setActivityAnalysisEnabled(did, enabled, now);
       // 止めたら、途中の Bluesky からの引き継ぎは何も残さずに止める（完了分は残す）。
       if (changed && !enabled) await cancelBlueskyMoodImport(did, now);
@@ -59,7 +63,9 @@ const STORES: Record<NagiFeatureSwitch, FeatureSwitchStore> = {
   businessCard: {
     read: async (_did, off) => !off.has("businessCard"),
     write: async (did, enabled, now) => {
-      await setBusinessCardEnabled(did, enabled, now);
+      // スイッチの保存は #405 と同じく誰でも。候補づくり（フィード読み＋LLM）は Nagi の利用者だけ（台帳258）。
+      const regenerate = enabled && (await isNagiRegistered(did));
+      await setBusinessCardEnabled(did, enabled, now, { regenerate });
     },
   },
 };

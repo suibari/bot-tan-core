@@ -30,13 +30,15 @@ const { getPreferences, putPreferences } = await import("../src/queries/preferen
 const { getActorProfile } = await import("../src/queries/profile.js");
 const { getNotifications, getUnreadCount } = await import("../src/queries/notifications.js");
 const { createBusinessCardCandidateNotification } = await import("../src/services/businessCard.js");
+const { putFeatureSwitches } = await import("../src/services/featureSwitches.js");
 const { ApiError } = await import("../src/middleware/errors.js");
 const { embedPendingBatch } = await import("../src/ingest/embeddingWorker.js");
 
 const skip = testUrl ? false : "NAGI_RECOMMENDED_TEST_DATABASE_URL が未設定";
 const ME = "did:plc:me";
 const TABLES = `nagi.actors, nagi.profiles, nagi.posts, nagi.actor_analyses, nagi.actor_card_candidates,
-  nagi.notifications, nagi.notification_preferences, nagi.analysis_jobs, affirmative_bot.feature_opt_outs`;
+  nagi.notifications, nagi.notification_preferences, nagi.analysis_jobs, nagi.registrations,
+  affirmative_bot.feature_opt_outs`;
 
 const reset = () => client.unsafe(`truncate ${TABLES}`);
 beforeEach(async () => {
@@ -47,9 +49,11 @@ after(async () => {
   await client.end();
 });
 
-async function seed() {
+async function seed({ registered = true }: { registered?: boolean } = {}) {
   await client`insert into nagi.actors (did, handle, pds_url, status, resolved_at)
     values (${ME}, 'me.test', 'https://pds', 'active', now())`;
+  if (registered)
+    await client`insert into nagi.registrations (did, terms_version) values (${ME}, 'test')`;
   // 埋め込みが入っている状態から始め、名刺が変わったときに作り直させる（null に戻す）ことを見る。
   await client.unsafe(`insert into nagi.profiles (did, display_name, created_at, indexed_at, embedding)
     values ('${ME}', 'me', now(), now(), array_fill(0.1::real, array[1024])::vector)`);
@@ -228,4 +232,56 @@ test("人物検索の埋め込みには、出している名刺のひとこと�
   embedInputs = [];
   assert.equal(await embedPendingBatch("profiles"), 1);
   assert.deepEqual(embedInputs, ["me"], "非表示にした名刺のひとことを入れない");
+});
+
+const pendingJobs = async () =>
+  (await client`select count(*)::int as count from nagi.analysis_jobs where state = 'pending'`)[0].count as number;
+
+test("OFF→ON を何度繰り返しても、待っている再開のジョブは1件（台帳258）", { skip }, async () => {
+  await seed();
+  const base = new Date("2026-12-24T00:00:00Z").getTime();
+  for (let i = 0; i < 30; i++) {
+    await putFeatureSwitches(ME, { businessCard: false }, new Date(base + i * 2_000));
+    await putFeatureSwitches(ME, { businessCard: true }, new Date(base + i * 2_000 + 1_000));
+  }
+  assert.equal(await pendingJobs(), 1);
+  assert.equal((await client`select count(*)::int as count from nagi.analysis_jobs`)[0].count, 1);
+
+  // 掴まれた（processing）後の ON は、新しく積む。OFF のうちに掴まれて飛ばされたかもしれないため。
+  await client`update nagi.analysis_jobs set state = 'processing'`;
+  await putFeatureSwitches(ME, { businessCard: false }, new Date(base + 100_000));
+  await putFeatureSwitches(ME, { businessCard: true }, new Date(base + 101_000));
+  await putFeatureSwitches(ME, { businessCard: false }, new Date(base + 102_000));
+  await putFeatureSwitches(ME, { businessCard: true }, new Date(base + 103_000));
+  assert.equal(await pendingJobs(), 1);
+
+  // 済んだ再開のジョブ（posted / failed）は数えない。次の再開でまた積む。
+  await client`update nagi.analysis_jobs set state = 'posted'`;
+  await putFeatureSwitches(ME, { businessCard: false }, new Date(base + 200_000));
+  await putFeatureSwitches(ME, { businessCard: true }, new Date(base + 201_000));
+  assert.equal(await pendingJobs(), 1);
+  assert.equal((await client`select count(*)::int as count from nagi.analysis_jobs`)[0].count, 3);
+});
+
+test("待っている再開のジョブは、ほかの人の分や初回の分析と取り違えない", { skip }, async () => {
+  await seed();
+  const other = "did:plc:other";
+  await client`insert into nagi.registrations (did, terms_version) values (${other}, 'test')`;
+  // 初回の分析（#first）が待っていても、再開のジョブは別に積む（そちらの間隔を変えない）。
+  await client`insert into nagi.analysis_jobs (id, did, source) values (${`${ME}#first`}, ${ME}, 'bluesky')`;
+  await putFeatureSwitches(other, { businessCard: false });
+  await putFeatureSwitches(other, { businessCard: true });
+  await putFeatureSwitches(ME, { businessCard: false });
+  await putFeatureSwitches(ME, { businessCard: true });
+  const jobs = await client`select did from nagi.analysis_jobs where id like '%#resume#%' order by did`;
+  assert.deepEqual(jobs.map((job) => job.did), [ME, other]);
+});
+
+test("Nagi の利用登録が無い DID は、ON に戻しても分析のジョブを積まない（スイッチは保存する）", { skip }, async () => {
+  await seed({ registered: false });
+  const off = await putPreferences(ME, { featureSwitches: { businessCard: false } });
+  assert.equal(off.featureSwitches?.businessCard, false);
+  const on = await putPreferences(ME, { featureSwitches: { businessCard: true } });
+  assert.equal(on.featureSwitches?.businessCard, true);
+  assert.equal((await client`select count(*)::int as count from nagi.analysis_jobs`)[0].count, 0);
 });
