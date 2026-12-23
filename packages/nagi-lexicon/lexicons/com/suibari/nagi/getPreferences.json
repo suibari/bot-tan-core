@@ -284,7 +284,7 @@
       "description": "名刺の候補。選ぶまでプロフィールには出ない。日英の両方を返し、表示する言語はクライアントが選ぶ。",
       "required": ["id", "createdAt", "ja", "en"],
       "properties": {
-        "id": { "type": "string", "format": "uuid" },
+        "id": { "type": "string", "minLength": 36, "maxLength": 36, "description": "UUID（8-4-4-4-12 の16進）。" },
         "createdAt": { "type": "string", "format": "datetime" },
         "ja": { "type": "ref", "ref": "#businessCardCandidateText" },
         "en": { "type": "ref", "ref": "#businessCardCandidateText" }

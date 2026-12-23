@@ -59,8 +59,9 @@
             },
             "acceptBusinessCardCandidate": {
               "type": "string",
-              "format": "uuid",
-              "description": "名刺の候補を「これにする」。値は getPreferences / getNotifications が返した候補の id。いまの候補と違えば（置き換わっていれば）409 CardCandidateReplaced で、何も書かない。"
+              "minLength": 36,
+              "maxLength": 36,
+              "description": "名刺の候補を「これにする」。値は UUID（8-4-4-4-12 の16進）で、getPreferences / getNotifications が返した候補の id。いまの候補と違えば（置き換わっていれば）409 CardCandidateReplaced で、何も書かない。"
             },
             "showProfileApps": {
               "type": "boolean",
