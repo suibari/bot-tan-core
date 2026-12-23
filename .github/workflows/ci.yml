@@ -172,3 +172,50 @@ jobs:
           TEST_SHARD: ${{ matrix.shard }}
         # shellcheck disable=SC2086
         run: pnpm $TEST_ARGS --workspace-concurrency=1 --no-bail test
+
+  # テスト DB を使うファイルを、作りたての DB で1本ずつ単独に流す。
+  # 上の test-db は同じ Postgres で名前順に流すので、前のファイルが残した表に頼っていても通る。
+  # シャードの割り振りが変わると落ちる（#401 の後、main が emojiExplanations で落ち続けた）ので、ここで先に見つける。
+  test-db-isolation:
+    name: test（DB を使うファイルの単独実行）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NAGI_BOT_DID: did:plc:bot
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+        with:
+          build-args: >-
+            --filter @bsky-affirmative-bot/database...
+            --filter nagi-appview^...
+            --filter nagi-bot-server^...
+            --filter biorhythm-server^...
+      - name: Create test databases
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: .github/scripts/ci-test-databases.sh
+      - name: FFmpeg と Noto フォントの導入を待つ
+        run: .github/scripts/ci-apt.sh wait
+      - name: DB を使うファイルを1本ずつ単独で流す
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: >-
+          .github/scripts/ci-postgres-isolation.sh
+          apps/nagi_appview apps/nagi_bot_server apps/biorhythm_server packages/database

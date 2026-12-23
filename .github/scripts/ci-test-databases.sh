@@ -24,7 +24,7 @@ DATABASE_URL="$(url_for "$SCHEMA_TEMPLATE")" pnpm --filter @bsky-affirmative-bot
 
 expected=0
 written=0
-# 変数名 DB名 スキーマ（schema=drizzle:push 済み / empty=拡張だけ）
+# 一覧は ci-test-databases.txt（変数名 DB名 スキーマ）。
 while read -r variable database kind; do
   [ -z "$variable" ] && continue
   expected=$((expected + 1))
@@ -35,28 +35,7 @@ while read -r variable database kind; do
   fi
   printf '%s=%s\n' "$variable" "$(url_for "$database")" >> "$GITHUB_ENV"
   written=$((written + 1))
-done <<'DATABASES'
-BOT_MEMORY_TEST_DATABASE_URL bot_memory_phase1_test schema
-CHRONICLE_TEST_DATABASE_URL chronicle_sync_test empty
-NAGI_ACTOR_APPS_TEST_DATABASE_URL nagi_actor_apps_test empty
-NAGI_ADVENT_TEST_DATABASE_URL nagi_advent_test empty
-NAGI_ANNOUNCEMENT_TEST_DATABASE_URL nagi_announcement_test empty
-NAGI_CARD_NEWS_TEST_DATABASE_URL nagi_card_news_test empty
-NAGI_DRAFT_TEST_DATABASE_URL nagi_draft_test empty
-NAGI_EMOJI_TEST_DATABASE_URL nagi_emoji_test empty
-NAGI_EMOJI_COMMENT_TEST_DATABASE_URL nagi_emoji_comment_test schema
-NAGI_EMOJI_RECORD_TEST_DATABASE_URL nagi_emoji_record_test schema
-NAGI_MOOD_TEST_DATABASE_URL nagi_mood_test empty
-NAGI_NOTICE_TEST_DATABASE_URL nagi_notice_test empty
-NAGI_PROFILE_TEST_DATABASE_URL nagi_profile_test empty
-NAGI_PUSH_TEST_DATABASE_URL nagi_push_test empty
-NAGI_RECOMMENDED_TEST_DATABASE_URL nagi_recommended_test schema
-NAGI_REGISTRATION_TEST_DATABASE_URL nagi_registration_test schema
-NAGI_REPLY_GATE_TEST_DATABASE_URL nagi_reply_gate_test schema
-NAGI_REPORT_TEST_DATABASE_URL nagi_report_test empty
-NAGI_SEASONAL_TEST_DATABASE_URL nagi_seasonal_test empty
-ZENKATSU_TEST_DATABASE_URL zenkatsu_test empty
-DATABASES
+done < <(grep -vE '^\s*(#|$)' .github/scripts/ci-test-databases.txt)
 
 # 全部作れたかを確かめる。足りなくても、DB を使うテストは skip になるだけで失敗しない。
 if [ "$written" -ne "$expected" ] || [ "$written" -ne 20 ]; then
