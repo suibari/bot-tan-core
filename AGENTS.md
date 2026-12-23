@@ -274,6 +274,18 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 - 動画選出は DID 単位で Nagi・Bluesky の両方に効く。候補の SQL は bot-tan-youtuber にある（表名と値を変えるなら両方）。
 - 退会（`deleteAccountData`）では Nagi だけの機能の行を消し、動画選出は残す。
 
+## 名刺の公開（#406）
+
+**名刺（`nagi.actor_analyses`）を変えるのは、本人が候補を「これにする」で選んだときだけ。**
+自動の分析・作り直しは候補（`nagi.actor_card_candidates`）へ `saveBusinessCardCandidate` で書く
+（`packages/database/src/businessCard.ts`、[docs/business-card.md](docs/business-card.md)）。
+
+- `actor_analyses` へ直に insert / update する経路を足さない。黙って差し替える口（旧 `--silent`）も作らない。
+- `actor_analyses` を読んで外へ出す経路（プロフィール・ホバー・ひとこと・人物検索の埋め込みなど）は
+  `publishedBusinessCard()` を条件に入れる。やめた名刺・止めている人の名刺を出さないため。
+- 名刺の ON/OFF は `setBusinessCardEnabled` を通す（`setBotFeatureEnabled` を直に呼ぶと、今の名刺が隠れない）。
+- 候補の通知（`cardCandidate`）に Push を付けない。通知設定は名刺（`analysis`）に従う。
+
 ## 定期ワーカーの回し方
 
 **`setInterval` で tick を直に回してはいけない。**

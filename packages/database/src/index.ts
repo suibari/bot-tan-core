@@ -87,6 +87,7 @@ export * from './fediFollowers.js';
 export * from './nagiRegistration.js';
 export * from './activityAnalysis.js';
 export * from './botFeatureSwitches.js';
+export * from './businessCard.js';
 export * from './replyFreq.js';
 export * from './nagiEmojiModeration.js';
 export * from './moodSprites.js';

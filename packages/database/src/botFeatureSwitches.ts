@@ -15,6 +15,8 @@ import { feature_opt_outs } from "./schema.js";
  * - radio: botたんラジオ（自動選曲）。過去の選曲・コメントは残す。
  * - spacesBadge: ナビの Space に付く「開催中」の印。表示はクライアントが決める（保存だけ）。
  * - videoSelection: 夜の動画の紹介候補（bot-tan-youtuber）。Nagi と Bluesky の両方に効く。
+ * - businessCard: 名刺（#406）。止めると候補を作らず、今の名刺も出さない。切り替えは businessCard.ts の
+ *   setBusinessCardEnabled を通す（名刺を隠す・候補を作り直す処理が一緒に要る）。
  *
  * 値は nagi-lexicon の NAGI_FEATURE_SWITCHES のキーと同じ文字列にしている
  * （activityAnalysis は別の表。activityAnalysis.ts）。
@@ -26,6 +28,7 @@ export const BOT_FEATURE_SWITCHES = [
   "radio",
   "spacesBadge",
   "videoSelection",
+  "businessCard",
 ] as const;
 export type BotFeatureSwitch = (typeof BOT_FEATURE_SWITCHES)[number];
 
@@ -39,6 +42,7 @@ export const NAGI_ONLY_BOT_FEATURE_SWITCHES: readonly BotFeatureSwitch[] = [
   "autoReaction",
   "radio",
   "spacesBadge",
+  "businessCard",
 ];
 
 const optOuts = feature_opt_outs;

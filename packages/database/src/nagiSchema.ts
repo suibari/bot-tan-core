@@ -59,6 +59,9 @@ export const notificationType = nagiSchema.enum("notification_type", [
   // アドベントカレンダーのカードに選ばれた。nagi_bot_server（選出ワーカー）→
   // AppView の内部エンドポイント経由。公開時刻（JST 0:00）を過ぎてから1日1通。
   "advent",
+  // 名刺の候補ができた（#406）。nagi_bot_server（分析ワーカー）→ AppView の内部エンドポイント経由。
+  // 1人1件だけ残し、候補を選ぶ・置き換わると消す。Push は送らない。設定は analysis（名刺）に従う。
+  "cardCandidate",
 ]);
 /** Ƶ（全肯定ポイント）の台帳の理由。docs/zenkatsu.md 13.3。 */
 export const zennyLedgerReason = nagiSchema.enum("zenny_ledger_reason", [
@@ -1225,6 +1228,35 @@ export const nagiActorAnalyses = nagiSchema.table("actor_analyses", {
     .defaultNow()
     .notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  /**
+   * 本人が名刺をやめた時刻（#406）。入っていれば、この行はどこにも出さない（プロフィール・
+   * ホバー・ひとこと・人物検索の埋め込み）。行は消さない（削除は退会のときだけ）。
+   * 名刺を再開しても null に戻さず、次に候補を「これにする」で選んだときに上書きされて戻る。
+   * 読み書きは database の businessCard.ts を通す。
+   */
+  withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
+});
+/**
+ * 名刺の候補（#406）。自動の分析はここへ書き、本人が「これにする」を選んだときだけ
+ * actor_analyses（公開する名刺）へ写す。1人1件（最新だけ）。新しい候補ができたら置き換える。
+ * 列は actor_analyses と同じ。id は「見ていた候補」と「いまの候補」が同じかを確かめるためのもの。
+ */
+export const nagiActorCardCandidates = nagiSchema.table("actor_card_candidates", {
+  did: text("did").primaryKey(),
+  id: uuid("id").defaultRandom().notNull(),
+  analysisJa: text("analysis_ja").notNull(),
+  analysisEn: text("analysis_en").notNull(),
+  taglineJa: text("tagline_ja"),
+  taglineEn: text("tagline_en"),
+  tagsJa: text("tags_ja").array(),
+  tagsEn: text("tags_en").array(),
+  source: text("source").notNull(),
+  postCountAt: integer("post_count_at"),
+  model: text("model"),
+  promptVersion: text("prompt_version"),
+  createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
 });

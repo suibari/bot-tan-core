@@ -3,6 +3,7 @@ import {
   isActivityAnalysisPaused,
   setActivityAnalysisEnabled,
   setBotFeatureEnabled,
+  setBusinessCardEnabled,
   type BotFeatureSwitch,
 } from "@bsky-affirmative-bot/database";
 import {
@@ -53,6 +54,14 @@ const STORES: Record<NagiFeatureSwitch, FeatureSwitchStore> = {
   spacesBadge: botFeature("spacesBadge"),
   // Bluesky の投稿にも効く（DID 単位）。Bluesky の依頼文からも切り替えられる。
   videoSelection: botFeature("videoSelection"),
+  // 名刺（#406）。止めると今の名刺も出さなくなり、候補は捨てる。再開すると候補を作り直す
+  // （前の名刺は戻さない）。切り替えは database の businessCard.ts。
+  businessCard: {
+    read: async (_did, off) => !off.has("businessCard"),
+    write: async (did, enabled, now) => {
+      await setBusinessCardEnabled(did, enabled, now);
+    },
+  },
 };
 
 const isFeatureSwitch = (key: string): key is NagiFeatureSwitch =>

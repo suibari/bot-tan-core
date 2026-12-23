@@ -8,7 +8,8 @@
  * tagline / tags を目視できる（ワーカーの10秒待ちも無い）。
  *
  * runNagiAnalysis は成功時に AppView へ通知 POST も行うので、--sync 1回で
- * 「分析 → DB upsert → 通知行 → Web Push」を一度に通せる。
+ * 「分析 → 名刺の候補の保存 → 候補の通知行」を一度に通せる（#406。Push は送らない。
+ * 名刺は本人が候補を選ぶまで変わらない）。
  *
  * 実行には bot server が起動していること、および NODE_ENV=development が必要
  * （--sync / --force は本番で開けたくないので、サーバー側で 403 に落とす）。

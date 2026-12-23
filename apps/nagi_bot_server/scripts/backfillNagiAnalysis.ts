@@ -18,17 +18,20 @@
  *   pnpm --filter nagi-bot-server analysis:backfill --source=nagi --apply
  * ユーザーを絞る / その場で生成して中身を見る:
  *   pnpm --filter nagi-bot-server analysis:backfill did:plc:xxx --sync
- * 既に名刺がある人を作り直す（プロンプト修正後の上書き）。DID を明示したときだけ通る:
+ * 既に名刺がある人の候補を作り直す（プロンプト修正後）。DID を明示したときだけ通る:
  *   pnpm --filter nagi-bot-server analysis:backfill did:plc:xxx --source=nagi --sync
- * 本人に通知せず、こっそり中身だけ差し替える:
- *   pnpm --filter nagi-bot-server analysis:backfill did:plc:xxx --source=nagi --sync --silent
+ *
+ * 書き込むのは名刺の**候補**で、本人が「これにする」を選ぶまで公開の名刺は変わらない（#406）。
+ * 候補ができたことは通知欄に出る（Push は送らない）。こっそり中身だけ差し替える --silent は
+ * #406 で廃止した（本人の確認なしに名刺を変えないため）。名刺を止めている人は飛ばす。
  * 書き込まずに、生成結果だけ見る:
  *   pnpm --filter nagi-bot-server analysis:backfill did:plc:xxx --source=nagi --dry-run
  */
-import { desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import {
   db,
   nagiActorAnalyses,
+  nagiActorCardCandidates,
   nagiActors,
   nagiAnalysisJobs,
   nagiPosts,
@@ -45,10 +48,6 @@ import { initAgent } from "../src/agent.js";
 const args = process.argv.slice(2).filter((arg) => arg !== "--");
 const apply = args.includes("--apply");
 const sync = args.includes("--sync");
-// 本人への通知（通知行 + Web Push）を出さずに中身だけ差し替える。プロンプトを直した
-// あとの作り直しで「また名刺が更新された」と鳴らさないため。--sync のときだけ効く
-// （キュー経由はワーカーが通常どおり通知する）。
-const silent = args.includes("--silent");
 // 生成して中身を見るだけ。DB には何も書かない（通知も出ない）。
 const dryRun = args.includes("--dry-run");
 // キューに積まず、その場で実行する経路。
@@ -62,7 +61,6 @@ const unknown = args.filter(
     arg.startsWith("--") &&
     arg !== "--apply" &&
     arg !== "--sync" &&
-    arg !== "--silent" &&
     arg !== "--dry-run" &&
     !arg.startsWith("--source="),
 );
@@ -70,16 +68,14 @@ const unknown = args.filter(
 function usage(message: string): never {
   console.error(`error: ${message}`);
   console.error(
-    "usage: analysis:backfill [did:plc:... ...] [--source=bluesky|nagi] [--apply] [--sync] [--silent] [--dry-run]",
+    "usage: analysis:backfill [did:plc:... ...] [--source=bluesky|nagi] [--apply] [--sync] [--dry-run]",
   );
   process.exit(1);
 }
 
+if (args.includes("--silent"))
+  usage("--silent は廃止した（#406）。作り直しも名刺の候補になり、本人が選ぶまで名刺は変わらない");
 if (unknown.length) usage(`unknown option: ${unknown.join(", ")}`);
-// キュー経由はワーカーが通常どおり通知するので、--silent が黙って効かないのを防ぐ。
-if (silent && !runInline) {
-  usage("--silent は --sync と一緒に使うこと（キュー経由の実行では通知を止められない）");
-}
 if (sourceArg && sourceArg !== "bluesky" && sourceArg !== "nagi") {
   usage(`invalid --source: ${sourceArg}`);
 }
@@ -102,6 +98,7 @@ const rows = await db
   .from(nagiProfiles)
   .leftJoin(nagiActors, eq(nagiActors.did, nagiProfiles.did))
   .leftJoin(nagiActorAnalyses, eq(nagiActorAnalyses.did, nagiProfiles.did))
+  .leftJoin(nagiActorCardCandidates, eq(nagiActorCardCandidates.did, nagiProfiles.did))
   // 初回ジョブだけを見る（100件ごとのジョブは分析行が残るので、ここには出てこない）。
   .leftJoin(
     nagiAnalysisJobs,
@@ -109,8 +106,13 @@ const rows = await db
   )
   // DID を明示したときは、分析済みの人も対象にする（＝作り直し）。プロンプトを直した
   // あとに特定の人の名刺を作り直す口が他に無い（/analysis/run の force / sync は
-  // NODE_ENV=development 限定）。DID 無しの一括実行は従来どおり「分析行が無い人」だけ。
-  .where(dids.length ? undefined : isNull(nagiActorAnalyses.did))
+  // NODE_ENV=development 限定）。DID 無しの一括実行は「分析行も候補も無い人」だけ
+  // （候補がある人は本人が選ぶのを待っている。#406）。
+  .where(
+    dids.length
+      ? undefined
+      : and(isNull(nagiActorAnalyses.did), isNull(nagiActorCardCandidates.did)),
+  )
   .orderBy(desc(nagiProfiles.createdAt));
 
 // Nagi 投稿数。--source=nagi のときは 0 件だと分析できないので preview で見えるようにする。
@@ -177,7 +179,7 @@ for (const [index, target] of targets.entries()) {
           postCountAt:
             source === "nagi" ? (postCountByDid.get(target.did) ?? null) : null,
         },
-        { notify: !silent, dryRun },
+        { dryRun },
       );
       if (result.skipped) {
         skipped += 1;
@@ -208,11 +210,11 @@ if (runInline) {
   console.log(
     dryRun
       ? `done: ${done} generated (dry-run。DB には書いていない), ${skipped} skipped, ${failed} failed`
-      : `done: ${done} written, ${skipped} skipped, ${failed} failed`,
+      : `done: ${done} candidates written, ${skipped} skipped, ${failed} failed`,
   );
 } else {
   console.log(
-    `done: ${queued} queued, ${failed} failed（生成はワーカーが順次行う。数分後に nagi.actor_analyses を確認すること）`,
+    `done: ${queued} queued, ${failed} failed（生成はワーカーが順次行う。数分後に nagi.actor_card_candidates を確認すること）`,
   );
 }
 process.exit(failed ? 1 : 0);

@@ -18,6 +18,7 @@ import {
 import {
   db,
   followers,
+  getBusinessCardCandidate,
   getDiaryDayPreferences,
   putDiaryDayPreferences,
   type DiaryDayPreferencesInput,
@@ -73,6 +74,11 @@ import {
   parseFeatureSwitches,
   putFeatureSwitches,
 } from "../services/featureSwitches.js";
+import {
+  acceptBusinessCard,
+  businessCardCandidateView,
+  parseAcceptBusinessCardCandidate,
+} from "../services/businessCard.js";
 import {
   getProfileAppSettings,
   isProfileApp,
@@ -630,12 +636,14 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
 export async function getPreferences(did: string): Promise<PreferencesView> {
   // 年齢確認は専用の lexicon を足さず設定へ相乗りさせる。新しい XRPC を公開すると
   // permission-set の再公開が要り、認可サーバのキャッシュが最大24時間残るため。
-  const [preferences, age, diaryDay, profileApps, featureSwitches] = await Promise.all([
+  const [preferences, age, diaryDay, profileApps, featureSwitches, cardCandidate] = await Promise.all([
     selectPreferences(did),
     getAgeAssurance(did),
     getDiaryDayPreferences(did),
     getProfileAppSettings(did),
     getFeatureSwitches(did),
+    // 名刺の候補（#406）。設定画面の名刺の項目から選べるようにする（通知を切っている人の入口）。
+    getBusinessCardCandidate(did),
   ]);
   // ふりかえりはアクティビティ解析の一部（#407）。止めているあいだは未読の点も出さない。
   const { wrappedReadyYear, ...rest } = preferences;
@@ -647,6 +655,7 @@ export async function getPreferences(did: string): Promise<PreferencesView> {
     ...profileApps,
     diaryDay,
     featureSwitches,
+    ...(cardCandidate ? { businessCardCandidate: businessCardCandidateView(cardCandidate) } : {}),
     ageAssurance: {
       isAdult: age.isAdult,
       declared: age.declared,
@@ -692,6 +701,7 @@ export async function putPreferences(
   const showProfileApps = parseShowProfileApps(input.showProfileApps);
   const profileAppChoice = parseProfileAppChoice(input.profileAppChoice);
   const featureSwitches = parseFeatureSwitches(input.featureSwitches);
+  const acceptCardCandidate = parseAcceptBusinessCardCandidate(input.acceptBusinessCardCandidate);
   const hasLanguagePreferences = input.languagePreferences !== undefined;
   const languagePreferences = hasLanguagePreferences
     ? parseLanguagePreferences(input.languagePreferences)
@@ -974,6 +984,8 @@ export async function putPreferences(
   if (diaryDay) await putDiaryDayPreferences(did, diaryDay);
   if (showProfileApps !== undefined) await putShowProfileApps(did, showProfileApps);
   if (profileAppChoice) await putProfileAppChoice(did, profileAppChoice);
+  // 「これにする」を先に行う。同じ要求で名刺を止めたなら、止めるほうが後から勝つ。
+  if (acceptCardCandidate) await acceptBusinessCard(did, acceptCardCandidate);
   if (featureSwitches) await putFeatureSwitches(did, featureSwitches);
 
   // 送った値ではなくマージ後の確定値を返す。負けた端末はこれで自分側を直せる。

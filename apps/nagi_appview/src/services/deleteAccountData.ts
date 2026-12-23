@@ -20,6 +20,7 @@ import {
   nagiBlueskyPostMoods,
   nagiBotAutoReactions,
   nagiActorAnalyses,
+  nagiActorCardCandidates,
   nagiActivityAnalysisPauses,
   deleteNagiBotFeatureSwitches,
   nagiAnalysisJobs,
@@ -326,6 +327,8 @@ async function purgeAccountData(did: string) {
     await tx.delete(nagiPosts).where(eq(nagiPosts.did, did));
     await tx.delete(nagiAnalysisJobs).where(eq(nagiAnalysisJobs.did, did));
     await tx.delete(nagiActorAnalyses).where(eq(nagiActorAnalyses.did, did));
+    // 名刺の候補（#406）。候補の通知は通知の行と一緒に消える。
+    await tx.delete(nagiActorCardCandidates).where(eq(nagiActorCardCandidates.did, did));
     // CH の行を消しても、他人の投稿の可視性は変わらない。公開範囲は投稿行の
     // kossori が持っていて CH 行を参照しないため（queries/timeline.ts）。
     await tx.delete(nagiChannels).where(eq(nagiChannels.did, did));

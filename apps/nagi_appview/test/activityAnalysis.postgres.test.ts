@@ -33,6 +33,7 @@ const BOT_FEATURES_ON = {
   radio: true,
   spacesBadge: true,
   videoSelection: true,
+  businessCard: true,
 };
 
 const reset = () => client.unsafe(`truncate ${TABLES}`);

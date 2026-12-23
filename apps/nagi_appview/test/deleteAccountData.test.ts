@@ -99,6 +99,12 @@ test("退会で Bluesky 過去投稿の感情グラフ（ジョブと結果）�
   assert.equal(switches.params[0], did);
   assert.ok(switches.params.includes("drawingGift"));
   assert.ok(!switches.params.includes("videoSelection"), "動画選出は退会で消さない");
+  // 名刺（#406）を止めた記録と、選んでいない名刺の候補。
+  assert.ok(switches.params.includes("businessCard"));
+  assert.deepEqual(
+    deletes.find(({ table }) => table === "actor_card_candidates")?.params,
+    [did],
+  );
 });
 
 test("退会は実行中の Space 同期を待ち、終了時に credential を消す", async (t) => {

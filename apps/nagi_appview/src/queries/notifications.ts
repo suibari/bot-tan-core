@@ -1,5 +1,6 @@
 import {
   db,
+  getBusinessCardCandidate,
   nagiActors,
   nagiCardGets,
   nagiEmojis,
@@ -42,6 +43,7 @@ import {
 } from "../services/notificationPreferences.js";
 import { giftLedgerIdOf, loadGiftCards } from "./cardBoard.js";
 import { operatorHiddenEmojis } from "./reportActions.js";
+import { businessCardCandidateView } from "../services/businessCard.js";
 
 /**
  * ミュート相手からの通知を除く条件。行は残すので、ミュートを解除すれば過去分も復活する。
@@ -111,6 +113,23 @@ const validReactionNotification = sql`
 `;
 
 /**
+ * 名刺の候補の通知（#406）は、いまの候補を指しているものだけを出す。選んだ・置き換わった・名刺を
+ * 止めた候補の通知は消しているが、作る側と選ぶ側がすれ違ったときの取り残しもここで落とす。
+ * 未読数と必ず同じ条件を使うこと。
+ */
+const currentCardCandidateNotification = sql`
+  (${nagiNotifications.type} <> 'cardCandidate' or exists (
+    select 1 from nagi.actor_card_candidates candidate
+    where candidate.did = ${nagiNotifications.recipientDid}
+      and ${nagiNotifications.reasonUri} = 'at://' || candidate.did || '/card-candidate/' || candidate.id::text
+      and not exists (
+        select 1 from affirmative_bot.feature_opt_outs opt_out
+        where opt_out.did = candidate.did and opt_out.feature = 'businessCard'
+      )
+  ))
+`;
+
+/**
  * その通知がポストを指しているか。日記(diary)・名刺更新(analysis)・年表更新(chronicle)・
  * 感情グラフ(mood)の subjectUri は
  * ポストの URI ではないので、引き当ての対象からも返り値からも外す。
@@ -122,7 +141,8 @@ const hasPost = (type: (typeof nagiNotifications.$inferSelect)["type"]) =>
   type !== "emoji" &&
   type !== "chronicle" &&
   type !== "mood" &&
-  type !== "advent";
+  type !== "advent" &&
+  type !== "cardCandidate";
 
 /**
  * 一覧で1件にまとめる単位。リアクションは取り込み時に group_key を持ち、
@@ -139,6 +159,7 @@ export async function getNotifications(did: string, limit: number) {
   const visible = and(
     eq(nagiNotifications.recipientDid, did),
     validReactionNotification,
+    currentCardCandidateNotification,
     ...muteFilter(mutes.actors),
     ...reportActionFilter(did),
     ...notificationListFilter(preferences),
@@ -235,6 +256,10 @@ export async function getNotifications(did: string, limit: number) {
         cards: [card],
       });
   }
+  // 名刺の候補は1人1件なので、候補の通知があるときだけ1回引く。
+  const cardCandidate = rows.some(({ notification }) => notification.type === "cardCandidate")
+    ? await getBusinessCardCandidate(did)
+    : undefined;
   const posts = await hydratePostViews(postRows, did);
   const postByUri = new Map(posts.map((post) => [post.uri, post]));
   // リアクション通知の reasonUri はリアクションレコードの URI。押された絵文字は
@@ -307,6 +332,10 @@ export async function getNotifications(did: string, limit: number) {
       reaction: reactions.at(-1),
       reactions: n.type === "reaction" ? reactions : undefined,
       cardSubject: cardSubjectByUri.get(n.subjectUri),
+      businessCardCandidate:
+        n.type === "cardCandidate" && cardCandidate
+          ? businessCardCandidateView(cardCandidate)
+          : undefined,
       };
     }),
     hasMore: heads.length === limit,
@@ -343,6 +372,7 @@ export async function getUnreadCount(did: string) {
         eq(nagiNotifications.recipientDid, did),
         isNull(nagiNotifications.readAt),
         validReactionNotification,
+        currentCardCandidateNotification,
         ...muteFilter(mutes.actors),
         ...reportActionFilter(did),
         ...notificationListFilter(preferences),
