@@ -23,7 +23,8 @@ const { ApiError } = await import("../src/middleware/errors.js");
 const skip = testUrl ? false : "NAGI_RECOMMENDED_TEST_DATABASE_URL が未設定";
 const ME = "did:plc:me";
 const TABLES = `nagi.actors, nagi.profiles, nagi.posts, nagi.diaries, nagi.actor_interest_keywords,
-  nagi.news_reasons, nagi.activity_analysis_pauses, affirmative_bot.followers, affirmative_bot.feature_opt_outs`;
+  nagi.news_reasons, nagi.activity_analysis_pauses, nagi.registrations, affirmative_bot.followers,
+  affirmative_bot.feature_opt_outs`;
 
 /** botたんの自動機能（#405）は既定で ON。 */
 const BOT_FEATURES_ON = {
@@ -45,9 +46,11 @@ after(async () => {
   await client.end();
 });
 
-async function seed() {
+async function seed({ registered = true }: { registered?: boolean } = {}) {
   await client`insert into nagi.actors (did, handle, pds_url, status, resolved_at)
     values (${ME}, 'me.test', 'https://pds', 'active', now())`;
+  if (registered)
+    await client`insert into nagi.registrations (did, terms_version) values (${ME}, 'test')`;
   await client`insert into nagi.profiles (did, display_name, created_at, indexed_at)
     values (${ME}, 'me', now(), now())`;
   await client`insert into affirmative_bot.followers (did, current_title_ja, current_title_en)
@@ -97,6 +100,18 @@ test("featureSwitches は既定で ON。止めると全経路から解析の結�
   assert.equal((await getCurrentTitles([ME])).get(ME)?.ja, "ねぼすけ");
   assert.deepEqual((await getActorProfile(ME)).interestKeywords, ["散歩"]);
   assert.equal((await loadNewsGenres(ME, null)).size, 1);
+});
+
+test("Nagi の利用登録が無い DID は、止める・再開するを送っても期間の行を足さない（台帳259）", { skip }, async () => {
+  await seed({ registered: false });
+  for (let i = 0; i < 5; i++) {
+    await putPreferences(ME, { featureSwitches: { activityAnalysis: false } });
+    await putPreferences(ME, { featureSwitches: { activityAnalysis: true } });
+  }
+  const off = await putPreferences(ME, { featureSwitches: { activityAnalysis: false } });
+  assert.equal(off.featureSwitches?.activityAnalysis, true);
+  const [{ count }] = await client`select count(*)::int as count from nagi.activity_analysis_pauses`;
+  assert.equal(count, 0);
 });
 
 test("featureSwitches の不正な値は 400 で、何も書かない", { skip }, async () => {

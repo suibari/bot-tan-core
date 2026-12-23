@@ -2,6 +2,7 @@ import {
   db,
   disabledBotFeatures,
   isActivityAnalysisPaused,
+  isNagiRegistered,
   nagiPrivateSpaces,
   setActivityAnalysisEnabled,
   setBotFeatureEnabled,
@@ -53,6 +54,9 @@ const STORES: Record<NagiFeatureSwitch, FeatureSwitchStore> = {
   activityAnalysis: {
     read: async (did) => !(await isActivityAnalysisPaused(did)),
     write: async (did, enabled, now) => {
+      // Nagi の利用登録が無い DID は解析の対象ではない。期間の行も足さない（台帳259）。
+      // putPreferences 自体は署名だけで通るので、ここで登録（nagi.registrations）を見る。
+      if (!(await isNagiRegistered(did))) return false;
       const changed = await setActivityAnalysisEnabled(did, enabled, now);
       if (changed && !enabled) await afterActivityAnalysisPaused(did, now);
       return changed;
@@ -72,7 +76,11 @@ const STORES: Record<NagiFeatureSwitch, FeatureSwitchStore> = {
   // （前の名刺は戻さない）。切り替えは database の businessCard.ts。
   businessCard: {
     read: async (_did, off) => !off.has("businessCard"),
-    write: (did, enabled, now) => setBusinessCardEnabled(did, enabled, now),
+    write: async (did, enabled, now) => {
+      // スイッチの保存は #405 と同じく誰でも。候補づくり（フィード読み＋LLM）は Nagi の利用者だけ（台帳258）。
+      const regenerate = enabled && (await isNagiRegistered(did));
+      return setBusinessCardEnabled(did, enabled, now, { regenerate });
+    },
   },
 };
 

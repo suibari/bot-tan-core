@@ -73,6 +73,10 @@ export async function pausedActivityAnalysisDids(dids: readonly string[]): Promi
 /**
  * 切り替える。すでにその状態なら何もしない。変わったら true。
  * 止める・再開するは本人の設定（putPreferences）からだけ呼ぶ。
+ *
+ * 期間は束ねない。止めるたびに1行で、件数の上限も置かない。space から取り込む期間（replaceActivityAnalysisPauses）は
+ * 本人が何件でも書けるので、取り込み側で normalizeActivityAnalysisPauses を通す（#421）。（台帳259 はオーナー判断で、Nagi の
+ * 利用登録が無い DID を featureSwitches.ts で弾くことで閉じた。登録者本人の行が増えるのは受け入れる）。
  */
 export async function setActivityAnalysisEnabled(
   did: string,
@@ -98,8 +102,24 @@ export async function setActivityAnalysisEnabled(
       return true;
     }
     if (open) return false;
-    await tx.insert(pauses).values({ did, startedAt: now }).onConflictDoNothing();
-    return true;
+    // 同じ開始時刻（did, started_at）の閉じた期間がすでにあるとき（同じミリ秒の OFF→ON→OFF や、
+    // 時計が戻って開始＝終了になった期間）は、その行を「now から止めている」として開き直す。
+    // 以前は insert を onConflictDoNothing で黙って捨て、止まらないまま true を返していた。
+    // 前の期間は [now, ended_at) で新しい期間 [now, ∞) に含まれるので、止めていた扱いの範囲は
+    // 新しく止めた分と同じで、ほかの期間を束ねることにはならない。
+    // 衝突先の制約に頼らず、ロックの中で先に引く（制約の無い DB でも例外にしない）。
+    const reopened = await tx
+      .update(pauses)
+      .set({ endedAt: null })
+      .where(and(eq(pauses.did, did), eq(pauses.startedAt, now)))
+      .returning({ did: pauses.did });
+    if (reopened.length) return true;
+    const inserted = await tx
+      .insert(pauses)
+      .values({ did, startedAt: now })
+      .onConflictDoNothing()
+      .returning({ did: pauses.did });
+    return inserted.length > 0;
   });
 }
 

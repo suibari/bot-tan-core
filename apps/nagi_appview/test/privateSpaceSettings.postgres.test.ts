@@ -28,7 +28,8 @@ const { ApiError } = await import("../src/middleware/errors.js");
 const skip = testUrl ? false : "NAGI_RECOMMENDED_TEST_DATABASE_URL が未設定";
 const ME = "did:plc:settings-me";
 const TABLES = `nagi.private_spaces, nagi.activity_analysis_pauses, affirmative_bot.feature_opt_outs,
-  nagi.actor_analyses, nagi.actor_card_candidates, nagi.analysis_jobs, nagi.notifications`;
+  nagi.actor_analyses, nagi.actor_card_candidates, nagi.analysis_jobs, nagi.notifications,
+  nagi.registrations`;
 const status = (code: number) => (error: unknown) => error instanceof ApiError && error.status === code;
 const ctx = { ownerDid: ME, botDid: "did:plc:testbot" };
 
@@ -43,6 +44,8 @@ after(async () => {
 
 /** 移行済みの人。settingsMoved が false なら、設定はまだ AppView（段階移行の前）。 */
 async function migrated(settingsMoved: boolean) {
+  // 期間の行と名刺の作り直しは Nagi の利用者だけ（台帳258・259）。
+  await client`insert into nagi.registrations (did, terms_version) values (${ME}, 'test')`;
   await client`insert into nagi.private_spaces (did, storage, space_uri, notify_token, settings_moved_at)
     values (${ME}, 'space', ${nagiPrivateSpaceUri(ME)}, 'token',
       ${settingsMoved ? new Date().toISOString() : null}::timestamptz)`;

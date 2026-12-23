@@ -2,6 +2,7 @@ import {
   BOT_FEATURE_SWITCHES,
   db,
   disabledBotFeatures,
+  isNagiRegistered,
   nagiPrivateSpaces,
   normalizeActivityAnalysisPauses,
   replaceActivityAnalysisPauses,
@@ -112,7 +113,10 @@ export async function applySpaceSettings(
     if (await writeBotFeatureSwitch(did, feature, enabled, now)) switched++;
   }
 
-  const pauses = await replaceActivityAnalysisPauses(did, desired.periods);
+  // 設定画面と同じく、Nagi の利用登録が無い DID には期間の行を足さない（台帳259）。
+  const pauses = (await isNagiRegistered(did))
+    ? await replaceActivityAnalysisPauses(did, desired.periods)
+    : { changed: false, wasPaused: false, isPaused: false };
   if (!pauses.wasPaused && pauses.isPaused) await afterActivityAnalysisPaused(did, now);
 
   await db
