@@ -153,7 +153,9 @@ async function syncLocked(did: string): Promise<SyncOutcome> {
   }
   try {
     const latest = await fetchLatestCommit(session.target, session.credential);
-    if ((latest?.rev ?? null) === row.syncedRev) {
+    // 受け付けた OFF（#421）が残っている間は、rev が同じでも読み直して解消できるか確かめる。
+    const pendingOffs = settingsInSpace(row) && Object.keys(row.pendingFeatureOffs ?? {}).length > 0;
+    if ((latest?.rev ?? null) === row.syncedRev && !pendingOffs) {
       await db
         .update(nagiPrivateSpaces)
         .set({ dirtyAt: null, syncedAt: new Date(), lastError: null })
