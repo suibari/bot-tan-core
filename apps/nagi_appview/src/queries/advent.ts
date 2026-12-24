@@ -139,7 +139,11 @@ export async function getAdventCalendar(
 /**
  * みんなの飾り（SEASON-18・19）。アカウントが使える人だけを、位置の順で返す。
  * 取り込んだ順に返すと対象になった時刻の手がかりになるため。
- * 人の情報は閲覧者付きの応答にだけ付け、ミュートした相手には付けない（API-15）。
+ *
+ * 飾りは1人1つ（#431）。カードに選ばれた人はその日の番号付きの飾りがあるので、ここには含めない。
+ * 残る人はみなプレゼントカードの対象者で、その飾りからプレゼントを開ける。
+ * 人の情報とプレゼントの文面は閲覧者付きの応答にだけ付け、ミュートした相手には付けない（API-15）。
+ * 公開 URL の値（present_token）は本人のものも含めてここでは返さない。本人には応答の present で返す。
  */
 async function loadAdventOrnaments(
   year: number,
@@ -154,6 +158,7 @@ async function loadAdventOrnaments(
       handle: nagiActors.handle,
       displayName: nagiProfiles.displayName,
       avatarCid: nagiProfiles.avatarCid,
+      ...presentColumns,
     })
     .from(nagiAdventOrnaments)
     .innerJoin(
@@ -161,11 +166,17 @@ async function loadAdventOrnaments(
       and(eq(nagiActors.did, nagiAdventOrnaments.did), eq(nagiActors.status, "active")),
     )
     .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiAdventOrnaments.did))
-    .where(eq(nagiAdventOrnaments.year, year))
+    .where(and(eq(nagiAdventOrnaments.year, year), notPicked))
     .orderBy(asc(nagiAdventOrnaments.y), asc(nagiAdventOrnaments.x), asc(nagiAdventOrnaments.did));
   return rows.map((row) => {
     if (!viewerDid || mutedActors.includes(row.did)) return { x: row.x, y: row.y };
-    return { x: row.x, y: row.y, actor: ornamentActor(row) };
+    const message = presentMessage(row);
+    return {
+      x: row.x,
+      y: row.y,
+      actor: ornamentActor(row),
+      present: message ? { message } : {},
+    };
   });
 }
 

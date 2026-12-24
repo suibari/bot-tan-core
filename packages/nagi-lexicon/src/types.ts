@@ -1900,19 +1900,28 @@ export type AdventCalendarView = {
   mutedDays?: number[];
   /** 書いた人のアカウントが使えない（全データ削除・PDS の停止など）カードを伏せた日。閲覧者によらない。 */
   unavailableDays?: number[];
-  /** みんなの飾り。12/25 0:00 以降だけ付く。位置の順。 */
+  /** みんなの飾り。12/25 0:00 以降だけ付く。位置の順。カードに選ばれた人の飾りは含まない。 */
   ornaments?: AdventOrnamentView[];
   /** 閲覧者がプレゼントカードの対象者のときだけ付く。 */
   present?: { token: string; message?: AdventPresentMessage };
 };
 /**
- * みんなの飾り1つ。座標はツリーの箱に対する 1000 分率。actor は認証した閲覧者への応答で、
+ * みんなの飾り1つ。座標はツリーの箱に対する 1000 分率。actor と present は認証した閲覧者への応答で、
  * ミュートしていない相手にだけ付く（未認証の応答は位置だけ）。
+ * カードに選ばれた人の飾りは含まない（その人の飾りはその日の番号付きの飾り。#431）。
  */
 export type AdventOrnamentView = {
   x: number;
   y: number;
   actor?: ActorView;
+  /**
+   * その人のプレゼントカード。actor と同じ条件で必ず付く（旧サーバーは付けないので、有無で見分けられる）。
+   * message が無ければ定型文。公開 URL の値（token）は付けない。
+   */
+  present?: AdventOrnamentPresent;
+};
+export type AdventOrnamentPresent = {
+  message?: AdventPresentMessage;
 };
 /** プレゼントカードの受け取った人。文面は定型文なのでクライアントが持つ。 */
 /**
