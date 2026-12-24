@@ -27,6 +27,7 @@ import {
   nagiTranslations,
   nagiZenkatsuCards,
   nagiZenkatsuSubmissions,
+  nagiRecentlyActive,
   recordNagiReplyToBot,
 } from "@bsky-affirmative-bot/database";
 import { decideNagiReplyJob } from "@bsky-affirmative-bot/bot-runtime";
@@ -1112,14 +1113,16 @@ export async function applyMutation(
           record: value as EmojiExplanationRecord,
         });
       if (collection === BLUEMOJI_ITEM) {
-        // インデックスするのは Nagi ユーザーの絵文字のみ。それ以外はリアクション等で
-        // 参照された時点でオンデマンドに取り込む（services/emoji.ts）。参照によって
-        // 取り込み済みの外部絵文字は、PDS照合や update で最新値へ追従させる。
-        const [profile, existingEmoji] = await Promise.all([
+        // 新しく取り込むのは、直近 NAGI_ACTIVITY_WINDOW 以内に投稿かリアクションをした
+        // Nagi ユーザーの絵文字だけ（#426）。登録しただけの人が Bluemoji を足しても一覧を
+        // 埋めないようにする。それ以外はリアクション等で参照された時点でオンデマンドに
+        // 取り込む（services/emoji.ts）。取り込み済みの絵文字は、活動の有無にかかわらず
+        // PDS照合や update で最新値へ追従させる（既に取り込んだ分は消さない）。
+        const [activeProfile, existingEmoji] = await Promise.all([
           tx
             .select({ did: nagiProfiles.did })
             .from(nagiProfiles)
-            .where(eq(nagiProfiles.did, did))
+            .where(and(eq(nagiProfiles.did, did), nagiRecentlyActive(nagiProfiles.did)))
             .limit(1),
           tx
             .select({ uri: nagiEmojis.uri, cid: nagiEmojis.cid })
@@ -1127,7 +1130,7 @@ export async function applyMutation(
             .where(eq(nagiEmojis.uri, uri))
             .limit(1),
         ]);
-        if (profile[0] || existingEmoji[0])
+        if (activeProfile[0] || existingEmoji[0])
           await indexEmoji(tx, { uri, cid: commit.cid, did, record: value });
         if (existingEmoji[0] && existingEmoji[0].cid !== commit.cid)
           operatorEdited = { kind: "emoji", uri };

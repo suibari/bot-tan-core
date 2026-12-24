@@ -23,7 +23,7 @@ import {
   emojiColumns,
   emojiView,
   searchUnicodeSemantic,
-  suggestableEmoji,
+  listedEmoji,
   vectorParam,
   type SemanticCut,
 } from "./emoji.js";
@@ -178,7 +178,7 @@ export async function suggestCustomEmojis(
   const rows = await db
     .select({ row: emojiColumns, explanation: shortExplanation, distance })
     .from(nagiEmojis)
-    .where(and(suggestableEmoji, isNotNull(nagiEmojis.embedding), sql`${distance} < ${cut.distMax}`))
+    .where(and(listedEmoji, isNotNull(nagiEmojis.embedding), sql`${distance} < ${cut.distMax}`))
     .orderBy(distance)
     .limit(cut.limit * CANDIDATE_FACTOR);
   const seen = new Set<string>();

@@ -21,6 +21,7 @@ process.env.NAGI_BOT_DID ??= "did:plc:testbot";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
+const { markAuthorActive, markAuthorInactive } = await import("./emojiAuthorActivity.js");
 const { suggestAssistEmoji, suggestEmojis } = await import("../src/services/emojiSuggest.js");
 const { searchEmojisSemantic } = await import("../src/services/emoji.js");
 const { embedPendingBatch } = await import("../src/ingest/embeddingWorker.js");
@@ -79,6 +80,8 @@ before(async () => {
     database.nagiUnicodeEmojis,
     database.nagiOperatorActions,
     database.nagiPosts,
+    // 候補（listedEmoji、#426）は作者の活動を投稿とリアクションで見る。
+    database.nagiReactions,
     database.nagiActors,
     database.nagiAgeAssurance,
   ]) {
@@ -144,6 +147,7 @@ async function emoji(
       ${opts.embeddingVersion === undefined ? CUSTOM_EMOJI_EMBED_VERSION : opts.embeddingVersion},
       ${e?.ja ?? null}, ${e?.en ?? null}, ${long ? `${e!.ja}（長い）` : null}, ${long ? `${e!.en} (long)` : null},
       ${e ? (e.cid ?? "cid") : null})`;
+  await markAuthorActive(client, did);
   return uri;
 }
 async function post(
@@ -396,4 +400,16 @@ test("おたすけを止めている人には、埋め込まずに空を返す�
   assert.deepEqual(names(await suggestEmojis(BOB, { text: "やった！" })), [":yatta:"]);
   await database.setBotFeatureEnabled(ALICE, "postAssist", true);
   assert.deepEqual(names(await suggestEmojis(ALICE, { text: "やった！" })), [":yatta:"]);
+});
+
+test("直近に活動の無い作者の絵文字は、文章からの候補にもおたすけにも出さない（#426）", { skip: !testUrl }, async () => {
+  await emoji(":omedetou:", { distance: 0.4, did: "did:plc:quiet", explanation: { ja: "お祝い", en: "congrats" } });
+  await emoji(":kita:", { distance: 0.42 });
+  assert.deepEqual(names(await suggestEmojis(ALICE, { text: "I finally passed the exam!" })), [":omedetou:", ":kita:"]);
+  assert.equal((await suggestAssistEmoji(ALICE, "I finally passed the exam!"))?.emoji.name, ":omedetou:");
+  await markAuthorInactive(client, "did:plc:quiet");
+  assert.deepEqual(names(await suggestEmojis(ALICE, { text: "I finally passed the exam!" })), [":kita:"]);
+  assert.notEqual((await suggestAssistEmoji(ALICE, "I finally passed the exam!"))?.emoji.name, ":omedetou:");
+  await markAuthorActive(client, "did:plc:quiet", "back");
+  assert.deepEqual(names(await suggestEmojis(ALICE, { text: "I finally passed the exam!" })), [":omedetou:", ":kita:"]);
 });

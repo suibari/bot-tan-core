@@ -15,7 +15,7 @@ import { and, asc, eq, isNotNull, ne, not, sql } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
 import { inactiveAccountStatus } from "../queries/postVisibility.js";
-import { suggestableEmoji, vectorParam } from "./emoji.js";
+import { listedEmoji, suggestableEmoji, vectorParam } from "./emoji.js";
 import { guideColumns, guideItem, type GuideRow } from "./emojiExplanations.js";
 
 /** 似た絵文字の数の上限（2026-12-22 オーナー決定）。lexicon の maxLength と同じ。 */
@@ -70,7 +70,8 @@ export async function loadEmojiAuthor(did: string): Promise<EmojiAuthorView> {
 /**
  * 意味の近い絵文字（#381）。絵文字の埋め込みどうしの距離が emojiSimilarDistMax 未満のものを、近い順に
  * 5個まで返す。自分自身と、同じ人が同じ名前で登録した別の絵文字（作り直し）は除き、同じ人の同じ名前は
- * 1つにまとめる。判定が allow で全体非表示でないもの（suggestableEmoji、API-17・API-19・API-20）だけ。
+ * 1つにまとめる。判定が allow で全体非表示でないもの（suggestableEmoji、API-17・API-19・API-20）のうち、
+ * 作者が直近に活動しているもの（listedEmoji、#426）だけ。
  * 距離は返さない。近いものが無ければ空。
  */
 export async function findSimilarEmojis(target: {
@@ -87,7 +88,7 @@ export async function findSimilarEmojis(target: {
     .from(nagiEmojis)
     .where(
       and(
-        suggestableEmoji,
+        listedEmoji,
         isNotNull(nagiEmojis.embedding),
         ne(nagiEmojis.uri, target.uri),
         not(and(eq(nagiEmojis.did, target.did), eq(nagiEmojis.name, target.name))!),

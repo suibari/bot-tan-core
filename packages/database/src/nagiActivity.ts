@@ -6,7 +6,8 @@ import { nagiPosts, nagiReactions } from "./nagiSchema.js";
  * 「直近に活動した Nagi の利用者」の期間。暦の1ヶ月（PostgreSQL の interval '1 month'）。
  *
  * 外部への取得や LLM を、離脱した人にまで回し続けないための足切りに使う。
- * テーマ抽出・ニュース突合（#408）と、プロフィールのアプリ判定の定期巡回（#411）が同じ定義を引く。
+ * テーマ抽出・ニュース突合（#408）、プロフィールのアプリ判定の定期巡回（#411）、
+ * 絵文字（Bluemoji）の取り込み（#426）が同じ定義を引く。
  * 経路ごとに期間を持たないこと。
  */
 export const NAGI_ACTIVITY_WINDOW = "1 month";
