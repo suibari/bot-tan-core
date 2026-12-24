@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   groupFeatures,
   groupPosts,
+  HOME_DIGEST_GROUPING,
   HOME_DIGEST_LIMITS,
   notifiesViewer,
   reservedSection,
@@ -49,6 +50,21 @@ test("同じ人の同じスレッドは1つにまとめ、代表はスレッド�
   const a = groups.find((group) => group.authorDids[0] === "did:plc:a")!;
   assert.deepEqual(a.postUris, [head.uri, tail.uri]);
   assert.equal(a.representativeUri, head.uri);
+});
+
+test("同じ人の連投は話題が違っても、前の投稿から90分以内なら束ねる", () => {
+  // 間隔65分・57分・2分で続いた4本は1つ。そこから2時間空いた投稿は別。
+  const p1 = post("did:plc:a", 0, { embedding: [1, 0, 0] });
+  const p2 = post("did:plc:a", 65, { embedding: [0, 1, 0] });
+  const p3 = post("did:plc:a", 122, { embedding: [0, 0, 1] });
+  const p4 = post("did:plc:a", 124);
+  const p5 = post("did:plc:a", 124 + 120);
+  const other = post("did:plc:b", 60);
+  const groups = groupPosts([p1, p2, p3, p4, p5, other], notHeavy);
+  const a = groups.filter((group) => group.authorDids[0] === "did:plc:a");
+  assert.equal(a.length, 2);
+  assert.deepEqual(a.find((group) => group.postUris.length > 1)!.postUris, [p1.uri, p2.uri, p3.uri, p4.uri]);
+  assert.equal(HOME_DIGEST_GROUPING.burstGapMs, 90 * 60_000);
 });
 
 test("同じ人の似た投稿は6時間以内だけまとめる", () => {
@@ -99,7 +115,7 @@ test("通知で見られる投稿（閲覧者への返信・facet のメンシ�
 });
 
 function features(overrides: Partial<GroupFeatures> = {}): GroupFeatures {
-  return { rare: false, rarity: 0.1, type: 0, history: 0, interest: 0, ...overrides };
+  return { rare: false, rarity: 0.1, type: 0, history: 0, interest: 0, question: false, ...overrides };
 }
 function group(id: string, author = id): DigestGroup {
   return { id, authorDids: [author], postUris: [id], representativeUri: id, start: T0, end: T0, heavy: false };
@@ -163,6 +179,31 @@ test("本枠は興味の近い順に並べる（選ぶ判断には使わない�
   ]);
   const selected = selectDigestGroups(groups, feats, new Map());
   assert.deepEqual(selected.map((item) => item.group.id), ["b", "a"]);
+});
+
+test("本枠は質問を先に残し、先頭に並べる", () => {
+  const groups = [group("a"), group("b"), group("q", "asker")];
+  const feats = new Map([
+    ["a", features({ rare: true, rarity: 1, type: 0.7, interest: 0.9 })],
+    ["b", features({ rare: true, rarity: 1, type: 0.7, interest: 0.8 })],
+    ["q", features({ rarity: 0.1, interest: 0.1, question: true })],
+  ]);
+  const selected = selectDigestGroups(groups, feats, new Map(), { maxItems: 2, maxReserved: 2 });
+  assert.deepEqual(selected.map((item) => item.group.id), ["q", "a"]);
+});
+
+test("画像・動画は残す点数に加えない（画像は創作物の別枠だけに使う）", () => {
+  const p = post("did:plc:a", 0, { images: 2, video: true });
+  const [g] = groupPosts([p], notHeavy);
+  const f = groupFeatures(g, {
+    rangeStart: T0,
+    postsByUri: new Map([[p.uri, p]]),
+    priorPostCounts: new Map(),
+    interactionCounts: new Map(),
+    probes: [],
+  });
+  assert.equal(f.type, 0);
+  assert.equal(f.question, false);
 });
 
 test("珍しさとやり取りは範囲より前の数で決まる", () => {

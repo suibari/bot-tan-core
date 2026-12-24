@@ -27,6 +27,11 @@ export const HOME_DIGEST_GROUPING = {
   similarity: 0.6,
   /** 同じ話題とみなす投稿間の最大の間隔。 */
   maxGapMs: 6 * HOUR,
+  /**
+   * 連投とみなす、同じ人の前の投稿からの間隔。話題が違っても束ねる（オーナー決定 2026-12-24）。
+   * 実データの「アニメの感想を続けて4本」（間隔65分・57分・2分）が1つになる長さ。
+   */
+  burstGapMs: 90 * 60_000,
 } as const;
 
 /** 3行日記（TriLinesAt）のコレクション。posts に投稿の形で載っている。 */
@@ -144,6 +149,7 @@ const byTime = (a: DigestPost, b: DigestPost) =>
 /**
  * 人 × 話題 × 時間でまとめる。
  * - 同じ人の同じスレッド（連投・自分への返信の続き）
+ * - 同じ人の連投（前の投稿から90分以内に続く投稿。話題は問わない）
  * - 同じ人の、6時間以内の、埋め込みが似た投稿（単連結）
  * - 人をまたぐのは、同じ外部リンクか同じ引用先のときだけ
  */
@@ -161,6 +167,13 @@ export function groupPosts(posts: readonly DigestPost[], isHeavy: (text: string)
       if (byLink.has(key)) uf.union(byLink.get(key)!, i);
       else byLink.set(key, i);
     }
+  });
+  const lastByAuthor = new Map<string, number>();
+  list.forEach((post, i) => {
+    const last = lastByAuthor.get(post.did);
+    if (last !== undefined && post.indexedAt.getTime() - list[last].indexedAt.getTime() <= HOME_DIGEST_GROUPING.burstGapMs)
+      uf.union(last, i);
+    lastByAuthor.set(post.did, i);
   });
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {
@@ -191,7 +204,15 @@ export function groupPosts(posts: readonly DigestPost[], isHeavy: (text: string)
   });
 }
 
-export type GroupFeatures = { rare: boolean; rarity: number; type: number; history: number; interest: number };
+export type GroupFeatures = {
+  rare: boolean;
+  rarity: number;
+  type: number;
+  history: number;
+  interest: number;
+  /** 質問の形の投稿を含む。残す点数を上げ、先頭に並べる（オーナー決定 2026-12-24）。 */
+  question: boolean;
+};
 
 export type FeatureContext = {
   /** 要約の範囲の開始。珍しさ・やり取り履歴は、これより前だけで数える。 */
@@ -211,11 +232,11 @@ export function groupFeatures(group: DigestGroup, ctx: FeatureContext): GroupFea
   const posts = group.postUris.map((uri) => ctx.postsByUri.get(uri)!).filter(Boolean);
   const prior = Math.min(...group.authorDids.map((did) => ctx.priorPostCounts.get(did) ?? 0));
   const repliesOnly = posts.every((post) => post.replyRootUri && !group.postUris.includes(post.replyRootUri));
+  const question = posts.some((post) => QUESTION.test(post.text));
+  // 画像・動画は加点しない。画像は別枠の作品の判定にだけ使う（オーナー決定 2026-12-24）。
   const type =
     (posts.some((post) => post.links.length > 0 || post.quoteUri) ? 0.4 : 0) +
-    (posts.some((post) => post.images > 0 || post.video) ? 0.3 : 0) +
-    (posts.some((post) => [...post.text].length >= 120) ? 0.3 : 0) +
-    (posts.some((post) => QUESTION.test(post.text)) ? 0.4 : 0) -
+    (posts.some((post) => [...post.text].length >= 120) ? 0.3 : 0) -
     // 他人のスレッドへの返信だけでできたグループは、本人の発信より一段下げる。
     (repliesOnly ? 0.5 : 0);
   const interactions = group.authorDids.reduce((sum, did) => sum + (ctx.interactionCounts.get(did) ?? 0), 0);
@@ -226,11 +247,14 @@ export function groupFeatures(group: DigestGroup, ctx: FeatureContext): GroupFea
     type,
     history: Math.min(1, Math.log1p(interactions) / Math.log1p(20)),
     interest: sims.length ? Math.max(...sims) : 0,
+    question,
   };
 }
 
 /** 残す点数。興味の近さは入れない（並びにだけ使う）。 */
-export const keepScore = (f: GroupFeatures) => f.rarity + f.type + 0.5 * f.history;
+export const keepScore = (f: GroupFeatures) => f.rarity + f.type + 0.5 * f.history + (f.question ? QUESTION_BONUS : 0);
+/** 質問の加点。珍しさ（最大1）と種類点の合計を上回る大きさにして、質問を先に残す。 */
+const QUESTION_BONUS = 2;
 
 /** 別枠の種類。1つのグループに両方当たれば、3行日記を取る。 */
 export function reservedSection(
@@ -249,7 +273,7 @@ export type SelectedGroup = { group: DigestGroup; features: GroupFeatures; secti
 
 /**
  * 最大 maxItems 個（そのうち別枠は最大 maxReserved 個）を選び、表示の順に並べる。
- * 並びは別枠（3行日記 → 創作物）→ 本枠（興味の近い順）。
+ * 並びは別枠（3行日記 → 創作物）→ 本枠（質問 → 興味の近い順）。
  */
 export function selectDigestGroups(
   groups: readonly DigestGroup[],
@@ -280,11 +304,17 @@ export function selectDigestGroups(
     seenAuthors.add(group.authorDids[0]);
     main.push({ group, features: features.get(group.id)!, section: "main" });
   };
-  // 1周目: 珍しい人を1人1個。2周目: ほかの人を1人1個。3周目: 残りを点数順。
+  // 0周目: 質問を1人1個（オーナー決定 2026-12-24）。1周目: 珍しい人を1人1個。2周目: ほかの人を1人1個。3周目: 残りを点数順。
+  for (const group of rest) if (room() && features.get(group.id)!.question && !seenAuthors.has(group.authorDids[0])) take(group);
   for (const group of rest) if (room() && features.get(group.id)!.rare && !seenAuthors.has(group.authorDids[0])) take(group);
   for (const group of rest) if (room() && !taken.has(group.id) && !seenAuthors.has(group.authorDids[0])) take(group);
   for (const group of rest) if (room() && !taken.has(group.id)) take(group);
-  main.sort((a, b) => b.features.interest - a.features.interest || a.group.id.localeCompare(b.group.id));
+  main.sort(
+    (a, b) =>
+      Number(b.features.question) - Number(a.features.question) ||
+      b.features.interest - a.features.interest ||
+      a.group.id.localeCompare(b.group.id),
+  );
   return [...fixed, ...main];
 }
 
