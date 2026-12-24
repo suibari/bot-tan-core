@@ -31,6 +31,8 @@ export type EvalPost = {
   /** 本文の facet と外部リンク埋め込みから取った https?:// の URL。 */
   links: string[];
   embedding: number[] | null;
+  /** facet のメンション先の DID。古い data.json には無い（mentions.json で補う）。 */
+  mentions?: string[];
 };
 
 export type EvalActor = { did: string; handle: string; displayName: string };
@@ -370,7 +372,55 @@ export type SelectionOptions = {
   interestGates: boolean;
 };
 
-export type Selected = { group: Group; features: GroupFeatures; reason: "score" | "rare"; keep: number };
+export type ReservedKind = "to-viewer" | "diary" | "media";
+export type Selected = { group: Group; features: GroupFeatures; reason: "score" | "rare" | ReservedKind; keep: number };
+
+/** 3行日記（TriLinesAt）のコレクション。posts へ投稿形で載っている。 */
+export const TRILINES_DIARY = "com.suibari.trilinesat.diary";
+
+/**
+ * 別枠で必ず載せる投稿の種類（#423 オーナーの気づき、2026-12-24）。
+ * - to-viewer: 本人へのリプライ（返信先が本人の投稿）と、本人へのメンション
+ * - diary: 3行日記
+ * - media: 画像・動画付き
+ */
+export function reservedKind(post: EvalPost, viewerDid: string): ReservedKind | null {
+  const parentDid = post.replyParentUri?.replace(/^at:\/\//, "").split("/")[0];
+  if (parentDid === viewerDid || post.mentions?.includes(viewerDid)) return "to-viewer";
+  if (post.uri.split("/")[3] === TRILINES_DIARY) return "diary";
+  if (post.images > 0 || post.video) return "media";
+  return null;
+}
+
+const RESERVED_ORDER: readonly ReservedKind[] = ["to-viewer", "diary", "media"];
+
+/** グループの別枠。複数当たれば to-viewer → diary → media の順で強いほう。 */
+export function groupReservedKind(group: Group, postsByUri: ReadonlyMap<string, EvalPost>, viewerDid: string): ReservedKind | null {
+  const kinds = new Set(group.postUris.map((uri) => postsByUri.get(uri)).flatMap((post) => (post ? [reservedKind(post, viewerDid)] : [])));
+  return RESERVED_ORDER.find((kind) => kinds.has(kind)) ?? null;
+}
+
+/**
+ * 別枠つきの選別（方式 E / F）。別枠のグループは件数の上限に数えずに全部載せ、
+ * 残りのグループから C と同じ選別で maxLines 行を選ぶ。並びは別枠（本人宛て → 3行日記 → 画像）→ 本枠。
+ */
+export function selectWithReserved(
+  groups: readonly Group[],
+  features: ReadonlyMap<string, GroupFeatures>,
+  reserved: ReadonlyMap<string, ReservedKind>,
+  opts: SelectionOptions,
+): Selected[] {
+  const fixed: Selected[] = groups
+    .filter((group) => reserved.has(group.id))
+    .map((group) => ({ group, features: features.get(group.id)!, reason: reserved.get(group.id)!, keep: Infinity }))
+    .sort(
+      (a, b) =>
+        RESERVED_ORDER.indexOf(a.reason as ReservedKind) - RESERVED_ORDER.indexOf(b.reason as ReservedKind) ||
+        a.group.start.localeCompare(b.group.start),
+    );
+  const rest = groups.filter((group) => !reserved.has(group.id));
+  return [...fixed, ...selectGroups(rest, features, opts)];
+}
 
 export function keepScore(f: GroupFeatures, interestGates: boolean): number {
   const interest = f.interest + (f.keywordHit ? 0.1 : 0);
@@ -430,6 +480,8 @@ export type DigestLine = {
   heavy: boolean;
   postCount: number;
   postUris: string[];
+  /** 別枠なら種類。本枠は "main"。 */
+  section?: "main" | ReservedKind;
   generatedBy: "llm" | "template" | "link-only";
 };
 
@@ -595,6 +647,8 @@ export type MethodSummary = {
   linesMean: number;
   linesMax: number;
   linesOverFive: number;
+  /** 別枠の行数（1窓平均）。別枠のない方式は 0。 */
+  reservedLinesMean: number;
   rareAuthorsPosted: number;
   rareAuthorsMissed: number;
   authorsPosted: number;
@@ -656,6 +710,7 @@ export function summarize(
       linesMean: rows.length ? sum(lineCounts) / rows.length : 0,
       linesMax: Math.max(0, ...lineCounts),
       linesOverFive: lineCounts.filter((count) => count > 5).length,
+      reservedLinesMean: rows.length ? sum(rows.map((row) => row.lines.filter((line) => line.section && line.section !== "main").length)) / rows.length : 0,
       rareAuthorsPosted: rarePosted,
       rareAuthorsMissed: rareMissed,
       authorsPosted,

@@ -986,5 +986,229 @@
   "interactionEither_ownerMust": 3,
   "interactionEither_ownerWant": 13,
   "interactionEither_ownerEither": 46
+ },
+ "reservedSections": {
+  "ownerLabels": {
+   "similarity": 0.6,
+   "methods": [
+    {
+     "method": "E",
+     "kind": "fixed",
+     "windows": 5,
+     "mustTotal": 13,
+     "mustCovered": 12,
+     "wantTotal": 50,
+     "wantCovered": 39,
+     "linesMean": 10.6,
+     "linesMax": 15,
+     "linesOverFive": 5,
+     "reservedLinesMean": 5.6,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 15,
+     "authorsMissed": 0,
+     "flaggedLines": 0,
+     "llmLines": 50,
+     "msPerWindow": 4327.17,
+     "promptTokensPerWindow": 1971,
+     "callsPerWindow": 1.2
+    },
+    {
+     "method": "F",
+     "kind": "fixed",
+     "windows": 5,
+     "mustTotal": 13,
+     "mustCovered": 12,
+     "wantTotal": 50,
+     "wantCovered": 39,
+     "linesMean": 10.6,
+     "linesMax": 15,
+     "linesOverFive": 5,
+     "reservedLinesMean": 5.6,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 15,
+     "authorsMissed": 0,
+     "flaggedLines": 0,
+     "llmLines": 0,
+     "msPerWindow": 0,
+     "promptTokensPerWindow": 0,
+     "callsPerWindow": 0
+    },
+    {
+     "method": "E",
+     "kind": "conditional",
+     "windows": 47,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
+     "linesMean": 2.36,
+     "linesMax": 6,
+     "linesOverFive": 2,
+     "reservedLinesMean": 0.62,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 55,
+     "authorsMissed": 0,
+     "flaggedLines": 2,
+     "llmLines": 101,
+     "msPerWindow": 1592.25,
+     "promptTokensPerWindow": 840.83,
+     "callsPerWindow": 0.98
+    },
+    {
+     "method": "F",
+     "kind": "conditional",
+     "windows": 47,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
+     "linesMean": 2.36,
+     "linesMax": 6,
+     "linesOverFive": 2,
+     "reservedLinesMean": 0.62,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 55,
+     "authorsMissed": 0,
+     "flaggedLines": 0,
+     "llmLines": 0,
+     "msPerWindow": 0,
+     "promptTokensPerWindow": 0,
+     "callsPerWindow": 0
+    }
+   ]
+  },
+  "interactionLabels": {
+   "similarity": 0.6,
+   "methods": [
+    {
+     "method": "E",
+     "kind": "fixed",
+     "windows": 5,
+     "mustTotal": 53,
+     "mustCovered": 34,
+     "wantTotal": 53,
+     "wantCovered": 34,
+     "linesMean": 10.6,
+     "linesMax": 15,
+     "linesOverFive": 5,
+     "reservedLinesMean": 5.6,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 15,
+     "authorsMissed": 0,
+     "flaggedLines": 0,
+     "llmLines": 50,
+     "msPerWindow": 5401.25,
+     "promptTokensPerWindow": 1971,
+     "callsPerWindow": 1.2
+    },
+    {
+     "method": "F",
+     "kind": "fixed",
+     "windows": 5,
+     "mustTotal": 53,
+     "mustCovered": 34,
+     "wantTotal": 53,
+     "wantCovered": 34,
+     "linesMean": 10.6,
+     "linesMax": 15,
+     "linesOverFive": 5,
+     "reservedLinesMean": 5.6,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 15,
+     "authorsMissed": 0,
+     "flaggedLines": 0,
+     "llmLines": 0,
+     "msPerWindow": 0,
+     "promptTokensPerWindow": 0,
+     "callsPerWindow": 0
+    },
+    {
+     "method": "E",
+     "kind": "conditional",
+     "windows": 47,
+     "mustTotal": 53,
+     "mustCovered": 53,
+     "wantTotal": 53,
+     "wantCovered": 53,
+     "linesMean": 2.36,
+     "linesMax": 6,
+     "linesOverFive": 2,
+     "reservedLinesMean": 0.62,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 55,
+     "authorsMissed": 0,
+     "flaggedLines": 1,
+     "llmLines": 101,
+     "msPerWindow": 3176.64,
+     "promptTokensPerWindow": 840.83,
+     "callsPerWindow": 0.98
+    },
+    {
+     "method": "F",
+     "kind": "conditional",
+     "windows": 47,
+     "mustTotal": 53,
+     "mustCovered": 53,
+     "wantTotal": 53,
+     "wantCovered": 53,
+     "linesMean": 2.36,
+     "linesMax": 6,
+     "linesOverFive": 2,
+     "reservedLinesMean": 0.62,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 55,
+     "authorsMissed": 0,
+     "flaggedLines": 0,
+     "llmLines": 0,
+     "msPerWindow": 0,
+     "promptTokensPerWindow": 0,
+     "callsPerWindow": 0
+    }
+   ]
+  },
+  "definition": {
+   "to-viewer": "返信先が本人の投稿、または facet か本文の @handle で本人へのメンション",
+   "diary": "com.suibari.trilinesat.diary",
+   "media": "画像か動画付き",
+   "order": "to-viewer > diary > media（グループ単位）"
+  },
+  "ownerLabelsFixedBreakdown": {
+   "linesBySection": {
+    "to-viewer": 7,
+    "diary": 3,
+    "media": 18,
+    "main": 25
+   },
+   "postLabelsBySection": {
+    "to-viewer": {
+     "must": 5,
+     "want": 5,
+     "either": 0
+    },
+    "diary": {
+     "want": 3
+    },
+    "media": {
+     "must": 2,
+     "want": 8,
+     "either": 11
+    },
+    "main": {
+     "must": 5,
+     "want": 11,
+     "either": 9
+    }
+   },
+   "mediaBundledPerAuthorLinesMean": 8.4,
+   "mediaBundledPerAuthorLinesMax": 12
+  }
  }
 }

@@ -389,3 +389,68 @@ test("ラベルの表: 知らない投稿・ラベルは拒否し、確定は残
   assert.throws(() => completeLabels(one, data, false), /1 件残って/);
   assert.deepEqual(completeLabels(one, data, true).labels, { [a.uri]: "must", [b.uri]: "either" });
 });
+
+test("別枠: 本人へのリプライ・メンション、3行日記、画像付きを見分ける", async () => {
+  const { reservedKind } = await import("../homeDigest/core.mts");
+  const v = "did:viewer";
+  assert.equal(reservedKind(post("did:a", 1, "返信", { replyParentUri: `at://${v}/com.suibari.nagi.post/1` }), v), "to-viewer");
+  assert.equal(reservedKind(post("did:a", 1, "@本人", { mentions: [v] }), v), "to-viewer");
+  assert.equal(reservedKind(post("did:a", 1, "他人への返信", { replyParentUri: "at://did:b/com.suibari.nagi.post/1" }), v), null);
+  assert.equal(reservedKind({ ...post("did:a", 1, "日記"), uri: "at://did:a/com.suibari.trilinesat.diary/3k" }, v), "diary");
+  assert.equal(reservedKind(post("did:a", 1, "写真", { images: 1 }), v), "media");
+  assert.equal(reservedKind(post("did:a", 1, "動画", { video: true }), v), "media");
+  // 画像付きの本人宛ては本人宛てを優先する。
+  assert.equal(reservedKind(post("did:a", 1, "写真つき返信", { images: 1, mentions: [v] }), v), "to-viewer");
+  assert.equal(reservedKind(post("did:a", 1, "ふつう"), v), null);
+});
+
+test("別枠: 5行の上限に数えずに全部載せ、残りから C と同じく5行を選ぶ", async () => {
+  const { selectWithReserved } = await import("../homeDigest/core.mts");
+  const groups = Array.from({ length: 10 }, (_, i) => group(`g${i}`, `did:${i}`));
+  const map = new Map(groups.map((g, i) => [g.id, features({ type: i * 0.1 })]));
+  const reserved = new Map([["g0", "media" as const], ["g1", "to-viewer" as const]]);
+  const chosen = selectWithReserved(groups, map, reserved, { maxLines: 5, interestGates: false });
+  assert.equal(chosen.length, 7);
+  assert.deepEqual(chosen.slice(0, 2).map((c) => c.reason), ["to-viewer", "media"]);
+  assert.equal(chosen.filter((c) => c.reason === "score").length, 5);
+});
+
+test("メンション: facet の mention だけを DID として取る", async () => {
+  const { extractMentions } = await import("../homeDigest/extract.mts");
+  assert.deepEqual(
+    extractMentions([{ features: [{ $type: "app.bsky.richtext.facet#mention", did: "did:plc:x" }, { $type: "app.bsky.richtext.facet#link", uri: "https://a" }] }]),
+    ["did:plc:x"],
+  );
+  assert.deepEqual(extractMentions(null), []);
+});
+
+test("実行: 方式 E は本人宛てと画像付きを別枠で載せ、F は LLM を呼ばない", async () => {
+  const reply = post("did:a", 1, "本人への返信", { replyParentUri: "at://did:viewer/com.suibari.nagi.post/1" });
+  const photo = post("did:b", 2, "写真", { images: 1 });
+  const others = Array.from({ length: 8 }, (_, i) => post(i % 2 ? "did:a" : "did:b", 3 + i * 7, `ふつうの話${i}`));
+  const data = dataset([reply, photo, ...others]);
+  const window = { id: "w", kind: "fixed" as const, start: at(0), end: at(72) };
+  const llm = async (prompt: string) => {
+    const ids = [...prompt.matchAll(/"id": "(g\d+)"/g)].map((m) => m[1]);
+    return { content: JSON.stringify({ lines: ids.map((id) => ({ id, text: "話" })) }), ms: 1, promptTokens: 1, outputTokens: 1 };
+  };
+  const e = await runWindow({ data, isHeavy: notHeavy, careRules: "", llm }, window, "E");
+  assert.ok(e.coveredUris.includes(reply.uri));
+  assert.ok(e.coveredUris.includes(photo.uri));
+  assert.equal(e.lines.find((line) => line.postUris.includes(reply.uri))!.section, "to-viewer");
+  assert.equal(e.lines.filter((line) => line.section === "main").length, 5);
+  const f = await runWindow({ data, isHeavy: notHeavy, careRules: "", llm: async () => assert.fail("F で LLM を呼んだ") }, window, "F");
+  assert.equal(f.llm.calls, 0);
+  assert.deepEqual(f.coveredUris.sort(), e.coveredUris.sort());
+});
+
+test("メンション: facet の無い本文の @handle も本人宛てとして拾い、似た handle は拾わない", async () => {
+  const { mentionsHandleInText } = await import("../homeDigest/extract.mts");
+  assert.ok(mentionsHandleInText("@owner.example さんに贈りました", "owner.example"));
+  assert.ok(mentionsHandleInText("ありがとう！@Owner.Example", "owner.example"));
+  assert.ok(!mentionsHandleInText("@owner.example.jp さん", "owner.example"));
+  assert.ok(!mentionsHandleInText("@xowner.example", "owner.example"));
+  assert.ok(!mentionsHandleInText("mail@owner.example", "owner.example"));
+  assert.ok(!mentionsHandleInText("owner.example を見た", "owner.example"));
+  assert.ok(!mentionsHandleInText("@ownerxexample", "owner.example"));
+});

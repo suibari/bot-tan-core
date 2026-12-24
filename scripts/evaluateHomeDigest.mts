@@ -11,8 +11,10 @@
  *   pnpm home-digest:evaluate -- label --serve              # ブラウザの表で付ける（127.0.0.1:8423）
  *   pnpm home-digest:evaluate -- label                      # 端末で付ける。1=逃したくない 2=見たかった 3=どちらでも
  *   pnpm home-digest:evaluate -- label --from-interactions  # 本人のラベルが無いときの代わり
- *   # 3. 方式 A / B / C / C+ / D を、3日固定窓と条件窓で回す（Ollama へは1本ずつ）
- *   pnpm home-digest:evaluate -- run [--methods=A,B,C,C+,D] [--kinds=fixed,conditional]
+ *   # 2.5 メンション先を持たない古い data.json なら補う（facet だけを読み取り専用で読む。段階は変えない）
+ *   HOME_DIGEST_DATABASE_URL=... HOME_DIGEST_ALLOWED_VIEWERS=... pnpm home-digest:evaluate -- mentions
+ *   # 3. 方式 A / B / C / C+ / D / E / F を、3日固定窓と条件窓で回す（Ollama へは1本ずつ）
+ *   pnpm home-digest:evaluate -- run [--methods=A,B,C,C+,D,E,F] [--kinds=fixed,conditional]
  *   # 4. 集計。summary.json は集計値だけ（名前・本文なし）。report.md は本人確認用（外へ出さない）
  *   pnpm home-digest:evaluate -- report
  *
@@ -41,7 +43,9 @@ import {
   groupByAuthor,
   groupFeatures,
   groupPosts,
+  groupReservedKind,
   keepScore,
+  selectWithReserved,
   parseLines,
   postsInWindow,
   selectGroups,
@@ -58,6 +62,8 @@ import {
   type Label,
   type LabelFile,
   type PromptGroup,
+  type ReservedKind,
+  type Selected,
   type Stage,
   type WindowResult,
 } from "./homeDigest/core.mts";
@@ -65,6 +71,10 @@ import {
   authorActivityQuery,
   excludedCountsQuery,
   extractLinks,
+  extractMentions,
+  facetsQuery,
+  mentionsHandleInText,
+  viewerHandleQuery,
   interactionQueries,
   parseVector,
   pausesTableQuery,
@@ -92,7 +102,7 @@ export function assertOutsideRepo(dir: string, repoRoot = REPO_ROOT): void {
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
-type State = { stage: Stage; dataSha: string; labelsSha?: string; runsSha?: string; history: { stage: Stage; at: string }[] };
+type State = { stage: Stage; dataSha: string; labelsSha?: string; runsSha?: string; mentionsSha?: string; history: { stage: Stage; at: string }[] };
 
 async function writePrivate(file: string, content: string) {
   const temp = `${file}.tmp`;
@@ -114,7 +124,7 @@ async function saveState(dir: string, state: State) {
 }
 
 /** state に記録したハッシュと、ファイルの中身が一致するか。ラベルを後から書き換えた形跡を拒否する。 */
-async function verified(dir: string, name: "data" | "labels" | "runs", expected: string | undefined) {
+async function verified(dir: string, name: "data" | "labels" | "runs" | "mentions", expected: string | undefined) {
   const text = await readFile(path.join(dir, `${name}.json`), "utf8");
   if (!expected || sha(text) !== expected)
     throw new Error(`${name}.json が記録と一致しません。段階をやり直してください（extract --force）。`);
@@ -199,6 +209,12 @@ async function extract(dir: string) {
         images: Number(row.images) || 0,
         video: Boolean(row.video),
         links: extractLinks(row.facets, row.embed),
+        mentions: [
+          ...new Set([
+            ...extractMentions(row.facets),
+            ...(mentionsHandleInText(row.text, viewer.handle ?? "") ? [viewerDid] : []),
+          ]),
+        ],
         embedding: parseVector(row.embedding),
       }));
       const excludedRow = (await run(excludedCountsQuery(windowParams)))[0] ?? {};
@@ -264,6 +280,56 @@ async function extract(dir: string) {
 export function assertNoDateParams(query: Query) {
   const walk = (value: unknown): boolean => value instanceof Date || (Array.isArray(value) && value.some(walk));
   if (query.params.some(walk)) throw new Error(`${query.name}: Date のパラメータは ISO 文字列にしてください。`);
+}
+
+// ---------------------------------------------------------------------------
+// mentions（古い data.json へメンション先を補う。投稿とラベルには触れない）
+// ---------------------------------------------------------------------------
+
+/** mentions.json があれば、記録したハッシュを確かめて投稿へ重ねる。 */
+async function withMentions(dir: string, state: State, data: ExtractedData): Promise<ExtractedData> {
+  if (!state.mentionsSha) return data;
+  const mentions = (await verified(dir, "mentions", state.mentionsSha)) as Record<string, string[]>;
+  return { ...data, posts: data.posts.map((post) => ({ ...post, mentions: post.mentions ?? mentions[post.uri] ?? [] })) };
+}
+
+/**
+ * 抽出済みの投稿の facet だけを、読み取り専用で読み直してメンション先を取る。
+ * 対象は data.json にある URI だけ。結果は DID の一覧だけを mentions.json に置く。
+ * 段階は進めも戻しもしない（ラベルの前後を問わない。要約の材料の範囲は変わらないため）。
+ */
+async function mentions(dir: string) {
+  const state = await loadState(dir);
+  if (!state) throw new Error("先に extract を実行してください。");
+  const data = (await verified(dir, "data", state.dataSha)) as ExtractedData;
+  const allowed = (process.env.HOME_DIGEST_ALLOWED_VIEWERS ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+  if (!allowed.includes(data.viewerDid)) throw new Error("この閲覧者は HOME_DIGEST_ALLOWED_VIEWERS にありません。");
+  const url = process.env.HOME_DIGEST_DATABASE_URL;
+  if (!url) throw new Error("HOME_DIGEST_DATABASE_URL が要ります。");
+  const { default: postgres } = await import("postgres");
+  const sql = postgres(url, { max: 1, connection: { default_transaction_read_only: "on", application_name: "home-digest-eval-423" } as any });
+  try {
+    const rows = await sql.begin("read only", async (tx) => {
+      const readOnly = await tx.unsafe("show transaction_read_only");
+      if (readOnly[0]?.transaction_read_only !== "on") throw new Error("読み取り専用になっていません。");
+      const query = facetsQuery(data.posts.map((post) => post.uri));
+      assertNoDateParams(query);
+      const handleQuery = viewerHandleQuery(data.viewerDid);
+      const handle = ((await tx.unsafe(handleQuery.text, handleQuery.params as any[])) as any[])[0]?.handle ?? "";
+      return { facets: (await tx.unsafe(query.text, query.params as any[])) as any[], handle: handle as string };
+    });
+    const result: Record<string, string[]> = {};
+    for (const post of data.posts) result[post.uri] = mentionsHandleInText(post.text, rows.handle) ? [data.viewerDid] : [];
+    for (const row of rows.facets)
+      if (row.uri in result) result[row.uri] = [...new Set([...result[row.uri], ...extractMentions(row.facets)])];
+    const text = JSON.stringify(result);
+    await writePrivate(path.join(dir, "mentions.json"), text);
+    await saveState(dir, { ...state, mentionsSha: sha(text) });
+    const toViewer = Object.values(result).filter((dids) => dids.includes(data.viewerDid)).length;
+    console.log(`[mentions] posts=${data.posts.length} found=${rows.facets.length} mentioningViewer=${toViewer}`);
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -406,7 +472,8 @@ async function serveLabelSheet(dir: string, state: State, data: ExtractedData, d
 // run
 // ---------------------------------------------------------------------------
 
-export const METHODS = ["A", "B", "C", "C+", "D"] as const;
+/** E = C に別枠（本人宛て・3行日記・画像付き）を足したもの。F = D（LLM なし）に同じ別枠を足したもの。 */
+export const METHODS = ["A", "B", "C", "C+", "D", "E", "F"] as const;
 type Method = (typeof METHODS)[number];
 
 export const GROUPING = {
@@ -507,10 +574,22 @@ export async function runWindow(ctx: RunContext, window: EvalWindow, method: Met
     method === "A" ? groupByAuthor(posts, ctx.isHeavy) : groupPosts(posts, { ...GROUPING, isHeavy: ctx.isHeavy });
   const fctx = featureContext(data, window, postsByUri);
   const features = new Map(groups.map((group) => [group.id, groupFeatures(group, fctx)]));
-  let chosen: { group: Group; features: GroupFeatures }[];
+  let chosen: { group: Group; features: GroupFeatures; reason?: Selected["reason"] }[];
   let dropped: WindowResult["droppedGroups"] = [];
-  if (method === "C" || method === "C+" || method === "D") {
-    const selected = selectGroups(groups, features, { maxLines: MAX_LINES, interestGates: method === "C+" });
+  const template = method === "D" || method === "F";
+  if (method === "C" || method === "C+" || method === "D" || method === "E" || method === "F") {
+    const options = { maxLines: MAX_LINES, interestGates: method === "C+" };
+    const reserved = new Map<string, ReservedKind>();
+    if (method === "E" || method === "F") {
+      for (const group of groups) {
+        const kind = groupReservedKind(group, postsByUri, data.viewerDid);
+        if (kind) reserved.set(group.id, kind);
+      }
+    }
+    const selected =
+      method === "E" || method === "F"
+        ? selectWithReserved(groups, features, reserved, options)
+        : selectGroups(groups, features, options);
     const ids = new Set(selected.map((item) => item.group.id));
     chosen = selected;
     dropped = groups
@@ -531,20 +610,21 @@ export async function runWindow(ctx: RunContext, window: EvalWindow, method: Met
       .map((group) => ({ group, features: features.get(group.id)! }));
   }
   const names = (group: Group) => group.authorDids.map((did) => displayName(actors.get(did), did));
-  const lines: DigestLine[] = chosen.map(({ group, features: f }) => ({
+  const lines: DigestLine[] = chosen.map(({ group, features: f, reason }) => ({
     groupId: group.id,
     authorNames: names(group),
     text:
       group.heavy
         ? ""
-        : method === "D"
+        : template
           ? templateLine(group, f, group.postUris.map((uri) => postsByUri.get(uri)!))
           : "",
     link: group.representativeUri,
     heavy: group.heavy,
     postCount: group.postUris.length,
     postUris: group.postUris,
-    generatedBy: group.heavy ? "link-only" : method === "D" ? "template" : "llm",
+    section: reason === "to-viewer" || reason === "diary" || reason === "media" ? reason : "main",
+    generatedBy: group.heavy ? "link-only" : template ? "template" : "llm",
   }));
   const llmStats = { calls: 0, ms: 0, promptTokens: 0, outputTokens: 0, failures: 0 };
   const needLlm = lines.filter((line) => line.generatedBy === "llm");
@@ -627,15 +707,17 @@ function samplePosts(posts: EvalPost[], max: number): EvalPost[] {
 async function run(dir: string) {
   const state = await loadState(dir);
   assertStage(state?.stage, "run");
-  const data = (await verified(dir, "data", state!.dataSha)) as ExtractedData;
+  const data = await withMentions(dir, state!, (await verified(dir, "data", state!.dataSha)) as ExtractedData);
   await verified(dir, "labels", state!.labelsSha);
   const methods = (option("methods")?.split(",") ?? [...METHODS]) as Method[];
+  if (methods.some((method) => method === "E" || method === "F") && data.posts.some((post) => !post.mentions))
+    throw new Error("E・F には投稿のメンション先が要ります。古い data.json なら先に mentions を実行してください。");
   const kinds = (option("kinds")?.split(",") ?? ["fixed", "conditional"]) as EvalWindow["kind"][];
   const ctx: RunContext = {
     data,
     isHeavy: await heavyCheck(),
     careRules: await careRules(),
-    llm: methods.some((method) => method !== "D") ? ollamaClient() : undefined,
+    llm: methods.some((method) => method !== "D" && method !== "F") ? ollamaClient() : undefined,
   };
   // 先に ran へ進める。ここから先はラベルを付け直せない（結果を1行でも見たら判断が引っ張られる）。
   await saveState(dir, { ...state!, stage: "ran", history: [...state!.history, { stage: "ran", at: new Date().toISOString() }] });
@@ -792,7 +874,7 @@ function privateReport(
       const flags = result.flags.find((item) => item.groupId === line.groupId)?.flags ?? [];
       const verdict = review[`${result.method}|${result.windowId}|${line.groupId}`]?.verdict;
       out.push(
-        `- ${line.authorNames.join("・")}：${line.heavy ? "（リンクのみ）" : line.text}（${line.postCount}件）${flags.length ? ` ⚠${flags.join(",")}` : ""}${verdict ? ` [${verdict}]` : ""}`,
+        `- ${line.section && line.section !== "main" ? `［別枠:${line.section}］` : ""}${line.authorNames.join("・")}：${line.heavy ? "（リンクのみ）" : line.text}（${line.postCount}件）${flags.length ? ` ⚠${flags.join(",")}` : ""}${verdict ? ` [${verdict}]` : ""}`,
         `  - key: \`${result.method}|${result.windowId}|${line.groupId}\``,
       );
       for (const uri of line.postUris.slice(0, 6)) {
@@ -818,6 +900,7 @@ async function main() {
   assertOutsideRepo(dir);
   if (command === "extract") return extract(dir);
   if (command === "label") return label(dir);
+  if (command === "mentions") return mentions(dir);
   if (command === "run") return run(dir);
   if (command === "report") return report(dir);
   console.log("使い方: evaluateHomeDigest.mts <extract|label|run|report> [--dir=...]（詳細はファイル冒頭）");

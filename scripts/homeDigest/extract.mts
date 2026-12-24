@@ -203,6 +203,39 @@ export function parseVector(raw: unknown): number[] | null {
   return values.every(Number.isFinite) ? values : null;
 }
 
+/** facet のメンション先の DID。 */
+export function extractMentions(facets: unknown): string[] {
+  const dids = new Set<string>();
+  if (Array.isArray(facets)) {
+    for (const facet of facets as any[]) {
+      for (const feature of facet?.features ?? []) {
+        if (typeof feature?.did === "string" && feature.did.startsWith("did:") && String(feature.$type ?? "").endsWith("#mention"))
+          dids.add(feature.did);
+      }
+    }
+  }
+  return [...dids];
+}
+
+/**
+ * 本文に `@handle` と書かれているか。ほかのアプリから届く投稿（贈り物の通知など）は、
+ * メンションの facet を付けずに本文へ `@handle` だけを書くことがある。前後が handle の文字でないものに限る。
+ */
+export function mentionsHandleInText(text: string, handle: string): boolean {
+  if (!handle) return false;
+  const escaped = handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\w.@-])@${escaped}(?![\\w-]|\\.[\\w])`, "i").test(text);
+}
+
+export function viewerHandleQuery(viewerDid: string): Query {
+  return { name: "viewerHandle", text: `select handle from nagi.actors where did = $1`, params: [viewerDid] };
+}
+
+/** 抽出済みの投稿の facet だけを読み直す（mentions コマンド）。本文・ほかの列は読まない。 */
+export function facetsQuery(uris: string[]): Query {
+  return { name: "facets", text: `select uri, facets from nagi.posts where uri = any($1::text[])`, params: [uris] };
+}
+
 /** facet のリンクと外部リンク埋め込みから URL を取る。 */
 export function extractLinks(facets: unknown, embed: unknown): string[] {
   const links = new Set<string>();
