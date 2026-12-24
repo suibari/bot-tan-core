@@ -254,3 +254,48 @@ export function extractLinks(facets: unknown, embed: unknown): string[] {
   visit(embed);
   return [...links];
 }
+
+export type ImagePostParams = Omit<WindowParams, "since" | "until">;
+
+/**
+ * 画像付き投稿の創作物判定の評価用（#423）。閲覧者本人とそのホームの人の、期間を問わない画像付き投稿。
+ * 除外はホームの要約と同じ（こっそり・削除・運営の非表示・止めた人・ミュート・解析を止めていた期間・botたん）。
+ * 画像の中身は blob の参照（cid・mime・寸法）と alt だけを読み、blob は投稿者の PDS の公開 getBlob で取る。
+ */
+export function imagePostsQuery(w: ImagePostParams): Query {
+  return {
+    name: "imagePosts",
+    text: `select p.uri, p.did, p.text, p.record_created_at, p.indexed_at, p.reply_parent_uri, p.tags,
+             p.embed_images, a.pds_url
+           from nagi.posts p
+           join nagi.actors a on a.did = p.did
+           where p.did = any($2::text[])
+             and p.did <> $1
+             and p.deleted_at is null
+             and jsonb_typeof(p.embed_images) = 'array' and jsonb_array_length(p.embed_images) > 0
+             and ${HOME_THREAD("$6")}
+             and not exists (
+               select 1 from nagi.operator_actions oa
+               where oa.target_type = 'post' and oa.action = 'hide' and oa.target_key = p.uri
+             )
+             and a.status = 'active'
+             and p.did <> all($3::text[])
+             and (p.reply_root_uri is null or coalesce((
+               select thread_root.did <> all($3::text[]) from nagi.posts thread_root
+               where thread_root.uri = p.reply_root_uri and thread_root.deleted_at is null
+             ), false))
+             and not (coalesce(p.tags, '{}'::text[]) && $4::text[])
+             and p.uri <> all($5::text[])
+             and (p.reply_root_uri is null or p.reply_root_uri <> all($5::text[]))
+             and ${outsidePauses()}
+           order by p.indexed_at, p.uri`,
+    params: [
+      w.botDid,
+      [w.viewerDid, ...w.members],
+      w.mutedActors,
+      w.mutedTags,
+      w.hiddenPosts,
+      [w.viewerDid, w.botDid, ...w.members],
+    ],
+  };
+}

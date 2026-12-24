@@ -33,6 +33,8 @@ export type EvalPost = {
   embedding: number[] | null;
   /** facet のメンション先の DID。古い data.json には無い（mentions.json で補う）。 */
   mentions?: string[];
+  /** 画像が創作物と判定されたか（方式 G/H 用。creative.json で補う。判定していない投稿は undefined）。 */
+  creative?: boolean;
 };
 
 export type EvalActor = { did: string; handle: string; displayName: string };
@@ -372,7 +374,7 @@ export type SelectionOptions = {
   interestGates: boolean;
 };
 
-export type ReservedKind = "to-viewer" | "diary" | "media";
+export type ReservedKind = "to-viewer" | "diary" | "creative" | "media";
 export type Selected = { group: Group; features: GroupFeatures; reason: "score" | "rare" | ReservedKind; keep: number };
 
 /** 3行日記（TriLinesAt）のコレクション。posts へ投稿形で載っている。 */
@@ -382,21 +384,29 @@ export const TRILINES_DIARY = "com.suibari.trilinesat.diary";
  * 別枠で必ず載せる投稿の種類（#423 オーナーの気づき、2026-12-24）。
  * - to-viewer: 本人へのリプライ（返信先が本人の投稿）と、本人へのメンション
  * - diary: 3行日記
- * - media: 画像・動画付き
+ * - media: 画像・動画付き（方式 E/F）
+ * - creative: 画像が創作物と判定されたものだけ（方式 G/H。オーナーの考え 2026-12-24: イラストや創作物は必須、
+ *   毎日の空の写真などは要らない）。creativeOnly のとき、創作物でない画像・動画は別枠にしない。
  */
-export function reservedKind(post: EvalPost, viewerDid: string): ReservedKind | null {
+export function reservedKind(post: EvalPost, viewerDid: string, opts: { creativeOnly?: boolean } = {}): ReservedKind | null {
   const parentDid = post.replyParentUri?.replace(/^at:\/\//, "").split("/")[0];
   if (parentDid === viewerDid || post.mentions?.includes(viewerDid)) return "to-viewer";
   if (post.uri.split("/")[3] === TRILINES_DIARY) return "diary";
+  if (opts.creativeOnly) return post.images > 0 && post.creative === true ? "creative" : null;
   if (post.images > 0 || post.video) return "media";
   return null;
 }
 
-const RESERVED_ORDER: readonly ReservedKind[] = ["to-viewer", "diary", "media"];
+const RESERVED_ORDER: readonly ReservedKind[] = ["to-viewer", "diary", "creative", "media"];
 
 /** グループの別枠。複数当たれば to-viewer → diary → media の順で強いほう。 */
-export function groupReservedKind(group: Group, postsByUri: ReadonlyMap<string, EvalPost>, viewerDid: string): ReservedKind | null {
-  const kinds = new Set(group.postUris.map((uri) => postsByUri.get(uri)).flatMap((post) => (post ? [reservedKind(post, viewerDid)] : [])));
+export function groupReservedKind(
+  group: Group,
+  postsByUri: ReadonlyMap<string, EvalPost>,
+  viewerDid: string,
+  opts: { creativeOnly?: boolean } = {},
+): ReservedKind | null {
+  const kinds = new Set(group.postUris.map((uri) => postsByUri.get(uri)).flatMap((post) => (post ? [reservedKind(post, viewerDid, opts)] : [])));
   return RESERVED_ORDER.find((kind) => kinds.has(kind)) ?? null;
 }
 

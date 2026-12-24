@@ -1210,5 +1210,509 @@
    "mediaBundledPerAuthorLinesMean": 8.4,
    "mediaBundledPerAuthorLinesMax": 12
   }
+ },
+ "creativeImages": {
+  "note": "画像付き投稿が創作物かどうかの見分け方（2026-12-24 オーナーの考えを受けて追加）。ラベルは Claude が判定を回す前に付けたもの（オーナーのラベルではない）。規則はラベルの前に固定。",
+  "dataset": {
+   "posts": 534,
+   "ownPosts": 202,
+   "homePosts": 332,
+   "authors": 5,
+   "images": 611
+  },
+  "labelsSource": "claude",
+  "labelCounts": {
+   "all": {
+    "unsure": 18,
+    "daily": 473,
+    "creative": 43
+   },
+   "home": {
+    "daily": 326,
+    "creative": 6
+   },
+   "own": {
+    "unsure": 18,
+    "daily": 147,
+    "creative": 37
+   }
+  },
+  "model": "hf.co/unsloth/gemma-4-12B-it-qat-GGUF:UD-Q4_K_XL",
+  "methods": {
+   "R1": {
+    "all": {
+     "tp": 34,
+     "fp": 33,
+     "fn": 9,
+     "tn": 440,
+     "precision": 0.507,
+     "recall": 0.791,
+     "f1": 0.618
+    },
+    "home": {
+     "tp": 4,
+     "fp": 11,
+     "fn": 2,
+     "tn": 315,
+     "precision": 0.267,
+     "recall": 0.667,
+     "f1": 0.381
+    },
+    "own": {
+     "tp": 30,
+     "fp": 22,
+     "fn": 7,
+     "tn": 125,
+     "precision": 0.577,
+     "recall": 0.811,
+     "f1": 0.674
+    }
+   },
+   "R2": {
+    "all": {
+     "tp": 1,
+     "fp": 3,
+     "fn": 42,
+     "tn": 470,
+     "precision": 0.25,
+     "recall": 0.023,
+     "f1": 0.043
+    },
+    "home": {
+     "tp": 1,
+     "fp": 3,
+     "fn": 5,
+     "tn": 323,
+     "precision": 0.25,
+     "recall": 0.167,
+     "f1": 0.2
+    },
+    "own": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 37,
+     "tn": 147,
+     "precision": 0,
+     "recall": 0,
+     "f1": 0
+    }
+   },
+   "R1∪R2": {
+    "all": {
+     "tp": 34,
+     "fp": 34,
+     "fn": 9,
+     "tn": 439,
+     "precision": 0.5,
+     "recall": 0.791,
+     "f1": 0.613
+    },
+    "home": {
+     "tp": 4,
+     "fp": 12,
+     "fn": 2,
+     "tn": 314,
+     "precision": 0.25,
+     "recall": 0.667,
+     "f1": 0.364
+    },
+    "own": {
+     "tp": 30,
+     "fp": 22,
+     "fn": 7,
+     "tn": 125,
+     "precision": 0.577,
+     "recall": 0.811,
+     "f1": 0.674
+    }
+   },
+   "R3": {
+    "all": {
+     "tp": 5,
+     "fp": 3,
+     "fn": 38,
+     "tn": 470,
+     "precision": 0.625,
+     "recall": 0.116,
+     "f1": 0.196
+    },
+    "home": {
+     "tp": 5,
+     "fp": 3,
+     "fn": 1,
+     "tn": 323,
+     "precision": 0.625,
+     "recall": 0.833,
+     "f1": 0.714
+    },
+    "own": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 37,
+     "tn": 147,
+     "precision": 0,
+     "recall": 0,
+     "f1": 0
+    }
+   },
+   "V": {
+    "all": {
+     "tp": 38,
+     "fp": 144,
+     "fn": 5,
+     "tn": 329,
+     "precision": 0.209,
+     "recall": 0.884,
+     "f1": 0.338
+    },
+    "home": {
+     "tp": 5,
+     "fp": 132,
+     "fn": 1,
+     "tn": 194,
+     "precision": 0.036,
+     "recall": 0.833,
+     "f1": 0.07
+    },
+    "own": {
+     "tp": 33,
+     "fp": 12,
+     "fn": 4,
+     "tn": 135,
+     "precision": 0.733,
+     "recall": 0.892,
+     "f1": 0.805
+    }
+   },
+   "M": {
+    "all": {
+     "tp": 42,
+     "fp": 123,
+     "fn": 1,
+     "tn": 350,
+     "precision": 0.255,
+     "recall": 0.977,
+     "f1": 0.404
+    },
+    "home": {
+     "tp": 6,
+     "fp": 94,
+     "fn": 0,
+     "tn": 232,
+     "precision": 0.06,
+     "recall": 1,
+     "f1": 0.113
+    },
+    "own": {
+     "tp": 36,
+     "fp": 29,
+     "fn": 1,
+     "tn": 118,
+     "precision": 0.554,
+     "recall": 0.973,
+     "f1": 0.706
+    }
+   },
+   "M∪R1": {
+    "all": {
+     "tp": 42,
+     "fp": 148,
+     "fn": 1,
+     "tn": 325,
+     "precision": 0.221,
+     "recall": 0.977,
+     "f1": 0.361
+    },
+    "home": {
+     "tp": 6,
+     "fp": 102,
+     "fn": 0,
+     "tn": 224,
+     "precision": 0.056,
+     "recall": 1,
+     "f1": 0.105
+    },
+    "own": {
+     "tp": 36,
+     "fp": 46,
+     "fn": 1,
+     "tn": 101,
+     "precision": 0.439,
+     "recall": 0.973,
+     "f1": 0.605
+    }
+   },
+   "V∧(R1∪R2)": {
+    "all": {
+     "tp": 32,
+     "fp": 7,
+     "fn": 11,
+     "tn": 466,
+     "precision": 0.821,
+     "recall": 0.744,
+     "f1": 0.78
+    },
+    "home": {
+     "tp": 4,
+     "fp": 5,
+     "fn": 2,
+     "tn": 321,
+     "precision": 0.444,
+     "recall": 0.667,
+     "f1": 0.533
+    },
+    "own": {
+     "tp": 28,
+     "fp": 2,
+     "fn": 9,
+     "tn": 145,
+     "precision": 0.933,
+     "recall": 0.757,
+     "f1": 0.836
+    }
+   }
+  },
+  "postHoc": {
+   "M∧(R1∪R2)": {
+    "all": {
+     "precision": 0.81,
+     "recall": 0.79,
+     "f1": 0.8,
+     "tp": 34,
+     "fp": 8,
+     "fn": 9
+    },
+    "home": {
+     "precision": 0.57,
+     "recall": 0.67,
+     "tp": 4,
+     "fp": 3,
+     "fn": 2
+    }
+   },
+   "M∧(R1∪R2∪R3)": {
+    "all": {
+     "precision": 0.8,
+     "recall": 0.81,
+     "f1": 0.8,
+     "tp": 35,
+     "fp": 9,
+     "fn": 8
+    },
+    "home": {
+     "precision": 0.56,
+     "recall": 0.83,
+     "tp": 5,
+     "fp": 4,
+     "fn": 1
+    }
+   }
+  },
+  "byFeature": {
+   "mime": {
+    "image/webp": {
+     "unsure": 17,
+     "daily": 467,
+     "creative": 38
+    },
+    "image/png": {
+     "creative": 5,
+     "daily": 4
+    },
+    "image/gif": {
+     "unsure": 1
+    },
+    "image/jpeg": {
+     "daily": 2
+    }
+   },
+   "altPresent": {
+    "no": {
+     "unsure": 12,
+     "daily": 185,
+     "creative": 40
+    },
+    "yes": {
+     "daily": 288,
+     "creative": 3,
+     "unsure": 6
+    }
+   },
+   "exifCamera": {
+    "no": {
+     "unsure": 18,
+     "daily": 469,
+     "creative": 38
+    },
+    "exif-no-camera": {
+     "creative": 5,
+     "daily": 4
+    }
+   },
+   "phoneAspect": {
+    "no": {
+     "unsure": 17,
+     "daily": 424,
+     "creative": 41
+    },
+    "yes": {
+     "daily": 49,
+     "creative": 2,
+     "unsure": 1
+    }
+   }
+  },
+  "visionCategoryByLabel": {
+   "pixel_art": {
+    "unsure": 4,
+    "daily": 35,
+    "creative": 3
+   },
+   "illustration": {
+    "daily": 105,
+    "creative": 31,
+    "unsure": 10
+   },
+   "screenshot_game": {
+    "daily": 76,
+    "unsure": 1,
+    "creative": 2
+   },
+   "screenshot_other": {
+    "daily": 112,
+    "creative": 2
+   },
+   "photo_food": {
+    "daily": 48
+   },
+   "photo_other": {
+    "daily": 61,
+    "unsure": 2,
+    "creative": 1
+   },
+   "text_or_meme": {
+    "daily": 11,
+    "unsure": 1
+   },
+   "photo_sky_landscape": {
+    "daily": 19
+   },
+   "render_3d": {
+    "creative": 3
+   },
+   "craft_or_model": {
+    "creative": 1,
+    "daily": 3
+   },
+   "other": {
+    "daily": 2
+   },
+   "manga": {
+    "daily": 1
+   }
+  },
+  "timing": {
+   "V": {
+    "calls": 534,
+    "errors": 0,
+    "msMedian": 978,
+    "msP90": 1029,
+    "promptTokensMean": 443
+   },
+   "M": {
+    "calls": 534,
+    "errors": 0,
+    "msMedian": 1015,
+    "msP90": 1135,
+    "promptTokensMean": 690
+   }
+  },
+  "digest": {
+   "classifier": "V∧(R1∪R2)",
+   "imagePostsIn14Days": 19,
+   "judgedCreative": 0,
+   "wouldBeCreativeByVOnly": 9,
+   "wouldBeCreativeByMOnly": 5,
+   "ownerLabels": {
+    "E/fixed": {
+     "mustCovered": 12,
+     "mustTotal": 13,
+     "wantCovered": 39,
+     "wantTotal": 50,
+     "linesMean": 10.6,
+     "linesMax": 15,
+     "reservedLinesMean": 5.6,
+     "msPerWindow": 4327.17,
+     "promptTokensPerWindow": 1971,
+     "callsPerWindow": 1.2,
+     "flaggedLines": 0
+    },
+    "G/fixed": {
+     "mustCovered": 12,
+     "mustTotal": 13,
+     "wantCovered": 29,
+     "wantTotal": 50,
+     "linesMean": 7,
+     "linesMax": 10,
+     "reservedLinesMean": 2,
+     "msPerWindow": 3200.82,
+     "promptTokensPerWindow": 1435.6,
+     "callsPerWindow": 1,
+     "flaggedLines": 0
+    },
+    "H/fixed": {
+     "mustCovered": 12,
+     "mustTotal": 13,
+     "wantCovered": 29,
+     "wantTotal": 50,
+     "linesMean": 7,
+     "linesMax": 10,
+     "reservedLinesMean": 2,
+     "msPerWindow": 0,
+     "promptTokensPerWindow": 0,
+     "callsPerWindow": 0,
+     "flaggedLines": 0
+    },
+    "E/conditional": {
+     "mustCovered": 13,
+     "mustTotal": 13,
+     "wantCovered": 50,
+     "wantTotal": 50,
+     "linesMean": 2.36,
+     "linesMax": 6,
+     "reservedLinesMean": 0.62,
+     "msPerWindow": 1592.25,
+     "promptTokensPerWindow": 840.83,
+     "callsPerWindow": 0.98,
+     "flaggedLines": 2
+    },
+    "G/conditional": {
+     "mustCovered": 13,
+     "mustTotal": 13,
+     "wantCovered": 49,
+     "wantTotal": 50,
+     "linesMean": 2.34,
+     "linesMax": 6,
+     "reservedLinesMean": 0.23,
+     "msPerWindow": 1759.81,
+     "promptTokensPerWindow": 839.4,
+     "callsPerWindow": 0.98,
+     "flaggedLines": 1
+    },
+    "H/conditional": {
+     "mustCovered": 13,
+     "mustTotal": 13,
+     "wantCovered": 49,
+     "wantTotal": 50,
+     "linesMean": 2.34,
+     "linesMax": 6,
+     "reservedLinesMean": 0.23,
+     "msPerWindow": 0,
+     "promptTokensPerWindow": 0,
+     "callsPerWindow": 0,
+     "flaggedLines": 0
+    }
+   }
+  }
  }
 }

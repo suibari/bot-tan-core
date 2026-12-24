@@ -454,3 +454,34 @@ test("メンション: facet の無い本文の @handle も本人宛てとして
   assert.ok(!mentionsHandleInText("owner.example を見た", "owner.example"));
   assert.ok(!mentionsHandleInText("@ownerxexample", "owner.example"));
 });
+
+test("別枠 G/H: 画像は創作物と判定されたものだけを別枠にし、空の写真や未判定・動画だけの投稿は本枠で競わせる", async () => {
+  const { reservedKind } = await import("../homeDigest/core.mts");
+  const drawing = post("did:a", 1, "描いた", { images: 1, creative: true });
+  const sky = post("did:b", 2, "空", { images: 1, creative: false });
+  const unjudged = post("did:b", 3, "未判定", { images: 1 });
+  const video = post("did:a", 4, "動画", { video: true });
+  const reply = post("did:a", 5, "返信", { images: 1, creative: false, replyParentUri: "at://did:viewer/com.suibari.nagi.post/1" });
+  const opts = { creativeOnly: true };
+  assert.equal(reservedKind(drawing, "did:viewer", opts), "creative");
+  assert.equal(reservedKind(sky, "did:viewer", opts), null);
+  assert.equal(reservedKind(unjudged, "did:viewer", opts), null);
+  assert.equal(reservedKind(video, "did:viewer", opts), null);
+  assert.equal(reservedKind(reply, "did:viewer", opts), "to-viewer");
+  assert.equal(reservedKind(sky, "did:viewer"), "media");
+
+  const others = Array.from({ length: 8 }, (_, i) => post(i % 2 ? "did:a" : "did:b", 6 + i * 7, `ふつうの話${i}`));
+  const data = dataset([drawing, sky, ...others]);
+  const window = { id: "w", kind: "fixed" as const, start: at(0), end: at(72) };
+  const llm = async (prompt: string) => {
+    const ids = [...prompt.matchAll(/"id": "(g\d+)"/g)].map((m) => m[1]);
+    return { content: JSON.stringify({ lines: ids.map((id) => ({ id, text: "話" })) }), ms: 1, promptTokens: 1, outputTokens: 1 };
+  };
+  const g = await runWindow({ data, isHeavy: notHeavy, careRules: "", llm }, window, "G");
+  assert.equal(g.lines.find((line) => line.postUris.includes(drawing.uri))!.section, "creative");
+  assert.ok(!g.lines.some((line) => line.section === "media"));
+  assert.equal(g.lines.filter((line) => line.section === "main").length, 5);
+  const h = await runWindow({ data, isHeavy: notHeavy, careRules: "", llm: async () => assert.fail("H で LLM を呼んだ") }, window, "H");
+  assert.equal(h.llm.calls, 0);
+  assert.deepEqual(h.coveredUris.sort(), g.coveredUris.sort());
+});

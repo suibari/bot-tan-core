@@ -102,7 +102,7 @@ export function assertOutsideRepo(dir: string, repoRoot = REPO_ROOT): void {
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
-type State = { stage: Stage; dataSha: string; labelsSha?: string; runsSha?: string; mentionsSha?: string; history: { stage: Stage; at: string }[] };
+type State = { stage: Stage; dataSha: string; labelsSha?: string; runsSha?: string; mentionsSha?: string; creativeSha?: string; history: { stage: Stage; at: string }[] };
 
 async function writePrivate(file: string, content: string) {
   const temp = `${file}.tmp`;
@@ -124,7 +124,7 @@ async function saveState(dir: string, state: State) {
 }
 
 /** state に記録したハッシュと、ファイルの中身が一致するか。ラベルを後から書き換えた形跡を拒否する。 */
-async function verified(dir: string, name: "data" | "labels" | "runs" | "mentions", expected: string | undefined) {
+async function verified(dir: string, name: "data" | "labels" | "runs" | "mentions" | "creative", expected: string | undefined) {
   const text = await readFile(path.join(dir, `${name}.json`), "utf8");
   if (!expected || sha(text) !== expected)
     throw new Error(`${name}.json が記録と一致しません。段階をやり直してください（extract --force）。`);
@@ -472,8 +472,13 @@ async function serveLabelSheet(dir: string, state: State, data: ExtractedData, d
 // run
 // ---------------------------------------------------------------------------
 
-/** E = C に別枠（本人宛て・3行日記・画像付き）を足したもの。F = D（LLM なし）に同じ別枠を足したもの。 */
-export const METHODS = ["A", "B", "C", "C+", "D", "E", "F"] as const;
+/**
+ * E = C に別枠（本人宛て・3行日記・画像付き）を足したもの。F = D（LLM なし）に同じ別枠を足したもの。
+ * G / H = E / F の「画像付き」を「創作物と判定された画像付き」に絞ったもの（判定は creative.json）。
+ */
+export const METHODS = ["A", "B", "C", "C+", "D", "E", "F", "G", "H"] as const;
+const RESERVED_METHODS: readonly string[] = ["E", "F", "G", "H"];
+const TEMPLATE_METHODS: readonly string[] = ["D", "F", "H"];
 type Method = (typeof METHODS)[number];
 
 export const GROUPING = {
@@ -576,18 +581,19 @@ export async function runWindow(ctx: RunContext, window: EvalWindow, method: Met
   const features = new Map(groups.map((group) => [group.id, groupFeatures(group, fctx)]));
   let chosen: { group: Group; features: GroupFeatures; reason?: Selected["reason"] }[];
   let dropped: WindowResult["droppedGroups"] = [];
-  const template = method === "D" || method === "F";
-  if (method === "C" || method === "C+" || method === "D" || method === "E" || method === "F") {
+  const template = TEMPLATE_METHODS.includes(method);
+  if (method !== "A" && method !== "B") {
     const options = { maxLines: MAX_LINES, interestGates: method === "C+" };
     const reserved = new Map<string, ReservedKind>();
-    if (method === "E" || method === "F") {
+    if (RESERVED_METHODS.includes(method)) {
+      const creativeOnly = method === "G" || method === "H";
       for (const group of groups) {
-        const kind = groupReservedKind(group, postsByUri, data.viewerDid);
+        const kind = groupReservedKind(group, postsByUri, data.viewerDid, { creativeOnly });
         if (kind) reserved.set(group.id, kind);
       }
     }
     const selected =
-      method === "E" || method === "F"
+      RESERVED_METHODS.includes(method)
         ? selectWithReserved(groups, features, reserved, options)
         : selectGroups(groups, features, options);
     const ids = new Set(selected.map((item) => item.group.id));
@@ -623,7 +629,7 @@ export async function runWindow(ctx: RunContext, window: EvalWindow, method: Met
     heavy: group.heavy,
     postCount: group.postUris.length,
     postUris: group.postUris,
-    section: reason === "to-viewer" || reason === "diary" || reason === "media" ? reason : "main",
+    section: reason === "to-viewer" || reason === "diary" || reason === "creative" || reason === "media" ? reason : "main",
     generatedBy: group.heavy ? "link-only" : template ? "template" : "llm",
   }));
   const llmStats = { calls: 0, ms: 0, promptTokens: 0, outputTokens: 0, failures: 0 };
@@ -707,20 +713,22 @@ function samplePosts(posts: EvalPost[], max: number): EvalPost[] {
 async function run(dir: string) {
   const state = await loadState(dir);
   assertStage(state?.stage, "run");
-  const data = await withMentions(dir, state!, (await verified(dir, "data", state!.dataSha)) as ExtractedData);
   await verified(dir, "labels", state!.labelsSha);
   const methods = (option("methods")?.split(",") ?? [...METHODS]) as Method[];
-  if (methods.some((method) => method === "E" || method === "F") && data.posts.some((post) => !post.mentions))
-    throw new Error("E・F には投稿のメンション先が要ります。古い data.json なら先に mentions を実行してください。");
+  if (methods.some((method) => method === "G" || method === "H")) await registerCreative(dir, state!);
+  const current = (await loadState(dir))!;
+  const data = await withCreative(dir, current, await withMentions(dir, current, (await verified(dir, "data", current.dataSha)) as ExtractedData));
+  if (methods.some((method) => RESERVED_METHODS.includes(method)) && data.posts.some((post) => !post.mentions))
+    throw new Error("E〜H には投稿のメンション先が要ります。古い data.json なら先に mentions を実行してください。");
   const kinds = (option("kinds")?.split(",") ?? ["fixed", "conditional"]) as EvalWindow["kind"][];
   const ctx: RunContext = {
     data,
     isHeavy: await heavyCheck(),
     careRules: await careRules(),
-    llm: methods.some((method) => method !== "D" && method !== "F") ? ollamaClient() : undefined,
+    llm: methods.some((method) => !TEMPLATE_METHODS.includes(method)) ? ollamaClient() : undefined,
   };
   // 先に ran へ進める。ここから先はラベルを付け直せない（結果を1行でも見たら判断が引っ張られる）。
-  await saveState(dir, { ...state!, stage: "ran", history: [...state!.history, { stage: "ran", at: new Date().toISOString() }] });
+  await saveState(dir, { ...current, stage: "ran", history: [...current.history, { stage: "ran", at: new Date().toISOString() }] });
   const runsFile = path.join(dir, "runs.json");
   const previous: WindowResult[] = flag("resume") && existsSync(runsFile) ? await readJson<WindowResult[]>(runsFile) : [];
   const results: WindowResult[] = [...previous];
@@ -740,6 +748,38 @@ async function run(dir: string) {
   await writePrivate(runsFile, text);
   const latest = (await loadState(dir))!;
   await saveState(dir, { ...latest, runsSha: sha(text) });
+}
+
+// ---------------------------------------------------------------------------
+// creative（方式 G/H 用の創作物判定。evaluateCreativeImages.mts の export が creative.json を置く）
+// ---------------------------------------------------------------------------
+
+type CreativeFile = { method: string; createdAt: string; judged: string[]; creative: string[] };
+
+/**
+ * creative.json を初めて使うときにハッシュを記録する。記録した後に中身が変われば止める（判定を差し替えて
+ * 結果を見比べ直すことはできるが、同じ runs.json の中で混ぜない）。画像付き投稿がすべて判定済みであることも確かめる。
+ */
+async function registerCreative(dir: string, state: State) {
+  const text = await readFile(path.join(dir, "creative.json"), "utf8").catch(() => {
+    throw new Error("G・H には creative.json が要ります（evaluateCreativeImages.mts export --digest-dir=...）。");
+  });
+  if (state.creativeSha && state.creativeSha !== sha(text))
+    throw new Error("creative.json が前回の run と違います。別の判定で比べるなら別の --dir で回してください。");
+  const file = JSON.parse(text) as CreativeFile;
+  const data = (await verified(dir, "data", state.dataSha)) as ExtractedData;
+  const judged = new Set(file.judged);
+  const missing = data.posts.filter((post) => post.images > 0 && !judged.has(post.uri)).length;
+  if (missing) throw new Error(`画像付き投稿 ${missing} 件が creative.json で未判定です。`);
+  if (!state.creativeSha) await saveState(dir, { ...state, creativeSha: sha(text) });
+}
+
+async function withCreative(dir: string, state: State, data: ExtractedData): Promise<ExtractedData> {
+  if (!state.creativeSha) return data;
+  const file = (await verified(dir, "creative", state.creativeSha)) as CreativeFile;
+  const creative = new Set(file.creative);
+  const judged = new Set(file.judged);
+  return { ...data, posts: data.posts.map((post) => (judged.has(post.uri) ? { ...post, creative: creative.has(post.uri) } : post)) };
 }
 
 // ---------------------------------------------------------------------------
