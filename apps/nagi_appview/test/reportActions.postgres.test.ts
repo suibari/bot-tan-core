@@ -15,6 +15,7 @@ const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig, PgTable } = await import("drizzle-orm/pg-core");
 const { is } = await import("drizzle-orm");
+const { markAuthorActive } = await import("./emojiAuthorActivity.js");
 const { resetReportRateLimit } = await import("../src/queries/reports.js");
 const { getMutesView, setMute } = await import("../src/queries/mutes.js");
 const { recordOperatorAction, revertOperatorAction, reactionKey, parseOperatorActionInput } =
@@ -172,6 +173,8 @@ test("全体非表示の投稿は他の人には表示対象外、作者には�
 });
 
 test("全体非表示の絵文字と作者単位で全体非表示にした人の絵文字は候補に出さない（API-19・API-20）", { skip }, async () => {
+  // 両方とも直近に活動している人にして、外れるのが運営の措置のためだと分かるようにする（#426）。
+  for (const author of ["did:plc:a", "did:plc:spam"]) await markAuthorActive(client, author);
   const hidden = await emoji("did:plc:a", "neko-hidden");
   await emoji("did:plc:a", "neko-ok");
   await emoji("did:plc:spam", "neko-spam1");

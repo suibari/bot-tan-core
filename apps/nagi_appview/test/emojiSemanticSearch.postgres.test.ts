@@ -15,6 +15,7 @@ process.env.OLLAMA_EMBED_BASE_URL = "http://embed.test/v1";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
+const { markAuthorActive, markAuthorInactive } = await import("./emojiAuthorActivity.js");
 const { EMOJI_REJECTED_LABEL, resolveEmojiAliases, searchEmojis, searchEmojisSemantic } =
   await import("../src/services/emoji.js");
 const { syncUnicodeEmojis } = await import("../src/services/unicodeEmojiIndex.js");
@@ -46,7 +47,8 @@ before(async () => {
   if (!testUrl) return;
   await client`create extension if not exists vector`;
   // 候補の条件は運営の措置（API-19・API-20）も引くので、空の表を用意する。
-  for (const table of [database.nagiEmojis, database.nagiUnicodeEmojis, database.nagiOperatorActions]) {
+  // 一覧の条件（listedEmoji、#426）が作者の活動を見るので、投稿とリアクションの表も作る。
+  for (const table of [database.nagiEmojis, database.nagiUnicodeEmojis, database.nagiOperatorActions, database.nagiPosts, database.nagiReactions]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
     await client.unsafe(`create schema if not exists ${quote(schema)}`);
@@ -60,7 +62,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.emojis, nagi.unicode_emojis`;
+  await client`truncate nagi.emojis, nagi.unicode_emojis, nagi.posts`;
   embedInputs = [];
   embedAvailable = true;
 });
@@ -95,6 +97,7 @@ async function emoji(
       '2026-10-01T00:00:00Z', ${opts.indexedAt ?? "2026-10-01T00:00:00Z"},
       ${opts.searchText ?? null}, 'cid',
       ${opts.distance === undefined ? null : literal(vectorAt(opts.distance))}::vector)`;
+  await markAuthorActive(client, did);
   return uri;
 }
 async function unicode(emojiChar: string, labels: string, keywords: string, distance?: number, order = 0) {
@@ -254,4 +257,16 @@ test("判定を通っていない絵文字は候補に出さない（API-17）",
   ]);
   assert.equal(aliases[0].emoji?.name, ":neko-ok:");
   assert.equal(aliases[1].emoji, undefined);
+});
+
+test("直近に活動の無い作者の絵文字は、名前の一致でも意味の近さでも出さず、活動が戻れば出す（#426）", { skip: !testUrl }, async () => {
+  await emoji(":neko:", { did: "did:plc:quiet", distance: 0.05 });
+  await emoji(":kitten:", { did: "did:plc:quiet", distance: 0.08 });
+  await emoji(":nekomimi:", { distance: 0.1 });
+  const search = async () => names(await searchEmojisSemantic({ q: "neko", limit: 60, includeUnicode: false }));
+  assert.deepEqual(await search(), [":neko:", ":nekomimi:", ":kitten:"]);
+  await markAuthorInactive(client, "did:plc:quiet");
+  assert.deepEqual(await search(), [":nekomimi:"]);
+  await markAuthorActive(client, "did:plc:quiet", "back");
+  assert.deepEqual(await search(), [":neko:", ":nekomimi:", ":kitten:"]);
 });

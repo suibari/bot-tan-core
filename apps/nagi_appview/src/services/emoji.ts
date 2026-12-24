@@ -4,6 +4,7 @@ import {
   embeddingProfile,
   embedSearchQuery,
   nagiEmojis,
+  nagiRecentlyActive,
   nagiUnicodeEmojis,
   notOperatorHiddenEmoji,
 } from "@bsky-affirmative-bot/database";
@@ -128,6 +129,18 @@ export const suggestableEmoji = and(
   sql<boolean>`cardinality(${nagiEmojis.moderationLabels}) = 0`,
   notOperatorHiddenEmoji(),
 )!;
+
+/**
+ * 一覧（ピッカーの新着・検索・意味検索、えもじずかんの新着・よく使われている、似た絵文字、
+ * 文章からの候補とおたすけ）に並べてよい絵文字。suggestableEmoji に加えて、作者が直近
+ * NAGI_ACTIVITY_WINDOW 以内に投稿かリアクションをしていること（#426、2026-12-24 オーナー決定）。
+ *
+ * 行は消さず、表示のたびに判定するので、作者の活動が戻れば一覧に戻る。
+ * 解説の生成・公開・取り込み、埋め込み・判定のワーカー、個別の表示（getEmoji・解説・カード本体・
+ * botたんの :name: の解決）は suggestableEmoji のままにすること。そちらへ入れると、作者の活動が
+ * 途切れるたびに解説の取り下げと作り直し（再解析）が走る（test/emojiListedScope.test.ts が固定）。
+ */
+export const listedEmoji = and(suggestableEmoji, nagiRecentlyActive(nagiEmojis.did))!;
 
 /** 作者単位の除外の確認用。その人の取り込み済みの絵文字の数。 */
 export async function countEmojisByAuthor(did: string): Promise<number> {
@@ -357,7 +370,8 @@ export async function searchEmojis(params: {
   const { q, repo, excludeRepo, limit, cursor } = params;
   const conditions = [
     // adultOnly・旧形式・表示不能な資産と、判定を通っていないものはピッカーにもbotたんにも渡さない。
-    suggestableEmoji,
+    // 直近に活動の無い作者の絵文字も並べない（#426）。
+    listedEmoji,
   ];
   if (q)
     conditions.push(
@@ -498,7 +512,7 @@ async function searchCustomLexical(q: string, limit: number, preferRepo?: string
     .from(nagiEmojis)
     .where(
       and(
-        suggestableEmoji,
+        listedEmoji,
         or(
           sql`${name} like ${p.contains}`,
           sql`${text} like ${p.contains}`,
@@ -523,7 +537,7 @@ async function searchCustomSemantic(embedding: number[], exclude: string[]) {
     .from(nagiEmojis)
     .where(
       and(
-        suggestableEmoji,
+        listedEmoji,
         isNotNull(nagiEmojis.embedding),
         sql`${distance} < ${embeddingProfile().emojiDistMax}`,
       ),

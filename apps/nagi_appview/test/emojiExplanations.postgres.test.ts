@@ -25,9 +25,10 @@ process.env.NAGI_BOT_DID ??= "did:plc:bot";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
+const { markAuthorActive, markAuthorInactive } = await import("./emojiAuthorActivity.js");
 const { getEmojiExplanations, getEmojiGuide, parseGuideLimits, emojiUsage, loadEmojiUsage, rankEmojiUsage,
   EMOJI_USAGE_REFRESH_MS } = await import("../src/services/emojiExplanations.js");
-const { EMOJI_REJECTED_LABEL } = await import("../src/services/emoji.js");
+const { EMOJI_REJECTED_LABEL, getEmoji, searchEmojis } = await import("../src/services/emoji.js");
 const { explainPendingEmojis } = await import("../src/ingest/emojiExplainWorker.js");
 const review = await import("../src/services/emojiExplanationReview.js");
 const explanationReports = await import("../src/services/emojiExplanationReports.js");
@@ -139,6 +140,8 @@ before(async () => {
     // CI のシャード分割（#401）で別のジョブに分かれてから落ちていた。
     database.nagiProfiles,
     database.nagiEmojiExplanationHistory,
+    // ずかんの一覧（listedEmoji、#426）は作者の活動（投稿・リアクション）を見る。
+    database.nagiPosts,
   ]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
@@ -164,7 +167,7 @@ beforeEach(async () => {
   // 使われ方の集計はプロセスに持つので、試験ごとに捨てる。
   emojiUsage.reset();
   if (!testUrl) return;
-  await client`truncate nagi.emojis, nagi.operator_actions, nagi.reactions, nagi.emoji_explanation_reports, nagi.actors, nagi.profiles, nagi.emoji_explanation_history`;
+  await client`truncate nagi.emojis, nagi.operator_actions, nagi.reactions, nagi.posts, nagi.emoji_explanation_reports, nagi.actors, nagi.profiles, nagi.emoji_explanation_history`;
   reports.resetReportRateLimit();
   ollamaPrompts = [];
   webQueries = [];
@@ -214,6 +217,7 @@ async function emoji(
       ${opts.explanation ? `${name}の短い解説` : null}, ${opts.explanation ? `${name} short` : null},
       ${opts.explanation ? `${name}の解説` : null}, ${opts.explanation ? `${name} explanation` : null},
       ${opts.explanation ? (opts.explanation.cid ?? "cid") : null})`;
+  await markAuthorActive(client, did);
   return uri;
 }
 
@@ -1218,4 +1222,43 @@ test("内部 API の入力は、Bluemoji の URI・決まった操作・500文�
     { actor: "" }, { hint: "あ".repeat(501) }, { description: "あ".repeat(201) },
   ])
     assert.throws(() => actions.parseExplanationActionInput({ ...good, ...bad }));
+});
+
+test("直近に活動の無い作者の絵文字は、ずかんとピッカーの一覧から外し、行と解説は残して再解析しない。活動が戻れば一覧に戻る（#426）", { skip: !testUrl }, async () => {
+  const quiet = "did:plc:quiet";
+  const uri = await emoji("quiet", { did: quiet, explanation: {} });
+  const other = await emoji("other", { explanation: {} });
+  // ほかの人がよく使っている絵文字でも、作者の活動で決める。
+  await react(uri, 3);
+  const listed = async () => ({
+    recent: (await getEmojiGuide({ recent: 6, popular: 30 })).recent.map((item) => item.emoji.uri).sort(),
+    popular: (await getEmojiGuide({ recent: 0, popular: 30 })).popular.map((item) => item.emoji.uri),
+    picker: (await searchEmojis({ limit: 10 })).emojis.map((item) => item.uri).sort(),
+    search: (await searchEmojis({ q: "quiet", limit: 10 })).emojis.map((item) => item.uri),
+  });
+  const shown = { recent: [other, uri].sort(), popular: [uri], picker: [other, uri].sort(), search: [uri] };
+  assert.deepEqual(await listed(), shown);
+
+  await markAuthorInactive(client, quiet);
+  assert.deepEqual(await listed(), { recent: [other], popular: [], picker: [other], search: [] });
+  // 行も解説も消さない。個別の表示（getEmoji・解説の照会）は今までどおり返す。
+  assert.equal((await getEmoji(uri)).emoji.uri, uri);
+  assert.equal((await getEmojiExplanations([uri])).explanations[0]?.long.ja, "quietの解説");
+  const before = await client`select explanation_cid, explanation_long_ja from nagi.emojis where uri = ${uri}`;
+  // 一覧から外れても、解説の書き直し（再解析）は起きない。
+  const prompts = ollamaPrompts.length;
+  assert.equal(await explainPendingEmojis(), 0);
+  assert.equal(ollamaPrompts.length, prompts);
+
+  // リアクションをすれば活動が戻り、一覧にそのまま戻る。
+  await client`insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_key, created_at, indexed_at)
+    values (${`at://${quiet}/com.suibari.nagi.reaction/back`}, 'cid', ${quiet},
+      'at://did:plc:author/com.suibari.nagi.post/back', '👍', '👍', now(), now())`;
+  assert.deepEqual(await listed(), shown);
+  assert.equal(await explainPendingEmojis(), 0);
+  assert.equal(ollamaPrompts.length, prompts);
+  assert.deepEqual(
+    await client`select explanation_cid, explanation_long_ja from nagi.emojis where uri = ${uri}`,
+    before,
+  );
 });

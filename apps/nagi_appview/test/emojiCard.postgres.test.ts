@@ -15,6 +15,7 @@ process.env.NAGI_BOT_DID ??= "did:plc:bottan";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
+const { markAuthorActive, markAuthorInactive } = await import("./emojiAuthorActivity.js");
 const { getEmojiCard, EMOJI_CARD_SIMILAR_LIMIT } = await import("../src/services/emojiCard.js");
 const { EMOJI_REJECTED_LABEL } = await import("../src/services/emoji.js");
 
@@ -32,7 +33,8 @@ const literal = (vector: number[]) => `[${vector.join(",")}]`;
 before(async () => {
   if (!testUrl) return;
   await client`create extension if not exists vector`;
-  for (const table of [database.nagiEmojis, database.nagiOperatorActions, database.nagiActors, database.nagiProfiles]) {
+  // 一覧の条件（listedEmoji、#426）が作者の活動を見るので、投稿とリアクションの表も作る。
+  for (const table of [database.nagiEmojis, database.nagiOperatorActions, database.nagiActors, database.nagiProfiles, database.nagiPosts, database.nagiReactions]) {
     const { schema = "public", name, columns } = getTableConfig(table);
     const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
     await client.unsafe(`create schema if not exists ${quote(schema)}`);
@@ -46,7 +48,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.emojis, nagi.operator_actions, nagi.actors, nagi.profiles`;
+  await client`truncate nagi.emojis, nagi.operator_actions, nagi.actors, nagi.profiles, nagi.posts`;
 });
 after(async () => {
   await client.end();
@@ -79,6 +81,7 @@ async function emoji(
       '2026-10-01T00:00:00Z', '2026-10-01T00:00:00Z',
       ${opts.distance === undefined ? null : opts.distance === null ? null : literal(vectorAt(opts.distance))}::vector,
       ${text("の短い説明")}, ${text(" short")}, ${text("の長い説明")}, ${text(" long")}, 'cid')`;
+  await markAuthorActive(client, did);
   return uri;
 }
 async function actor(did: string, opts: { handle?: string; status?: string; displayName?: string; avatarCid?: string } = {}) {
@@ -196,7 +199,7 @@ test("作者は did・handle・表示名・アバターだけを返し、自己�
 
 test("作者が停止・凍結中なら表示名・アバター・handle を返さず状態を返し、解説も返さない（#330）", { skip: !testUrl }, async () => {
   for (const status of ["deactivated", "takendown", "suspended"] as const) {
-    await client`truncate nagi.emojis, nagi.actors, nagi.profiles`;
+    await client`truncate nagi.emojis, nagi.actors, nagi.profiles, nagi.posts`;
     await actor("did:plc:alice", { handle: "alice.test", status, displayName: "アリス", avatarCid: "bafyavatar" });
     const card = await getEmojiCard(await emoji(":a:", { distance: 0, explained: true }));
     assert.deepEqual(card.author, { did: "did:plc:alice", accountStatus: status });
@@ -219,4 +222,19 @@ test("似た絵文字の作者が停止中なら、解説は付けずに絵文�
   await emoji(":bob:", { distance: 0.1, did: "did:plc:bob", explained: true });
   const card = await getEmojiCard(uri);
   assert.deepEqual(card.similar.map((item) => Object.keys(item)), [["emoji"]]);
+});
+
+test("直近に活動の無い作者の絵文字は似た絵文字に出さないが、その絵文字のカード自体は開ける（#426）", { skip: !testUrl }, async () => {
+  const uri = await emoji(":ureshii:", { distance: 0 });
+  await emoji(":yatta:", { distance: 0.1 });
+  const quiet = await emoji(":quiet:", { did: "did:plc:quiet", distance: 0.05, explained: true });
+  assert.deepEqual(names((await getEmojiCard(uri)).similar), [":quiet:", ":yatta:"]);
+  await markAuthorInactive(client, "did:plc:quiet");
+  assert.deepEqual(names((await getEmojiCard(uri)).similar), [":yatta:"]);
+  const card = await getEmojiCard(quiet);
+  assert.equal(card.emoji.uri, quiet);
+  assert.equal(card.explanation?.long.ja, ":quiet:の長い説明");
+  // 活動が戻れば似た絵文字にも戻る。
+  await markAuthorActive(client, "did:plc:quiet", "back");
+  assert.deepEqual(names((await getEmojiCard(uri)).similar), [":quiet:", ":yatta:"]);
 });

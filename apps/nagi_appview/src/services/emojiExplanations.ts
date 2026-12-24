@@ -10,7 +10,7 @@ import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 import { refreshingValue } from "../util/refreshingValue.js";
 import { activeAuthorVisibility } from "../queries/postVisibility.js";
-import { emojiColumns, emojiView, suggestableEmoji, type EmojiRow } from "./emoji.js";
+import { emojiColumns, emojiView, listedEmoji, suggestableEmoji, type EmojiRow } from "./emoji.js";
 
 /** lexicon の maxLength と同じ。 */
 export const EMOJI_EXPLANATION_QUERY_LIMIT = 50;
@@ -206,7 +206,7 @@ export function rankEmojiUsage(usage: readonly EmojiUsage[], exclude: ReadonlySe
     .map((item) => item.uri);
 }
 
-/** 並べた候補を前から見て、いま出せる（allow・全体非表示でない）絵文字を limit 件まで選ぶ。 */
+/** 並べた候補を前から見て、いま出せる（allow・全体非表示でない・作者が直近に活動している）絵文字を limit 件まで選ぶ。 */
 async function pickPopular(ranked: readonly string[], limit: number): Promise<string[]> {
   const chosen: string[] = [];
   for (let i = 0; i < ranked.length && chosen.length < limit; i += POPULAR_VISIBILITY_BATCH) {
@@ -214,7 +214,7 @@ async function pickPopular(ranked: readonly string[], limit: number): Promise<st
     const rows = await db
       .select({ uri: nagiEmojis.uri })
       .from(nagiEmojis)
-      .where(and(inArray(nagiEmojis.uri, batch), suggestableEmoji));
+      .where(and(inArray(nagiEmojis.uri, batch), listedEmoji));
     const visible = new Set(rows.map((row) => row.uri));
     chosen.push(...batch.filter((uri) => visible.has(uri)).slice(0, limit - chosen.length));
   }
@@ -228,6 +228,7 @@ async function pickPopular(ranked: readonly string[], limit: number): Promise<st
  * 数えた結果は emojiUsage に持ち、表示のたびには数えない（数え直しは10分ごと）。
  * 新着は、新しい順に多めに取って解説のある絵文字を先に選び、新しい順に並べる。
  * 両方に入る絵文字は新着にだけ出す。判定が allow の絵文字だけを返す（API-17・API-19）。
+ * 作者が直近に活動していない絵文字は、新着にもよく使われているにも出さない（listedEmoji、#426）。
  * ミュートは本人の設定なので、認証なしで呼ぶこの API では除かず、クライアントが除く（PROFILE-05）。
  */
 export async function getEmojiGuide(
@@ -238,7 +239,7 @@ export async function getEmojiGuide(
     db
       .select(guideColumns)
       .from(nagiEmojis)
-      .where(suggestableEmoji)
+      .where(listedEmoji)
       .orderBy(desc(registeredAt), desc(nagiEmojis.uri))
       .limit(limits.recent * RECENT_CANDIDATE_FACTOR),
     emojiUsage.get(now),
@@ -253,7 +254,7 @@ export async function getEmojiGuide(
 
   const chosen = await pickPopular(rankEmojiUsage(usage, picked), limits.popular);
   const popularRows: GuideRow[] = chosen.length
-    ? await db.select(guideColumns).from(nagiEmojis).where(and(inArray(nagiEmojis.uri, chosen), suggestableEmoji))
+    ? await db.select(guideColumns).from(nagiEmojis).where(and(inArray(nagiEmojis.uri, chosen), listedEmoji))
     : [];
   return { recent, popular: shuffle(popularRows.flatMap(guideItem)) };
 }
