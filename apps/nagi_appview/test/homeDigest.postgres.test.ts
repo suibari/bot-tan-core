@@ -184,6 +184,23 @@ test("止めたら要約を消して作らない。対象の一覧からも外�
   assert.ok(!(await store.listHomeDigestViewers()).includes(ME));
 });
 
+test("ホームで見る人がいなければ作らない。作った後に全員外したら出さない", { skip }, async () => {
+  // 全員外した後でも、自分と botたんの投稿はホームに出る。どちらも要約の材料にはしない。
+  await insertPost(FRIENDS[0], minutesAgo(300));
+  await store.runHomeDigestForViewer(ME, NOW);
+  assert.ok((await store.getHomeDigestView(ME)).digest);
+
+  await client`delete from nagi.private_list_members where owner_did = ${ME}`;
+  assert.deepEqual(await store.getHomeDigestView(ME), {});
+  assert.ok(!(await store.listHomeDigestViewers()).includes(ME));
+
+  await client`delete from nagi.home_digests where viewer_did = ${ME}`;
+  await insertPost(ME, minutesAgo(200));
+  await insertPost("did:plc:testbot", minutesAgo(200));
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "waiting");
+  assert.equal(await store.getOpenHomeDigest(ME), undefined);
+});
+
 test("全データ削除で要約と位置を消す", { skip }, async () => {
   await insertPost(FRIENDS[0], minutesAgo(300));
   await store.runHomeDigestForViewer(ME, NOW);
