@@ -215,6 +215,12 @@ export async function suggestAssistEmoji(viewerDid: string, text: string): Promi
     limit: ASSIST_CANDIDATES,
   });
   if (!candidates.length) return undefined;
+  return (await withoutMuted(viewerDid, candidates))[0];
+}
+
+/** 本人がミュートした絵文字と、ミュートした相手の絵文字を外す（並びは保つ）。 */
+async function withoutMuted(viewerDid: string, candidates: EmojiSuggestion[]): Promise<EmojiSuggestion[]> {
+  if (!candidates.length) return [];
   const muted = await db
     .select({ subject: nagiMutes.subject })
     .from(nagiMutes)
@@ -226,7 +232,46 @@ export async function suggestAssistEmoji(viewerDid: string, text: string): Promi
       ),
     );
   const hidden = new Set(muted.map((row) => row.subject));
-  return candidates.find(({ emoji }) => !hidden.has(emoji.uri) && !hidden.has(emoji.did));
+  return candidates.filter(({ emoji }) => !hidden.has(emoji.uri) && !hidden.has(emoji.did));
+}
+
+/** ひとりごとの飾りに渡す候補の数。モデルが読む説明の量でもある。 */
+export const MONOLOGUE_EMOJI_CANDIDATES = 10;
+/** 解説の無い絵文字とミュートで外れる分を見込んで読む件数。 */
+const MONOLOGUE_EMOJI_READ = 20;
+
+export type MonologueEmojiCandidate = {
+  /** ":name:"。 */
+  name: string;
+  /** 同名の別絵文字ではなく、この絵文字に解決させるための URI（preferredUri）。 */
+  uri: string;
+  explanation: { ja: string; en: string };
+};
+
+/**
+ * botたんの短文のひとりごとに入れるカスタム絵文字の候補（#433）。nagi_bot_server が
+ * `/internal/emoji/suggest` で呼ぶ。
+ *
+ * - 候補は一覧に並べてよい絵文字（listedEmoji: allow・成人向けでない・運営の全体非表示でない・
+ *   作者が直近に活動している）で、文章用のしきい値（emojiTextDistMax）の内側のものだけ。
+ * - 解説（短い版、日英）が無い絵文字は外す。モデルが意味を取り違えるため。
+ * - botたん（NAGI_BOT_DID）がミュートした絵文字・作者は外す。
+ * - 本文は埋め込み1回にだけ使い、保存もログ出力もしない。埋め込みが取れなければ空を返す
+ *   （ひとりごとは絵文字なしで出る）。
+ */
+export async function suggestBotMonologueEmojis(text: string): Promise<MonologueEmojiCandidate[]> {
+  const query = postQueryText(text);
+  if (!query) return [];
+  const embedding = await embedSearchQuery(query, { target: "emojis" }).catch(() => null);
+  if (!embedding) return [];
+  const candidates = await suggestCustomEmojis(embedding, MONOLOGUE_EMOJI_READ);
+  const explained = candidates.filter((candidate) => candidate.explanation);
+  const visible = await withoutMuted(config.botDid, explained);
+  return visible.slice(0, MONOLOGUE_EMOJI_CANDIDATES).map(({ emoji, explanation }) => ({
+    name: emoji.name,
+    uri: emoji.uri,
+    explanation: explanation!,
+  }));
 }
 
 // 枠はプロセスごとのメモリで数えるので、並べた API の本数で割る（#274）。

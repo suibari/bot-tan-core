@@ -33,6 +33,10 @@ import { dispatchPush } from "../services/pushDispatch.js";
 import { createBusinessCardCandidateNotification } from "../services/businessCard.js";
 import { resolveEmojiAliases } from "../services/emoji.js";
 import {
+  EMOJI_SUGGEST_MAX_GRAPHEMES,
+  suggestBotMonologueEmojis,
+} from "../services/emojiSuggest.js";
+import {
   isNagiPostUri,
   normalizeSeedEntries,
   seedAuthoredTranslations,
@@ -71,6 +75,23 @@ internal.post("/emoji/resolve-aliases", async (req, res, next) => {
       return;
     }
     res.status(200).json({ aliases: await resolveEmojiAliases(aliases) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/**
+ * botたんのひとりごとに入れるカスタム絵文字の候補（#433）。本文は埋め込みにだけ使い、
+ * 保存もログ出力もしない（失敗時のエラーにも本文を含めない）。
+ */
+internal.post("/emoji/suggest", async (req, res, next) => {
+  try {
+    const text = req.body?.text;
+    if (typeof text !== "string" || !text.trim() || text.length > EMOJI_SUGGEST_MAX_GRAPHEMES) {
+      res.status(400).json({ error: "text must be a non-empty string" });
+      return;
+    }
+    res.status(200).json({ emojis: await suggestBotMonologueEmojis(text) });
   } catch (e) {
     next(e);
   }

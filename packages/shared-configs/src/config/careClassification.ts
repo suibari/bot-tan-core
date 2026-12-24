@@ -84,6 +84,7 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
   NAGI_CHRONICLE_NEWS: exempt("世の中の出来事の選出"),
   NAGI_POST_MOOD: exempt("気分の採点"),
   NAGI_AUTO_REACTION: exempt("絵文字の選択"),
+  NAGI_MONOLOGUE_EMOJI: exempt("botたん自身のひとりごとへの絵文字の差し込み。本文は変えない"),
   NAGI_EMOJI_CAPTION: exempt("絵文字の読み取り"),
   NAGI_EMOJI_EXPLAIN: exempt("絵文字の解説。利用者の投稿を材料にしない"),
   NEWS_POSITIVE_GATE: exempt("ニュースの判定"),

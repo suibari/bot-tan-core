@@ -34,6 +34,24 @@ function preferredUris(sourceFacets: NagiPost["facets"] | undefined) {
   return found;
 }
 
+/**
+ * 生成側が選んだ絵文字（名前と URI）を、preferredUris が読む形の facet にする。
+ * 解決の優先候補として渡すだけで、レコードには入らない（ひとりごとの絵文字、#433）。
+ */
+export function preferredEmojiSourceFacets(
+  emojis: ReadonlyArray<{ name: string; uri: string }>,
+): NonNullable<NagiPost["facets"]> {
+  return emojis.map(
+    ({ name, uri }) =>
+      ({
+        index: { byteStart: 0, byteEnd: 0 },
+        features: [
+          { $type: "com.suibari.nagi.richtext#bluemoji", name, ref: { uri } },
+        ],
+      }) as unknown as NagiFacet,
+  );
+}
+
 /** 本文に実在するエイリアスだけを重複なく集め、返信元の参照URIを優先候補にする。 */
 export function collectBluemojiAliasRequests(
   text: string,

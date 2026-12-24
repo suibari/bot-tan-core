@@ -1,3 +1,4 @@
+import type { MonologueEmojiCandidate } from "@bsky-affirmative-bot/bot-brain";
 import type { EmojiView, NagiPost } from "@bsky-affirmative-bot/nagi-lexicon";
 import { loopbackUrlFromPort } from "@bsky-affirmative-bot/shared-configs";
 
@@ -106,6 +107,19 @@ export async function resolveBluemojiAliases(
     aliases: Array<{ name: string; emoji?: EmojiView }>;
   }>("/internal/emoji/resolve-aliases", { aliases });
   return result.aliases;
+}
+
+/**
+ * botたんのひとりごとに入れるカスタム絵文字の候補（#433）。AppView は本文を保存もログ出力もしない。
+ */
+export async function suggestMonologueEmojis(
+  text: string,
+): Promise<MonologueEmojiCandidate[]> {
+  const result = await postInternalJson<{ emojis: MonologueEmojiCandidate[] }>(
+    "/internal/emoji/suggest",
+    { text },
+  );
+  return Array.isArray(result?.emojis) ? result.emojis : [];
 }
 
 /**
