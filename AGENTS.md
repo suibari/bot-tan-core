@@ -289,6 +289,16 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 - 移した人からの ON は 409、OFF は受け付けて `pending_feature_offs` に残し、space に新しい記録が入るまで止めた状態を優先する。
 - 名刺の候補・解析結果などサーバーが作るものは space へ移さない。
 
+## ホームの要約（仮称。#423）
+
+**ホームの要約の材料と表示は、ホームTLと同じ可視性（`timelineQuery`）を通すこと**（[docs/home-digest.md](docs/home-digest.md)）。
+材料は `selectHomeDigestCandidates`、表示は `hydrateHomeDigestPosts`（`queries/timeline.ts`）。条件をコピーして別に持たない。
+
+- 上限は最大5個・別枠は最大2個（2026-12-24 オーナー決定、`HOME_DIGEST_LIMITS`）。リアクション数を材料にしない。
+- 作者が解析を止めていた期間の投稿は材料にしない。いま止めている作者の画像はモデルに見せない。
+- 重い開示のグループは本文を返さない。Push の文面に投稿の中身・名前・件数を載せない。
+- 機能名は仮称。名前が決まるまで、Lexicon の ID を増やすときは `homeDigest` にそろえる。
+
 ## 名刺の公開（#406）
 
 **名刺（`nagi.actor_analyses`）を変えるのは、本人が候補を「これにする」で選んだときだけ。**

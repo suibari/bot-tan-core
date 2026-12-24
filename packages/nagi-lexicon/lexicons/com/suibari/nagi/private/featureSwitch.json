@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "botたんの自動機能の ON/OFF を1スイッチ1レコードで持つ。rkey はスイッチの名前（getPreferences#featureSwitches のキーのうち activityAnalysis 以外。drawingGift・postAssist・autoReaction・radio・spacesBadge・videoSelection・businessCard）。レコードが無いスイッチは ON。updatedAt は端末間の後勝ちと、AppView が同期の失敗中に受け付けた OFF との突き合わせに使う。",
+      "description": "botたんの自動機能の ON/OFF を1スイッチ1レコードで持つ。rkey はスイッチの名前（getPreferences#featureSwitches のキーのうち activityAnalysis 以外。drawingGift・postAssist・autoReaction・radio・spacesBadge・videoSelection・businessCard・homeDigest）。レコードが無いスイッチは ON。updatedAt は端末間の後勝ちと、AppView が同期の失敗中に受け付けた OFF との突き合わせに使う。",
       "key": "any",
       "record": {
         "type": "object",

@@ -7,6 +7,7 @@ import {
   nagiPostScores,
   nagiPosts,
   nagiProfiles,
+  outsideActivityAnalysisPauses,
 } from "@bsky-affirmative-bot/database";
 import {
   NAGI,
@@ -1015,6 +1016,47 @@ export async function getTimeline(opts: GetTimelineOptions) {
         : undefined,
     hasMore: rows.length > opts.limit,
   };
+}
+
+/**
+ * ホームの要約（仮称。#423）の材料。ホームTLとまったく同じ可視性（こっそり・ミュート・運営の非表示・
+ * 停止中の作者・成人向け）で、範囲 (after, until] の投稿（ミリ秒単位）を古い順に返す。本人と botたんの投稿、
+ * 作者がアクティビティ解析を止めていた期間の投稿は外す。
+ * 会話の代表選出はかけない（要約側で人 × 話題にまとめ直すため）。
+ */
+export async function selectHomeDigestCandidates(opts: {
+  viewerDid: string;
+  after: Date;
+  until: Date;
+  limit: number;
+}): Promise<PostRow[]> {
+  const query = await timelineQuery({ viewerDid: opts.viewerDid, homeDid: opts.viewerDid });
+  return query.select(
+    [
+      // 範囲はミリ秒で切る。indexed_at はマイクロ秒まで持つが、範囲の端として保存・返却する時刻は
+      // ミリ秒（Date）なので、同じミリ秒の行を「端と同じ時刻」として扱わないと、端の行が次の範囲にも入る。
+      gte(nagiPosts.indexedAt, new Date(opts.after.getTime() + 1)),
+      lt(nagiPosts.indexedAt, new Date(opts.until.getTime() + 1)),
+      ne(nagiPosts.did, opts.viewerDid),
+      ne(nagiPosts.did, config.botDid),
+      // 作者がアクティビティ解析を止めていた期間の投稿は、要約の材料にしない（#407）。TL には出る。
+      outsideActivityAnalysisPauses(nagiPosts.did, nagiPosts.recordCreatedAt),
+    ],
+    [asc(nagiPosts.indexedAt), asc(nagiPosts.uri)],
+    opts.limit,
+  );
+}
+
+/**
+ * 保存済みの要約に載った投稿のうち、いまも閲覧者のホームで見えるものを FeedItem にして返す。
+ * 要約を作った後に消された・こっそりにされた・リストから外れた・ミュートした投稿を、表示のたびに落とす。
+ */
+export async function hydrateHomeDigestPosts(viewerDid: string, uris: string[]): Promise<Map<string, FeedItem>> {
+  if (!uris.length) return new Map();
+  const query = await timelineQuery({ viewerDid, homeDid: viewerDid });
+  const rows = await query.select([inArray(nagiPosts.uri, uris)], [asc(nagiPosts.indexedAt)], uris.length);
+  const items = await query.render(rows).items;
+  return new Map(items.map((item) => [item.uri, item]));
 }
 
 /** 位置トークン（`since`）の上限。cursor と同じ形なので長さはここまでで足りる。 */

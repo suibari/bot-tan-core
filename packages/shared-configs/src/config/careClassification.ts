@@ -85,6 +85,7 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
   NAGI_POST_MOOD: exempt("気分の採点"),
   NAGI_AUTO_REACTION: exempt("絵文字の選択"),
   NAGI_EMOJI_CAPTION: exempt("絵文字の読み取り"),
+  NAGI_HOME_DIGEST_IMAGE: exempt("画像の種類の判定。答えは種類だけで文章を書かない"),
   NAGI_EMOJI_EXPLAIN: exempt("絵文字の解説。利用者の投稿を材料にしない"),
   NEWS_POSITIVE_GATE: exempt("ニュースの判定"),
   NEWS_POSITIVE_COMMENT: exempt("ニュースへのコメント。利用者の投稿を材料にしない"),

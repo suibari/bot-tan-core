@@ -113,6 +113,9 @@ export const NAGI = {
   getRadioTrack: "com.suibari.nagi.getRadioTrack",
   getRadioHistory: "com.suibari.nagi.getRadioHistory",
   markRadioSeen: "com.suibari.nagi.markRadioSeen",
+  /** ホームの要約（仮称。#423）。本人だけが読む。 */
+  getHomeDigest: "com.suibari.nagi.getHomeDigest",
+  ackHomeDigest: "com.suibari.nagi.ackHomeDigest",
   /** アドベントカレンダー（12/1〜25）。公開済みのカードだけを返す。未認証でも読める。 */
   getAdventCalendar: "com.suibari.nagi.getAdventCalendar",
   getAdventPresent: "com.suibari.nagi.getAdventPresent",

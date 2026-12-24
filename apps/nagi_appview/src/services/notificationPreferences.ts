@@ -139,8 +139,8 @@ export function notificationListFilter(
   for (const category of NOTIFICATION_PREFERENCE_CATEGORIES) {
     // Bluesky の通知は Nagi の通知欄に行を持たない。
     if (isBlueskyCategory(category)) continue;
-    // お知らせも行を持たない。種別の enum に無い値なので、条件に入れると問い合わせごと失敗する。
-    if (category === "announcement") continue;
+    // お知らせとホームの要約も行を持たない。種別の enum に無い値なので、条件に入れると問い合わせごと失敗する。
+    if (category === "announcement" || category === "homeDigest") continue;
     if (preferenceFor(preferences, category).list) continue;
     if (category === "botInteraction") {
       hidden.push(

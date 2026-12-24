@@ -125,6 +125,7 @@ const EXPECTED: Record<AiFeatureKey, [model: string, tier: "flex" | "standard" |
   NAGI_POST_MOOD: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],
   NAGI_AUTO_REACTION: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],
   NAGI_EMOJI_CAPTION: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],
+  NAGI_HOME_DIGEST_IMAGE: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],
   NAGI_EMOJI_EXPLAIN: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],
   NAGI_WELCOME: [DEFAULT_OLLAMA_TEXT_MODEL, undefined],
   // ニュース

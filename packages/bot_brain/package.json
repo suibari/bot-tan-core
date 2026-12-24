@@ -40,6 +40,11 @@
       "import": "./dist/ai/captionEmoji.js",
       "default": "./dist/ai/captionEmoji.js"
     },
+    "./home-digest": {
+      "types": "./dist/ai/homeDigestSignals.d.ts",
+      "import": "./dist/ai/homeDigestSignals.js",
+      "default": "./dist/ai/homeDigestSignals.js"
+    },
     "./emoji-explain": {
       "types": "./dist/ai/explainEmoji.d.ts",
       "import": "./dist/ai/explainEmoji.js",

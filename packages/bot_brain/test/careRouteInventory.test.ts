@@ -125,6 +125,7 @@ const INTERNAL: Record<string, string[]> = {
   "packages/bot_brain/src/ai/fortuneLuckyWorks.ts": ["BSKY_FORTUNE"],
   "packages/bot_brain/src/ai/generationClient.ts": [],
   "packages/bot_brain/src/ai/grounding.ts": ["BIORHYTHM_SEASONAL_WORKS", "BSKY_AFFIRMATIVE_REPLY", "BSKY_CONVERSATION", "BSKY_WHIMSICAL_REPLY", "GROUNDING_RESEARCH", "NEWS_POSITIVE_COMMENT"],
+  "packages/bot_brain/src/ai/homeDigestSignals.ts": ["NAGI_HOME_DIGEST_IMAGE"],
   "packages/bot_brain/src/ai/imagePreprocess.ts": [],
   "packages/bot_brain/src/ai/inspectImage.ts": ["BSKY_IMAGE_INSPECT"],
   "packages/bot_brain/src/ai/judgeDrawing.ts": ["BSKY_DRAWING_REQUEST", "NAGI_DRAWING_GIFT"],

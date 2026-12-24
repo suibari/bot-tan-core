@@ -24,7 +24,7 @@
             },
             "featureSwitches": {
               "type": "object",
-              "required": ["activityAnalysis", "drawingGift", "postAssist", "autoReaction", "radio", "spacesBadge", "videoSelection", "businessCard"],
+              "required": ["activityAnalysis", "drawingGift", "postAssist", "autoReaction", "radio", "spacesBadge", "videoSelection", "businessCard", "homeDigest"],
               "properties": {
                 "activityAnalysis": { "type": "boolean" },
                 "drawingGift": { "type": "boolean" },
@@ -33,9 +33,10 @@
                 "radio": { "type": "boolean" },
                 "spacesBadge": { "type": "boolean" },
                 "videoSelection": { "type": "boolean" },
-                "businessCard": { "type": "boolean" }
+                "businessCard": { "type": "boolean" },
+                "homeDigest": { "type": "boolean" }
               },
-              "description": "botたんの機能の ON/OFF（すべてのキーを返す）。activityAnalysis はアクティビティ解析（日記・感情グラフ・自分年表・ふりかえり・関心テーマ）。drawingGift はプレゼントお絵描き、postAssist はおたすけ（絵文字の候補を含む）、autoReaction は最初の1件のリアクション、radio はラジオ、spacesBadge は Space の開催中の印、videoSelection は夜の動画の紹介候補（Bluesky の投稿にも効く）、businessCard は名刺（止めると候補を作らず、今の名刺も出さない。再開しても前の名刺は戻らない）。旧 AppView は返さない（すべて ON として扱う）。"
+              "description": "botたんの機能の ON/OFF（すべてのキーを返す）。activityAnalysis はアクティビティ解析（日記・感情グラフ・自分年表・ふりかえり・関心テーマ）。drawingGift はプレゼントお絵描き、postAssist はおたすけ（絵文字の候補を含む）、autoReaction は最初の1件のリアクション、radio はラジオ、spacesBadge は Space の開催中の印、videoSelection は夜の動画の紹介候補（Bluesky の投稿にも効く）、businessCard は名刺（止めると候補を作らず、今の名刺も出さない。再開しても前の名刺は戻らない）、homeDigest はホームの要約（仮称。止めると今の要約も消し、Push も止まる）。旧 AppView は返さない（すべて ON として扱う）。"
             },
             "businessCardCandidate": {
               "type": "ref",
@@ -258,7 +259,7 @@
     },
     "notificationPreferences": {
       "type": "object",
-      "description": "通知の種別ごとの設定。Bluesky の app.bsky.notification.defs#preferences に倣う。省略したカテゴリは list / push とも true。botInteraction は botたんからの返信・メンション・リアクション（その3種別では人からのものと分けて扱う）。seasonal は季節の特別なお知らせ（アドベントカレンダーなど期間限定の催し）。announcement は Nagiからのお知らせの Push で、list は使わない。bluesky で始まるカテゴリは Bluesky の通知の Push で、省略時は list / push とも false。list は使わない。",
+      "description": "通知の種別ごとの設定。Bluesky の app.bsky.notification.defs#preferences に倣う。省略したカテゴリは list / push とも true。botInteraction は botたんからの返信・メンション・リアクション（その3種別では人からのものと分けて扱う）。seasonal は季節の特別なお知らせ（アドベントカレンダーなど期間限定の催し）。announcement は Nagiからのお知らせの Push で、list は使わない。homeDigest はホームの要約（仮称）ができたときの Push（1日1回まで・深夜は朝へ回す・文面に投稿の内容を含めない）で、list は使わない。bluesky で始まるカテゴリは Bluesky の通知の Push で、省略時は list / push とも false。list は使わない。",
       "properties": {
         "reply": { "type": "ref", "ref": "#notificationPreference" },
         "mention": { "type": "ref", "ref": "#notificationPreference" },
@@ -271,6 +272,7 @@
         "gift": { "type": "ref", "ref": "#notificationPreference" },
         "seasonal": { "type": "ref", "ref": "#notificationPreference" },
         "announcement": { "type": "ref", "ref": "#notificationPreference" },
+        "homeDigest": { "type": "ref", "ref": "#notificationPreference" },
         "blueskyReply": { "type": "ref", "ref": "#notificationPreference" },
         "blueskyMention": { "type": "ref", "ref": "#notificationPreference" },
         "blueskyQuote": { "type": "ref", "ref": "#notificationPreference" },

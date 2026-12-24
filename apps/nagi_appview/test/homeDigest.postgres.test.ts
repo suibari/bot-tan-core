@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { after, beforeEach, test } from "node:test";
+
+// 使い捨ての DB 専用（drizzle:push 済みの雛形から作る DB）。アプリの DB に対してフィクスチャを流さない。
+// ホームの要約（仮称。#423）を、Drizzle と postgres.js の実ドライバを通して確かめる
+// （日時を raw SQL へ直に埋めると、ここで ERR_INVALID_ARG_TYPE になる。AGENTS.md）。
+const testUrl = process.env.NAGI_HOME_DIGEST_TEST_DATABASE_URL;
+if (testUrl) {
+  assert.equal(new URL(testUrl).pathname, "/nagi_home_digest_test");
+  process.env.DATABASE_URL = testUrl;
+} else {
+  process.env.DATABASE_URL = "postgres://user:pass@localhost:5432/nagi_home_digest_test";
+}
+process.env.NAGI_BOT_DID = "did:plc:testbot";
+delete process.env.OLLAMA_BASE_URL;
+const database = await import("@bsky-affirmative-bot/database");
+const { client, setActivityAnalysisEnabled } = database;
+const store = await import("../src/services/homeDigest/store.js");
+const { writeBotFeatureSwitch } = await import("../src/services/featureSwitches.js");
+const { ApiError } = await import("../src/middleware/errors.js");
+
+const skip = testUrl ? false : "NAGI_HOME_DIGEST_TEST_DATABASE_URL が未設定";
+const ME = "did:plc:me";
+const FRIENDS = ["did:plc:a", "did:plc:b", "did:plc:c", "did:plc:d", "did:plc:e", "did:plc:f", "did:plc:g"];
+const OUTSIDER = "did:plc:outsider";
+const TABLES = `nagi.actors, nagi.posts, nagi.registrations, nagi.private_list_members, nagi.home_digests,
+  nagi.home_digest_states, nagi.activity_analysis_pauses, nagi.reactions, affirmative_bot.feature_opt_outs`;
+
+// 投稿の言語などが無い人のタイムゾーンは UTC に倒れる（guessDiaryTimezone）。UTC 12:00 は Push を送ってよい時刻。
+const NOW = new Date("2026-12-24T12:00:00Z");
+const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000);
+
+let seq = 0;
+async function insertPost(
+  did: string,
+  at: Date,
+  extra: { text?: string; replyParentUri?: string; kossori?: boolean; uri?: string } = {},
+): Promise<string> {
+  seq += 1;
+  const uri = extra.uri ?? `at://${did}/com.suibari.nagi.post/p${seq}`;
+  await client`
+    insert into nagi.posts (uri, cid, rkey, did, text, reply_root_uri, reply_parent_uri, kossori, record_created_at, indexed_at)
+    values (${uri}, ${`cid${seq}`}, ${`p${seq}`}, ${did}, ${extra.text ?? "ふつうの投稿"},
+      ${extra.replyParentUri ?? null}, ${extra.replyParentUri ?? null}, ${extra.kossori ?? false},
+      ${at.toISOString()}::timestamptz, ${at.toISOString()}::timestamptz)`;
+  return uri;
+}
+
+beforeEach(async () => {
+  if (skip) return;
+  await client.unsafe(`truncate ${TABLES}`);
+  await client`insert into nagi.registrations (did, terms_version) values (${ME}, 'test')`;
+  await client`insert into nagi.actors (did, handle, pds_url) values (${ME}, 'me.test', 'https://pds.test')`;
+  for (const did of FRIENDS)
+    await client`insert into nagi.private_list_members (owner_did, member_did) values (${ME}, ${did})`;
+});
+
+after(async () => {
+  await client.end({ timeout: 1 });
+});
+
+test("最大5個・別枠は最大2個で作り、ホームの外とこっそりは載せない", { skip }, async () => {
+  const mine = await insertPost(ME, minutesAgo(600));
+  // 本人宛ての返信が3件（別枠の候補が上限より多い）。
+  for (const did of FRIENDS.slice(0, 3)) await insertPost(did, minutesAgo(300), { replyParentUri: mine });
+  for (const did of FRIENDS.slice(3)) await insertPost(did, minutesAgo(200));
+  await insertPost(FRIENDS[0], minutesAgo(100), { kossori: true, text: "こっそり" });
+  await insertPost(OUTSIDER, minutesAgo(100));
+
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "created");
+  const view = await store.getHomeDigestView(ME);
+  const items = view.digest!.items;
+  assert.equal(items.length, 5);
+  assert.equal(items.filter((item) => item.section !== "main").length, 2);
+  assert.deepEqual(items.slice(0, 2).map((item) => item.section), ["toViewer", "toViewer"]);
+  const authors = items.map((item) => item.post!.author.did);
+  assert.ok(!authors.includes(OUTSIDER));
+  assert.ok(items.every((item) => item.post!.text !== "こっそり"));
+  // 初回は1日1回の Push の記録が入る（VAPID が無いので実際には送らない）。
+  const [state] = await client`select last_push_date from nagi.home_digest_states where viewer_did = ${ME}`;
+  assert.equal(state.last_push_date, "2026-12-24");
+});
+
+test("Push は 1:00〜6:59 に送らず7時以降に回し、1日1回まで", { skip }, async () => {
+  await insertPost(FRIENDS[0], new Date("2026-12-24T01:00:00Z"));
+  const night = new Date("2026-12-24T04:30:00Z");
+  assert.equal(await store.runHomeDigestForViewer(ME, night), "created");
+  assert.equal((await store.getOpenHomeDigest(ME))!.pushedAt, null);
+  const morning = new Date("2026-12-24T07:05:00Z");
+  await store.runHomeDigestForViewer(ME, morning);
+  assert.equal((await store.getOpenHomeDigest(ME))!.pushedAt?.toISOString(), morning.toISOString());
+  // 同じ日に「わかった」→ 次の要約ができても、Push は送らない（送ったことにだけする）。
+  const digest = (await store.getHomeDigestView(ME)).digest!;
+  await store.ackHomeDigest(ME, { digestId: digest.digestId, coveredUntil: digest.coveredUntil }, morning);
+  for (let i = 0; i < 10; i++) await insertPost(FRIENDS[1], new Date("2026-12-24T08:00:00Z"));
+  const noon = new Date("2026-12-24T12:00:00Z");
+  assert.equal(await store.runHomeDigestForViewer(ME, noon), "created");
+  const [state] = await client`select last_push_date from nagi.home_digest_states where viewer_did = ${ME}`;
+  assert.equal(state.last_push_date, "2026-12-24");
+  assert.ok((await store.getOpenHomeDigest(ME))!.pushedAt);
+});
+
+test("条件を満たすまでは作らない（3時間未満で未読10件未満）", { skip }, async () => {
+  await client`insert into nagi.home_digest_states (viewer_did, acked_until, acked_at)
+    values (${ME}, ${minutesAgo(60).toISOString()}::timestamptz, ${minutesAgo(60).toISOString()}::timestamptz)`;
+  await insertPost(FRIENDS[0], minutesAgo(30));
+  // 「わかった」より前の投稿は数えない。
+  await insertPost(FRIENDS[1], minutesAgo(120));
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "waiting");
+  assert.equal(await store.runHomeDigestForViewer(ME, new Date(NOW.getTime() + 2 * 3_600_000)), "created");
+  const view = await store.getHomeDigestView(ME);
+  assert.deepEqual(view.digest!.items.map((item) => item.post!.author.did), [FRIENDS[0]]);
+});
+
+test("「わかった」は表示した版のときだけ受け付け、作り直されていたら 409", { skip }, async () => {
+  await insertPost(FRIENDS[0], minutesAgo(300));
+  await store.runHomeDigestForViewer(ME, NOW);
+  const shown = (await store.getHomeDigestView(ME)).digest!;
+  // 30分後に新しい投稿が入って作り直される。
+  await insertPost(FRIENDS[1], new Date(NOW.getTime() + 10 * 60_000));
+  const later = new Date(NOW.getTime() + 31 * 60_000);
+  assert.equal(await store.runHomeDigestForViewer(ME, later), "updated");
+  await assert.rejects(
+    store.ackHomeDigest(ME, { digestId: shown.digestId, coveredUntil: shown.coveredUntil }, later),
+    (error: unknown) => error instanceof ApiError && error.status === 409,
+  );
+  const current = (await store.getHomeDigestView(ME)).digest!;
+  assert.equal(current.digestId, shown.digestId);
+  await store.ackHomeDigest(ME, { digestId: current.digestId, coveredUntil: current.coveredUntil }, later);
+  assert.deepEqual(await store.getHomeDigestView(ME), {});
+  const [state] = await client`select acked_until from nagi.home_digest_states where viewer_did = ${ME}`;
+  assert.equal(new Date(state.acked_until).toISOString(), current.coveredUntil);
+  // 「わかった」の後、範囲の端の投稿が次の要約に入り直さない。
+  assert.equal(await store.runHomeDigestForViewer(ME, new Date(later.getTime() + 4 * 3_600_000)), "waiting");
+});
+
+test("要約の後に消された投稿は表示で落ち、全部消えたら要約ごと出さない", { skip }, async () => {
+  const uri = await insertPost(FRIENDS[0], minutesAgo(300));
+  await store.runHomeDigestForViewer(ME, NOW);
+  assert.equal((await store.getHomeDigestView(ME)).digest!.items.length, 1);
+  await client`update nagi.posts set deleted_at = now() where uri = ${uri}`;
+  assert.deepEqual(await store.getHomeDigestView(ME), {});
+});
+
+test("重い開示を含むグループは本文を返さない", { skip }, async () => {
+  await insertPost(FRIENDS[0], minutesAgo(300), { text: "もう死にたい" });
+  await store.runHomeDigestForViewer(ME, NOW);
+  const [item] = (await store.getHomeDigestView(ME)).digest!.items;
+  assert.equal(item.heavy, true);
+  assert.equal(item.post, undefined);
+  assert.equal(item.author!.did, FRIENDS[0]);
+});
+
+test("作者が解析を止めていた期間の投稿は材料にしない", { skip }, async () => {
+  await setActivityAnalysisEnabled(FRIENDS[0], false, minutesAgo(400));
+  await insertPost(FRIENDS[0], minutesAgo(300));
+  await insertPost(FRIENDS[1], minutesAgo(300));
+  await store.runHomeDigestForViewer(ME, NOW);
+  const items = (await store.getHomeDigestView(ME)).digest!.items;
+  assert.deepEqual(items.map((item) => item.post!.author.did), [FRIENDS[1]]);
+});
+
+test("止めたら要約を消して作らない。対象の一覧からも外れる", { skip }, async () => {
+  await insertPost(FRIENDS[0], minutesAgo(300));
+  await store.runHomeDigestForViewer(ME, NOW);
+  assert.ok(await store.getOpenHomeDigest(ME));
+  assert.ok((await store.listHomeDigestViewers()).includes(ME));
+  assert.equal(await writeBotFeatureSwitch(ME, "homeDigest", false, NOW), true);
+  assert.equal(await store.getOpenHomeDigest(ME), undefined);
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "disabled");
+  assert.ok(!(await store.listHomeDigestViewers()).includes(ME));
+});
+
+test("全データ削除で要約と位置を消す", { skip }, async () => {
+  await insertPost(FRIENDS[0], minutesAgo(300));
+  await store.runHomeDigestForViewer(ME, NOW);
+  await store.deleteHomeDigestData(ME);
+  const rows = await client`
+    select (select count(*) from nagi.home_digests)::int as digests, (select count(*) from nagi.home_digest_states)::int as states`;
+  assert.deepEqual({ ...rows[0] }, { digests: 0, states: 0 });
+});

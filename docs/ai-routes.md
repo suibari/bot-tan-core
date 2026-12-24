@@ -278,6 +278,7 @@ bsky の全機能は `callbacks.ts` の共通リトライ（初回+2回）に包
 | `NAGI_DRAWING_GIFT` | `ollama-chat` | お絵描きの贈り物: 投稿者の気持ちが大きく動いているかと、贈る絵の場面 |
 | `NAGI_AUTO_REACTION` | `ollama-chat` | botたん が返信・総評と同時に付ける最初の絵文字選び（ローカル固定） |
 | `NAGI_EMOJI_CAPTION` | `ollama-chat` | カスタム絵文字の画像から文字と連想語を読み取る（絵文字の意味検索の材料。ローカル固定） |
+| `NAGI_HOME_DIGEST_IMAGE` | `ollama-chat` | ホームの要約（仮称、#423）で、本文に創作の手がかりがある画像付き投稿の画像の種類を見る（答えは種類だけ。ローカル固定） |
 | `NAGI_EMOJI_EXPLAIN` | `ollama-chat` | カスタム絵文字の解説（botたんのひとこと、日英）。判定が allow の絵文字だけ（ローカル固定、nagi_client #480） |
 | `NAGI_WELCOME` | `ollama-chat` | Nagi への初投稿で、返信のあとへ足すようこそのひと言（名前入り） |
 

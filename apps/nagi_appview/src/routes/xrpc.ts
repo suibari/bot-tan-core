@@ -42,6 +42,7 @@ import {
   startBlueskyMoodImport,
 } from "../services/blueskyMoodImport.js";
 import { getRadioHistory, getRadioTrack, markRadioSeen } from "../queries/radio.js";
+import { ackHomeDigest, getHomeDigestView } from "../services/homeDigest/store.js";
 import { getChronicle } from "../queries/chronicle.js";
 import {
   getAdventCalendar,
@@ -1038,6 +1039,33 @@ xrpc.post(
       res.set("Cache-Control", "private, no-store").json(
         await markRadioSeen(req.viewerDid!, String(req.body?.slotKey ?? "")),
       );
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+// ホームの要約（仮称。#423）。ホームと同じく本人だけが読む。
+xrpc.get(
+  `/${NAGI.getHomeDigest}`,
+  requiredServiceAuth(NAGI.getHomeDigest),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await getHomeDigestView(req.viewerDid!));
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.ackHomeDigest}`,
+  requiredServiceAuth(NAGI.ackHomeDigest),
+  async (req, res, next) => {
+    try {
+      await ackHomeDigest(req.viewerDid!, {
+        digestId: String(req.body?.digestId ?? ""),
+        coveredUntil: String(req.body?.coveredUntil ?? ""),
+      });
+      res.set("Cache-Control", "private, no-store").json({});
     } catch (error) {
       next(error);
     }

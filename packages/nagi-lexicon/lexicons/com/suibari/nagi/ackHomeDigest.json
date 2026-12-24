@@ -1,0 +1,26 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.ackHomeDigest",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "本人がホームの要約（仮称）を見て「わかった」を押した。表示した要約の digestId と coveredUntil を送る。要約がその後に作り直されていたら home_digest_updated（409）を返し、見ていない分を既読にしない。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["digestId", "coveredUntil"],
+          "properties": {
+            "digestId": { "type": "string" },
+            "coveredUntil": { "type": "string", "format": "datetime" }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": { "type": "object", "properties": {} }
+      },
+      "errors": [{ "name": "AuthRequired" }, { "name": "InvalidRequest" }, { "name": "home_digest_updated" }]
+    }
+  }
+}
