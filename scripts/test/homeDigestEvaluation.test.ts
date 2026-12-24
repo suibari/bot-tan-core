@@ -353,3 +353,39 @@ test("実行: 方式 D は LLM を呼ばない", async () => {
   assert.equal(result.llm.calls, 0);
   assert.match(result.lines[0].text, /画像・動画/);
 });
+
+test("ラベルの表: 投稿だけを時刻順に出し、本人の反応の有無・グループ・要約は出さない", async () => {
+  const { renderLabelPage, sheetRows, nagiThreadUrl } = await import("../homeDigest/labelSheet.mts");
+  const late = post("did:a", 5, "あとの投稿");
+  const early = post("did:b", 1, "さきの投稿", { images: 1 });
+  const data = { ...dataset([late, early]), interactions: [{ kind: "reaction" as const, subjectUri: late.uri, subjectDid: "did:a", at: at(6) }] };
+  const rows = sheetRows(data);
+  assert.deepEqual(rows.map((row) => row.uri), [early.uri, late.uri]);
+  assert.deepEqual(rows[0].tags, ["画像1"]);
+  assert.equal(rows[0].author, "ビー");
+  assert.equal(nagiThreadUrl("at://did:plc:x/com.suibari.nagi.post/3abc"), "https://nagi.suibari.com/thread/did%3Aplc%3Ax/3abc");
+  const page = renderLabelPage(data, { source: "owner", createdAt: at(0), labels: {} }, "tok");
+  assert.doesNotMatch(page, /reaction|interacted|coveredUris|groupId/);
+});
+
+test("ラベルの表: 本文を HTML として解釈させない", async () => {
+  const { renderLabelPage } = await import("../homeDigest/labelSheet.mts");
+  const page = renderLabelPage(dataset([post("did:a", 1, "</script><img src=x onerror=alert(1)>")]), { source: "owner", createdAt: at(0), labels: {} }, "tok");
+  assert.equal(page.match(/<\/script>/g)?.length, 1); // ページ自身の閉じタグだけ
+  assert.match(page, /\\u003c\/script>/);
+});
+
+test("ラベルの表: 知らない投稿・ラベルは拒否し、確定は残りがあれば明示したときだけ", async () => {
+  const { applyLabel, completeLabels } = await import("../homeDigest/labelSheet.mts");
+  const a = post("did:a", 1, "x");
+  const b = post("did:b", 2, "y");
+  const data = dataset([a, b]);
+  const empty = { source: "owner" as const, createdAt: at(0), labels: {} };
+  assert.throws(() => applyLabel(empty, data, { uri: "at://did:z/x/y", label: "must" }));
+  assert.throws(() => applyLabel(empty, data, { uri: a.uri, label: "maybe" }));
+  const one = applyLabel(empty, data, { uri: a.uri, label: "must" });
+  assert.deepEqual(one.labels, { [a.uri]: "must" });
+  assert.deepEqual(empty.labels, {});
+  assert.throws(() => completeLabels(one, data, false), /1 件残って/);
+  assert.deepEqual(completeLabels(one, data, true).labels, { [a.uri]: "must", [b.uri]: "either" });
+});

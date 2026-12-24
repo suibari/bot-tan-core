@@ -8,7 +8,8 @@
  *   HOME_DIGEST_DATABASE_URL=... HOME_DIGEST_ALLOWED_VIEWERS=did:plc:... \
  *     pnpm home-digest:evaluate -- extract --viewer=did:plc:... [--days=14]
  *   # 2. ラベル（要約を見る前）。本人が付けるか、実際のリアクション・返信・引用から付ける
- *   pnpm home-digest:evaluate -- label                      # 対話。1=逃したくない 2=見たかった 3=どちらでも
+ *   pnpm home-digest:evaluate -- label --serve              # ブラウザの表で付ける（127.0.0.1:8423）
+ *   pnpm home-digest:evaluate -- label                      # 端末で付ける。1=逃したくない 2=見たかった 3=どちらでも
  *   pnpm home-digest:evaluate -- label --from-interactions  # 本人のラベルが無いときの代わり
  *   # 3. 方式 A / B / C / C+ / D を、3日固定窓と条件窓で回す（Ollama へは1本ずつ）
  *   pnpm home-digest:evaluate -- run [--methods=A,B,C,C+,D] [--kinds=fixed,conditional]
@@ -72,6 +73,7 @@ import {
   windowPostsQuery,
   type Query,
 } from "./homeDigest/extract.mts";
+import { applyLabel, completeLabels, renderLabelPage } from "./homeDigest/labelSheet.mts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -280,6 +282,7 @@ async function label(dir: string) {
   assertStage(state?.stage, "label");
   const data = (await verified(dir, "data", state!.dataSha)) as ExtractedData;
   const draftFile = path.join(dir, "labels.draft.json");
+  if (flag("serve")) return serveLabelSheet(dir, state!, data, draftFile);
   let file: LabelFile;
   if (flag("from-interactions")) {
     if (existsSync(draftFile)) throw new Error("本人のラベルの途中があります。混ぜないため、--from-interactions は使えません。");
@@ -320,16 +323,83 @@ async function label(dir: string) {
     }
     for (const post of data.posts) file.labels[post.uri] ??= "either";
   }
+  await saveLabels(dir, state!, file);
+}
+
+async function saveLabels(dir: string, state: State, file: LabelFile): Promise<string> {
+  // 確定の直前にもう一度段階を確かめる（表を開いたまま別の端末で run された場合に備える）。
+  const current = await loadState(dir);
+  assertStage(current?.stage, "label");
   const text = JSON.stringify(file);
   await writePrivate(path.join(dir, "labels.json"), text);
   await saveState(dir, {
-    ...state!,
+    ...state,
     stage: "labeled",
     labelsSha: sha(text),
-    history: [...state!.history, { stage: "labeled", at: new Date().toISOString() }],
+    history: [...state.history, { stage: "labeled", at: new Date().toISOString() }],
   });
   const counts = Object.values(file.labels).reduce<Record<string, number>>((acc, value) => ({ ...acc, [value]: (acc[value] ?? 0) + 1 }), {});
-  console.log(`[label] source=${file.source} ${JSON.stringify(counts)}`);
+  const summary = `[label] source=${file.source} ${JSON.stringify(counts)}`;
+  console.log(summary);
+  return summary;
+}
+
+/** ブラウザで開くラベル付けの表。127.0.0.1 だけで待ち受け、合言葉の無い書き込みは拒否する。 */
+async function serveLabelSheet(dir: string, state: State, data: ExtractedData, draftFile: string) {
+  const { createServer } = await import("node:http");
+  const { randomBytes, timingSafeEqual } = await import("node:crypto");
+  let file: LabelFile = existsSync(draftFile)
+    ? await readJson<LabelFile>(draftFile)
+    : { source: "owner", createdAt: new Date().toISOString(), labels: {} };
+  if (file.source !== "owner") throw new Error("下書きが本人のラベルではありません。");
+  const token = randomBytes(16).toString("hex");
+  const port = Number(option("port") ?? 8423);
+  const authorized = (url: URL) => {
+    const given = Buffer.from(url.searchParams.get("t") ?? "");
+    const expected = Buffer.from(token);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  };
+  const readBody = async (req: import("node:http").IncomingMessage) => {
+    let raw = "";
+    for await (const chunk of req) {
+      raw += chunk;
+      if (raw.length > 10_000) throw new Error("too large");
+    }
+    return JSON.parse(raw || "{}");
+  };
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", `http://127.0.0.1:${port}`);
+    const send = (status: number, body: string, type = "text/plain; charset=utf-8") => {
+      res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      res.end(body);
+    };
+    try {
+      if (!authorized(url)) return send(403, "合言葉の付いた URL で開いてください。");
+      if (req.method === "GET" && url.pathname === "/")
+        return send(200, renderLabelPage(data, file, token), "text/html; charset=utf-8");
+      if (req.method === "POST" && url.pathname === "/label") {
+        file = applyLabel(file, data, await readBody(req));
+        await writePrivate(draftFile, JSON.stringify(file));
+        return send(200, "ok");
+      }
+      if (req.method === "POST" && url.pathname === "/finish") {
+        const body = await readBody(req);
+        const complete = completeLabels(file, data, body?.remainingAsEither === true);
+        const summary = await saveLabels(dir, state, complete);
+        send(200, `確定しました。このタブは閉じてかまいません。${summary}`);
+        server.close();
+        return;
+      }
+      send(404, "not found");
+    } catch (error) {
+      send(400, (error as Error).message);
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  const done = data.posts.filter((post) => file.labels[post.uri]).length;
+  console.log(`[label] ${done}/${data.posts.length} 件付け済み。ブラウザで次を開いてください（確定するとこのコマンドは終わります）:`);
+  console.log(`  http://127.0.0.1:${port}/?t=${token}`);
+  await new Promise<void>((resolve) => server.on("close", resolve));
 }
 
 // ---------------------------------------------------------------------------
