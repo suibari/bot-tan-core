@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 
 // 使い捨ての DB 専用（drizzle:push 済みの雛形から作る DB）。アプリの DB に対してフィクスチャを流さない。
-// ホームの要約（仮称。#423）を、Drizzle と postgres.js の実ドライバを通して確かめる
+// おるすばんbotたん（#423）を、Drizzle と postgres.js の実ドライバを通して確かめる
 // （日時を raw SQL へ直に埋めると、ここで ERR_INVALID_ARG_TYPE になる。AGENTS.md）。
 const testUrl = process.env.NAGI_HOME_DIGEST_TEST_DATABASE_URL;
 if (testUrl) {

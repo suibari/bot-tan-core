@@ -2,7 +2,7 @@ import { startWorkerLoop } from "@bsky-affirmative-bot/bot-runtime";
 import { listHomeDigestViewers, runHomeDigestForViewer, type HomeDigestRunResult } from "./store.js";
 
 /**
- * ホームの要約（仮称。#423）の定期ワーカー。indexer だけで動かす（Push が2本走らないように）。
+ * おるすばんbotたん（#423）の定期ワーカー。indexer だけで動かす（Push が2本走らないように）。
  *
  * 1人ずつ直列に回す。創作物の判定で共有の Ollama を叩くので並列にしない（startWorkerLoop は重ならない）。
  * 待っている人はいない（要約は次に開いたときに読まれる）ので、即時起動の口は持たない。

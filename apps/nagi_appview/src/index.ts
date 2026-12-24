@@ -197,7 +197,7 @@ const startIndexerWorkers = () => {
       tick: () => emojiGenerationTick(),
     }),
   );
-  // ホームの要約（仮称。#423）。Push を送るので indexer だけ。
+  // おるすばんbotたん（#423）。Push を送るので indexer だけ。
   timers.push(startHomeDigestWorker());
   // API プロセスが積んだクライアント再ビルドの依頼。間引きは indexer だけが持つ。
   timers.push(

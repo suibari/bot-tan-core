@@ -1044,7 +1044,7 @@ xrpc.post(
     }
   },
 );
-// ホームの要約（仮称。#423）。ホームと同じく本人だけが読む。
+// おるすばんbotたん（#423）。ホームと同じく本人だけが読む。
 xrpc.get(
   `/${NAGI.getHomeDigest}`,
   requiredServiceAuth(NAGI.getHomeDigest),

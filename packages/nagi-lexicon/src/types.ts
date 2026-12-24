@@ -1079,7 +1079,7 @@ export const NOTIFICATION_PREFERENCE_CATEGORIES = [
   /** Nagiからのお知らせ（NOTIFY-13）。Push だけで、通知欄に行を持たない。list は使わない。 */
   "announcement",
   /**
-   * ホームの要約（仮称。#423）ができたときの Push。通知欄に行を持たない。list は使わない。
+   * おるすばんbotたん（#423）ができたときの Push。通知欄に行を持たない。list は使わない。
    * 1日1回まで、深夜（1:00〜6:59）は朝7時へ回す。文面に投稿の内容を含めない。
    */
   "homeDigest",
@@ -1121,7 +1121,7 @@ export type DiaryDayPreferences = {
  * - videoSelection: 夜の動画の紹介候補。DID 単位で Nagi と Bluesky の両方の投稿に効く。
  * - businessCard: 名刺（#406）。止めると候補を作らず、今の名刺（プロフィールの名刺・ひとこと・ホバー）も
  *   出さない。再開しても前の名刺は戻らず、新しい候補を選ぶまで空のまま。
- * - homeDigest: ホームの要約（仮称。#423）。止めると要約を作らず、今の要約も消す。Push も止まる。
+ * - homeDigest: おるすばんbotたん（#423）。止めると要約を作らず、今の要約も消す。Push も止まる。
  *
  * activityAnalysis 以外の保存先は affirmative_bot.feature_opt_outs（database の botFeatureSwitches.ts）。
  */

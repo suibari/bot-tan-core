@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "本人がホームの要約（仮称）を見て「わかった」を押した。表示した要約の digestId と coveredUntil を送る。要約がその後に作り直されていたら home_digest_updated（409）を返し、見ていない分を既読にしない。",
+      "description": "本人がおるすばんbotたん（ホームの要約）を見て「わかった」を押した。表示した要約の digestId と coveredUntil を送る。要約がその後に作り直されていたら home_digest_updated（409）を返し、見ていない分を既読にしない。",
       "input": {
         "encoding": "application/json",
         "schema": {

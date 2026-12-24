@@ -73,7 +73,7 @@ const STORES: Record<NagiFeatureSwitch, FeatureSwitchStore> = {
   spacesBadge: botFeature("spacesBadge"),
   // Bluesky の投稿にも効く（DID 単位）。
   videoSelection: botFeature("videoSelection"),
-  // ホームの要約（仮称。#423）。止めたら開いている要約を消す。「わかった」の位置は残す。
+  // おるすばんbotたん（#423）。止めたら開いている要約を消す。「わかった」の位置は残す。
   homeDigest: {
     read: async (_did, off) => !off.has("homeDigest"),
     write: async (did, enabled, now) => {
