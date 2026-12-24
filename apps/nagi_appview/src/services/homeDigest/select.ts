@@ -228,7 +228,9 @@ export type FeatureContext = {
   probes: readonly (readonly number[])[];
 };
 
-const QUESTION = /[?？]\s*$|[?？](?=\s)|教えて|おすすめ(?:ある|あり|は|を)|どう(?:思|でしょ|かな)|知ってる人|誰か/;
+// 「教えてもらった」「教えてくれた」は質問ではない（実データで誤って質問扱いになった）。
+const QUESTION =
+  /[?？]\s*$|[?？](?=\s)|教えて(?:ほしい|欲しい|ください|下さい|くれ(?:る|ない|ません)|[!！?？]|\s|$)|おすすめ(?:ある|あり|は|を)|どう(?:思|でしょ|かな)|知ってる人|誰か/;
 
 export function groupFeatures(group: DigestGroup, ctx: FeatureContext): GroupFeatures {
   const posts = group.postUris.map((uri) => ctx.postsByUri.get(uri)!).filter(Boolean);

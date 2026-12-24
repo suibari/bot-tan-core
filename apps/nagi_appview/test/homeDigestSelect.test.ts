@@ -199,6 +199,26 @@ test("本枠は質問を先に残し、先頭に並べる", () => {
   assert.deepEqual(selected.map((item) => item.group.id), ["q", "a"]);
 });
 
+test("「教えてもらった」は質問にしない", () => {
+  const ctx = (p: DigestPost) => ({
+    rangeStart: T0,
+    postsByUri: new Map([[p.uri, p]]),
+    priorPostCounts: new Map(),
+    interactionCounts: new Map(),
+    probes: [],
+  });
+  for (const [text, question] of [
+    ["友だちに教えてもらった店に行った", false],
+    ["おいしいお店を教えてください", true],
+    ["冬休みのおすすめある？", true],
+    ["誰か教えて", true],
+  ] as const) {
+    const p = post("did:plc:a", 0, { text });
+    const [g] = groupPosts([p], notHeavy);
+    assert.equal(groupFeatures(g, ctx(p)).question, question, text);
+  }
+});
+
 test("画像・動画は残す点数に加えない（画像は創作物の別枠だけに使う）", () => {
   const p = post("did:plc:a", 0, { images: 2, video: true });
   const [g] = groupPosts([p], notHeavy);
