@@ -29,7 +29,7 @@ const skip = testUrl ? false : "NAGI_HOME_DIGEST_TEST_DATABASE_URL が未設定"
 const ME = "did:plc:me";
 const FRIENDS = ["did:plc:a", "did:plc:b", "did:plc:c", "did:plc:d", "did:plc:e", "did:plc:f", "did:plc:g"];
 const OUTSIDER = "did:plc:outsider";
-const TABLES = `nagi.actors, nagi.profiles, nagi.posts, nagi.registrations, nagi.private_list_members, nagi.home_digests,
+const TABLES = `nagi.actors, nagi.profiles, nagi.posts, nagi.notification_preferences, nagi.registrations, nagi.private_list_members, nagi.home_digests,
   nagi.home_digest_states, nagi.activity_analysis_pauses, nagi.reactions, affirmative_bot.feature_opt_outs`;
 
 // 投稿の言語などが無い人のタイムゾーンは UTC に倒れる（guessDiaryTimezone）。UTC 12:00 は Push を送ってよい時刻。
@@ -52,6 +52,12 @@ async function insertPost(
   return uri;
 }
 
+/** Push を受け取ると選んだ人にする（既定は送らない）。 */
+const choosePush = (push: boolean) =>
+  client`insert into nagi.notification_preferences (did, preferences)
+    values (${ME}, ${JSON.stringify({ homeDigest: { list: push, push } })}::jsonb)
+    on conflict (did) do update set preferences = excluded.preferences`;
+
 beforeEach(async () => {
   if (skip) return;
   await client.unsafe(`truncate ${TABLES}`);
@@ -61,6 +67,8 @@ beforeEach(async () => {
     await client`insert into nagi.private_list_members (owner_did, member_did) values (${ME}, ${did})`;
   // 最後にホームを開いたのは NOW の約17時間前（ここより後の投稿が材料）。
   await store.recordHomeView(ME, minutesAgo(1000));
+  // Push の既定は「送らない」。Push の動きを見るテストのために、受け取ると選んだ人にしておく。
+  await choosePush(true);
 });
 
 const HOUR = 3_600_000;
@@ -411,4 +419,15 @@ test("botたんの1文：Ollama が無ければ付けない", { skip }, async ()
   await insertPost(FRIENDS[0], minutesAgo(300), { text: "課題おわった" });
   assert.equal(await store.runHomeDigestForViewer(ME, NOW), "created");
   assert.equal((await store.getHomeDigestView(ME, NOW)).digest!.items[0].summary, undefined);
+});
+
+test("Push は選ぶまで送らない（要約は作る）", { skip }, async () => {
+  await client`delete from nagi.notification_preferences`;
+  await insertPost(FRIENDS[0], minutesAgo(300));
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "created");
+  // 送るかどうかは決めた（pushedAt）が、送っていない（1日1回の記録も進めない）。
+  assert.ok((await store.getOpenHomeDigest(ME))!.pushedAt);
+  const state = await pushState();
+  assert.equal(state.last_pushed_at, null);
+  assert.equal(state.last_push_date, null);
 });

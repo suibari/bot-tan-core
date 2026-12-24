@@ -52,6 +52,12 @@ const DEFAULT_PREFERENCE: NotificationPreference = { list: true, push: true };
 /** Bluesky の通知の Push は、利用者が有効にしたときだけ送る（NOTIFY-08）。 */
 const BLUESKY_DEFAULT_PREFERENCE: NotificationPreference = { list: false, push: false };
 
+/**
+ * おるすばんbotたん（#423）の Push も、利用者が選んだときだけ送る（2026-12-24 オーナー決定）。
+ * Push だけの種別なので list も false。
+ */
+const HOME_DIGEST_DEFAULT_PREFERENCE: NotificationPreference = { list: false, push: false };
+
 export const isBlueskyCategory = (category: string): category is BlueskyPushCategory =>
   (BLUESKY_PUSH_CATEGORIES as readonly string[]).includes(category);
 
@@ -77,7 +83,11 @@ export function preferenceFor(
   if (!category) return DEFAULT_PREFERENCE;
   return (
     preferences[category] ??
-    (isBlueskyCategory(category) ? BLUESKY_DEFAULT_PREFERENCE : DEFAULT_PREFERENCE)
+    (isBlueskyCategory(category)
+      ? BLUESKY_DEFAULT_PREFERENCE
+      : category === "homeDigest"
+        ? HOME_DIGEST_DEFAULT_PREFERENCE
+        : DEFAULT_PREFERENCE)
   );
 }
 

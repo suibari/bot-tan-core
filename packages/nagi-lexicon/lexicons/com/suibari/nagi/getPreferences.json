@@ -259,7 +259,7 @@
     },
     "notificationPreferences": {
       "type": "object",
-      "description": "通知の種別ごとの設定。Bluesky の app.bsky.notification.defs#preferences に倣う。省略したカテゴリは list / push とも true。botInteraction は botたんからの返信・メンション・リアクション（その3種別では人からのものと分けて扱う）。seasonal は季節の特別なお知らせ（アドベントカレンダーなど期間限定の催し）。announcement は Nagiからのお知らせの Push で、list は使わない。homeDigest はおるすばんbotたん（ホームの要約）ができたときの Push（1日1回まで・深夜は朝へ回す・文面に投稿の内容を含めない）で、list は使わない。bluesky で始まるカテゴリは Bluesky の通知の Push で、省略時は list / push とも false。list は使わない。",
+      "description": "通知の種別ごとの設定。Bluesky の app.bsky.notification.defs#preferences に倣う。省略したカテゴリは list / push とも true。botInteraction は botたんからの返信・メンション・リアクション（その3種別では人からのものと分けて扱う）。seasonal は季節の特別なお知らせ（アドベントカレンダーなど期間限定の催し）。announcement は Nagiからのお知らせの Push で、list は使わない。homeDigest はおるすばんbotたん（ホームの要約）ができたときの Push（1日1回まで・深夜は朝へ回す・文面に投稿の内容を含めない）で、list は使わない。省略時は push も false（利用者が選んだときだけ送る）。bluesky で始まるカテゴリは Bluesky の通知の Push で、省略時は list / push とも false。list は使わない。",
       "properties": {
         "reply": { "type": "ref", "ref": "#notificationPreference" },
         "mention": { "type": "ref", "ref": "#notificationPreference" },
