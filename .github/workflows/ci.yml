@@ -31,6 +31,9 @@ jobs:
       - name: Run subscriber CLI tests
         if: ${{ !cancelled() }}
         run: pnpm test:subscriber
+      - name: Run home digest evaluation tests
+        if: ${{ !cancelled() }}
+        run: pnpm test:home-digest
 
   # Lexicon を仕様に照らして検める。公開（`goat lex publish`）はデプロイで行い、そこで初めて落ちると
   # 他の更新は済んだのに Lexicon だけ公開できない状態になる（#406 の format: "uuid"）。

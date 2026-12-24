@@ -1,0 +1,761 @@
+/**
+ * ホームリスト要約（botたんのまとめ）の事前評価（#423）。実装ではなく評価。
+ *
+ * 段階は extract → label → run → report の順にしか進めない（state.json で強制）。
+ * **要約を見る前にラベルを付ける**ため、run を一度でも実行したら label は受け付けない。
+ *
+ *   # 1. 本番 DB から、閲覧者本人のホーム範囲だけを読み取り専用で書き出す
+ *   HOME_DIGEST_DATABASE_URL=... HOME_DIGEST_ALLOWED_VIEWERS=did:plc:... \
+ *     pnpm home-digest:evaluate -- extract --viewer=did:plc:... [--days=14]
+ *   # 2. ラベル（要約を見る前）。本人が付けるか、実際のリアクション・返信・引用から付ける
+ *   pnpm home-digest:evaluate -- label                      # 対話。1=逃したくない 2=見たかった 3=どちらでも
+ *   pnpm home-digest:evaluate -- label --from-interactions  # 本人のラベルが無いときの代わり
+ *   # 3. 方式 A / B / C / C+ / D を、3日固定窓と条件窓で回す（Ollama へは1本ずつ）
+ *   pnpm home-digest:evaluate -- run [--methods=A,B,C,C+,D] [--kinds=fixed,conditional]
+ *   # 4. 集計。summary.json は集計値だけ（名前・本文なし）。report.md は本人確認用（外へ出さない）
+ *   pnpm home-digest:evaluate -- report
+ *
+ * 書き出し先は `--dir`（既定 ~/.local/share/bot-tan-eval/home-digest-423）。**リポジトリの中は拒否する**。
+ * 実在の利用者の名前と本文が入るので、docs/ には集計値と言い換えた失敗例だけを書くこと。
+ *
+ * 本番 DB へは書き込まない。接続は default_transaction_read_only=on、クエリは BEGIN READ ONLY の中。
+ */
+import { createHash } from "node:crypto";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline/promises";
+import { fileURLToPath } from "node:url";
+import {
+  assertStage,
+  buildLinePrompt,
+  buildOllamaRequestBody,
+  conditionalWindows,
+  didOfUri,
+  displayName,
+  excerpt,
+  factFlags,
+  fixedWindows,
+  groupByAuthor,
+  groupFeatures,
+  groupPosts,
+  keepScore,
+  parseLines,
+  postsInWindow,
+  selectGroups,
+  summarize,
+  templateLine,
+  type DigestLine,
+  type EvalActor,
+  type EvalPost,
+  type EvalWindow,
+  type ExtractedData,
+  type FeatureContext,
+  type Group,
+  type GroupFeatures,
+  type Label,
+  type LabelFile,
+  type PromptGroup,
+  type Stage,
+  type WindowResult,
+} from "./homeDigest/core.mts";
+import {
+  authorActivityQuery,
+  excludedCountsQuery,
+  extractLinks,
+  interactionQueries,
+  parseVector,
+  pausesTableQuery,
+  setPausesTable,
+  viewerQueries,
+  windowPostsQuery,
+  type Query,
+} from "./homeDigest/extract.mts";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const argv = process.argv.slice(2);
+const command = argv.find((item) => !item.startsWith("--"));
+const option = (name: string) => argv.find((item) => item.startsWith(`--${name}=`))?.slice(name.length + 3);
+const flag = (name: string) => argv.includes(`--${name}`);
+
+export const DEFAULT_DIR = path.join(os.homedir(), ".local/share/bot-tan-eval/home-digest-423");
+
+/** 書き出し先がリポジトリの中なら拒否する。実在の利用者の本文が入るため。 */
+export function assertOutsideRepo(dir: string, repoRoot = REPO_ROOT): void {
+  const relative = path.relative(path.resolve(repoRoot), path.resolve(dir));
+  if (!relative.startsWith("..") && !path.isAbsolute(relative))
+    throw new Error(`書き出し先（${dir}）がリポジトリの中です。リポジトリ外を --dir で指定してください。`);
+}
+
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+type State = { stage: Stage; dataSha: string; labelsSha?: string; runsSha?: string; history: { stage: Stage; at: string }[] };
+
+async function writePrivate(file: string, content: string) {
+  const temp = `${file}.tmp`;
+  await writeFile(temp, content, { mode: 0o600 });
+  await rename(temp, file);
+}
+
+async function readJson<T>(file: string): Promise<T> {
+  return JSON.parse(await readFile(file, "utf8")) as T;
+}
+
+async function loadState(dir: string): Promise<State | undefined> {
+  const file = path.join(dir, "state.json");
+  return existsSync(file) ? readJson<State>(file) : undefined;
+}
+
+async function saveState(dir: string, state: State) {
+  await writePrivate(path.join(dir, "state.json"), JSON.stringify(state, null, 2));
+}
+
+/** state に記録したハッシュと、ファイルの中身が一致するか。ラベルを後から書き換えた形跡を拒否する。 */
+async function verified(dir: string, name: "data" | "labels" | "runs", expected: string | undefined) {
+  const text = await readFile(path.join(dir, `${name}.json`), "utf8");
+  if (!expected || sha(text) !== expected)
+    throw new Error(`${name}.json が記録と一致しません。段階をやり直してください（extract --force）。`);
+  return JSON.parse(text);
+}
+
+// ---------------------------------------------------------------------------
+// extract
+// ---------------------------------------------------------------------------
+
+async function extract(dir: string) {
+  const viewerDid = option("viewer");
+  const url = process.env.HOME_DIGEST_DATABASE_URL;
+  const botDid = process.env.NAGI_BOT_DID;
+  if (!viewerDid || !url || !botDid)
+    throw new Error("--viewer と HOME_DIGEST_DATABASE_URL、NAGI_BOT_DID が要ります。");
+  // 他人の投稿を評価材料にするのは、同意を得た閲覧者のホーム範囲だけ（#423）。
+  const allowed = (process.env.HOME_DIGEST_ALLOWED_VIEWERS ?? "").split(",").map((item) => item.trim()).filter(Boolean);
+  if (!allowed.includes(viewerDid))
+    throw new Error("この閲覧者は HOME_DIGEST_ALLOWED_VIEWERS にありません。同意を得た人のホームだけを読みます。");
+  const state = await loadState(dir);
+  if (state && !flag("force")) throw new Error(`すでに ${state.stage} まで進んでいます。やり直すなら --force（ラベルと結果は退避します）。`);
+  if (state) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    for (const name of ["data", "labels", "runs", "state", "report", "summary"]) {
+      for (const ext of [".json", ".md"]) {
+        const file = path.join(dir, `${name}${ext}`);
+        if (existsSync(file)) await rename(file, path.join(dir, `${name}.${stamp}${ext}`));
+      }
+    }
+  }
+  const days = Number(option("days") ?? 14);
+  const until = new Date().toISOString();
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const activitySince = new Date(Date.now() - (days + 30) * 86_400_000).toISOString();
+  const interactionSince = new Date(Date.now() - (days + 90) * 86_400_000).toISOString();
+
+  const { default: postgres } = await import("postgres");
+  const sql = postgres(url, {
+    max: 1,
+    connection: { default_transaction_read_only: "on", application_name: "home-digest-eval-423" } as any,
+  });
+  try {
+    const data = await sql.begin("read only", async (tx) => {
+      const run = async (query: Query) => {
+        assertNoDateParams(query);
+        return (await tx.unsafe(query.text, query.params as any[])) as any[];
+      };
+      const readOnly = await tx.unsafe("show transaction_read_only");
+      if (readOnly[0]?.transaction_read_only !== "on") throw new Error("読み取り専用になっていません。");
+      const pausesTableExists = Boolean((await run(pausesTableQuery))[0]?.exists);
+      setPausesTable(pausesTableExists);
+      const [viewerQ, membersQ, mutesQ] = viewerQueries(viewerDid);
+      const viewer = (await run(viewerQ))[0];
+      if (!viewer?.registered) throw new Error("閲覧者が Nagi に登録されていません。");
+      const memberRows = await run(membersQ);
+      const members: EvalActor[] = memberRows
+        .filter((row) => row.did !== viewerDid && row.did !== botDid)
+        .map((row) => ({ did: row.did, handle: row.handle, displayName: row.display_name }));
+      const mutes = await run(mutesQ);
+      const of = (type: string) => mutes.filter((row) => row.subject_type === type).map((row) => row.subject as string);
+      const windowParams = {
+        viewerDid,
+        botDid,
+        members: members.map((member) => member.did),
+        since,
+        until,
+        mutedActors: of("actor"),
+        mutedTags: of("tag"),
+        hiddenPosts: of("post"),
+      };
+      const postRows = await run(windowPostsQuery(windowParams));
+      const posts: EvalPost[] = postRows.map((row) => ({
+        uri: row.uri,
+        did: row.did,
+        text: row.text,
+        indexedAt: new Date(row.indexed_at).toISOString(),
+        createdAt: new Date(row.record_created_at).toISOString(),
+        replyRootUri: row.reply_root_uri,
+        replyParentUri: row.reply_parent_uri,
+        quoteUri: row.quote_uri,
+        images: Number(row.images) || 0,
+        video: Boolean(row.video),
+        links: extractLinks(row.facets, row.embed),
+        embedding: parseVector(row.embedding),
+      }));
+      const excludedRow = (await run(excludedCountsQuery(windowParams)))[0] ?? {};
+      const activity: Record<string, string[]> = {};
+      for (const row of await run(authorActivityQuery(windowParams.members, activitySince, until))) {
+        (activity[row.did] ??= []).push(new Date(row.indexed_at).toISOString());
+      }
+      const [reactionsQ, viewerPostsQ, probesQ, keywordsQ] = interactionQueries(viewerDid, interactionSince, until);
+      const reactions = await run(reactionsQ);
+      const viewerPostRows = await run(viewerPostsQ);
+      const interactions = [
+        ...reactions.map((row) => ({ kind: "reaction" as const, subjectUri: row.subject_uri, at: new Date(row.created_at).toISOString() })),
+        ...viewerPostRows.flatMap((row) => [
+          ...(row.reply_parent_uri ? [{ kind: "reply" as const, subjectUri: row.reply_parent_uri, at: new Date(row.indexed_at).toISOString() }] : []),
+          ...(row.quote_uri ? [{ kind: "quote" as const, subjectUri: row.quote_uri, at: new Date(row.indexed_at).toISOString() }] : []),
+        ]),
+      ].map((item) => ({ ...item, subjectDid: didOfUri(item.subjectUri) }));
+      const probes = (await run(probesQ)).map((row) => parseVector(row.embedding)).filter(Boolean) as number[][];
+      const keywords = (await run(keywordsQ)).map((row) => row.keyword as string);
+      const result: ExtractedData = {
+        version: 1,
+        viewerDid,
+        botDid,
+        extractedAt: until,
+        since,
+        until,
+        members,
+        posts,
+        authorActivity: activity,
+        interactions,
+        viewerPosts: viewerPostRows.map((row) => ({ indexedAt: new Date(row.indexed_at).toISOString(), embedding: parseVector(row.embedding) })),
+        // アクティビティ解析を止めている人は、興味の材料を使わない（#407）。
+        viewerProbes: viewer.paused ? [] : probes,
+        viewerKeywords: viewer.paused ? [] : keywords,
+        viewerAnalysisPaused: Boolean(viewer.paused),
+        excluded: {
+          deleted: Number(excludedRow.deleted ?? 0),
+          operatorHidden: Number(excludedRow.operator_hidden ?? 0),
+          analysisPaused: Number(excludedRow.analysis_paused ?? 0),
+          pausesTableExists: pausesTableExists ? 1 : 0,
+          mutedActors: windowParams.mutedActors.length,
+          mutedTags: windowParams.mutedTags.length,
+        },
+      };
+      return result;
+    });
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await chmod(dir, 0o700);
+    const text = JSON.stringify(data);
+    await writePrivate(path.join(dir, "data.json"), text);
+    await saveState(dir, { stage: "extracted", dataSha: sha(text), history: [{ stage: "extracted", at: new Date().toISOString() }] });
+    console.log(
+      `[extract] members=${data.members.length} posts=${data.posts.length} authorsPosted=${new Set(data.posts.map((post) => post.did)).size} ` +
+        `interactions=${data.interactions.length} viewerPosts=${data.viewerPosts.length} probes=${data.viewerProbes.length} ` +
+        `excluded=${JSON.stringify(data.excluded)} → ${dir}`,
+    );
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+}
+
+/** AGENTS.md: raw SQL のパラメータに Date を残さない。 */
+export function assertNoDateParams(query: Query) {
+  const walk = (value: unknown): boolean => value instanceof Date || (Array.isArray(value) && value.some(walk));
+  if (query.params.some(walk)) throw new Error(`${query.name}: Date のパラメータは ISO 文字列にしてください。`);
+}
+
+// ---------------------------------------------------------------------------
+// label
+// ---------------------------------------------------------------------------
+
+export function labelsFromInteractions(data: ExtractedData): LabelFile {
+  const interacted = new Set(data.interactions.map((item) => item.subjectUri));
+  const labels: Record<string, Label> = {};
+  for (const post of data.posts) labels[post.uri] = interacted.has(post.uri) ? "must" : "either";
+  return { source: "interactions", createdAt: new Date().toISOString(), labels };
+}
+
+async function label(dir: string) {
+  const state = await loadState(dir);
+  assertStage(state?.stage, "label");
+  const data = (await verified(dir, "data", state!.dataSha)) as ExtractedData;
+  const draftFile = path.join(dir, "labels.draft.json");
+  let file: LabelFile;
+  if (flag("from-interactions")) {
+    if (existsSync(draftFile)) throw new Error("本人のラベルの途中があります。混ぜないため、--from-interactions は使えません。");
+    file = labelsFromInteractions(data);
+  } else {
+    file = existsSync(draftFile)
+      ? await readJson<LabelFile>(draftFile)
+      : { source: "owner", createdAt: new Date().toISOString(), labels: {} };
+    const names = new Map(data.members.map((member) => [member.did, member]));
+    const todo = data.posts.filter((post) => !file.labels[post.uri]);
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    console.log(`未ラベル ${todo.length} 件 / 全 ${data.posts.length} 件。1=逃したくない 2=見たかった 3=どちらでも q=中断して保存`);
+    try {
+      for (const [index, post] of todo.entries()) {
+        const actor = names.get(post.did);
+        const tags = [post.images ? `画像${post.images}` : "", post.video ? "動画" : "", post.links.length ? "リンク" : "", post.replyParentUri ? "返信" : ""].filter(Boolean);
+        console.log(
+          `\n[${index + 1}/${todo.length}] ${displayName(actor, post.did)} (@${actor?.handle ?? post.did}) ` +
+            `${new Date(post.indexedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })} ${tags.join(" ")}\n${post.text}`,
+        );
+        const answer = (await rl.question("> ")).trim();
+        if (answer === "q") break;
+        const value = ({ "1": "must", "2": "want", "3": "either" } as const)[answer as "1" | "2" | "3"];
+        if (!value) {
+          console.log("1/2/3/q のどれかで答えてください。この投稿は次回に回します。");
+          continue;
+        }
+        file.labels[post.uri] = value;
+        await writePrivate(draftFile, JSON.stringify(file));
+      }
+    } finally {
+      rl.close();
+    }
+    const left = data.posts.filter((post) => !file.labels[post.uri]).length;
+    if (left && !flag("finalize")) {
+      console.log(`残り ${left} 件。続きは同じコマンドで。残りを「どちらでも」として締めるなら --finalize。`);
+      return;
+    }
+    for (const post of data.posts) file.labels[post.uri] ??= "either";
+  }
+  const text = JSON.stringify(file);
+  await writePrivate(path.join(dir, "labels.json"), text);
+  await saveState(dir, {
+    ...state!,
+    stage: "labeled",
+    labelsSha: sha(text),
+    history: [...state!.history, { stage: "labeled", at: new Date().toISOString() }],
+  });
+  const counts = Object.values(file.labels).reduce<Record<string, number>>((acc, value) => ({ ...acc, [value]: (acc[value] ?? 0) + 1 }), {});
+  console.log(`[label] source=${file.source} ${JSON.stringify(counts)}`);
+}
+
+// ---------------------------------------------------------------------------
+// run
+// ---------------------------------------------------------------------------
+
+export const METHODS = ["A", "B", "C", "C+", "D"] as const;
+type Method = (typeof METHODS)[number];
+
+export const GROUPING = {
+  similarity: Number(process.env.HOME_DIGEST_SIMILARITY ?? 0.6),
+  maxGapMs: 6 * 3_600_000,
+  crossAuthorLinks: true,
+};
+export const RARE_MAX_POSTS_30D = 10;
+export const MAX_LINES = 5;
+
+const MAX_GROUPS_PER_CALL = 12;
+const MAX_POSTS_PER_GROUP = 6;
+const MAX_POST_CHARS = 160;
+
+type Llm = (prompt: string, numPredict: number) => Promise<{ content: string; ms: number; promptTokens: number; outputTokens: number }>;
+
+function ollamaClient(): Llm {
+  const base = (process.env.OLLAMA_BASE_URL ?? "").replace(/\/+$/, "").replace(/\/v1$/, "");
+  const model = process.env.HOME_DIGEST_MODEL ?? process.env.OLLAMA_MODEL;
+  if (!base || !model) throw new Error("OLLAMA_BASE_URL と OLLAMA_MODEL が要ります。");
+  const temperature = Number(process.env.HOME_DIGEST_TEMPERATURE ?? 0.3);
+  return async (prompt, numPredict) => {
+    const started = performance.now();
+    const response = await fetch(`${base}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildOllamaRequestBody(model, prompt, numPredict, temperature)),
+      signal: AbortSignal.timeout(300_000),
+    });
+    if (!response.ok) throw new Error(`Ollama HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+    const body = (await response.json()) as any;
+    return {
+      content: body?.message?.content ?? "",
+      ms: performance.now() - started,
+      promptTokens: body?.prompt_eval_count ?? 0,
+      outputTokens: body?.eval_count ?? 0,
+    };
+  };
+}
+
+async function heavyCheck(): Promise<(text: string) => boolean> {
+  const { isPainfulText } = await import("../packages/bot_brain/src/ai/careGuard.ts");
+  const { containsHealthInfo } = await import("../packages/bot_brain/src/ai/validateTitle.ts");
+  return (text: string) => isPainfulText(text) || containsHealthInfo(text);
+}
+
+async function careRules(): Promise<string> {
+  const { careNarrativeRules } = await import("../packages/bot_brain/src/ai/careRules.ts");
+  return careNarrativeRules(true, ["重い話の投稿は材料から外してあります。残りの材料だけで書くこと。"]);
+}
+
+export type RunContext = {
+  data: ExtractedData;
+  isHeavy: (text: string) => boolean;
+  careRules: string;
+  llm?: Llm;
+};
+
+export function windowsFor(data: ExtractedData, kinds: readonly EvalWindow["kind"][]): EvalWindow[] {
+  const opens = [
+    ...data.viewerPosts.map((post) => post.indexedAt),
+    ...data.interactions.filter((item) => item.kind === "reaction").map((item) => item.at),
+  ];
+  return [
+    ...(kinds.includes("fixed") ? fixedWindows(data.since, data.until, 3) : []),
+    ...(kinds.includes("conditional")
+      ? conditionalWindows(data.since, data.until, opens, data.posts.map((post) => post.indexedAt))
+      : []),
+  ];
+}
+
+export function featureContext(data: ExtractedData, window: EvalWindow, postsByUri: Map<string, EvalPost>): FeatureContext {
+  const start = new Date(window.start).getTime();
+  const ownProbes = data.viewerAnalysisPaused
+    ? []
+    : data.viewerPosts
+        .filter((post) => post.embedding && new Date(post.indexedAt).getTime() <= start)
+        .slice(-10)
+        .map((post) => post.embedding!);
+  return {
+    windowStart: window.start,
+    postsByUri,
+    authorActivity: data.authorActivity,
+    interactions: data.interactions,
+    probes: [...ownProbes, ...data.viewerProbes],
+    keywords: data.viewerKeywords,
+    rareMaxPosts30d: RARE_MAX_POSTS_30D,
+  };
+}
+
+export async function runWindow(ctx: RunContext, window: EvalWindow, method: Method): Promise<WindowResult> {
+  const { data } = ctx;
+  const postsByUri = new Map(data.posts.map((post) => [post.uri, post]));
+  const actors = new Map(data.members.map((member) => [member.did, member]));
+  // botたんと閲覧者本人は extract で外しているが、念のためここでも外す。
+  const posts = postsInWindow(data.posts, window).filter((post) => post.did !== data.botDid && post.did !== data.viewerDid);
+  const groups =
+    method === "A" ? groupByAuthor(posts, ctx.isHeavy) : groupPosts(posts, { ...GROUPING, isHeavy: ctx.isHeavy });
+  const fctx = featureContext(data, window, postsByUri);
+  const features = new Map(groups.map((group) => [group.id, groupFeatures(group, fctx)]));
+  let chosen: { group: Group; features: GroupFeatures }[];
+  let dropped: WindowResult["droppedGroups"] = [];
+  if (method === "C" || method === "C+" || method === "D") {
+    const selected = selectGroups(groups, features, { maxLines: MAX_LINES, interestGates: method === "C+" });
+    const ids = new Set(selected.map((item) => item.group.id));
+    chosen = selected;
+    dropped = groups
+      .filter((group) => !ids.has(group.id))
+      .map((group) => ({ group, keep: keepScore(features.get(group.id)!, method === "C+") }))
+      .sort((a, b) => b.keep - a.keep)
+      .map((item, rank) => ({
+        groupId: item.group.id,
+        postUris: item.group.postUris,
+        authorDids: item.group.authorDids,
+        rare: features.get(item.group.id)!.rare,
+        keep: item.keep,
+        rank,
+      }));
+  } else {
+    chosen = [...groups]
+      .sort((a, b) => a.start.localeCompare(b.start))
+      .map((group) => ({ group, features: features.get(group.id)! }));
+  }
+  const names = (group: Group) => group.authorDids.map((did) => displayName(actors.get(did), did));
+  const lines: DigestLine[] = chosen.map(({ group, features: f }) => ({
+    groupId: group.id,
+    authorNames: names(group),
+    text:
+      group.heavy
+        ? ""
+        : method === "D"
+          ? templateLine(group, f, group.postUris.map((uri) => postsByUri.get(uri)!))
+          : "",
+    link: group.representativeUri,
+    heavy: group.heavy,
+    postCount: group.postUris.length,
+    postUris: group.postUris,
+    generatedBy: group.heavy ? "link-only" : method === "D" ? "template" : "llm",
+  }));
+  const llmStats = { calls: 0, ms: 0, promptTokens: 0, outputTokens: 0, failures: 0 };
+  const needLlm = lines.filter((line) => line.generatedBy === "llm");
+  if (needLlm.length && ctx.llm) {
+    for (let offset = 0; offset < needLlm.length; offset += MAX_GROUPS_PER_CALL) {
+      const batch = needLlm.slice(offset, offset + MAX_GROUPS_PER_CALL);
+      const shortIds = new Map(batch.map((line, i) => [`g${i + 1}`, line]));
+      const promptGroups: PromptGroup[] = [...shortIds].map(([id, line]) => {
+        const group = chosen.find((item) => item.group.id === line.groupId)!.group;
+        return {
+          id,
+          author: line.authorNames.join("、"),
+          posts: samplePosts(group.postUris.map((uri) => postsByUri.get(uri)!), MAX_POSTS_PER_GROUP).map((post) => ({
+            at: post.indexedAt,
+            text: excerpt(post.text, MAX_POST_CHARS),
+            tags: [
+              post.images || post.video ? "media" : "",
+              post.links.length || post.quoteUri ? "link" : "",
+              post.replyParentUri ? "reply" : "",
+            ].filter(Boolean),
+          })),
+        };
+      });
+      const prompt = buildLinePrompt(promptGroups, ctx.careRules);
+      let ok = false;
+      for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+        try {
+          const response = await ctx.llm(prompt, 80 * batch.length + 64);
+          llmStats.calls++;
+          llmStats.ms += response.ms;
+          llmStats.promptTokens += response.promptTokens;
+          llmStats.outputTokens += response.outputTokens;
+          for (const item of parseLines(response.content)) {
+            const line = shortIds.get(item.id);
+            if (line) line.text = item.text;
+          }
+          ok = true;
+        } catch (error) {
+          llmStats.failures++;
+          console.warn(`[WARN][HOME_DIGEST] ${window.id} ${method} batch=${offset}: ${(error as Error).message}`);
+        }
+      }
+    }
+  }
+  const otherNames = (group: Group) =>
+    data.members
+      .filter((member) => !group.authorDids.includes(member.did))
+      .flatMap((member) => [member.displayName, member.handle.split(".")[0]])
+      .filter((name) => name && [...name].length >= 3);
+  const flags = lines
+    .filter((line) => line.generatedBy === "llm")
+    .map((line) => {
+      const group = chosen.find((item) => item.group.id === line.groupId)!.group;
+      const sources = group.postUris.map((uri) => postsByUri.get(uri)!.text);
+      return { groupId: line.groupId, flags: line.text ? factFlags(line.text, sources, otherNames(group)) : ["missing-line" as const] };
+    });
+  return {
+    windowId: window.id,
+    kind: window.kind,
+    method,
+    postCount: posts.length,
+    authorCount: new Set(posts.map((post) => post.did)).size,
+    groupCount: groups.length,
+    lines,
+    coveredUris: chosen.flatMap((item) => item.group.postUris),
+    droppedGroups: dropped,
+    flags,
+    llm: llmStats,
+  };
+}
+
+/** 長いグループは頭・終わり・間を均等に取る。 */
+function samplePosts(posts: EvalPost[], max: number): EvalPost[] {
+  if (posts.length <= max) return posts;
+  const picked = new Set<number>();
+  for (let i = 0; i < max; i++) picked.add(Math.round((i * (posts.length - 1)) / (max - 1)));
+  return [...picked].sort((a, b) => a - b).map((i) => posts[i]);
+}
+
+async function run(dir: string) {
+  const state = await loadState(dir);
+  assertStage(state?.stage, "run");
+  const data = (await verified(dir, "data", state!.dataSha)) as ExtractedData;
+  await verified(dir, "labels", state!.labelsSha);
+  const methods = (option("methods")?.split(",") ?? [...METHODS]) as Method[];
+  const kinds = (option("kinds")?.split(",") ?? ["fixed", "conditional"]) as EvalWindow["kind"][];
+  const ctx: RunContext = {
+    data,
+    isHeavy: await heavyCheck(),
+    careRules: await careRules(),
+    llm: methods.some((method) => method !== "D") ? ollamaClient() : undefined,
+  };
+  // 先に ran へ進める。ここから先はラベルを付け直せない（結果を1行でも見たら判断が引っ張られる）。
+  await saveState(dir, { ...state!, stage: "ran", history: [...state!.history, { stage: "ran", at: new Date().toISOString() }] });
+  const runsFile = path.join(dir, "runs.json");
+  const previous: WindowResult[] = flag("resume") && existsSync(runsFile) ? await readJson<WindowResult[]>(runsFile) : [];
+  const results: WindowResult[] = [...previous];
+  for (const window of windowsFor(data, kinds)) {
+    for (const method of methods) {
+      if (results.some((result) => result.windowId === window.id && result.method === method)) continue;
+      const result = await runWindow(ctx, window, method);
+      results.push(result);
+      console.log(
+        `[run] ${window.id} ${method} posts=${result.postCount} groups=${result.groupCount} lines=${result.lines.length} ` +
+          `llm=${result.llm.calls}calls/${Math.round(result.llm.ms)}ms/${result.llm.promptTokens}tok fail=${result.llm.failures}`,
+      );
+      await writePrivate(runsFile, JSON.stringify(results));
+    }
+  }
+  const text = JSON.stringify(results);
+  await writePrivate(runsFile, text);
+  const latest = (await loadState(dir))!;
+  await saveState(dir, { ...latest, runsSha: sha(text) });
+}
+
+// ---------------------------------------------------------------------------
+// report
+// ---------------------------------------------------------------------------
+
+type Review = Record<string, { verdict: "ok" | "fact-error" | "over-merge" | "under-split" | "vague"; note?: string }>;
+
+async function report(dir: string) {
+  const state = await loadState(dir);
+  assertStage(state?.stage, "report");
+  const data = (await verified(dir, "data", state!.dataSha)) as ExtractedData;
+  const labelFile = (await verified(dir, "labels", state!.labelsSha)) as LabelFile;
+  const results = (await verified(dir, "runs", state!.runsSha)) as WindowResult[];
+  const reviewFile = path.join(dir, "review.json");
+  const review: Review = existsSync(reviewFile) ? await readJson<Review>(reviewFile) : {};
+  const postsByUri = new Map(data.posts.map((post) => [post.uri, post]));
+  const actors = new Map(data.members.map((member) => [member.did, member]));
+  const windows = new Map(windowsFor(data, ["fixed", "conditional"]).map((window) => [window.id, window]));
+  const rareByWindow = new Map<string, Set<string>>();
+  for (const window of windows.values()) {
+    const fctx = featureContext(data, window, postsByUri);
+    const authors = new Set(postsInWindow(data.posts, window).map((post) => post.did));
+    const start = new Date(window.start).getTime();
+    rareByWindow.set(
+      window.id,
+      new Set(
+        [...authors].filter(
+          (did) =>
+            (fctx.authorActivity[did] ?? []).filter(
+              (time) => new Date(time).getTime() <= start && new Date(time).getTime() > start - 30 * 86_400_000,
+            ).length <= RARE_MAX_POSTS_30D,
+        ),
+      ),
+    );
+  }
+  const summary = summarize(results, labelFile.labels, rareByWindow, postsByUri);
+  const reviewCounts: Record<string, Record<string, number>> = {};
+  for (const [key, value] of Object.entries(review)) {
+    const method = key.split("|")[0];
+    reviewCounts[method] ??= {};
+    reviewCounts[method][value.verdict] = (reviewCounts[method][value.verdict] ?? 0) + 1;
+  }
+  const flagCounts: Record<string, Record<string, number>> = {};
+  for (const result of results) {
+    for (const item of result.flags) {
+      for (const name of item.flags) {
+        flagCounts[result.method] ??= {};
+        flagCounts[result.method][name] = (flagCounts[result.method][name] ?? 0) + 1;
+      }
+    }
+  }
+  const heavyLines = Object.fromEntries(
+    METHODS.map((method) => [method, results.filter((r) => r.method === method).reduce((n, r) => n + r.lines.filter((l) => l.heavy).length, 0)]),
+  );
+  // 落ち方: 落ちた must の投稿を、落ちた理由の形で数える（本文は出さない）。
+  const missReasons: Record<string, Record<string, number>> = {};
+  for (const result of results) {
+    for (const group of result.droppedGroups) {
+      const must = group.postUris.filter((uri) => labelFile.labels[uri] === "must");
+      if (!must.length) continue;
+      const posts = group.postUris.map((uri) => postsByUri.get(uri)!);
+      const reason = [
+        group.rare ? "rare-author" : "frequent-author",
+        posts.every((post) => post.replyParentUri) ? "reply" : "root",
+        posts.some((post) => post.images || post.video || post.links.length) ? "with-media-or-link" : "text-only",
+      ].join("/");
+      const key = `${result.method}/${result.kind}`;
+      missReasons[key] ??= {};
+      missReasons[key][reason] = (missReasons[key][reason] ?? 0) + must.length;
+    }
+  }
+  const windowStats = [...windows.values()].map((window) => {
+    const posts = postsInWindow(data.posts, window);
+    return { id: window.id, kind: window.kind, hours: (new Date(window.end).getTime() - new Date(window.start).getTime()) / 3_600_000, posts: posts.length, authors: new Set(posts.map((p) => p.did)).size };
+  });
+  const aggregate = {
+    issue: 423,
+    generatedAt: new Date().toISOString(),
+    labelSource: labelFile.source,
+    dataset: {
+      days: Math.round((new Date(data.until).getTime() - new Date(data.since).getTime()) / 86_400_000),
+      members: data.members.length,
+      posts: data.posts.length,
+      authorsPosted: new Set(data.posts.map((post) => post.did)).size,
+      postsWithEmbedding: data.posts.filter((post) => post.embedding).length,
+      labels: Object.values(labelFile.labels).reduce<Record<string, number>>((acc, v) => ({ ...acc, [v]: (acc[v] ?? 0) + 1 }), {}),
+      excluded: data.excluded,
+      viewerAnalysisPaused: data.viewerAnalysisPaused,
+    },
+    windows: {
+      fixed: summarizeWindows(windowStats.filter((w) => w.kind === "fixed")),
+      conditional: summarizeWindows(windowStats.filter((w) => w.kind === "conditional")),
+    },
+    settings: { grouping: GROUPING, rareMaxPosts30d: RARE_MAX_POSTS_30D, maxLines: MAX_LINES, model: process.env.HOME_DIGEST_MODEL ?? process.env.OLLAMA_MODEL },
+    methods: summary,
+    flags: flagCounts,
+    heavyLinkOnlyLines: heavyLines,
+    review: reviewCounts,
+    missReasons,
+  };
+  await writePrivate(path.join(dir, "summary.json"), JSON.stringify(aggregate, null, 2));
+  await writePrivate(path.join(dir, "report.md"), privateReport(results, data, labelFile, actors, postsByUri, review));
+  await saveState(dir, { ...state!, stage: "reported", history: [...state!.history, { stage: "reported", at: new Date().toISOString() }] });
+  console.log(JSON.stringify(aggregate, null, 2));
+}
+
+function summarizeWindows(stats: { hours: number; posts: number; authors: number }[]) {
+  const mean = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
+  return {
+    count: stats.length,
+    hoursMean: mean(stats.map((s) => s.hours)),
+    postsMean: mean(stats.map((s) => s.posts)),
+    postsMax: Math.max(0, ...stats.map((s) => s.posts)),
+    authorsMean: mean(stats.map((s) => s.authors)),
+  };
+}
+
+/** 本人の確認用。名前と本文が入るので、作業ディレクトリの外へ出さない。 */
+function privateReport(
+  results: WindowResult[],
+  data: ExtractedData,
+  labels: LabelFile,
+  actors: Map<string, EvalActor>,
+  postsByUri: Map<string, EvalPost>,
+  review: Review,
+): string {
+  const out: string[] = ["# ホームリスト要約の評価（本人確認用・外へ出さない）", ""];
+  for (const result of results) {
+    out.push(`## ${result.windowId} / ${result.method}（投稿${result.postCount}・グループ${result.groupCount}・行${result.lines.length}）`, "");
+    for (const line of result.lines) {
+      const flags = result.flags.find((item) => item.groupId === line.groupId)?.flags ?? [];
+      const verdict = review[`${result.method}|${result.windowId}|${line.groupId}`]?.verdict;
+      out.push(
+        `- ${line.authorNames.join("・")}：${line.heavy ? "（リンクのみ）" : line.text}（${line.postCount}件）${flags.length ? ` ⚠${flags.join(",")}` : ""}${verdict ? ` [${verdict}]` : ""}`,
+        `  - key: \`${result.method}|${result.windowId}|${line.groupId}\``,
+      );
+      for (const uri of line.postUris.slice(0, 6)) {
+        const post = postsByUri.get(uri)!;
+        out.push(`  - ${labels.labels[uri] ?? "-"} ${excerpt(post.text, 80)}`);
+      }
+    }
+    const missed = result.droppedGroups.filter((group) => group.postUris.some((uri) => labels.labels[uri] === "must"));
+    for (const group of missed) {
+      const first = postsByUri.get(group.postUris[0])!;
+      out.push(`- ✗落ちた must：${displayName(actors.get(first.did), first.did)}${group.rare ? "（珍しい人）" : ""}：${excerpt(first.text, 80)}`);
+    }
+    out.push("");
+  }
+  void data;
+  return out.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const dir = path.resolve(option("dir") ?? DEFAULT_DIR);
+  assertOutsideRepo(dir);
+  if (command === "extract") return extract(dir);
+  if (command === "label") return label(dir);
+  if (command === "run") return run(dir);
+  if (command === "report") return report(dir);
+  console.log("使い方: evaluateHomeDigest.mts <extract|label|run|report> [--dir=...]（詳細はファイル冒頭）");
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`[ERROR][HOME_DIGEST] ${(error as Error).message}`);
+    process.exitCode = 1;
+  });
+}
