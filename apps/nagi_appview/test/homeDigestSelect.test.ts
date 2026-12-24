@@ -4,6 +4,7 @@ import {
   groupFeatures,
   groupPosts,
   HOME_DIGEST_LIMITS,
+  notifiesViewer,
   reservedSection,
   selectDigestGroups,
   shouldBuildDigest,
@@ -33,7 +34,6 @@ function post(did: string, minutes: number, extra: Partial<DigestPost> = {}): Di
     video: false,
     links: [],
     embedding: null,
-    mentionsViewer: false,
     ...extra,
   };
 }
@@ -74,21 +74,28 @@ test("重い開示を含むグループに印を付ける", () => {
   assert.equal(groups[0].heavy, true);
 });
 
-test("別枠は本人宛て、3行日記、創作物の順で強いほうを取る", () => {
-  const reply = post("did:plc:a", 0, { replyParentUri: `at://${VIEWER}/com.suibari.nagi.post/x`, replyRootUri: `at://${VIEWER}/com.suibari.nagi.post/x` });
+test("別枠は3行日記、創作物の順で強いほうを取る", () => {
   const diary = { ...post("did:plc:b", 0), uri: `at://did:plc:b/${TRILINES_DIARY_COLLECTION}/d1` };
   const art = post("did:plc:c", 0, { images: 1, creative: true });
   const sky = post("did:plc:d", 0, { images: 1, creative: false });
-  const mention = post("did:plc:e", 0, { mentionsViewer: true, images: 1, creative: true });
-  const posts = [reply, diary, art, sky, mention];
+  const diaryWithArt = { ...post("did:plc:e", 0, { images: 1, creative: true }), uri: `at://did:plc:e/${TRILINES_DIARY_COLLECTION}/d2` };
+  const posts = [diary, art, sky, diaryWithArt];
   const byUri = new Map(posts.map((item) => [item.uri, item]));
   const groups = groupPosts(posts, notHeavy);
-  const sectionOf = (uri: string) => reservedSection(groups.find((group) => group.postUris.includes(uri))!, byUri, VIEWER);
-  assert.equal(sectionOf(reply.uri), "toViewer");
+  const sectionOf = (uri: string) => reservedSection(groups.find((group) => group.postUris.includes(uri))!, byUri);
   assert.equal(sectionOf(diary.uri), "diary");
   assert.equal(sectionOf(art.uri), "creative");
   assert.equal(sectionOf(sky.uri), null);
-  assert.equal(sectionOf(mention.uri), "toViewer");
+  assert.equal(sectionOf(diaryWithArt.uri), "diary");
+});
+
+test("通知で見られる投稿（閲覧者への返信・facet のメンション）だけを外す。本文の @handle は外さない", () => {
+  const mention = [{ index: { byteStart: 0, byteEnd: 3 }, features: [{ $type: "app.bsky.richtext.facet#mention", did: VIEWER }] }];
+  assert.equal(notifiesViewer({ replyParentUri: `at://${VIEWER}/com.suibari.nagi.post/x`, facets: null }, VIEWER), true);
+  assert.equal(notifiesViewer({ replyParentUri: null, facets: mention }, VIEWER), true);
+  // スレッドの中で、閲覧者以外への返信は通知にならない。
+  assert.equal(notifiesViewer({ replyParentUri: "at://did:plc:a/com.suibari.nagi.post/y", facets: null }, VIEWER), false);
+  assert.equal(notifiesViewer({ replyParentUri: null, facets: null }, VIEWER), false);
 });
 
 function features(overrides: Partial<GroupFeatures> = {}): GroupFeatures {
@@ -103,7 +110,7 @@ test("合計は最大5個、そのうち別枠は最大2個", () => {
   const feats = new Map(groups.map((item) => [item.id, features({ rarity: item.id.startsWith("r") ? 0.2 : 0.5 })]));
   const reserved = new Map<string, Exclude<HomeDigestSection, "main">>([
     ["r1", "creative"],
-    ["r2", "toViewer"],
+    ["r2", "diary"],
     ["r3", "diary"],
   ]);
   const selected = selectDigestGroups(groups, feats, reserved);
@@ -124,14 +131,14 @@ test("別枠からあふれた分は本枠で競い、点数が高ければ残�
     ["m1", features()],
   ]);
   const reserved = new Map<string, Exclude<HomeDigestSection, "main">>([
-    ["r1", "toViewer"],
-    ["r2", "toViewer"],
+    ["r1", "diary"],
+    ["r2", "diary"],
     ["r3", "creative"],
   ]);
   const selected = selectDigestGroups(groups, feats, reserved, { maxItems: 3, maxReserved: 2 });
   assert.deepEqual(selected.map((item) => [item.group.id, item.section]), [
-    ["r1", "toViewer"],
-    ["r2", "toViewer"],
+    ["r1", "diary"],
+    ["r2", "diary"],
     ["r3", "main"],
   ]);
 });

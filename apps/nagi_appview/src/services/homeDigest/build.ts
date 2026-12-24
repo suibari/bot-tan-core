@@ -10,7 +10,6 @@ import {
   db,
   isActivityAnalysisPaused,
   nagiActorInterestProbes,
-  nagiActors,
   nagiPosts,
   nagiReactions,
   outsideActivityAnalysisPauses,
@@ -25,6 +24,7 @@ import { resolvePdsUrl } from "../../util/pds.js";
 import {
   groupFeatures,
   groupPosts,
+  notifiesViewer,
   reservedSection,
   selectDigestGroups,
   toStoredItems,
@@ -81,27 +81,7 @@ export function extractLinks(facets: unknown, embed: unknown): string[] {
   return [...links];
 }
 
-/** facet のメンション先に閲覧者がいるか。 */
-export function mentionsDid(facets: unknown, did: string): boolean {
-  if (!Array.isArray(facets)) return false;
-  return (facets as any[]).some((facet) =>
-    (facet?.features ?? []).some(
-      (feature: any) => feature?.did === did && String(feature?.$type ?? "").endsWith("#mention"),
-    ),
-  );
-}
-
-/**
- * 本文に `@handle` と書かれているか。ほかのアプリから届く投稿（贈り物の通知など）は、
- * メンションの facet を付けずに本文へ `@handle` だけを書くことがある（評価で見つかった）。
- */
-export function mentionsHandleInText(text: string, handle: string | null | undefined): boolean {
-  if (!handle) return false;
-  const escaped = handle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^\\w.@-])@${escaped}(?![\\w-]|\\.[\\w])`, "i").test(text);
-}
-
-function toDigestPost(row: PostRow, viewerDid: string, viewerHandle: string | null): DigestPost {
+function toDigestPost(row: PostRow): DigestPost {
   const post = row.post;
   const embed = (post.recordJson as any)?.embed;
   const images = Array.isArray(post.embedImages) ? post.embedImages.length : 0;
@@ -117,7 +97,6 @@ function toDigestPost(row: PostRow, viewerDid: string, viewerHandle: string | nu
     video: post.embedVideo != null,
     links: extractLinks(post.facets, embed),
     embedding: Array.isArray(post.embedding) ? (post.embedding as number[]) : null,
-    mentionsViewer: mentionsDid(post.facets, viewerDid) || mentionsHandleInText(post.text, viewerHandle),
   };
 }
 
@@ -266,13 +245,15 @@ export async function loadHomeDigestCandidates(
   rangeStart: Date,
   until: Date,
 ): Promise<HomeDigestCandidates> {
-  const rows = await selectHomeDigestCandidates({
+  const all = await selectHomeDigestCandidates({
     viewerDid,
     after: rangeStart,
     until,
     limit: HOME_DIGEST_CANDIDATE_LIMIT,
   });
-  if (rows.length >= HOME_DIGEST_CANDIDATE_LIMIT)
+  // 通知で見られる投稿（返信・メンション）は載せない。未読の件数にも数えない（オーナー決定 2026-12-24）。
+  const rows = all.filter((row) => !notifiesViewer(row.post, viewerDid));
+  if (all.length >= HOME_DIGEST_CANDIDATE_LIMIT)
     console.warn(`[WARN][HOME_DIGEST] candidates reached the limit (${HOME_DIGEST_CANDIDATE_LIMIT}); older posts are left out`);
   return { rows, rangeStart, until };
 }
@@ -284,13 +265,8 @@ export async function buildHomeDigestItems(
 ): Promise<HomeDigestStoredItem[]> {
   const { rows, rangeStart } = candidates;
   if (!rows.length) return [];
-  const [viewer] = await db
-    .select({ handle: nagiActors.handle })
-    .from(nagiActors)
-    .where(eq(nagiActors.did, viewerDid))
-    .limit(1);
   const rowsByUri = new Map(rows.map((row) => [row.post.uri, row]));
-  const posts = rows.map((row) => toDigestPost(row, viewerDid, viewer?.handle ?? null));
+  const posts = rows.map((row) => toDigestPost(row));
   const authors = [...new Set(posts.map((post) => post.did))];
   const [prior, interactions, probes] = await Promise.all([
     priorPostCounts(authors, rangeStart),
@@ -307,7 +283,7 @@ export async function buildHomeDigestItems(
       group.id,
       groupFeatures(group, { rangeStart, postsByUri, priorPostCounts: prior, interactionCounts: interactions, probes }),
     );
-    const section = reservedSection(group, postsByUri, viewerDid);
+    const section = reservedSection(group, postsByUri);
     if (section) reserved.set(group.id, section);
   }
   return toStoredItems(selectDigestGroups(groups, features, reserved));

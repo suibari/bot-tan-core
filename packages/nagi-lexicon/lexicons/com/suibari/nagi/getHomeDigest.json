@@ -36,8 +36,8 @@
       "properties": {
         "section": {
           "type": "string",
-          "knownValues": ["toViewer", "diary", "creative", "main"],
-          "description": "toViewer・diary・creative は別枠（本人宛て・3行日記・創作物の画像）。main は本枠。"
+          "knownValues": ["diary", "creative", "main"],
+          "description": "diary・creative は別枠（3行日記・創作物の画像）。main は本枠。閲覧者に通知が届く投稿（返信・メンション）は載らない。"
         },
         "uri": { "type": "string", "format": "at-uri", "description": "代表の投稿。" },
         "postCount": { "type": "integer", "minimum": 1 },

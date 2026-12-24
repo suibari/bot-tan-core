@@ -313,7 +313,7 @@ export async function getHomeDigestView(viewerDid: string): Promise<HomeDigestVi
   };
 }
 
-const SECTIONS: readonly HomeDigestSection[] = ["toViewer", "diary", "creative", "main"];
+const SECTIONS: readonly HomeDigestSection[] = ["diary", "creative", "main"];
 
 /** jsonb を読み戻す。壊れた個は捨てる。 */
 export function parseStoredItems(raw: unknown): HomeDigestStoredItem[] {

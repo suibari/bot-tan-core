@@ -4,7 +4,8 @@
  * 2026-12-24 の評価（docs/evaluations/home-digest/summary.md、scripts/homeDigest/core.mts）の方式 C を
  * 元にし、オーナー決定（2026-12-24）の上限を入れた:
  * - **最大5個、そのうち別枠は最大2個。**
- * - 別枠は「本人宛て（返信・メンション）→ 3行日記 → 創作物の画像」の順で2個まで。あふれた分は本枠で競う。
+ * - 別枠は「3行日記 → 創作物の画像」の順で2個まで。あふれた分は本枠で競う。
+ * - 閲覧者に通知が届く投稿（閲覧者の投稿への返信・メンション）は載せない（通知で見られる。オーナー決定 2026-12-24）。
  * - 本枠は、珍しい人（30日に10件以下）を先に、次に1人1個、残りを点数順に配る。
  *   リアクション数は材料にしない（人気の増幅になるため。#423 の決定）。
  * - 興味の近さは並び順にだけ使い、落とす判断には使わない（評価で C+ が C を上回らなかった）。
@@ -44,13 +45,32 @@ export type DigestPost = {
   /** 本文の facet と外部リンク埋め込みの https URL。 */
   links: string[];
   embedding: number[] | null;
-  /** 閲覧者へのメンション（facet、または本文の @handle）。 */
-  mentionsViewer: boolean;
   /** 画像が創作物と判定されたか。判定していなければ undefined。 */
   creative?: boolean;
 };
 
-export type HomeDigestSection = "toViewer" | "diary" | "creative" | "main";
+export type HomeDigestSection = "diary" | "creative" | "main";
+
+/** facet のメンション先に閲覧者がいるか。 */
+export function mentionsDid(facets: unknown, did: string): boolean {
+  if (!Array.isArray(facets)) return false;
+  return (facets as any[]).some((facet) =>
+    (facet?.features ?? []).some(
+      (feature: any) => feature?.did === did && String(feature?.$type ?? "").endsWith("#mention"),
+    ),
+  );
+}
+
+/**
+ * 閲覧者に通知が届く投稿か。通知（ingest/applyMutation.ts）と同じく、閲覧者の投稿への直接の返信と、
+ * facet のメンションだけを見る。本文に `@handle` と書いただけの投稿は通知にならないので含めない。
+ */
+export function notifiesViewer(
+  post: { replyParentUri: string | null; facets: unknown },
+  viewerDid: string,
+): boolean {
+  return post.replyParentUri?.replace(/^at:\/\//, "").split("/")[0] === viewerDid || mentionsDid(post.facets, viewerDid);
+}
 
 export type DigestGroup = {
   id: string;
@@ -212,27 +232,24 @@ export function groupFeatures(group: DigestGroup, ctx: FeatureContext): GroupFea
 /** 残す点数。興味の近さは入れない（並びにだけ使う）。 */
 export const keepScore = (f: GroupFeatures) => f.rarity + f.type + 0.5 * f.history;
 
-/** 別枠の種類。1つのグループに複数当たれば、本人宛て → 3行日記 → 創作物の順で強いほう。 */
+/** 別枠の種類。1つのグループに両方当たれば、3行日記を取る。 */
 export function reservedSection(
   group: DigestGroup,
   postsByUri: ReadonlyMap<string, DigestPost>,
-  viewerDid: string,
 ): Exclude<HomeDigestSection, "main"> | null {
   const posts = group.postUris.map((uri) => postsByUri.get(uri)).filter((post): post is DigestPost => Boolean(post));
-  const parentDid = (post: DigestPost) => post.replyParentUri?.replace(/^at:\/\//, "").split("/")[0];
-  if (posts.some((post) => parentDid(post) === viewerDid || post.mentionsViewer)) return "toViewer";
   if (posts.some((post) => post.uri.split("/")[3] === TRILINES_DIARY_COLLECTION)) return "diary";
   if (posts.some((post) => post.images > 0 && post.creative === true)) return "creative";
   return null;
 }
 
-const RESERVED_ORDER: readonly HomeDigestSection[] = ["toViewer", "diary", "creative"];
+const RESERVED_ORDER: readonly HomeDigestSection[] = ["diary", "creative"];
 
 export type SelectedGroup = { group: DigestGroup; features: GroupFeatures; section: HomeDigestSection };
 
 /**
  * 最大 maxItems 個（そのうち別枠は最大 maxReserved 個）を選び、表示の順に並べる。
- * 並びは別枠（本人宛て → 3行日記 → 創作物）→ 本枠（興味の近い順）。
+ * 並びは別枠（3行日記 → 創作物）→ 本枠（興味の近い順）。
  */
 export function selectDigestGroups(
   groups: readonly DigestGroup[],

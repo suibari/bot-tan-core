@@ -74,9 +74,9 @@ after(async () => {
 });
 
 test("最大5個・別枠は最大2個で作り、ホームの外とこっそりは載せない", { skip }, async () => {
-  const mine = await insertPost(ME, minutesAgo(600));
-  // 本人宛ての返信が3件（別枠の候補が上限より多い）。
-  for (const did of FRIENDS.slice(0, 3)) await insertPost(did, minutesAgo(300), { replyParentUri: mine });
+  // 3行日記が3件（別枠の候補が上限より多い）。
+  for (const [index, did] of FRIENDS.slice(0, 3).entries())
+    await insertPost(did, minutesAgo(300), { uri: `at://${did}/com.suibari.trilinesat.diary/d${index}` });
   for (const did of FRIENDS.slice(3)) await insertPost(did, minutesAgo(200));
   await insertPost(FRIENDS[0], minutesAgo(100), { kossori: true, text: "こっそり" });
   await insertPost(OUTSIDER, minutesAgo(100));
@@ -86,7 +86,7 @@ test("最大5個・別枠は最大2個で作り、ホームの外とこっそり
   const items = view.digest!.items;
   assert.equal(items.length, 5);
   assert.equal(items.filter((item) => item.section !== "main").length, 2);
-  assert.deepEqual(items.slice(0, 2).map((item) => item.section), ["toViewer", "toViewer"]);
+  assert.deepEqual(items.slice(0, 2).map((item) => item.section), ["diary", "diary"]);
   const authors = items.map((item) => item.post!.author.did);
   assert.ok(!authors.includes(OUTSIDER));
   assert.ok(items.every((item) => item.post!.text !== "こっそり"));
@@ -182,6 +182,25 @@ test("止めたら要約を消して作らない。対象の一覧からも外�
   assert.equal(await store.getOpenHomeDigest(ME), undefined);
   assert.equal(await store.runHomeDigestForViewer(ME, NOW), "disabled");
   assert.ok(!(await store.listHomeDigestViewers()).includes(ME));
+});
+
+test("通知で見られる返信とメンションは載せず、未読にも数えない。本文の @handle だけの投稿は載せる", { skip }, async () => {
+  const mine = await insertPost(ME, minutesAgo(600));
+  const reply = await insertPost(FRIENDS[0], minutesAgo(300), { replyParentUri: mine });
+  const mention = await insertPost(FRIENDS[1], minutesAgo(300), { text: "@me.test みて" });
+  const facets = JSON.stringify([
+    { index: { byteStart: 0, byteEnd: 8 }, features: [{ $type: "app.bsky.richtext.facet#mention", did: ME }] },
+  ]);
+  await client`update nagi.posts set facets = ${facets}::jsonb where uri = ${mention}`;
+  // 返信とメンションだけなら、作らない（未読0件）。
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "waiting");
+  assert.equal(await store.getOpenHomeDigest(ME), undefined);
+
+  const plain = await insertPost(FRIENDS[2], minutesAgo(200), { text: "@me.test 本文に書いただけ" });
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "created");
+  const uris = (await store.getHomeDigestView(ME)).digest!.items.map((item) => item.uri);
+  assert.deepEqual(uris, [plain]);
+  assert.ok(!uris.includes(reply) && !uris.includes(mention));
 });
 
 test("ホームで見る人がいなければ作らない。作った後に全員外したら出さない", { skip }, async () => {
