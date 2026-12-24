@@ -2062,15 +2062,20 @@ export const nagiHomeDigests = nagiSchema.table(
 );
 
 /**
- * ホームの要約の「わかった」の位置と Push の記録。次のまとめの条件はここから数える。
+ * おるすばんbotたんの「どこまで見たか」と Push の記録。次の要約の範囲と条件はここから数える。
  * 置き場所がサーバー DB なのは、条件の判定を AppView のワーカーが行うため（本人がいないときに読む）。
+ *
+ * 「見た」は、ホームTLを開いた（getHomeTimeline の先頭を読んだ）か、要約の「わかった」を押したこと。
+ * 行が無い人（機能を入れてからまだホームを開いていない人）には要約を作らない。
  */
 export const nagiHomeDigestStates = nagiSchema.table("home_digest_states", {
   viewerDid: text("viewer_did").primaryKey(),
-  /** 最後に「わかった」を押した要約の coveredUntil。これより後の投稿が未読。 */
-  ackedUntil: timestamp("acked_until", { withTimezone: true }).notNull(),
-  /** 最後に「わかった」を押した時刻。「3時間以上」の起点。 */
-  ackedAt: timestamp("acked_at", { withTimezone: true }).notNull(),
+  /** ここまでの投稿は見た。次の要約はこれより後の投稿だけから選ぶ（範囲に上限は置かない）。 */
+  seenUntil: timestamp("seen_until", { withTimezone: true }).notNull(),
+  /** 最後に見た時刻。「3時間以上」の起点で、Push を続けて送らない判定にも使う。 */
+  seenAt: timestamp("seen_at", { withTimezone: true }).notNull(),
+  /** 最後に Push を送った時刻。これより後に見ていなければ、次の Push は送らない。 */
+  lastPushedAt: timestamp("last_pushed_at", { withTimezone: true }),
   /** 最後に Push を送った日（閲覧者のタイムゾーンでの YYYY-MM-DD）。1日1回の判定に使う。 */
   lastPushDate: text("last_push_date"),
 });

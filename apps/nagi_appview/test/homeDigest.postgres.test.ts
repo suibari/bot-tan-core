@@ -12,12 +12,18 @@ if (testUrl) {
   process.env.DATABASE_URL = "postgres://user:pass@localhost:5432/nagi_home_digest_test";
 }
 process.env.NAGI_BOT_DID = "did:plc:testbot";
+// ホームTLを開いたことの記録を XRPC から確かめるため、開発用の x-viewer-did を信用させる（このテストの中だけ）。
+process.env.NODE_ENV = "development";
+process.env.APPVIEW_DEV_TRUST_VIEWER = "true";
 delete process.env.OLLAMA_BASE_URL;
 const database = await import("@bsky-affirmative-bot/database");
 const { client, setActivityAnalysisEnabled } = database;
 const store = await import("../src/services/homeDigest/store.js");
 const { writeBotFeatureSwitch } = await import("../src/services/featureSwitches.js");
 const { ApiError } = await import("../src/middleware/errors.js");
+const { createPublicApp } = await import("../src/app.js");
+const { setTimeout: sleep } = await import("node:timers/promises");
+type AddressInfo = import("node:net").AddressInfo;
 
 const skip = testUrl ? false : "NAGI_HOME_DIGEST_TEST_DATABASE_URL が未設定";
 const ME = "did:plc:me";
@@ -53,7 +59,15 @@ beforeEach(async () => {
   await client`insert into nagi.actors (did, handle, pds_url) values (${ME}, 'me.test', 'https://pds.test')`;
   for (const did of FRIENDS)
     await client`insert into nagi.private_list_members (owner_did, member_did) values (${ME}, ${did})`;
+  // 最後にホームを開いたのは NOW の約17時間前（ここより後の投稿が材料）。
+  await store.recordHomeView(ME, minutesAgo(1000));
 });
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const at = (base: Date, ms: number) => new Date(base.getTime() + ms);
+const pushState = async () =>
+  (await client`select last_pushed_at, last_push_date from nagi.home_digest_states where viewer_did = ${ME}`)[0];
 
 after(async () => {
   await client.end({ timeout: 1 });
@@ -91,7 +105,7 @@ test("Push は 1:00〜6:59 に送らず7時以降に回し、1日1回まで", { 
   assert.equal((await store.getOpenHomeDigest(ME))!.pushedAt?.toISOString(), morning.toISOString());
   // 同じ日に「わかった」→ 次の要約ができても、Push は送らない（送ったことにだけする）。
   const digest = (await store.getHomeDigestView(ME)).digest!;
-  await store.ackHomeDigest(ME, { digestId: digest.digestId, coveredUntil: digest.coveredUntil }, morning);
+  await store.ackHomeDigest(ME, { digestId: digest.digestId, coveredUntil: digest.coveredUntil }, at(morning, 60_000));
   for (let i = 0; i < 10; i++) await insertPost(FRIENDS[1], new Date("2026-12-24T08:00:00Z"));
   const noon = new Date("2026-12-24T12:00:00Z");
   assert.equal(await store.runHomeDigestForViewer(ME, noon), "created");
@@ -101,10 +115,9 @@ test("Push は 1:00〜6:59 に送らず7時以降に回し、1日1回まで", { 
 });
 
 test("条件を満たすまでは作らない（3時間未満で未読10件未満）", { skip }, async () => {
-  await client`insert into nagi.home_digest_states (viewer_did, acked_until, acked_at)
-    values (${ME}, ${minutesAgo(60).toISOString()}::timestamptz, ${minutesAgo(60).toISOString()}::timestamptz)`;
+  await store.recordHomeView(ME, minutesAgo(60));
   await insertPost(FRIENDS[0], minutesAgo(30));
-  // 「わかった」より前の投稿は数えない。
+  // 最後に見たより前の投稿は数えない。
   await insertPost(FRIENDS[1], minutesAgo(120));
   assert.equal(await store.runHomeDigestForViewer(ME, NOW), "waiting");
   assert.equal(await store.runHomeDigestForViewer(ME, new Date(NOW.getTime() + 2 * 3_600_000)), "created");
@@ -128,8 +141,8 @@ test("「わかった」は表示した版のときだけ受け付け、作り�
   assert.equal(current.digestId, shown.digestId);
   await store.ackHomeDigest(ME, { digestId: current.digestId, coveredUntil: current.coveredUntil }, later);
   assert.deepEqual(await store.getHomeDigestView(ME), {});
-  const [state] = await client`select acked_until from nagi.home_digest_states where viewer_did = ${ME}`;
-  assert.equal(new Date(state.acked_until).toISOString(), current.coveredUntil);
+  const [state] = await client`select seen_until from nagi.home_digest_states where viewer_did = ${ME}`;
+  assert.equal(new Date(state.seen_until).toISOString(), current.coveredUntil);
   // 「わかった」の後、範囲の端の投稿が次の要約に入り直さない。
   assert.equal(await store.runHomeDigestForViewer(ME, new Date(later.getTime() + 4 * 3_600_000)), "waiting");
 });
@@ -178,4 +191,97 @@ test("全データ削除で要約と位置を消す", { skip }, async () => {
   const rows = await client`
     select (select count(*) from nagi.home_digests)::int as digests, (select count(*) from nagi.home_digest_states)::int as states`;
   assert.deepEqual({ ...rows[0] }, { digests: 0, states: 0 });
+});
+
+test("機能を入れてからホームを一度も開いていない人には作らない", { skip }, async () => {
+  await client`delete from nagi.home_digest_states`;
+  await insertPost(FRIENDS[0], minutesAgo(300));
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "unseen");
+  // 機能を止めている人は、ホームを開いても記録しない。
+  await writeBotFeatureSwitch(ME, "homeDigest", false, NOW);
+  await store.recordHomeView(ME, NOW);
+  assert.equal(await pushState(), undefined);
+});
+
+test("最後に見てからの投稿は全部たまる（3日より前も入り、3時間ごとに区切らない）", { skip }, async () => {
+  const lastSeen = at(NOW, -5 * DAY);
+  await client`delete from nagi.home_digest_states`;
+  await store.recordHomeView(ME, lastSeen);
+  const old = await insertPost(FRIENDS[0], at(NOW, -4.5 * DAY));
+  await insertPost(FRIENDS[1], at(NOW, -2 * DAY));
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "created");
+  const first = (await store.getHomeDigestView(ME)).digest!;
+  assert.equal(first.coveredFrom, lastSeen.toISOString());
+  assert.ok(first.items.some((item) => item.uri === old));
+  // 開かないまま次の投稿が来たら、同じ始まりのまま作り直す（前の分も残る）。
+  const fresh = await insertPost(FRIENDS[2], at(NOW, 10 * 60_000));
+  assert.equal(await store.runHomeDigestForViewer(ME, at(NOW, 31 * 60_000)), "updated");
+  const second = (await store.getHomeDigestView(ME)).digest!;
+  assert.equal(second.coveredFrom, lastSeen.toISOString());
+  assert.deepEqual(new Set(second.items.map((item) => item.uri)).has(old), true);
+  assert.deepEqual(new Set(second.items.map((item) => item.uri)).has(fresh), true);
+});
+
+test("要約の後にホームを開いたら届いた扱い。見ている間は変えず、離れたら消して、開いた時点から数え直す", { skip }, async () => {
+  await insertPost(FRIENDS[0], minutesAgo(300));
+  await store.runHomeDigestForViewer(ME, NOW);
+  const opened = at(NOW, 5 * 60_000);
+  await store.recordHomeView(ME, opened);
+  const after = await insertPost(FRIENDS[1], at(NOW, 6 * 60_000));
+  assert.equal(await store.runHomeDigestForViewer(ME, at(opened, 30 * 60_000 - 1)), "delivered");
+  assert.ok(await store.getOpenHomeDigest(ME));
+  // 最後に開いてから30分たったら消す。開いた後の投稿は1件だけで3時間もたっていないので、次はまだ作らない。
+  assert.equal(await store.runHomeDigestForViewer(ME, at(opened, 30 * 60_000)), "waiting");
+  assert.equal(await store.getOpenHomeDigest(ME), undefined);
+  assert.equal(await store.runHomeDigestForViewer(ME, at(opened, 3 * HOUR)), "created");
+  const items = (await store.getHomeDigestView(ME)).digest!.items;
+  assert.deepEqual(items.map((item) => item.uri), [after]);
+});
+
+test("Push を無視されたら（ホームを開かなければ）続けて送らない。開いたらまた送る", { skip }, async () => {
+  await insertPost(FRIENDS[0], minutesAgo(300));
+  await store.runHomeDigestForViewer(ME, NOW);
+  const first = await pushState();
+  assert.equal(new Date(first.last_pushed_at).toISOString(), NOW.toISOString());
+  // 翌日。開いていないので、要約はたまり続けるが Push は来ない。
+  await insertPost(FRIENDS[1], at(NOW, DAY - HOUR));
+  assert.equal(await store.runHomeDigestForViewer(ME, at(NOW, DAY)), "updated");
+  assert.equal(new Date((await pushState()).last_pushed_at).toISOString(), NOW.toISOString());
+  // 要約が作り直しで別の行になっても（止めて再開した）、開いていなければ送らない。
+  await writeBotFeatureSwitch(ME, "homeDigest", false, at(NOW, DAY));
+  await writeBotFeatureSwitch(ME, "homeDigest", true, at(NOW, DAY));
+  assert.equal(await store.runHomeDigestForViewer(ME, at(NOW, DAY + 60_000)), "created");
+  assert.ok((await store.getOpenHomeDigest(ME))!.pushedAt);
+  assert.equal((await pushState()).last_push_date, "2026-12-24");
+  // ホームを開いた → 離れる → 次の要約は送る。
+  const opened = at(NOW, 2 * DAY);
+  await store.recordHomeView(ME, opened);
+  await store.runHomeDigestForViewer(ME, at(opened, 31 * 60_000));
+  await insertPost(FRIENDS[2], at(opened, HOUR));
+  const later = at(opened, 4 * HOUR);
+  assert.equal(await store.runHomeDigestForViewer(ME, later), "created");
+  const third = await pushState();
+  assert.equal(new Date(third.last_pushed_at).toISOString(), later.toISOString());
+  assert.equal(third.last_push_date, "2026-12-26");
+});
+
+test("XRPC: ホームTLの先頭を読んだら見た位置を進め、続きのページでは進めない", { skip }, async () => {
+  const server = createPublicApp().listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const seenAt = async () =>
+    new Date((await client`select seen_at from nagi.home_digest_states where viewer_did = ${ME}`)[0].seen_at).getTime();
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/xrpc/com.suibari.nagi.getHomeTimeline`;
+    const headers = { "x-viewer-did": ME };
+    const before = await seenAt();
+    const cursor = Buffer.from(JSON.stringify([minutesAgo(10).toISOString(), "at://x/y/z"])).toString("base64url");
+    assert.equal((await fetch(`${base}?cursor=${cursor}`, { headers })).status, 200);
+    await sleep(200);
+    assert.equal(await seenAt(), before);
+    assert.equal((await fetch(`${base}?limit=5`, { headers })).status, 200);
+    for (let i = 0; i < 20 && (await seenAt()) === before; i++) await sleep(50);
+    assert.ok((await seenAt()) > before);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

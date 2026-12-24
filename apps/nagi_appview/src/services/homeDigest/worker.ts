@@ -13,7 +13,9 @@ export const HOME_DIGEST_INTERVAL_MS = 5 * 60_000;
 export async function homeDigestTick(now: () => Date = () => new Date()): Promise<Record<HomeDigestRunResult | "failed", number>> {
   const counts: Record<HomeDigestRunResult | "failed", number> = {
     disabled: 0,
+    unseen: 0,
     waiting: 0,
+    delivered: 0,
     throttled: 0,
     unchanged: 0,
     created: 0,

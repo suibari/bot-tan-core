@@ -35,8 +35,12 @@ import {
 } from "./select.js";
 
 const DAY = 86_400_000;
-/** 1回の要約で読む投稿の上限。3日ぶんでも評価の最大（約400件）に収まる。 */
-export const HOME_DIGEST_CANDIDATE_LIMIT = 600;
+/**
+ * 1回の要約で読む投稿の上限。範囲は「最後に見たところから今まで」で区切らないので、
+ * 何日も開かない人でもここまでは全部から選ぶ。評価では3日で最大約400件だった。
+ * 超えたら新しい側を残し、件数だけをログに出す。
+ */
+export const HOME_DIGEST_CANDIDATE_LIMIT = 3000;
 /** 1回の要約で画像モデルに見せる上限。評価では画像付きの1割強しか本文の語に当たらなかった。 */
 const MAX_IMAGE_CLASSIFICATIONS = 8;
 const IMAGE_FETCH_TIMEOUT_MS = 10_000;
@@ -268,6 +272,8 @@ export async function loadHomeDigestCandidates(
     until,
     limit: HOME_DIGEST_CANDIDATE_LIMIT,
   });
+  if (rows.length >= HOME_DIGEST_CANDIDATE_LIMIT)
+    console.warn(`[WARN][HOME_DIGEST] candidates reached the limit (${HOME_DIGEST_CANDIDATE_LIMIT}); older posts are left out`);
   return { rows, rangeStart, until };
 }
 

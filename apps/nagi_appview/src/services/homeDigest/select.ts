@@ -11,7 +11,6 @@
  */
 
 const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
 
 export const HOME_DIGEST_LIMITS = {
   /** 1つの要約に載せる個数の上限（別枠を含む）。 */
@@ -284,19 +283,10 @@ export function toStoredItems(selected: readonly SelectedGroup[]): HomeDigestSto
 }
 
 /**
- * まとめを作るか（#423 の条件）。「わかった」から3時間以上かつ未読1件以上、または未読10件以上。
+ * まとめを作るか（#423 の条件）。最後に見てから3時間以上かつ未読1件以上、または未読10件以上。
+ * 3時間は「いつ作るか」の条件で、範囲の区切りではない。範囲は最後に見たところから今まで全部。
  */
-export function shouldBuildDigest(input: { now: Date; ackedAt: Date; unread: number }): boolean {
+export function shouldBuildDigest(input: { now: Date; seenAt: Date; unread: number }): boolean {
   if (input.unread >= 10) return true;
-  return input.unread >= 1 && input.now.getTime() - input.ackedAt.getTime() >= 3 * HOUR;
-}
-
-/**
- * 要約が覆う範囲の開始。「わかった」の位置から。ただし古すぎる分は見ない（MAX_LOOKBACK_MS）。
- * 久しぶりに開いた人に、何日も前の投稿を並べても目次の役に立たないため。
- */
-export const MAX_LOOKBACK_MS = 3 * DAY;
-export function digestRangeStart(ackedUntil: Date | undefined, now: Date): Date {
-  const floor = new Date(now.getTime() - MAX_LOOKBACK_MS);
-  return ackedUntil && ackedUntil > floor ? ackedUntil : floor;
+  return input.unread >= 1 && input.now.getTime() - input.seenAt.getTime() >= 3 * HOUR;
 }

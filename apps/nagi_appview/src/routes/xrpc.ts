@@ -42,7 +42,7 @@ import {
   startBlueskyMoodImport,
 } from "../services/blueskyMoodImport.js";
 import { getRadioHistory, getRadioTrack, markRadioSeen } from "../queries/radio.js";
-import { ackHomeDigest, getHomeDigestView } from "../services/homeDigest/store.js";
+import { ackHomeDigest, getHomeDigestView, recordHomeView } from "../services/homeDigest/store.js";
 import { getChronicle } from "../queries/chronicle.js";
 import {
   getAdventCalendar,
@@ -381,6 +381,12 @@ xrpc.get(
         homeDid: req.viewerDid!,
         group: true,
       });
+      // ホームの先頭（または「前回の続きへ」）を読んだら、おるすばんbotたんの「見た」位置を進める（#423）。
+      // 続きのページ（cursor）は先頭を読んだ後なので数えない。記録の失敗で TL を落とさない。
+      if (!req.query.cursor)
+        void recordHomeView(req.viewerDid!).catch((error) =>
+          console.warn("[WARN][HOME_DIGEST] failed to record home view", error instanceof Error ? error.message : error),
+        );
       res.set("Cache-Control", "private, no-store").json(data);
     } catch (e) {
       next(e);

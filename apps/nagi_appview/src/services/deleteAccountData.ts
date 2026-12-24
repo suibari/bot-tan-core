@@ -310,7 +310,7 @@ async function purgeAccountData(did: string) {
     await tx.delete(nagiDiaries).where(eq(nagiDiaries.subjectDid, did));
     await tx.delete(nagiRadioReadStates).where(eq(nagiRadioReadStates.subjectDid, did));
     await tx.delete(nagiRadioTracks).where(eq(nagiRadioTracks.subjectDid, did));
-    // おるすばんbotたん（#423）とその「わかった」の位置。ほかの人の要約に載った本人の投稿は、
+    // おるすばんbotたん（#423）の要約と、ホームを見た位置・時刻。ほかの人の要約に載った本人の投稿は、
     // 投稿の行が消えるので表示のたびの絞り込みで落ちる。
     await deleteHomeDigestData(did, tx);
     // 年表。LLM が日記本文から抜いた出来事なので、日記と同じ扱いで必ず消す。

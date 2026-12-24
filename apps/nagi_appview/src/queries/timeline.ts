@@ -1020,7 +1020,7 @@ export async function getTimeline(opts: GetTimelineOptions) {
 
 /**
  * おるすばんbotたん（#423）の材料。ホームTLとまったく同じ可視性（こっそり・ミュート・運営の非表示・
- * 停止中の作者・成人向け）で、範囲 (after, until] の投稿（ミリ秒単位）を古い順に返す。本人と botたんの投稿、
+ * 停止中の作者・成人向け）で、範囲 (after, until] の投稿（ミリ秒単位）を古い順に返す。limit を超えたら新しい側の limit 件。本人と botたんの投稿、
  * 作者がアクティビティ解析を止めていた期間の投稿は外す。
  * 会話の代表選出はかけない（要約側で人 × 話題にまとめ直すため）。
  */
@@ -1031,7 +1031,8 @@ export async function selectHomeDigestCandidates(opts: {
   limit: number;
 }): Promise<PostRow[]> {
   const query = await timelineQuery({ viewerDid: opts.viewerDid, homeDid: opts.viewerDid });
-  return query.select(
+  // 上限を超えたときは新しい側を残す（古い側から読むと、上限を超えた後の投稿が要約に一度も入らない）。
+  const rows = await query.select(
     [
       // 範囲はミリ秒で切る。indexed_at はマイクロ秒まで持つが、範囲の端として保存・返却する時刻は
       // ミリ秒（Date）なので、同じミリ秒の行を「端と同じ時刻」として扱わないと、端の行が次の範囲にも入る。
@@ -1042,9 +1043,10 @@ export async function selectHomeDigestCandidates(opts: {
       // 作者がアクティビティ解析を止めていた期間の投稿は、要約の材料にしない（#407）。TL には出る。
       outsideActivityAnalysisPauses(nagiPosts.did, nagiPosts.recordCreatedAt),
     ],
-    [asc(nagiPosts.indexedAt), asc(nagiPosts.uri)],
+    [desc(nagiPosts.indexedAt), desc(nagiPosts.uri)],
     opts.limit,
   );
+  return rows.reverse();
 }
 
 /**

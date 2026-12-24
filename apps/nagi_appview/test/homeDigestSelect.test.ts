@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  digestRangeStart,
   groupFeatures,
   groupPosts,
   HOME_DIGEST_LIMITS,
@@ -177,15 +176,8 @@ test("珍しさとやり取りは範囲より前の数で決まる", () => {
 
 test("作る条件は「3時間以上かつ未読1件以上」か「未読10件以上」", () => {
   const now = at(0);
-  assert.equal(shouldBuildDigest({ now, ackedAt: at(-180), unread: 1 }), true);
-  assert.equal(shouldBuildDigest({ now, ackedAt: at(-179), unread: 9 }), false);
-  assert.equal(shouldBuildDigest({ now, ackedAt: at(-1), unread: 10 }), true);
-  assert.equal(shouldBuildDigest({ now, ackedAt: at(-600), unread: 0 }), false);
-});
-
-test("範囲の開始は「わかった」の位置から、ただし3日より前は見ない", () => {
-  const now = at(0);
-  assert.equal(digestRangeStart(at(-60), now).getTime(), at(-60).getTime());
-  assert.equal(digestRangeStart(at(-60 * 24 * 5), now).getTime(), at(-60 * 24 * 3).getTime());
-  assert.equal(digestRangeStart(undefined, now).getTime(), at(-60 * 24 * 3).getTime());
+  assert.equal(shouldBuildDigest({ now, seenAt: at(-180), unread: 1 }), true);
+  assert.equal(shouldBuildDigest({ now, seenAt: at(-179), unread: 9 }), false);
+  assert.equal(shouldBuildDigest({ now, seenAt: at(-1), unread: 10 }), true);
+  assert.equal(shouldBuildDigest({ now, seenAt: at(-600), unread: 0 }), false);
 });

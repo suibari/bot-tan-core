@@ -9,7 +9,7 @@ import {
   nagiRegistrations,
 } from "@bsky-affirmative-bot/database";
 import { localParts } from "@bsky-affirmative-bot/shared-configs";
-import { and, eq, exists, sql } from "drizzle-orm";
+import { and, eq, exists, lt, sql } from "drizzle-orm";
 import { ApiError } from "../../middleware/errors.js";
 import { deliverPush } from "../pushDispatch.js";
 import { buildHomeDigestPushPayload } from "../pushPayload.js";
@@ -18,24 +18,31 @@ import { buildHomeDigestItems, loadHomeDigestCandidates } from "./build.js";
 import { hydrateHomeDigestPosts } from "../../queries/timeline.js";
 import type { FeedItem } from "@bsky-affirmative-bot/nagi-lexicon";
 import {
-  digestRangeStart,
   shouldBuildDigest,
   type HomeDigestSection,
   type HomeDigestStoredItem,
 } from "./select.js";
 
 /**
- * おるすばんbotたん（#423）の保存・更新・「わかった」・Push。
+ * おるすばんbotたん（#423）の保存・更新・「見た」・Push。
  *
- * - 1人1件。開いている要約があれば、新しい投稿が来たときに作り直す（REBUILD_THROTTLE_MS に1回まで）。
- *   id はそのまま、範囲の終わり（coveredUntil）だけが進む。
- * - 「わかった」は表示した要約の digestId と coveredUntil を送る。作り直されていたら 409 で返し、
- *   見ていない分まで既読にしない。
- * - Push は1日1回まで（閲覧者のタイムゾーン）、1:00〜6:59 は送らず7時以降へ回す。文面は決まった1文。
+ * - **範囲は「最後に見たところから今まで」全部**（home_digest_states.seen_until）。3時間ごとに区切らない。
+ *   「見た」は、ホームTLを開いた（recordHomeView）か、要約の「わかった」を押したこと。
+ * - 1人1件。まだ見ていない要約は、新しい投稿が来たら同じ範囲の始まりのまま作り直す（30分に1回まで）。
+ *   id はそのまま、範囲の終わり（coveredUntil）だけが進むので、開かないあいだの投稿は全部たまる。
+ * - 要約を作った後にホームを開いたら、その要約は「届いた」扱いにして作り直さない（見ている最中に中身を変えない）。
+ *   最後に開いてから SESSION_GAP_MS たったら消し、次はその時点から数える。
+ * - 「わかった」は表示した要約の digestId と coveredUntil を送る。作り直されていたら 409。
+ * - Push は、前の Push の後に一度もホームを見ていなければ送らない（無視されたら続けて送らない）。
+ *   それに加えて1日1回まで（閲覧者のタイムゾーン）、1:00〜6:59 は7時以降へ回す。文面は決まった1文。
  */
 
 /** 開いている要約を作り直す間隔の下限。開くたびに中身が入れ替わると目次として読めない。 */
 export const REBUILD_THROTTLE_MS = 30 * 60_000;
+/** ホームを開いてからこの時間、次に開かなければ「見終わった」とみなし、届いた要約を消す。 */
+export const SESSION_GAP_MS = 30 * 60_000;
+/** ホームを開いた記録は、この間隔より細かくは書かない（ページを読むたびに書かない）。 */
+const VIEW_WRITE_INTERVAL_MS = 60_000;
 /**
  * 要約の範囲の終わりを今より少し前にする。indexed_at は insert の時刻なので、トランザクションが
  * 遅れてコミットされた行が「範囲の内側なのに後から現れる」のを避ける。
@@ -60,26 +67,60 @@ async function loadState(viewerDid: string) {
   return row;
 }
 
-export type HomeDigestRunResult = "disabled" | "waiting" | "throttled" | "unchanged" | "created" | "updated";
+/**
+ * ホームTLを開いた（getHomeTimeline の先頭か since を読んだ）。ここまでの投稿は見たことにする。
+ * 機能を止めている人の分は書かない。API プロセスから呼ぶので、メモリには何も持たない。
+ */
+export async function recordHomeView(viewerDid: string, now: Date = new Date()): Promise<void> {
+  if (!(await isBotFeatureEnabled(viewerDid, "homeDigest"))) return;
+  await db
+    .insert(nagiHomeDigestStates)
+    .values({ viewerDid, seenUntil: now, seenAt: now })
+    .onConflictDoUpdate({
+      target: nagiHomeDigestStates.viewerDid,
+      set: {
+        seenUntil: sql`greatest(${nagiHomeDigestStates.seenUntil}, excluded.seen_until)`,
+        seenAt: sql`greatest(${nagiHomeDigestStates.seenAt}, excluded.seen_at)`,
+      },
+      setWhere: lt(nagiHomeDigestStates.seenAt, new Date(now.getTime() - VIEW_WRITE_INTERVAL_MS)),
+    });
+}
+
+export type HomeDigestRunResult =
+  | "disabled"
+  | "unseen"
+  | "waiting"
+  | "delivered"
+  | "throttled"
+  | "unchanged"
+  | "created"
+  | "updated";
 
 /** 1人ぶんを進める。ワーカーから1人ずつ呼ぶ。 */
 export async function runHomeDigestForViewer(viewerDid: string, now: Date = new Date()): Promise<HomeDigestRunResult> {
   if (!(await isBotFeatureEnabled(viewerDid, "homeDigest"))) return "disabled";
-  const [state, open] = await Promise.all([loadState(viewerDid), getOpenHomeDigest(viewerDid)]);
+  const state = await loadState(viewerDid);
+  // 機能を入れてからまだホームを開いていない人。どこから数えるかが無いので作らない。
+  if (!state) return "unseen";
+  let open = await getOpenHomeDigest(viewerDid);
+  if (open && state.seenAt > open.updatedAt) {
+    // 要約を作った後にホームを開いた（見た、または見ずに流した）。見ている最中は変えず、
+    // 開かなくなってから消す。次の要約は seen_until（開いた時点）から数える。
+    if (now.getTime() - state.seenAt.getTime() < SESSION_GAP_MS) return "delivered";
+    await db.delete(nagiHomeDigests).where(eq(nagiHomeDigests.id, open.id));
+    open = undefined;
+  }
   let result: HomeDigestRunResult;
   if (open && now.getTime() - open.updatedAt.getTime() < REBUILD_THROTTLE_MS) {
     result = "throttled";
   } else {
-    const rangeStart = open?.coveredFrom ?? digestRangeStart(state?.ackedUntil, now);
+    const rangeStart = open?.coveredFrom ?? state.seenUntil;
     const until = new Date(now.getTime() - COMMIT_MARGIN_MS);
     const candidates = await loadHomeDigestCandidates(viewerDid, rangeStart, until);
     const newest = candidates.rows.at(-1)?.post.indexedAt;
     if (open && (!newest || newest <= open.coveredUntil)) {
       result = "unchanged";
-    } else if (
-      !open &&
-      !shouldBuildDigest({ now, ackedAt: state?.ackedAt ?? new Date(0), unread: candidates.rows.length })
-    ) {
+    } else if (!open && !shouldBuildDigest({ now, seenAt: state.seenAt, unread: candidates.rows.length })) {
       result = "waiting";
     } else {
       const items = await buildHomeDigestItems(viewerDid, candidates);
@@ -107,19 +148,29 @@ export async function runHomeDigestForViewer(viewerDid: string, now: Date = new 
   return result;
 }
 
-/** まだ Push していない要約があれば、条件を満たすときに1回だけ送る。 */
+/**
+ * まだ Push を決めていない要約があれば、条件を満たすときに1回だけ送る。
+ * 送らないと決めたとき（前の Push を無視されている・同じ日に送った・設定で止めている）も pushedAt を入れ、
+ * その要約ではもう考えない。深夜だけは決めずに朝まで待つ。
+ */
 export async function maybePushHomeDigest(viewerDid: string, now: Date = new Date()): Promise<void> {
   const open = await getOpenHomeDigest(viewerDid);
   if (!open || open.pushedAt) return;
+  const state = await loadState(viewerDid);
+  if (!state) return;
+  const markPushed = () =>
+    db.update(nagiHomeDigests).set({ pushedAt: now }).where(eq(nagiHomeDigests.id, open.id));
+  // 前の Push の後に一度もホームを見ていない＝無視された。続けては送らない（要約は作り、開いたら見られる）。
+  if (state.lastPushedAt && state.seenAt <= state.lastPushedAt) {
+    await markPushed();
+    return;
+  }
   const history = await loadDiaryDayHistory(viewerDid);
   const timeZone = history.at(-1)?.timezone ?? "Asia/Tokyo";
   const local = localParts(now, timeZone);
   if (QUIET_HOURS.has(local.hour)) return;
-  const state = await loadState(viewerDid);
-  const markPushed = () =>
-    db.update(nagiHomeDigests).set({ pushedAt: now }).where(eq(nagiHomeDigests.id, open.id));
   // 同じ日に2回目は送らない（要約は作る）。
-  if (state?.lastPushDate === local.date) {
+  if (state.lastPushDate === local.date) {
     await markPushed();
     return;
   }
@@ -127,15 +178,9 @@ export async function maybePushHomeDigest(viewerDid: string, now: Date = new Dat
   await markPushed();
   if (!preference.push) return;
   await db
-    .insert(nagiHomeDigestStates)
-    .values({
-      viewerDid,
-      // 初回は「わかった」の位置が無い。要約を作った範囲の始まりを仮に入れる（ack で上書きされる）。
-      ackedUntil: open.coveredFrom,
-      ackedAt: state?.ackedAt ?? new Date(0),
-      lastPushDate: local.date,
-    })
-    .onConflictDoUpdate({ target: nagiHomeDigestStates.viewerDid, set: { lastPushDate: local.date } });
+    .update(nagiHomeDigestStates)
+    .set({ lastPushedAt: now, lastPushDate: local.date })
+    .where(eq(nagiHomeDigestStates.viewerDid, viewerDid));
   await deliverPush(viewerDid, "homeDigest", async (locale) => buildHomeDigestPushPayload(open.id, locale));
 }
 
@@ -163,15 +208,18 @@ export async function ackHomeDigest(
     await tx.delete(nagiHomeDigests).where(eq(nagiHomeDigests.id, open.id));
     await tx
       .insert(nagiHomeDigestStates)
-      .values({ viewerDid, ackedUntil: open.coveredUntil, ackedAt: now })
+      .values({ viewerDid, seenUntil: open.coveredUntil, seenAt: now })
       .onConflictDoUpdate({
         target: nagiHomeDigestStates.viewerDid,
-        set: { ackedUntil: open.coveredUntil, ackedAt: now },
+        set: {
+          seenUntil: sql`greatest(${nagiHomeDigestStates.seenUntil}, excluded.seen_until)`,
+          seenAt: sql`greatest(${nagiHomeDigestStates.seenAt}, excluded.seen_at)`,
+        },
       });
   });
 }
 
-/** 機能を止めたとき。開いている要約を消す（位置は残す。再開したら続きから）。 */
+/** 機能を止めたとき。開いている要約を消す（見た位置は残す。再開したら続きから）。 */
 export async function closeHomeDigest(viewerDid: string, executor: Pick<typeof db, "delete"> = db): Promise<void> {
   await executor.delete(nagiHomeDigests).where(eq(nagiHomeDigests.viewerDid, viewerDid));
 }
