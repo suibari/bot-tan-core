@@ -12,6 +12,7 @@ import { agent } from "./agent.js";
 import { publishNagiPost } from "./nagiPost.js";
 import { clipNagiPostText } from "./nagiPostText.js";
 import { seedNagiTranslations } from "./appviewInternal.js";
+import { decorateMonologue } from "./monologueEmojis.js";
 
 /**
  * 添付画像を blob として上げ、レコードに載る JSON 形へ直す。
@@ -113,7 +114,38 @@ export function scheduledPostEmbed(
   return undefined;
 }
 
-export async function publishScheduledPost(request: ScheduledPostRequest): Promise<ScheduledPostResult> {
+/**
+ * ひとりごとだけ、カスタム絵文字を入れた本文と英訳に差し替える（#433）。
+ * 飾れなかったときは request をそのまま返す（元の本文で出す）。
+ */
+export async function withMonologueEmojis(
+  request: ScheduledPostRequest,
+  decorate: typeof decorateMonologue = decorateMonologue,
+): Promise<{ request: ScheduledPostRequest; preferredEmojis?: Array<{ name: string; uri: string }> }> {
+  if (request.kind !== "monologue") return { request };
+  const en = request.translations?.find(({ lang }) => lang === "en");
+  // 英訳にも同じ :name: を入れないと、英語表示で :name: のまま見える。英訳が無ければ入れない。
+  if (!en) return { request };
+  const decorated = await decorate({ textJa: request.text, textEn: en.text });
+  if (!decorated) return { request };
+  return {
+    request: {
+      ...request,
+      text: decorated.textJa,
+      translations: request.translations!.map((translation) =>
+        translation === en ? { ...translation, text: decorated.textEn } : translation,
+      ),
+    },
+    preferredEmojis: decorated.emojis,
+  };
+}
+
+export async function publishScheduledPost(
+  original: ScheduledPostRequest,
+  options: { decorateMonologue?: typeof decorateMonologue } = {},
+): Promise<ScheduledPostResult> {
+  // 生成（Ollama）はリトライの外で1回だけ。投稿のリトライで選び直さない。
+  const { request, preferredEmojis } = await withMonologueEmojis(original, options.decorateMonologue);
   // 画像は先に上げておく。リトライの中で毎回上げ直すと、失敗するたびに孤児 blob が増える。
   const nagiImage = request.image ? await uploadScheduledImage(request.image) : null;
   const nagiVideo = request.nightVideo ? await resolveNightVideo(request.nightVideo) : null;
@@ -125,6 +157,7 @@ export async function publishScheduledPost(request: ScheduledPostRequest): Promi
     const post = await publishNagiPost({
       text: request.text,
       label: "SCHEDULED_POST",
+      ...(preferredEmojis?.length ? { preferredEmojis } : {}),
       ...(request.langs?.length ? { langs: request.langs } : {}),
       ...(embed ? { embed } : {}),
     });

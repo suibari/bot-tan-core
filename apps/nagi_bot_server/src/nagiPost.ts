@@ -3,7 +3,7 @@ import { agent } from "./agent.js";
 import { trackedCreateRecord, trackedPutRecord } from "@bsky-affirmative-bot/clients";
 import { buildNagiPostAttachments } from "./nagiLinkCards.js";
 import { clipNagiPostText } from "./nagiPostText.js";
-import type { EmojiResolver } from "./nagiBluemojiFacets.js";
+import { preferredEmojiSourceFacets, type EmojiResolver } from "./nagiBluemojiFacets.js";
 import { ensureNagiBotRecordIndexed } from "./appviewInternal.js";
 
 type NagiPostFields = Omit<
@@ -15,6 +15,8 @@ export type PublishNagiPostRequest = NagiPostFields & {
   text: string;
   /** 返信元が実際に使った同名Bluemojiを優先解決するためのfacet。レコード自体には複製しない。 */
   sourceFacets?: NagiPost["facets"];
+  /** 生成側が選んだ絵文字。同名の別絵文字ではなくこの URI に解決させる。レコードには入らない。 */
+  preferredEmojis?: Array<{ name: string; uri: string }>;
   /** 呼称として本文へ書くhandleなど、自動URL化させない完全一致文字列。 */
   autoLinkExclusions?: string[];
   /** ログ上で本文切り詰めの発生元を識別するラベル。 */
@@ -33,6 +35,7 @@ export async function buildNagiPostRecord(
   {
     text: sourceText,
     sourceFacets,
+    preferredEmojis,
     autoLinkExclusions,
     label = "NAGI_POST",
     rkey: _rkey,
@@ -49,7 +52,10 @@ export async function buildNagiPostRecord(
     ...fields,
     ...(await buildNagiPostAttachments(
       text,
-      sourceFacets,
+      // 返信元の facet が先（preferredUris は先に見つけたものを優先する）。
+      preferredEmojis?.length
+        ? [...(sourceFacets ?? []), ...preferredEmojiSourceFacets(preferredEmojis)]
+        : sourceFacets,
       resolver,
       autoLinkExclusions,
     )),
