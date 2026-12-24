@@ -32,6 +32,8 @@ export const HOME_DIGEST_GROUPING = {
    * 実データの「アニメの感想を続けて4本」（間隔65分・57分・2分）が1つになる長さ。
    */
   burstGapMs: 90 * 60_000,
+  /** 連投1つの長さの上限。超えたら次の連投にする（1文で伝えられる量に収める）。 */
+  burstSpanMs: 3 * HOUR,
 } as const;
 
 /** 3行日記（TriLinesAt）のコレクション。posts に投稿の形で載っている。 */
@@ -97,6 +99,11 @@ export type HomeDigestStoredItem = {
   heavy: boolean;
   /** 珍しい人（30日に10件以下）の投稿。 */
   rare: boolean;
+  /**
+   * botたんの1文の、名前より後ろ（homeDigestSummary の body）。作れなかった件は無い（今の形だけを出す）。
+   * 時刻と名前は表示のたびに付ける。ending は同じ要約の中で言い方を重ねないために持つ。
+   */
+  summary?: { body: string; ending: string };
 };
 
 export function cosine(a: readonly number[], b: readonly number[]): number {
@@ -149,7 +156,7 @@ const byTime = (a: DigestPost, b: DigestPost) =>
 /**
  * 人 × 話題 × 時間でまとめる。
  * - 同じ人の同じスレッド（連投・自分への返信の続き）
- * - 同じ人の連投（前の投稿から90分以内に続く投稿。話題は問わない。3行日記は混ぜない）
+ * - 同じ人の連投（前の投稿から90分以内に続く投稿。話題は問わない。1つの連投は3時間まで。3行日記は混ぜない）
  * - 同じ人の、6時間以内の、埋め込みが似た投稿（単連結）
  * - 人をまたぐのは、同じ外部リンクか同じ引用先のときだけ
  */
@@ -169,13 +176,21 @@ export function groupPosts(posts: readonly DigestPost[], isHeavy: (text: string)
     }
   });
   // 3行日記は別の記録なので連投に混ぜない（混ぜると「3行日記」の印が日記でない投稿にも付く）。
-  const lastByAuthor = new Map<string, number>();
+  const lastByAuthor = new Map<string, { last: number; start: number }>();
   list.forEach((post, i) => {
     if (post.uri.split("/")[3] === TRILINES_DIARY_COLLECTION) return;
-    const last = lastByAuthor.get(post.did);
-    if (last !== undefined && post.indexedAt.getTime() - list[last].indexedAt.getTime() <= HOME_DIGEST_GROUPING.burstGapMs)
-      uf.union(last, i);
-    lastByAuthor.set(post.did, i);
+    const at = post.indexedAt.getTime();
+    const burst = lastByAuthor.get(post.did);
+    if (
+      burst &&
+      at - list[burst.last].indexedAt.getTime() <= HOME_DIGEST_GROUPING.burstGapMs &&
+      at - list[burst.start].indexedAt.getTime() <= HOME_DIGEST_GROUPING.burstSpanMs
+    ) {
+      uf.union(burst.last, i);
+      lastByAuthor.set(post.did, { last: i, start: burst.start });
+    } else {
+      lastByAuthor.set(post.did, { last: i, start: i });
+    }
   });
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {

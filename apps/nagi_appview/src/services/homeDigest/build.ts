@@ -5,6 +5,11 @@ import {
   isHeavyDisclosure,
   isHomeDigestImageRouteLocal,
 } from "@bsky-affirmative-bot/bot-brain/home-digest";
+import {
+  isHomeDigestSummaryRouteLocal,
+  summarizeDigestItem,
+  type DigestSummaryInput,
+} from "@bsky-affirmative-bot/bot-brain/home-digest-summary";
 import { isOllamaConfigured } from "@bsky-affirmative-bot/bot-brain/ollama-chat";
 import {
   db,
@@ -20,6 +25,7 @@ import { nagiPostMedia } from "@bsky-affirmative-bot/nagi-lexicon";
 import { safeFetch } from "@bsky-affirmative-bot/shared-configs/ssrf";
 import { and, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { selectHomeDigestCandidates, type PostRow } from "../../queries/timeline.js";
+import { hasContentWarning } from "../../util/contentWarning.js";
 import { resolvePdsUrl } from "../../util/pds.js";
 import {
   groupFeatures,
@@ -258,10 +264,110 @@ export async function loadHomeDigestCandidates(
   return { rows, rangeStart, until };
 }
 
-/** 候補から要約の中身を作る。候補が無ければ空。 */
+/** 伏せる投稿（警告・伏せ字・ラベル・こっそり）。本文をまとめに出さないので、1文にもしない。 */
+function maskedPost(row: PostRow): boolean {
+  const post = row.post;
+  return (
+    post.kossori ||
+    (post.recordJson as any)?.cwRestricted === true ||
+    hasContentWarning(post.text) ||
+    post.moderationLabels.length > 0 ||
+    post.selfLabels.length > 0
+  );
+}
+
+function linkCardsOf(row: PostRow): DigestSummaryInput["posts"][number]["links"] {
+  const cards = (row.post.recordJson as any)?.linkCards;
+  if (!Array.isArray(cards)) return [];
+  return cards.flatMap((card: any) => {
+    if (typeof card?.uri !== "string" || typeof card?.title !== "string") return [];
+    try {
+      const host = new URL(card.uri).host;
+      return [{ title: card.title, host, ...(typeof card.description === "string" ? { description: card.description } : {}) }];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * 選んだ個に botたんの1文を付ける（2026-12-24 オーナー決定）。作れなかった個は今の形のまま。
+ * - Ollama が無い・ルートがローカルでないときは付けない。
+ * - 同じ投稿の組を前の要約で書いていれば、それを使い回す（作り直しのたびに書き直さない）。
+ * - 1文にするのは代表の作者の投稿だけ（人をまたぐ個は、代表の人の分を伝える）。
+ * - いまアクティビティ解析を止めている作者、伏せる投稿を含む個には付けない。
+ */
+async function addSummaries(
+  items: HomeDigestStoredItem[],
+  rowsByUri: ReadonlyMap<string, PostRow>,
+  previous: readonly HomeDigestStoredItem[],
+  now: Date,
+): Promise<void> {
+  if (!items.length || !isOllamaConfigured() || !isHomeDigestSummaryRouteLocal()) return;
+  const keyOf = (item: HomeDigestStoredItem) => item.postUris.join(" ");
+  const reusable = new Map(previous.filter((item) => item.summary).map((item) => [keyOf(item), item.summary!]));
+  const avoid: string[] = [];
+  for (const item of items) {
+    const reused = reusable.get(keyOf(item));
+    if (reused) {
+      item.summary = reused;
+      avoid.push(reused.ending);
+    }
+  }
+  const pending = items.filter((item) => !item.summary);
+  if (!pending.length) return;
+  const paused = await pausedActivityAnalysisDids([...new Set(pending.flatMap((item) => item.authorDids))]);
+  const parentUris = [
+    ...new Set(
+      pending.flatMap((item) => item.postUris.map((uri) => rowsByUri.get(uri)?.post.replyParentUri).filter((uri): uri is string => !!uri)),
+    ),
+  ];
+  const parents = parentUris.length
+    ? await db
+        .select({ uri: nagiPosts.uri, text: nagiPosts.text, kossori: nagiPosts.kossori, recordJson: nagiPosts.recordJson })
+        .from(nagiPosts)
+        .where(and(inArray(nagiPosts.uri, parentUris), isNull(nagiPosts.deletedAt)))
+    : [];
+  // 返信先は意味を取るためだけに渡す。こっそり・伏せた返信先は渡さない。
+  const parentText = new Map(
+    parents
+      .filter((p) => !p.kossori && (p.recordJson as any)?.cwRestricted !== true && !hasContentWarning(p.text))
+      .map((p) => [p.uri, p.text]),
+  );
+  for (const item of pending) {
+    const representative = rowsByUri.get(item.representativeUri);
+    if (!representative) continue;
+    const author = representative.post.did;
+    const rows = item.postUris.map((uri) => rowsByUri.get(uri)).filter((row): row is PostRow => row?.post.did === author);
+    if (!rows.length || paused.has(author) || rows.some(maskedPost)) continue;
+    const input: DigestSummaryInput = {
+      authorName: representative.profile?.displayName || representative.actor?.handle || "",
+      heavy: item.heavy,
+      posts: rows.map((row) => ({
+        text: row.post.text,
+        at: row.post.indexedAt,
+        parentText: row.post.replyParentUri ? (parentText.get(row.post.replyParentUri) ?? null) : null,
+        links: linkCardsOf(row),
+        images: Array.isArray(row.post.embedImages) ? row.post.embedImages.length : 0,
+      })),
+    };
+    if (!input.authorName) continue;
+    try {
+      const summary = await summarizeDigestItem(input, { now, avoid });
+      if (!summary) continue;
+      item.summary = { body: summary.body, ending: summary.ending };
+      avoid.push(summary.ending);
+    } catch (error) {
+      console.warn("[WARN][HOME_DIGEST] summary failed", error instanceof Error ? error.message : error);
+    }
+  }
+}
+
+/** 候補から要約の中身を作る。候補が無ければ空。previous は作り直す前の要約（1文の使い回しに使う）。 */
 export async function buildHomeDigestItems(
   viewerDid: string,
   candidates: HomeDigestCandidates,
+  options: { previous?: readonly HomeDigestStoredItem[]; now?: Date } = {},
 ): Promise<HomeDigestStoredItem[]> {
   const { rows, rangeStart } = candidates;
   if (!rows.length) return [];
@@ -286,5 +392,7 @@ export async function buildHomeDigestItems(
     const section = reservedSection(group, postsByUri);
     if (section) reserved.set(group.id, section);
   }
-  return toStoredItems(selectDigestGroups(groups, features, reserved));
+  const items = toStoredItems(selectDigestGroups(groups, features, reserved));
+  await addSummaries(items, rowsByUri, options.previous ?? [], options.now ?? new Date());
+  return items;
 }

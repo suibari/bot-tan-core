@@ -45,7 +45,12 @@
         "heavy": { "type": "boolean", "description": "重い開示を含む。本文（post）を返さず author だけを返す。" },
         "rare": { "type": "boolean", "description": "ふだんあまり投稿しない人の投稿。" },
         "post": { "type": "unknown", "description": "代表の FeedItem。heavy のときは無い。" },
-        "author": { "type": "unknown", "description": "heavy のときだけ。代表の作者（ActorView）。" }
+        "author": { "type": "unknown", "description": "heavy のときだけ。代表の作者（ActorView）。" },
+        "summary": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "botたんの1文（日本語。例: 昨日の夜、〇〇さんが〜って言ってたよ！）。時刻は返す時点から数える。作れなかった件・書いた投稿が見えなくなった件には無い。heavy の件は具体を書かない一般的な言葉。"
+        }
       }
     }
   }

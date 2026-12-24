@@ -45,6 +45,11 @@
       "import": "./dist/ai/homeDigestSignals.js",
       "default": "./dist/ai/homeDigestSignals.js"
     },
+    "./home-digest-summary": {
+      "types": "./dist/ai/homeDigestSummary.d.ts",
+      "import": "./dist/ai/homeDigestSummary.js",
+      "default": "./dist/ai/homeDigestSummary.js"
+    },
     "./emoji-explain": {
       "types": "./dist/ai/explainEmoji.d.ts",
       "import": "./dist/ai/explainEmoji.js",

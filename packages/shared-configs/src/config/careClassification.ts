@@ -35,6 +35,7 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
 
   // ── 利用者の投稿を材料に、本人のことを書く ──
   COMMON_USER_DIARY: required("ユーザー日記"),
+  NAGI_HOME_DIGEST_SUMMARY: required("おるすばんbotたんの1文。フォローしている人の投稿を材料に、その人のことを書く"),
   COMMON_DIARY_ATTEMPT_EARLY: required("ユーザー日記の再試行"),
   COMMON_DIARY_ATTEMPT_MID: required("ユーザー日記の再試行"),
   COMMON_DIARY_ATTEMPT_LATE: required("ユーザー日記の再試行"),

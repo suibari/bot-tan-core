@@ -29,7 +29,7 @@ const skip = testUrl ? false : "NAGI_HOME_DIGEST_TEST_DATABASE_URL が未設定"
 const ME = "did:plc:me";
 const FRIENDS = ["did:plc:a", "did:plc:b", "did:plc:c", "did:plc:d", "did:plc:e", "did:plc:f", "did:plc:g"];
 const OUTSIDER = "did:plc:outsider";
-const TABLES = `nagi.actors, nagi.posts, nagi.registrations, nagi.private_list_members, nagi.home_digests,
+const TABLES = `nagi.actors, nagi.profiles, nagi.posts, nagi.registrations, nagi.private_list_members, nagi.home_digests,
   nagi.home_digest_states, nagi.activity_analysis_pauses, nagi.reactions, affirmative_bot.feature_opt_outs`;
 
 // 投稿の言語などが無い人のタイムゾーンは UTC に倒れる（guessDiaryTimezone）。UTC 12:00 は Push を送ってよい時刻。
@@ -320,4 +320,95 @@ test("XRPC: ホームTLの先頭を読んだら見た位置を進め、続きの
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+/** Ollama のふり。1文の生成・固有名詞の抜き出し・根拠の照合に、決まった答えを返す。 */
+async function withFakeOllama<T>(run: (calls: string[]) => Promise<T>): Promise<T> {
+  const { createServer } = await import("node:http");
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      const body = JSON.parse(raw);
+      const system: string = body.messages[0].content;
+      calls.push(system.slice(0, 20));
+      assert.equal(body.options.num_ctx, undefined);
+      let answer: unknown;
+      if (system.includes("固有名詞（作品名")) answer = { names: ["鎌倉駅", "長谷寺"] };
+      else if (system.includes("確かめます"))
+        answer = { claims: [{ claim: "長谷寺", evidence: "長谷寺まで歩いてきた" }], ok: true, problem: "" };
+      else {
+        const prefix = /必ず「([^」]+)」で書き始め/.exec(system)![1];
+        answer = { sentence: `${prefix}は鎌倉駅を出て長谷寺まで歩いて、帰りは江ノ電に乗ったって言ってたよ！` };
+      }
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ message: { content: JSON.stringify(answer) } }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  process.env.OLLAMA_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.OLLAMA_MODEL = "test-model";
+  try {
+    return await run(calls);
+  } finally {
+    delete process.env.OLLAMA_BASE_URL;
+    delete process.env.OLLAMA_MODEL;
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+async function nameFriend(did: string, displayName: string) {
+  await client`insert into nagi.actors (did, handle, pds_url) values (${did}, ${`${did.slice(8)}.test`}, 'https://pds.test')
+    on conflict do nothing`;
+  await client`insert into nagi.profiles (did, display_name, created_at) values (${did}, ${displayName}, ${NOW.toISOString()}::timestamptz)`;
+}
+
+test("botたんの1文：長い投稿は生成、短い投稿は引用し、時刻は返す時点から数える", { skip }, async () => {
+  await nameFriend(FRIENDS[0], "🎼あおい");
+  await nameFriend(FRIENDS[1], "みどり＠Nagi垢");
+  await nameFriend(FRIENDS[2], "とまる");
+  await insertPost(FRIENDS[0], minutesAgo(300), { text: "今日は鎌倉駅を出て長谷寺まで歩いてきた。帰りは江ノ電で、海がきれいだった" });
+  await insertPost(FRIENDS[1], minutesAgo(30), { text: "課題おわった" });
+  // 解析を止めている人の投稿には1文を付けない（今の形だけ）。
+  await insertPost(FRIENDS[2], minutesAgo(200), { text: "課題おわった" });
+  await setActivityAnalysisEnabled(FRIENDS[2], false, minutesAgo(2000));
+  await withFakeOllama(async (calls) => {
+    assert.equal(await store.runHomeDigestForViewer(ME, NOW), "created");
+    // 長い投稿だけがモデルを呼ぶ（抜き出し・生成・照合）。
+    assert.equal(calls.length, 3);
+  });
+  const items = (await store.getHomeDigestView(ME, NOW)).digest!.items;
+  const byAuthor = new Map(items.map((item) => [item.post!.author.did, item.summary]));
+  // NOW は UTC 12:00 ＝ 日本時間 21:00。5時間前は日本時間 16:00。
+  assert.equal(byAuthor.get(FRIENDS[0]), "今日の午後、あおいさんは鎌倉駅を出て長谷寺まで歩いて、帰りは江ノ電に乗ったって言ってたよ！");
+  assert.equal(byAuthor.get(FRIENDS[1]), "さっき、みどりさんが「課題おわった」ってつぶやいてたよ！");
+  assert.equal(byAuthor.get(FRIENDS[2]), undefined);
+  // 翌日に見れば「昨日の」になる。
+  const tomorrow = (await store.getHomeDigestView(ME, at(NOW, DAY))).digest!.items;
+  assert.match(tomorrow.find((item) => item.post!.author.did === FRIENDS[1])!.summary!, /^昨日の夜、みどりさん/);
+});
+
+test("botたんの1文：作り直しでは同じ投稿の組の1文を使い回し、消えた投稿の1文は返さない", { skip }, async () => {
+  await nameFriend(FRIENDS[0], "あおい");
+  const uri = await insertPost(FRIENDS[0], minutesAgo(300), { text: "今日は鎌倉駅を出て長谷寺まで歩いてきた。帰りは江ノ電で、海がきれいだった" });
+  await withFakeOllama(async (calls) => {
+    assert.equal(await store.runHomeDigestForViewer(ME, NOW), "created");
+    const first = calls.length;
+    await insertPost(FRIENDS[1], at(NOW, 10 * 60_000), { text: "ねむい" });
+    assert.equal(await store.runHomeDigestForViewer(ME, at(NOW, 31 * 60_000)), "updated");
+    assert.equal(calls.length, first, "書いた1文はモデルを呼ばずに使い回す");
+  });
+  const stored = (await store.getOpenHomeDigest(ME))!.items as any[];
+  assert.ok(stored.find((item) => item.representativeUri === uri).summary.body.startsWith("は鎌倉駅を出て"));
+  await client`update nagi.posts set deleted_at = now() where uri = ${uri}`;
+  const items = (await store.getHomeDigestView(ME, NOW)).digest!.items;
+  assert.ok(items.every((item) => item.uri !== uri));
+});
+
+test("botたんの1文：Ollama が無ければ付けない", { skip }, async () => {
+  await nameFriend(FRIENDS[0], "あおい");
+  await insertPost(FRIENDS[0], minutesAgo(300), { text: "課題おわった" });
+  assert.equal(await store.runHomeDigestForViewer(ME, NOW), "created");
+  assert.equal((await store.getHomeDigestView(ME, NOW)).digest!.items[0].summary, undefined);
 });

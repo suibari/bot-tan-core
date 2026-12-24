@@ -41,6 +41,7 @@ const NARRATIVE: Record<string, string[]> = {
   "packages/bot_brain/src/ai/generateRecommendedSong.ts": ["BSKY_RECOMMENDED_SONG"],
   "packages/bot_brain/src/ai/generateRoomWelcomeMessage.ts": ["BSKY_ROOM_WELCOME"],
   "packages/bot_brain/src/ai/generateZenkatsuComment.ts": ["NAGI_ZENKATSU"],
+  "packages/bot_brain/src/ai/homeDigestSummary.ts": ["NAGI_HOME_DIGEST_SUMMARY"],
   "packages/bot_brain/src/ai/moodSong.ts": ["COMMON_MOOD_SONG_LOCAL"],
   "packages/bot_brain/src/ai/generateAnniversary.ts": ["BSKY_ANNIVERSARY"],
   "packages/bot_brain/src/ai/generateOmikuji.ts": ["BSKY_OMIKUJI"],

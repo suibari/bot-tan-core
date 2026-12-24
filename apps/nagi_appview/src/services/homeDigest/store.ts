@@ -14,6 +14,7 @@ import { ApiError } from "../../middleware/errors.js";
 import { deliverPush } from "../pushDispatch.js";
 import { buildHomeDigestPushPayload } from "../pushPayload.js";
 import { loadNotificationPreferences, preferenceFor } from "../notificationPreferences.js";
+import { digestSummarySentence } from "@bsky-affirmative-bot/bot-brain/home-digest-summary";
 import { buildHomeDigestItems, loadHomeDigestCandidates } from "./build.js";
 import { hydrateHomeDigestPosts } from "../../queries/timeline.js";
 import type { FeedItem } from "@bsky-affirmative-bot/nagi-lexicon";
@@ -123,7 +124,10 @@ export async function runHomeDigestForViewer(viewerDid: string, now: Date = new 
     } else if (!open && !shouldBuildDigest({ now, seenAt: state.seenAt, unread: candidates.rows.length })) {
       result = "waiting";
     } else {
-      const items = await buildHomeDigestItems(viewerDid, candidates);
+      const items = await buildHomeDigestItems(viewerDid, candidates, {
+        previous: open ? parseStoredItems(open.items) : [],
+        now,
+      });
       if (!items.length) {
         result = "waiting";
       } else {
@@ -265,6 +269,11 @@ export type HomeDigestItemView = {
   post?: FeedItem;
   /** heavy のときだけ。代表の作者。 */
   author?: FeedItem["author"];
+  /**
+   * botたんの1文（日本語）。時刻（さっき・昨日の夜…）は返す時点から数え、名前はいまの表示名を使う。
+   * 書いた投稿のどれかが見えなくなっていたら返さない（消された投稿の中身を伝えない）。
+   */
+  summary?: string;
 };
 
 export type HomeDigestView = {
@@ -281,7 +290,7 @@ export type HomeDigestView = {
  * 代表が見えなくなったら、同じグループのほかの投稿を代表にする。全部見えなければその1個を落とす。
  * 機能を止めている人には返さない。
  */
-export async function getHomeDigestView(viewerDid: string): Promise<HomeDigestView> {
+export async function getHomeDigestView(viewerDid: string, now: Date = new Date()): Promise<HomeDigestView> {
   if (!(await isBotFeatureEnabled(viewerDid, "homeDigest"))) return {};
   const open = await getOpenHomeDigest(viewerDid);
   if (!open) return {};
@@ -300,7 +309,8 @@ export async function getHomeDigestView(viewerDid: string): Promise<HomeDigestVi
       heavy: item.heavy,
       rare: item.rare,
     };
-    return [item.heavy ? { ...base, author: post.author } : { ...base, post }];
+    const summary = summaryFor(item, visible, post, now);
+    return [{ ...(item.heavy ? { ...base, author: post.author } : { ...base, post }), ...(summary ? { summary } : {}) }];
   });
   if (!items.length) return {};
   return {
@@ -311,6 +321,29 @@ export async function getHomeDigestView(viewerDid: string): Promise<HomeDigestVi
       items,
     },
   };
+}
+
+/** 1文は代表の作者の投稿を書いたもの。その投稿が1つでも見えなくなっていれば出さない。 */
+function summaryFor(
+  item: HomeDigestStoredItem,
+  visible: ReadonlyMap<string, FeedItem>,
+  representative: FeedItem,
+  now: Date,
+): string | undefined {
+  if (!item.summary) return undefined;
+  const authorDid = item.representativeUri.replace(/^at:\/\//, "").split("/")[0];
+  const uris = item.postUris.filter((uri) => uri.replace(/^at:\/\//, "").split("/")[0] === authorDid);
+  if (!uris.length || uris.some((uri) => !visible.has(uri))) return undefined;
+  const posts = uris.map((uri) => visible.get(uri)!);
+  const author = posts[0].author;
+  const name = author.displayName || author.handle;
+  if (!name || representative.author.did !== authorDid) return undefined;
+  return digestSummarySentence(item.summary, {
+    authorName: name,
+    start: new Date(posts[0].indexedAt),
+    end: new Date(posts[posts.length - 1].indexedAt),
+    now,
+  });
 }
 
 const SECTIONS: readonly HomeDigestSection[] = ["diary", "creative", "main"];
@@ -332,6 +365,12 @@ export function parseStoredItems(raw: unknown): HomeDigestStoredItem[] {
             authorDids: Array.isArray(item.authorDids) ? item.authorDids : [],
             heavy: item.heavy === true,
             rare: item.rare === true,
+            ...(item.summary &&
+            typeof item.summary.body === "string" &&
+            typeof item.summary.ending === "string" &&
+            item.summary.body
+              ? { summary: { body: item.summary.body, ending: item.summary.ending } }
+              : {}),
           },
         ]
       : [],

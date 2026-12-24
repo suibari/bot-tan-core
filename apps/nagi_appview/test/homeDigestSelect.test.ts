@@ -67,6 +67,16 @@ test("同じ人の連投は話題が違っても、前の投稿から90分以内
   assert.equal(HOME_DIGEST_GROUPING.burstGapMs, 90 * 60_000);
 });
 
+test("1つの連投は3時間まで。超えたら次の連投にする", () => {
+  // 80分おきに5本（0〜320分）。最初の3本（0〜160分）までで3時間に収まり、4本目（240分）から次へ。
+  const posts = [0, 80, 160, 240, 320].map((minutes) => post("did:plc:a", minutes));
+  const groups = groupPosts(posts, notHeavy);
+  assert.deepEqual(
+    groups.map((group) => group.postUris.length),
+    [3, 2],
+  );
+});
+
 test("3行日記は連投に混ぜない", () => {
   const diary = { ...post("did:plc:a", 0), uri: `at://did:plc:a/${TRILINES_DIARY_COLLECTION}/d9` };
   const next = post("did:plc:a", 40);
