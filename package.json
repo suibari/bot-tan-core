@@ -21,6 +21,7 @@
     "reply:length": "tsx --env-file=.env scripts/evaluateReplyLength.mts",
     "care:evaluate": "tsx --env-file=.env scripts/evaluateCareReplies.mts",
     "care:evaluate:narratives": "tsx --env-file=.env scripts/evaluateCareNarratives.mts",
+    "conversation:questions:evaluate": "tsx --env-file=.env scripts/evaluateConversationQuestions.mts",
     "reply-grounding:evaluate": "tsx --env-file=.env scripts/evaluateReplyGrounding.mts",
     "imagegen:probe": "tsx --env-file=.env scripts/probeImageGen.mts",
     "imagegen:inspect-probe": "tsx --env-file=.env scripts/probeImageInspection.mts",
