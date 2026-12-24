@@ -177,6 +177,28 @@ function passportConfig() {
   };
 }
 
+// confidential client の署名鍵（nagi_client#534、API-49）。SSO チケットと同じく、鍵の不備で
+// AppView 全体を落とさず、署名だけを止める（ルートが 501 を返す）。
+function oauthClientConfig() {
+  const raw = process.env.NAGI_OAUTH_CLIENT_PRIVATE_JWK;
+  if (!raw) return undefined;
+  let privateJwk: Record<string, unknown>;
+  try {
+    privateJwk = JSON.parse(raw);
+  } catch {
+    console.error("[oauth-client] NAGI_OAUTH_CLIENT_PRIVATE_JWK is not valid JSON; client assertions disabled");
+    return undefined;
+  }
+  const { kty, crv, d, kid } = privateJwk ?? {};
+  if (kty !== "EC" || crv !== "P-256" || typeof d !== "string" || typeof kid !== "string" || !kid) {
+    console.error(
+      "[oauth-client] NAGI_OAUTH_CLIENT_PRIVATE_JWK must be an EC P-256 private JWK with a kid; client assertions disabled",
+    );
+    return undefined;
+  }
+  return { privateJwk };
+}
+
 const role = appviewRole();
 const apiInstances = integer("NAGI_APPVIEW_API_INSTANCES", 1, 1, 16);
 const instanceName = process.env.NAGI_APPVIEW_INSTANCE || "api-1";
@@ -320,6 +342,9 @@ export const config = {
   // 検証せずに 429 にする（偽 JWT の iss を変えて DID 解決を外へ撒かせないため）。
   // 正当なリクエストは PDS の IP から来るので、期限切れなどの失敗が混ざる余地を残す。
   authFailureRateLimit: integer("NAGI_AUTH_FAILURE_RATE_LIMIT", 30, 1, 100_000),
+  // confidential client の署名（API-49）の枠。IP ごと・1分あたり。Tranquil はアクセストークンが
+  // 5分なので、使っている間は5分に1回ほど呼ぶ。同じ IP の複数アカウント・家族を見込んで余裕を持たせる。
+  oauthClientAssertionRateLimit: integer("NAGI_OAUTH_CLIENT_ASSERTION_RATE_LIMIT", 30, 1, 10_000),
   // 開発環境ではレート制限を数えない（middleware/rateLimit.ts）。
   rateLimitEnabled: !isDev,
   affirmationThreshold: integer(
@@ -369,6 +394,8 @@ export const config = {
   // createSsoTicket が 501 を返し、クライアントは ?did= ヒント経路にフォールバックする。
   // 鍵の JSON が壊れている場合も、AppView 全体を落とさず発行だけ止める。
   passport: passportConfig(),
+  // confidential client の署名鍵。未設定なら署名の口は 501 を返し、クライアントは公開クライアントのまま。
+  oauthClient: oauthClientConfig(),
 
   // Web Push（VAPID）。未設定ならプッシュ配信は無効化し、通知の挿入だけ従来どおり続ける。
   vapid:
