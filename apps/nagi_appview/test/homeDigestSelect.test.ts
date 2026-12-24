@@ -67,6 +67,13 @@ test("同じ人の連投は話題が違っても、前の投稿から90分以内
   assert.equal(HOME_DIGEST_GROUPING.burstGapMs, 90 * 60_000);
 });
 
+test("3行日記は連投に混ぜない", () => {
+  const diary = { ...post("did:plc:a", 0), uri: `at://did:plc:a/${TRILINES_DIARY_COLLECTION}/d9` };
+  const next = post("did:plc:a", 40);
+  const groups = groupPosts([diary, next], notHeavy);
+  assert.equal(groups.length, 2);
+});
+
 test("同じ人の似た投稿は6時間以内だけまとめる", () => {
   const vec = [1, 0, 0];
   const p1 = post("did:plc:a", 0, { embedding: vec });

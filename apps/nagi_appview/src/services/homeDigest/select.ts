@@ -149,7 +149,7 @@ const byTime = (a: DigestPost, b: DigestPost) =>
 /**
  * 人 × 話題 × 時間でまとめる。
  * - 同じ人の同じスレッド（連投・自分への返信の続き）
- * - 同じ人の連投（前の投稿から90分以内に続く投稿。話題は問わない）
+ * - 同じ人の連投（前の投稿から90分以内に続く投稿。話題は問わない。3行日記は混ぜない）
  * - 同じ人の、6時間以内の、埋め込みが似た投稿（単連結）
  * - 人をまたぐのは、同じ外部リンクか同じ引用先のときだけ
  */
@@ -168,8 +168,10 @@ export function groupPosts(posts: readonly DigestPost[], isHeavy: (text: string)
       else byLink.set(key, i);
     }
   });
+  // 3行日記は別の記録なので連投に混ぜない（混ぜると「3行日記」の印が日記でない投稿にも付く）。
   const lastByAuthor = new Map<string, number>();
   list.forEach((post, i) => {
+    if (post.uri.split("/")[3] === TRILINES_DIARY_COLLECTION) return;
     const last = lastByAuthor.get(post.did);
     if (last !== undefined && post.indexedAt.getTime() - list[last].indexedAt.getTime() <= HOME_DIGEST_GROUPING.burstGapMs)
       uf.union(last, i);
