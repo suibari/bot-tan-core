@@ -37,16 +37,493 @@
   "temperature": 0.3
  },
  "runs": {
+  "interactionLabels": {
+   "similarity0.60": {
+    "methods": [
+     {
+      "method": "A",
+      "kind": "fixed",
+      "windows": 5,
+      "mustTotal": 53,
+      "mustCovered": 53,
+      "wantTotal": 53,
+      "wantCovered": 53,
+      "linesMean": 3,
+      "linesMax": 3,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 15,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 10,
+      "msPerWindow": 1830.25,
+      "promptTokensPerWindow": 947.6,
+      "callsPerWindow": 1
+     },
+     {
+      "method": "B",
+      "kind": "fixed",
+      "windows": 5,
+      "mustTotal": 53,
+      "mustCovered": 53,
+      "wantTotal": 53,
+      "wantCovered": 53,
+      "linesMean": 21.6,
+      "linesMax": 33,
+      "linesOverFive": 5,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 15,
+      "authorsMissed": 0,
+      "flaggedLines": 2,
+      "llmLines": 98,
+      "msPerWindow": 8079.01,
+      "promptTokensPerWindow": 3558.4,
+      "callsPerWindow": 2.2
+     },
+     {
+      "method": "C",
+      "kind": "fixed",
+      "windows": 5,
+      "mustTotal": 53,
+      "mustCovered": 16,
+      "wantTotal": 53,
+      "wantCovered": 16,
+      "linesMean": 5,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 15,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 24,
+      "msPerWindow": 2487.45,
+      "promptTokensPerWindow": 1253.6,
+      "callsPerWindow": 1
+     },
+     {
+      "method": "C+",
+      "kind": "fixed",
+      "windows": 5,
+      "mustTotal": 53,
+      "mustCovered": 20,
+      "wantTotal": 53,
+      "wantCovered": 20,
+      "linesMean": 5,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 15,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 25,
+      "msPerWindow": 2370.22,
+      "promptTokensPerWindow": 1300.6,
+      "callsPerWindow": 1
+     },
+     {
+      "method": "D",
+      "kind": "fixed",
+      "windows": 5,
+      "mustTotal": 53,
+      "mustCovered": 16,
+      "wantTotal": 53,
+      "wantCovered": 16,
+      "linesMean": 5,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 15,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 0,
+      "msPerWindow": 0,
+      "promptTokensPerWindow": 0,
+      "callsPerWindow": 0
+     },
+     {
+      "method": "A",
+      "kind": "conditional",
+      "windows": 47,
+      "mustTotal": 53,
+      "mustCovered": 53,
+      "wantTotal": 53,
+      "wantCovered": 53,
+      "linesMean": 1.17,
+      "linesMax": 3,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 55,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 46,
+      "msPerWindow": 1184.08,
+      "promptTokensPerWindow": 701.02,
+      "callsPerWindow": 0.87
+     },
+     {
+      "method": "B",
+      "kind": "conditional",
+      "windows": 47,
+      "mustTotal": 53,
+      "mustCovered": 53,
+      "wantTotal": 53,
+      "wantCovered": 53,
+      "linesMean": 2.36,
+      "linesMax": 6,
+      "linesOverFive": 2,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 55,
+      "authorsMissed": 0,
+      "flaggedLines": 1,
+      "llmLines": 101,
+      "msPerWindow": 1589.1,
+      "promptTokensPerWindow": 840.83,
+      "callsPerWindow": 0.98
+     },
+     {
+      "method": "C",
+      "kind": "conditional",
+      "windows": 47,
+      "mustTotal": 53,
+      "mustCovered": 51,
+      "wantTotal": 53,
+      "wantCovered": 51,
+      "linesMean": 2.32,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 55,
+      "authorsMissed": 0,
+      "flaggedLines": 1,
+      "llmLines": 99,
+      "msPerWindow": 1647.06,
+      "promptTokensPerWindow": 837.57,
+      "callsPerWindow": 0.98
+     },
+     {
+      "method": "C+",
+      "kind": "conditional",
+      "windows": 47,
+      "mustTotal": 53,
+      "mustCovered": 52,
+      "wantTotal": 53,
+      "wantCovered": 52,
+      "linesMean": 2.32,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 55,
+      "authorsMissed": 0,
+      "flaggedLines": 3,
+      "llmLines": 100,
+      "msPerWindow": 1499.76,
+      "promptTokensPerWindow": 839.4,
+      "callsPerWindow": 0.98
+     },
+     {
+      "method": "D",
+      "kind": "conditional",
+      "windows": 47,
+      "mustTotal": 53,
+      "mustCovered": 51,
+      "wantTotal": 53,
+      "wantCovered": 51,
+      "linesMean": 2.32,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 55,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 0,
+      "msPerWindow": 0,
+      "promptTokensPerWindow": 0,
+      "callsPerWindow": 0
+     }
+    ],
+    "heavyLinkOnlyLines": {
+     "A": 14,
+     "B": 20,
+     "C": 11,
+     "C+": 9,
+     "D": 11
+    },
+    "mechanicalFlags": {
+     "B": {
+      "date-word": 1,
+      "completion": 2
+     },
+     "C+": {
+      "completion": 3
+     },
+     "C": {
+      "completion": 1
+     }
+    },
+    "missReasons": {
+     "C/fixed": {
+      "frequent-author/root/with-media-or-link": 7,
+      "frequent-author/root/text-only": 21,
+      "frequent-author/reply/text-only": 9
+     },
+     "C+/fixed": {
+      "frequent-author/root/text-only": 20,
+      "frequent-author/reply/text-only": 9,
+      "frequent-author/root/with-media-or-link": 4
+     },
+     "D/fixed": {
+      "frequent-author/root/with-media-or-link": 7,
+      "frequent-author/root/text-only": 21,
+      "frequent-author/reply/text-only": 9
+     },
+     "C/conditional": {
+      "frequent-author/reply/text-only": 1,
+      "frequent-author/root/text-only": 1
+     },
+     "D/conditional": {
+      "frequent-author/reply/text-only": 1,
+      "frequent-author/root/text-only": 1
+     },
+     "C+/conditional": {
+      "frequent-author/root/text-only": 1
+     }
+    }
+   },
+   "similarity0.45": {
+    "methods": [
+     {
+      "method": "B",
+      "kind": "fixed",
+      "windows": 5,
+      "mustTotal": 53,
+      "mustCovered": 53,
+      "wantTotal": 53,
+      "wantCovered": 53,
+      "linesMean": 15.8,
+      "linesMax": 22,
+      "linesOverFive": 5,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 15,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 71,
+      "msPerWindow": 6214.36,
+      "promptTokensPerWindow": 2888.2,
+      "callsPerWindow": 1.6
+     },
+     {
+      "method": "C",
+      "kind": "fixed",
+      "windows": 5,
+      "mustTotal": 53,
+      "mustCovered": 19,
+      "wantTotal": 53,
+      "wantCovered": 19,
+      "linesMean": 5,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 15,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 23,
+      "msPerWindow": 2506.1,
+      "promptTokensPerWindow": 1325,
+      "callsPerWindow": 1
+     },
+     {
+      "method": "C+",
+      "kind": "fixed",
+      "windows": 5,
+      "mustTotal": 53,
+      "mustCovered": 22,
+      "wantTotal": 53,
+      "wantCovered": 22,
+      "linesMean": 5,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 15,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 25,
+      "msPerWindow": 2447.75,
+      "promptTokensPerWindow": 1455.4,
+      "callsPerWindow": 1
+     },
+     {
+      "method": "D",
+      "kind": "fixed",
+      "windows": 5,
+      "mustTotal": 53,
+      "mustCovered": 19,
+      "wantTotal": 53,
+      "wantCovered": 19,
+      "linesMean": 5,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 15,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 0,
+      "msPerWindow": 0,
+      "promptTokensPerWindow": 0,
+      "callsPerWindow": 0
+     },
+     {
+      "method": "B",
+      "kind": "conditional",
+      "windows": 47,
+      "mustTotal": 53,
+      "mustCovered": 53,
+      "wantTotal": 53,
+      "wantCovered": 53,
+      "linesMean": 1.91,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 55,
+      "authorsMissed": 0,
+      "flaggedLines": 1,
+      "llmLines": 81,
+      "msPerWindow": 1682.2,
+      "promptTokensPerWindow": 822,
+      "callsPerWindow": 0.98
+     },
+     {
+      "method": "C",
+      "kind": "conditional",
+      "windows": 47,
+      "mustTotal": 53,
+      "mustCovered": 53,
+      "wantTotal": 53,
+      "wantCovered": 53,
+      "linesMean": 1.91,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 55,
+      "authorsMissed": 0,
+      "flaggedLines": 1,
+      "llmLines": 81,
+      "msPerWindow": 1444.56,
+      "promptTokensPerWindow": 822,
+      "callsPerWindow": 0.98
+     },
+     {
+      "method": "C+",
+      "kind": "conditional",
+      "windows": 47,
+      "mustTotal": 53,
+      "mustCovered": 53,
+      "wantTotal": 53,
+      "wantCovered": 53,
+      "linesMean": 1.91,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 55,
+      "authorsMissed": 0,
+      "flaggedLines": 1,
+      "llmLines": 81,
+      "msPerWindow": 1434.67,
+      "promptTokensPerWindow": 822,
+      "callsPerWindow": 0.98
+     },
+     {
+      "method": "D",
+      "kind": "conditional",
+      "windows": 47,
+      "mustTotal": 53,
+      "mustCovered": 53,
+      "wantTotal": 53,
+      "wantCovered": 53,
+      "linesMean": 1.91,
+      "linesMax": 5,
+      "linesOverFive": 0,
+      "rareAuthorsPosted": 0,
+      "rareAuthorsMissed": 0,
+      "authorsPosted": 55,
+      "authorsMissed": 0,
+      "flaggedLines": 0,
+      "llmLines": 0,
+      "msPerWindow": 0,
+      "promptTokensPerWindow": 0,
+      "callsPerWindow": 0
+     }
+    ],
+    "heavyLinkOnlyLines": {
+     "A": 0,
+     "B": 17,
+     "C": 11,
+     "C+": 9,
+     "D": 11
+    },
+    "mechanicalFlags": {
+     "B": {
+      "completion": 1
+     },
+     "C": {
+      "completion": 1
+     },
+     "C+": {
+      "completion": 1
+     }
+    },
+    "missReasons": {
+     "C/fixed": {
+      "frequent-author/root/with-media-or-link": 9,
+      "frequent-author/root/text-only": 18,
+      "frequent-author/reply/text-only": 7
+     },
+     "C+/fixed": {
+      "frequent-author/root/text-only": 17,
+      "frequent-author/reply/text-only": 7,
+      "frequent-author/root/with-media-or-link": 7
+     },
+     "D/fixed": {
+      "frequent-author/root/with-media-or-link": 9,
+      "frequent-author/root/text-only": 18,
+      "frequent-author/reply/text-only": 7
+     }
+    }
+   }
+  }
+ },
+ "ownerLabels": {
   "similarity0.60": {
+   "labels": {
+    "want": 37,
+    "either": 65,
+    "must": 13
+   },
    "methods": [
     {
      "method": "A",
      "kind": "fixed",
      "windows": 5,
-     "mustTotal": 53,
-     "mustCovered": 53,
-     "wantTotal": 53,
-     "wantCovered": 53,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
      "linesMean": 3,
      "linesMax": 3,
      "linesOverFive": 0,
@@ -56,7 +533,7 @@
      "authorsMissed": 0,
      "flaggedLines": 0,
      "llmLines": 10,
-     "msPerWindow": 1830.25,
+     "msPerWindow": 2413.46,
      "promptTokensPerWindow": 947.6,
      "callsPerWindow": 1
     },
@@ -64,10 +541,10 @@
      "method": "B",
      "kind": "fixed",
      "windows": 5,
-     "mustTotal": 53,
-     "mustCovered": 53,
-     "wantTotal": 53,
-     "wantCovered": 53,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
      "linesMean": 21.6,
      "linesMax": 33,
      "linesOverFive": 5,
@@ -75,9 +552,9 @@
      "rareAuthorsMissed": 0,
      "authorsPosted": 15,
      "authorsMissed": 0,
-     "flaggedLines": 2,
+     "flaggedLines": 1,
      "llmLines": 98,
-     "msPerWindow": 8079.01,
+     "msPerWindow": 9880.87,
      "promptTokensPerWindow": 3558.4,
      "callsPerWindow": 2.2
     },
@@ -85,30 +562,9 @@
      "method": "C",
      "kind": "fixed",
      "windows": 5,
-     "mustTotal": 53,
-     "mustCovered": 16,
-     "wantTotal": 53,
-     "wantCovered": 16,
-     "linesMean": 5,
-     "linesMax": 5,
-     "linesOverFive": 0,
-     "rareAuthorsPosted": 0,
-     "rareAuthorsMissed": 0,
-     "authorsPosted": 15,
-     "authorsMissed": 0,
-     "flaggedLines": 0,
-     "llmLines": 24,
-     "msPerWindow": 2487.45,
-     "promptTokensPerWindow": 1253.6,
-     "callsPerWindow": 1
-    },
-    {
-     "method": "C+",
-     "kind": "fixed",
-     "windows": 5,
-     "mustTotal": 53,
-     "mustCovered": 20,
-     "wantTotal": 53,
+     "mustTotal": 13,
+     "mustCovered": 10,
+     "wantTotal": 50,
      "wantCovered": 20,
      "linesMean": 5,
      "linesMax": 5,
@@ -118,8 +574,29 @@
      "authorsPosted": 15,
      "authorsMissed": 0,
      "flaggedLines": 0,
+     "llmLines": 24,
+     "msPerWindow": 3201.93,
+     "promptTokensPerWindow": 1253.6,
+     "callsPerWindow": 1
+    },
+    {
+     "method": "C+",
+     "kind": "fixed",
+     "windows": 5,
+     "mustTotal": 13,
+     "mustCovered": 10,
+     "wantTotal": 50,
+     "wantCovered": 21,
+     "linesMean": 5,
+     "linesMax": 5,
+     "linesOverFive": 0,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 15,
+     "authorsMissed": 0,
+     "flaggedLines": 0,
      "llmLines": 25,
-     "msPerWindow": 2370.22,
+     "msPerWindow": 3249.53,
      "promptTokensPerWindow": 1300.6,
      "callsPerWindow": 1
     },
@@ -127,10 +604,10 @@
      "method": "D",
      "kind": "fixed",
      "windows": 5,
-     "mustTotal": 53,
-     "mustCovered": 16,
-     "wantTotal": 53,
-     "wantCovered": 16,
+     "mustTotal": 13,
+     "mustCovered": 10,
+     "wantTotal": 50,
+     "wantCovered": 20,
      "linesMean": 5,
      "linesMax": 5,
      "linesOverFive": 0,
@@ -148,10 +625,10 @@
      "method": "A",
      "kind": "conditional",
      "windows": 47,
-     "mustTotal": 53,
-     "mustCovered": 53,
-     "wantTotal": 53,
-     "wantCovered": 53,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
      "linesMean": 1.17,
      "linesMax": 3,
      "linesOverFive": 0,
@@ -159,9 +636,9 @@
      "rareAuthorsMissed": 0,
      "authorsPosted": 55,
      "authorsMissed": 0,
-     "flaggedLines": 0,
+     "flaggedLines": 1,
      "llmLines": 46,
-     "msPerWindow": 1184.08,
+     "msPerWindow": 1213.23,
      "promptTokensPerWindow": 701.02,
      "callsPerWindow": 0.87
     },
@@ -169,10 +646,10 @@
      "method": "B",
      "kind": "conditional",
      "windows": 47,
-     "mustTotal": 53,
-     "mustCovered": 53,
-     "wantTotal": 53,
-     "wantCovered": 53,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
      "linesMean": 2.36,
      "linesMax": 6,
      "linesOverFive": 2,
@@ -182,7 +659,7 @@
      "authorsMissed": 0,
      "flaggedLines": 1,
      "llmLines": 101,
-     "msPerWindow": 1589.1,
+     "msPerWindow": 1557.72,
      "promptTokensPerWindow": 840.83,
      "callsPerWindow": 0.98
     },
@@ -190,10 +667,31 @@
      "method": "C",
      "kind": "conditional",
      "windows": 47,
-     "mustTotal": 53,
-     "mustCovered": 51,
-     "wantTotal": 53,
-     "wantCovered": 51,
+     "mustTotal": 13,
+     "mustCovered": 12,
+     "wantTotal": 50,
+     "wantCovered": 48,
+     "linesMean": 2.32,
+     "linesMax": 5,
+     "linesOverFive": 0,
+     "rareAuthorsPosted": 0,
+     "rareAuthorsMissed": 0,
+     "authorsPosted": 55,
+     "authorsMissed": 0,
+     "flaggedLines": 2,
+     "llmLines": 99,
+     "msPerWindow": 1546.79,
+     "promptTokensPerWindow": 837.57,
+     "callsPerWindow": 0.98
+    },
+    {
+     "method": "C+",
+     "kind": "conditional",
+     "windows": 47,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 49,
      "linesMean": 2.32,
      "linesMax": 5,
      "linesOverFive": 0,
@@ -202,29 +700,8 @@
      "authorsPosted": 55,
      "authorsMissed": 0,
      "flaggedLines": 1,
-     "llmLines": 99,
-     "msPerWindow": 1647.06,
-     "promptTokensPerWindow": 837.57,
-     "callsPerWindow": 0.98
-    },
-    {
-     "method": "C+",
-     "kind": "conditional",
-     "windows": 47,
-     "mustTotal": 53,
-     "mustCovered": 52,
-     "wantTotal": 53,
-     "wantCovered": 52,
-     "linesMean": 2.32,
-     "linesMax": 5,
-     "linesOverFive": 0,
-     "rareAuthorsPosted": 0,
-     "rareAuthorsMissed": 0,
-     "authorsPosted": 55,
-     "authorsMissed": 0,
-     "flaggedLines": 3,
      "llmLines": 100,
-     "msPerWindow": 1499.76,
+     "msPerWindow": 1582.19,
      "promptTokensPerWindow": 839.4,
      "callsPerWindow": 0.98
     },
@@ -232,10 +709,10 @@
      "method": "D",
      "kind": "conditional",
      "windows": 47,
-     "mustTotal": 53,
-     "mustCovered": 51,
-     "wantTotal": 53,
-     "wantCovered": 51,
+     "mustTotal": 13,
+     "mustCovered": 12,
+     "wantTotal": 50,
+     "wantCovered": 48,
      "linesMean": 2.32,
      "linesMax": 5,
      "linesOverFive": 0,
@@ -259,55 +736,54 @@
    },
    "mechanicalFlags": {
     "B": {
-     "date-word": 1,
+     "completion": 2
+    },
+    "A": {
+     "completion": 1
+    },
+    "C": {
      "completion": 2
     },
     "C+": {
-     "completion": 3
-    },
-    "C": {
      "completion": 1
     }
    },
    "missReasons": {
     "C/fixed": {
-     "frequent-author/root/with-media-or-link": 7,
-     "frequent-author/root/text-only": 21,
-     "frequent-author/reply/text-only": 9
+     "frequent-author/reply/text-only": 2,
+     "frequent-author/root/text-only": 1
     },
     "C+/fixed": {
-     "frequent-author/root/text-only": 20,
-     "frequent-author/reply/text-only": 9,
-     "frequent-author/root/with-media-or-link": 4
+     "frequent-author/reply/text-only": 2,
+     "frequent-author/root/text-only": 1
     },
     "D/fixed": {
-     "frequent-author/root/with-media-or-link": 7,
-     "frequent-author/root/text-only": 21,
-     "frequent-author/reply/text-only": 9
+     "frequent-author/reply/text-only": 2,
+     "frequent-author/root/text-only": 1
     },
     "C/conditional": {
-     "frequent-author/reply/text-only": 1,
-     "frequent-author/root/text-only": 1
+     "frequent-author/reply/text-only": 1
     },
     "D/conditional": {
-     "frequent-author/reply/text-only": 1,
-     "frequent-author/root/text-only": 1
-    },
-    "C+/conditional": {
-     "frequent-author/root/text-only": 1
+     "frequent-author/reply/text-only": 1
     }
    }
   },
   "similarity0.45": {
+   "labels": {
+    "want": 37,
+    "either": 65,
+    "must": 13
+   },
    "methods": [
     {
      "method": "B",
      "kind": "fixed",
      "windows": 5,
-     "mustTotal": 53,
-     "mustCovered": 53,
-     "wantTotal": 53,
-     "wantCovered": 53,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
      "linesMean": 15.8,
      "linesMax": 22,
      "linesOverFive": 5,
@@ -317,7 +793,7 @@
      "authorsMissed": 0,
      "flaggedLines": 0,
      "llmLines": 71,
-     "msPerWindow": 6214.36,
+     "msPerWindow": 5962.91,
      "promptTokensPerWindow": 2888.2,
      "callsPerWindow": 1.6
     },
@@ -325,10 +801,10 @@
      "method": "C",
      "kind": "fixed",
      "windows": 5,
-     "mustTotal": 53,
-     "mustCovered": 19,
-     "wantTotal": 53,
-     "wantCovered": 19,
+     "mustTotal": 13,
+     "mustCovered": 10,
+     "wantTotal": 50,
+     "wantCovered": 21,
      "linesMean": 5,
      "linesMax": 5,
      "linesOverFive": 0,
@@ -338,7 +814,7 @@
      "authorsMissed": 0,
      "flaggedLines": 0,
      "llmLines": 23,
-     "msPerWindow": 2506.1,
+     "msPerWindow": 2577.38,
      "promptTokensPerWindow": 1325,
      "callsPerWindow": 1
     },
@@ -346,9 +822,9 @@
      "method": "C+",
      "kind": "fixed",
      "windows": 5,
-     "mustTotal": 53,
-     "mustCovered": 22,
-     "wantTotal": 53,
+     "mustTotal": 13,
+     "mustCovered": 9,
+     "wantTotal": 50,
      "wantCovered": 22,
      "linesMean": 5,
      "linesMax": 5,
@@ -359,7 +835,7 @@
      "authorsMissed": 0,
      "flaggedLines": 0,
      "llmLines": 25,
-     "msPerWindow": 2447.75,
+     "msPerWindow": 2503.03,
      "promptTokensPerWindow": 1455.4,
      "callsPerWindow": 1
     },
@@ -367,10 +843,10 @@
      "method": "D",
      "kind": "fixed",
      "windows": 5,
-     "mustTotal": 53,
-     "mustCovered": 19,
-     "wantTotal": 53,
-     "wantCovered": 19,
+     "mustTotal": 13,
+     "mustCovered": 10,
+     "wantTotal": 50,
+     "wantCovered": 21,
      "linesMean": 5,
      "linesMax": 5,
      "linesOverFive": 0,
@@ -388,10 +864,10 @@
      "method": "B",
      "kind": "conditional",
      "windows": 47,
-     "mustTotal": 53,
-     "mustCovered": 53,
-     "wantTotal": 53,
-     "wantCovered": 53,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
      "linesMean": 1.91,
      "linesMax": 5,
      "linesOverFive": 0,
@@ -401,7 +877,7 @@
      "authorsMissed": 0,
      "flaggedLines": 1,
      "llmLines": 81,
-     "msPerWindow": 1682.2,
+     "msPerWindow": 1609.13,
      "promptTokensPerWindow": 822,
      "callsPerWindow": 0.98
     },
@@ -409,10 +885,10 @@
      "method": "C",
      "kind": "conditional",
      "windows": 47,
-     "mustTotal": 53,
-     "mustCovered": 53,
-     "wantTotal": 53,
-     "wantCovered": 53,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
      "linesMean": 1.91,
      "linesMax": 5,
      "linesOverFive": 0,
@@ -422,7 +898,7 @@
      "authorsMissed": 0,
      "flaggedLines": 1,
      "llmLines": 81,
-     "msPerWindow": 1444.56,
+     "msPerWindow": 1455.65,
      "promptTokensPerWindow": 822,
      "callsPerWindow": 0.98
     },
@@ -430,10 +906,10 @@
      "method": "C+",
      "kind": "conditional",
      "windows": 47,
-     "mustTotal": 53,
-     "mustCovered": 53,
-     "wantTotal": 53,
-     "wantCovered": 53,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
      "linesMean": 1.91,
      "linesMax": 5,
      "linesOverFive": 0,
@@ -441,9 +917,9 @@
      "rareAuthorsMissed": 0,
      "authorsPosted": 55,
      "authorsMissed": 0,
-     "flaggedLines": 1,
+     "flaggedLines": 2,
      "llmLines": 81,
-     "msPerWindow": 1434.67,
+     "msPerWindow": 1692.22,
      "promptTokensPerWindow": 822,
      "callsPerWindow": 0.98
     },
@@ -451,10 +927,10 @@
      "method": "D",
      "kind": "conditional",
      "windows": 47,
-     "mustTotal": 53,
-     "mustCovered": 53,
-     "wantTotal": 53,
-     "wantCovered": 53,
+     "mustTotal": 13,
+     "mustCovered": 13,
+     "wantTotal": 50,
+     "wantCovered": 50,
      "linesMean": 1.91,
      "linesMax": 5,
      "linesOverFive": 0,
@@ -477,33 +953,38 @@
     "D": 11
    },
    "mechanicalFlags": {
+    "C+": {
+     "completion": 2
+    },
     "B": {
      "completion": 1
     },
     "C": {
      "completion": 1
-    },
-    "C+": {
-     "completion": 1
     }
    },
    "missReasons": {
     "C/fixed": {
-     "frequent-author/root/with-media-or-link": 9,
-     "frequent-author/root/text-only": 18,
-     "frequent-author/reply/text-only": 7
+     "frequent-author/reply/text-only": 1,
+     "frequent-author/root/text-only": 2
     },
     "C+/fixed": {
-     "frequent-author/root/text-only": 17,
-     "frequent-author/reply/text-only": 7,
-     "frequent-author/root/with-media-or-link": 7
+     "frequent-author/reply/text-only": 1,
+     "frequent-author/root/text-only": 3
     },
     "D/fixed": {
-     "frequent-author/root/with-media-or-link": 9,
-     "frequent-author/root/text-only": 18,
-     "frequent-author/reply/text-only": 7
+     "frequent-author/reply/text-only": 1,
+     "frequent-author/root/text-only": 2
     }
    }
   }
+ },
+ "labelAgreement": {
+  "interactionMust_ownerMust": 10,
+  "interactionMust_ownerWant": 24,
+  "interactionMust_ownerEither": 19,
+  "interactionEither_ownerMust": 3,
+  "interactionEither_ownerWant": 13,
+  "interactionEither_ownerEither": 46
  }
 }
