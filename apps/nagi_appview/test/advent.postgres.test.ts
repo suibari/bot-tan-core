@@ -218,7 +218,7 @@ test("公開済みでも運営が措置した投稿を元にしたカードは�
 
 const CHRISTMAS = new Date("2026-12-24T15:00:00Z"); // 12/25 0:00 JST
 
-test("みんなの飾りは25日から位置の順で返し、人の情報は閲覧者付きの応答にだけ付ける（SEASON-18・19）", { skip }, async () => {
+test("みんなの飾りは25日から位置の順で返し、人の情報はゲストにも付け、ミュートした相手には付けない（SEASON-18・19）", { skip }, async () => {
   for (const did of ["did:plc:a", "did:plc:b", "did:plc:muted", "did:plc:viewer"]) await actor(did);
   await actor("did:plc:paused", "suspended");
   await client`insert into nagi.profiles (did, display_name, avatar_cid, moderation_labels, created_at, indexed_at)
@@ -252,11 +252,17 @@ test("みんなの飾りは25日から位置の順で返し、人の情報は閲
   assert.deepEqual(viewer.present, { token: "viewertoken00000000000" });
   assert.equal(JSON.stringify(viewer).includes("did:plc:muted"), false);
 
+  // ゲストにもカードと等価に人の情報を付ける（#431 追加決定）。ミュートは閲覧者付きの応答だけのもの。
   const anonymous = await getAdventCalendar(2026, CHRISTMAS);
-  assert.deepEqual(anonymous.ornaments!.map((o) => Object.keys(o)), [
-    ["x", "y"], ["x", "y"], ["x", "y"], ["x", "y"],
+  assert.deepEqual(anonymous.ornaments!.map((o) => [o.actor?.did, o.present]), [
+    ["did:plc:muted", {}],
+    ["did:plc:a", {}],
+    ["did:plc:b", {}],
+    ["did:plc:viewer", {}],
   ]);
+  assert.deepEqual(anonymous.ornaments![1].actor, viewer.ornaments![1].actor); // アバターと名前も同じ
   assert.equal(anonymous.present, undefined);
+  assert.equal(JSON.stringify(anonymous).includes("token"), false);
 });
 
 test("カードに選ばれた人にはプレゼントカードを渡さない（SEASON-20）", { skip }, async () => {
@@ -315,7 +321,7 @@ test("個別の文面があれば、本人の応答と公開の取得の両方�
   assert.equal((await getAdventPresent("btoken0000000000000000", CHRISTMAS)).message, undefined);
 });
 
-test("飾りは1人1つにし、ログイン中の閲覧者にはほかの人のプレゼントの文面を付ける（#431）", { skip }, async () => {
+test("飾りは1人1つにし、ゲストにもほかの人のプレゼントの文面を付ける（#431）", { skip }, async () => {
   for (const did of ["did:plc:picked", "did:plc:a", "did:plc:b", "did:plc:muted", "did:plc:hidden"])
     await actor(did);
   await card(1, "did:plc:picked", "at://did:plc:picked/p/1");
@@ -388,10 +394,20 @@ test("飾りは1人1つにし、ログイン中の閲覧者にはほかの人の
   assert.equal(JSON.stringify(b).includes("伏せる"), false);
   noForeignToken(b, "btoken");
 
-  // ゲストの視点：位置だけ。選ばれた人の飾りは数にも入らない。
+  // ゲストの視点：選ばれなかった人の飾りに人と文面が付き、飾りからプレゼントを開ける（#431 追加決定）。
+  // 選ばれた人の飾りは数にも入らない。自分のプレゼントは無いので、シェアできる token は1つも無い。
   const guest = await getAdventCalendar(2026, CHRISTMAS);
-  assert.deepEqual(guest.ornaments!.map((o) => Object.keys(o)), [["x", "y"], ["x", "y"], ["x", "y"]]);
+  assert.deepEqual(summary(guest), [
+    [200, "did:plc:a", { message }],
+    [300, "did:plc:b", {}],
+    [400, "did:plc:muted", { message: { titleJa: "伏せる", titleEn: "hide", commentJa: "伏せる", commentEn: "hide" } }],
+  ]);
+  assert.deepEqual(guest.ornaments![0].actor, { did: "did:plc:a", handle: "a.test" });
   assert.equal(guest.present, undefined);
-  assert.equal(JSON.stringify(guest).includes("マフラー"), false);
+  // 選ばれた人はカード（番号付きの飾り）にだけいる。運営が伏せたカードの人はどこにも出ない。
+  assert.deepEqual(guest.cards.map((c) => c.actor.did), ["did:plc:picked"]);
+  assert.equal(JSON.stringify(guest.ornaments).includes("did:plc:picked"), false);
+  assert.equal(JSON.stringify(guest).includes("did:plc:hidden"), false);
+  assert.equal(JSON.stringify(guest).includes("token"), false);
   noForeignToken(guest);
 });
