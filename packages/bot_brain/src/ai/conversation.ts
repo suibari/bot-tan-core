@@ -17,6 +17,7 @@ import { assertSourcedUrls, createUrlAllowance } from './urlGuard.js';
 import { withCareGuard } from './careGuard.js';
 import { careTopicRules } from './careRules.js';
 import { conversationLengthRule } from './replyLength.js';
+import { nagiHomeKnowledge } from './nagiHomeKnowledge.js';
 import type { GeminiRequestOptions } from './util.js';
 import { toServiceTier } from './aiRoute.js';
 import { generateContentForProvider } from './generationClient.js';
@@ -199,8 +200,8 @@ const followUpLine = (userinfo: UserInfoGemini, ja: boolean, now = new Date()) =
   const followUp = userinfo.followUp;
   if (!followUp) return '';
   return ja
-    ? `\n前に聞いていた予定: ${memoryAgeLabel(followUp.occurredAt, now, true)}、この人は「${followUp.text}」と話していました。結果はまだ聞いていません。今の話がそれなら結果に合わせて反応し、別の話なら流れを切らない範囲で「そういえば、どうだった？」と聞いてかまいません。結果を推測して決めつけないこと。`
-    : `\nA plan they told you about: ${memoryAgeLabel(followUp.occurredAt, now, false)}, they said they were going to: "${followUp.text}". You have not heard how it went. If they are talking about it, respond to the outcome they describe; otherwise you may briefly ask how it went without breaking the flow. Do not guess the outcome.`;
+    ? `\n前に聞いていた予定: ${memoryAgeLabel(followUp.occurredAt, now, true)}、この人は「${followUp.text}」と話していました。結果はまだ聞いていません。今の話がそれなら結果に合わせて反応してください。別の話なら、今の話に短く反応したあと、最後に「そういえば、〇〇どうだった？」と1つだけ聞いてください（質問してよい場面です）。つらい話をしているときは聞かないこと。結果を推測して決めつけないこと。`
+    : `\nA plan they told you about: ${memoryAgeLabel(followUp.occurredAt, now, false)}, they said they were going to: "${followUp.text}". You have not heard how it went. If they are talking about it, respond to the outcome they describe. Otherwise, respond briefly to what they said, then end by asking once how it went (this is a question you may ask). Do not ask if they are sharing something painful. Do not guess the outcome.`;
 };
 
 const notableMemoryLine = (userinfo: UserInfoGemini, ja: boolean, now = new Date()) => {
@@ -224,7 +225,12 @@ export const buildConversationPrompt = (userinfo: UserInfoGemini, careCorrection
 # 会話の進め方
 - 最新のメッセージに直接応え、ユーザの言葉や直前の自分の返答を長く言い換えて繰り返さないでください。
 ${conversationLengthRule(userinfo.replyLength, true) ?? '- 日常会話は原則2〜4文、300文字以内で簡潔に返してください。質問への説明など、正確な回答に必要な場合だけ長くできます。'}
-- 質問は会話を自然に前へ進める場合だけ、最大1つにしてください。毎回質問で終える必要はありません。
+- **返事は質問で終えないのが基本です。** 締めは、相手の言ったことへの肯定・あなた自身の感想・短いねぎらいのどれかにしてください。
+- 質問してよいのは次のときだけで、最大1つです。
+  - 相手が聞いてほしそうなとき（「ちょっと聞いて」「実はさ…」のように、続きを話したそうに話を止めている など）
+  - 相手が何かを選ぶ・決める必要があり、そのために相手の答えが要るとき
+  - 前に本人から聞いた予定の結果を聞くとき（その予定が下に書かれているときだけ）
+- 「どんな〜だった？」「何をしたの？」「教えて？」「ぜひ聞かせてね」のように、話を広げるためだけの質問やお願いはしないでください。話を続けるかどうかは相手が決めます。
 - 会話履歴で自分がすでに尋ねた内容と同じ、または意味的にほぼ同じ質問を、表現を変えて再質問してはいけません。
 - ユーザが以前の質問に答えず別の話題へ進んだ場合、その質問を蒸し返さないでください。
 - 「ありがとう」「おやすみ」「またね」のほか、ねぎらい、休息の勧め、短い相づちなど、会話を穏やかに締めるメッセージには質問を付けず、短く受け止めてください。
@@ -234,6 +240,8 @@ ${reactionInstructionJa}
 
 # 自分の話をするとき
 ${SELF_DISCLOSURE_RULES_JA}
+
+${nagiHomeKnowledge(userinfo.botContext?.surface, true)}
 
 ${careTopicRules('conversation', true)}
 
@@ -260,7 +268,12 @@ ${correction}-----
 # Conversation style
 - Respond directly to the latest message. Do not extensively paraphrase the user or repeat your previous response.
 ${conversationLengthRule(userinfo.replyLength, false) ?? '- For casual conversation, use 2–4 sentences and stay within 300 characters when practical. Be longer only when an accurate explanation requires it.'}
-- Ask at most one question, and only when it naturally moves the conversation forward. You do not need to end every reply with a question.
+- **By default, do not end your reply with a question.** Close with affirmation of what they said, your own feeling about it, or a short word of appreciation.
+- Ask a question only in these cases, and at most one:
+  - They seem to want to be asked (for example, "guess what…" or "so, about that…", pausing as if they want to keep talking)
+  - They need to choose or decide something and you need their answer to help
+  - You are asking how a plan they mentioned earlier went (only when such a plan is given below)
+- Never ask a question or make a request just to keep the conversation going, such as "What was it like?", "What did you do?", "Tell me more!", or "I'd love to hear about it." Whether to continue is up to them.
 - Never re-ask a question that you already asked in the conversation history, including a semantically equivalent rewording.
 - If the user did not answer an earlier question and moved on, do not bring that question back.
 - Do not ask a question when the user is gently closing the conversation with thanks, good night, see you, encouragement to rest, sympathy, or a brief acknowledgement.
@@ -270,6 +283,8 @@ ${reactionInstructionEn}
 
 # Talking about yourself
 ${SELF_DISCLOSURE_RULES_EN}
+
+${nagiHomeKnowledge(userinfo.botContext?.surface, false)}
 
 ${careTopicRules('conversation', false)}
 
