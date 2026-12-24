@@ -52,6 +52,14 @@ async function insertPost(
   return uri;
 }
 
+async function insertReaction(did: string, when: Date): Promise<void> {
+  seq += 1;
+  await client`
+    insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_key, created_at, indexed_at)
+    values (${`at://${did}/com.suibari.nagi.reaction/r${seq}`}, ${`rcid${seq}`}, ${did},
+      ${`at://${FRIENDS[0]}/com.suibari.nagi.post/x${seq}`}, '👍', '👍', ${when.toISOString()}::timestamptz, ${when.toISOString()}::timestamptz)`;
+}
+
 /** Push を受け取ると選んだ人にする（既定は送らない）。 */
 const choosePush = (push: boolean) =>
   client`insert into nagi.notification_preferences (did, preferences)
@@ -185,11 +193,11 @@ test("止めたら要約を消して作らない。対象の一覧からも外�
   await insertPost(FRIENDS[0], minutesAgo(300));
   await store.runHomeDigestForViewer(ME, NOW);
   assert.ok(await store.getOpenHomeDigest(ME));
-  assert.ok((await store.listHomeDigestViewers()).includes(ME));
+  assert.ok((await store.listHomeDigestViewers(NOW)).includes(ME));
   assert.equal(await writeBotFeatureSwitch(ME, "homeDigest", false, NOW), true);
   assert.equal(await store.getOpenHomeDigest(ME), undefined);
   assert.equal(await store.runHomeDigestForViewer(ME, NOW), "disabled");
-  assert.ok(!(await store.listHomeDigestViewers()).includes(ME));
+  assert.ok(!(await store.listHomeDigestViewers(NOW)).includes(ME));
 });
 
 test("通知で見られる返信とメンションは載せず、未読にも数えない。本文の @handle だけの投稿は載せる", { skip }, async () => {
@@ -219,7 +227,7 @@ test("ホームで見る人がいなければ作らない。作った後に全�
 
   await client`delete from nagi.private_list_members where owner_did = ${ME}`;
   assert.deepEqual(await store.getHomeDigestView(ME), {});
-  assert.ok(!(await store.listHomeDigestViewers()).includes(ME));
+  assert.ok(!(await store.listHomeDigestViewers(NOW)).includes(ME));
 
   await client`delete from nagi.home_digests where viewer_did = ${ME}`;
   await insertPost(ME, minutesAgo(200));
@@ -430,4 +438,33 @@ test("Push は選ぶまで送らない（要約は作る）", { skip }, async ()
   const state = await pushState();
   assert.equal(state.last_pushed_at, null);
   assert.equal(state.last_push_date, null);
+});
+
+test("対象は直近1ヶ月に投稿・リアクションをしたか、ホームを開いた人だけ", { skip }, async () => {
+  // beforeEach では約17時間前にホームを開いている。
+  assert.ok((await store.listHomeDigestViewers(NOW)).includes(ME));
+
+  // ホームを開いたのが1ヶ月より前で、投稿もリアクションもなければ外れる。
+  await client`update nagi.home_digest_states set seen_at = ${at(NOW, -40 * DAY).toISOString()}::timestamptz where viewer_did = ${ME}`;
+  assert.ok(!(await store.listHomeDigestViewers(NOW)).includes(ME));
+
+  // 1ヶ月より前の投稿では戻らない。
+  await insertPost(ME, at(NOW, -40 * DAY));
+  assert.ok(!(await store.listHomeDigestViewers(NOW)).includes(ME));
+
+  // 1ヶ月以内の投稿で戻る。
+  await insertPost(ME, at(NOW, -2 * DAY));
+  assert.ok((await store.listHomeDigestViewers(NOW)).includes(ME));
+  await client`delete from nagi.posts where did = ${ME}`;
+  assert.ok(!(await store.listHomeDigestViewers(NOW)).includes(ME));
+
+  // ホームを開き直しても戻る（読むだけの人）。
+  await store.recordHomeView(ME, at(NOW, -DAY));
+  assert.ok((await store.listHomeDigestViewers(NOW)).includes(ME));
+
+  // ホームの記録が無くても、1ヶ月以内にリアクションしていれば対象（デプロイ直後の人）。
+  await client`delete from nagi.home_digest_states where viewer_did = ${ME}`;
+  assert.ok(!(await store.listHomeDigestViewers(NOW)).includes(ME));
+  await insertReaction(ME, at(NOW, -3 * DAY));
+  assert.ok((await store.listHomeDigestViewers(NOW)).includes(ME));
 });

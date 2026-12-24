@@ -3,13 +3,15 @@ import {
   db,
   isBotFeatureEnabled,
   loadDiaryDayHistory,
+  nagiActivityCutoff,
   nagiHomeDigestStates,
   nagiHomeDigests,
   nagiPrivateListMembers,
+  nagiRecentlyActive,
   nagiRegistrations,
 } from "@bsky-affirmative-bot/database";
 import { localParts } from "@bsky-affirmative-bot/shared-configs";
-import { and, eq, exists, lt, sql } from "drizzle-orm";
+import { and, eq, exists, gte, lt, or, sql } from "drizzle-orm";
 import { ApiError } from "../../middleware/errors.js";
 import { deliverPush } from "../pushDispatch.js";
 import { buildHomeDigestPushPayload } from "../pushPayload.js";
@@ -235,10 +237,14 @@ export async function deleteHomeDigestData(viewerDid: string, executor: Pick<typ
 }
 
 /**
- * 要約を作る対象。Nagi に登録していて、ホームの要約を止めておらず、非公開リストに1人以上いる人。
- * 活動期間（nagiRecentlyActive）では絞らない。投稿もリアクションもせず読むだけの人ほど要約が要るため。
+ * 要約を作る対象。Nagi に登録していて、ホームの要約を止めておらず、非公開リストに1人以上いて、
+ * 直近1ヶ月に活動した人（2026-12-24 オーナー決定）。
+ *
+ * 活動は「投稿かリアクションをした（nagiRecentlyActive、ほかの機能と同じ期間）」または
+ * 「ホームを開いた（home_digest_states.seen_at）」。読むだけの人ほど要約が要るので、ホームを開いたことも数える。
+ * 離れた人への作り直し（Ollama の呼び出し）を続けないための足切りで、結果の行は消さない。戻ってきたら次の巡回で対象に戻る。
  */
-export async function listHomeDigestViewers(): Promise<string[]> {
+export async function listHomeDigestViewers(now?: Date): Promise<string[]> {
   const rows = await db
     .select({ did: nagiRegistrations.did })
     .from(nagiRegistrations)
@@ -250,6 +256,20 @@ export async function listHomeDigestViewers(): Promise<string[]> {
             .select({ one: sql`1` })
             .from(nagiPrivateListMembers)
             .where(eq(nagiPrivateListMembers.ownerDid, nagiRegistrations.did)),
+        ),
+        or(
+          nagiRecentlyActive(nagiRegistrations.did, now),
+          exists(
+            db
+              .select({ one: sql`1` })
+              .from(nagiHomeDigestStates)
+              .where(
+                and(
+                  eq(nagiHomeDigestStates.viewerDid, nagiRegistrations.did),
+                  gte(nagiHomeDigestStates.seenAt, nagiActivityCutoff(now)),
+                ),
+              ),
+          ),
         ),
       ),
     );

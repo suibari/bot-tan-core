@@ -22,7 +22,7 @@ export async function homeDigestTick(now: () => Date = () => new Date()): Promis
     updated: 0,
     failed: 0,
   };
-  for (const did of await listHomeDigestViewers()) {
+  for (const did of await listHomeDigestViewers(now())) {
     try {
       counts[await runHomeDigestForViewer(did, now())] += 1;
     } catch (error) {
