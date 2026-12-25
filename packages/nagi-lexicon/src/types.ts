@@ -2022,6 +2022,20 @@ export type WrappedView = {
   people?: WrappedPersonView[];
   review?: string;
   reviewLang?: "ja" | "en";
+  /** 運営者の公開前プレビュー（保存していない仮の集計）。シェアはできない。通常の応答には付かない。 */
+  preview?: boolean;
+  /**
+   * プレビューで仮に書く総評・流行語大賞の状態。プレビューの応答で、まだ結果の行が無いときだけ付く。
+   * 書けたものは review / buzzwords に入る（作り直し中は前の結果）。
+   */
+  previewGeneration?: WrappedPreviewGenerationView;
+};
+
+/** generating: 書いている（作り直し中を含む） / ready: 書けた / failed: 書けなかった（集計だけ出す。refresh まで書き直さない）。 */
+export type WrappedPreviewGenerationView = {
+  state: "generating" | "ready" | "failed";
+  /** 書き終えた時刻（ISO 8601）。作り直し中は前の結果の時刻。 */
+  generatedAt?: string;
 };
 
 /** 項目と、その欄に書く botたんの一言（SEASON-10）。一言は書けたあとに付く。 */
@@ -2042,7 +2056,15 @@ export type OmikujiView = OmikujiPaperView & {
 };
 /** 結び目。閲覧者がミュートした相手なら actor を付けず muted を立てる（SEASON-11）。 */
 /** muted は閲覧者がミュートした相手、unavailable は書いた人のアカウントが使えない（どちらも actor を付けない）。 */
-export type OmikujiKnotView = { slot: number; actor?: ActorView; muted?: boolean; unavailable?: boolean };
+/** dummy は運営者の公開前プレビューのダミーの結び目（実在の人も draw の行も無い）。中身は paper に入れて返す。 */
+export type OmikujiKnotView = {
+  slot: number;
+  actor?: ActorView;
+  muted?: boolean;
+  unavailable?: boolean;
+  dummy?: boolean;
+  paper?: OmikujiPaperView;
+};
 export type OmikujiMineView = {
   paper: OmikujiPaperView;
   /** 結んだ場所。まだ結んでいなければ付かない。 */
@@ -2061,6 +2083,10 @@ export type OmikujiBoardView = {
   /** 場所を取ったがまだ並んでいない結び目。選べないようにだけ使う。 */
   reservedSlots: number[];
   mine?: OmikujiMineView;
+  /** 運営者の公開前プレビュー。knots はダミーで、引く・結ぶ・控えの保存はできない。通常の応答には付かない。 */
+  preview?: boolean;
+  /** プレビューで「引いたら出る紙」の見本（ダミー）。mine ではないので、控えを書きに行かないこと。 */
+  previewPaper?: OmikujiPaperView;
 };
 
 /** Nagi の通常の投稿・返信へのbotたんの返事の長さ（PROFILE-02）。未設定は normal。 */
