@@ -11,7 +11,8 @@
  * 3. 1個以上入ったときだけ、その本文（Unicode の絵文字なし）で出す。入らなかった・候補が無い・
  *    どこかで失敗したときは、元の本文（Unicode の絵文字はそのまま）で出す。投稿は止めない。
  *
- * 本文はログに出さない（出すのは理由・個数・絵文字の名前だけ）。
+ * 本文はログに出さない（出すのは理由・個数・絵文字の名前だけ）。候補の名前（`candidateNames`）は
+ * 選ばなかった回の妥当性を後から確かめるために残す。解説の文面は出さない。
  */
 import {
   decorateMonologueEmojis,
@@ -58,6 +59,8 @@ export async function decorateMonologue(
   texts: MonologueTexts,
   deps: MonologueEmojiDeps = defaultDeps,
 ): Promise<DecoratedMonologue | undefined> {
+  // 候補を取れた後に失敗したときも、何を候補に見ていたかを残す。
+  let candidateNames: string[] | undefined;
   try {
     if (!deps.available()) return undefined;
     const base = {
@@ -66,18 +69,21 @@ export async function decorateMonologue(
     };
     if (!base.textJa || !base.textEn) return undefined;
     const candidates = await deps.suggest(base.textJa);
+    candidateNames = candidates.map(({ name }) => name);
     const result = await deps.decorate(base, candidates);
     if (!result.ok) {
       console.info(LOG_PREFIX, {
         event: "skipped",
         reason: result.reason,
         candidates: candidates.length,
+        candidateNames,
       });
       return undefined;
     }
     console.info(LOG_PREFIX, {
       event: "decorated",
       candidates: candidates.length,
+      candidateNames,
       emojis: result.emojis.map(({ name }) => name),
     });
     return {
@@ -90,6 +96,7 @@ export async function decorateMonologue(
     console.warn(LOG_PREFIX, {
       event: "failed",
       error: error instanceof Error ? error.message.slice(0, 200) : "unknown",
+      ...(candidateNames ? { candidates: candidateNames.length, candidateNames } : {}),
     });
     return undefined;
   }
