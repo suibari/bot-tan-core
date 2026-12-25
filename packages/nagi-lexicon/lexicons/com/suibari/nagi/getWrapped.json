@@ -82,7 +82,7 @@
               "items": {
                 "type": "unknown"
               },
-              "description": "全肯定流行語大賞（言葉と botたんの一言）。先頭が大賞、続く最大2語がノミネート。回数は含めない。"
+              "description": "全肯定流行語大賞。1語ずつ、言葉（term）・botたんの一言（comment）・代表ポストの AT-URI（postUri。その言葉が出てくる公開投稿のうち、いちばん古いもの）を持つ。先頭が大賞、続く最大2語がノミネート。回数は含めない。代表ポストを持つ前に作った結果には postUri が無い。"
             },
             "botActor": {
               "type": "unknown",
