@@ -54,11 +54,12 @@ import { getWrapped, parseWrappedYear, putWrappedShare } from "../queries/wrappe
 import {
   drawOmikuji,
   getOmikuji,
-  getOmikujiBoard,
+  getOmikujiBoardForRequest,
   parseOmikujiYear,
   tieOmikuji,
 } from "../queries/omikuji.js";
 import { startOmikujiComment } from "../services/omikujiComment.js";
+import { parsePreviewFlag } from "../services/seasonPreview.js";
 import {
   getNewsByDay,
   getNewsItemByRkey,
@@ -1734,8 +1735,8 @@ xrpc.get(
     }
   },
 );
-// アドベントカレンダー。公開済みのカードは誰でも見られる（シェアのリンク先・OGP 画像も
-// ここを読む）ので認証は任意。認証した閲覧者にはミュートした相手のカードを伏せて返すため、
+// アドベントカレンダー。公開済みのカードと 25日の飾り（人とプレゼントの文面、token は除く）は誰でも見られる
+// （シェアのリンク先・OGP 画像もここを読む）ので認証は任意。認証した閲覧者にはミュートした相手のカードを伏せて返すため、
 // その応答は共有キャッシュに載せない。既読は getPreferences の adventRead が持つ。
 xrpc.get(
   `/${NAGI.getAdventCalendar}`,
@@ -1776,9 +1777,21 @@ xrpc.get(
         throw new ApiError(400, "invalid_request", "actor is required");
       const did = await resolveActorDid(req.query.actor);
       const year = parseWrappedYear(req.query.year);
+      // preview=1 は運営者の公開前プレビュー（services/seasonPreview.ts）。それ以外の人・公開後は無視される。
+      const preview = parsePreviewFlag(req.query.preview);
+      // refresh=1 はプレビューの総評・流行語大賞の作り直し。プレビューとして扱えるときだけ効く。
+      const refresh = preview && parsePreviewFlag(req.query.refresh);
       res
         .set("Cache-Control", "private, no-store")
-        .json(await getWrapped({ did, year, ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}) }));
+        .json(
+          await getWrapped({
+            did,
+            year,
+            ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+            ...(preview ? { preview } : {}),
+            ...(refresh ? { refresh } : {}),
+          }),
+        );
     } catch (e) {
       next(e);
     }
@@ -1805,10 +1818,15 @@ xrpc.get(
   optionalServiceAuth(NAGI.getOmikujiBoard),
   async (req, res, next) => {
     try {
-      const year = parseOmikujiYear(req.query.year);
+      // preview=1 は運営者の公開前プレビュー（services/seasonPreview.ts）。それ以外の人・公開後は無視される。
+      const board = await getOmikujiBoardForRequest({
+        year: req.query.year,
+        preview: parsePreviewFlag(req.query.preview),
+        ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+      });
       res
         .set("Cache-Control", req.viewerDid ? "private, no-store" : "public, max-age=30")
-        .json(await getOmikujiBoard(year, req.viewerDid));
+        .json(board);
     } catch (e) {
       next(e);
     }

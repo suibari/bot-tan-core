@@ -46,7 +46,7 @@ test("上限超過時も最新50往復をrole順に残す", () => {
   assert.equal(prepared.at(-1)?.parts?.[0]?.text, "model-59");
 });
 
-test("日本語会話は質問を強制せず再質問と冗長な返答を禁止する", () => {
+test("日本語会話は質問で終えないのを基本にし、再質問と冗長な返答を禁止する", () => {
   const prompt = buildConversationPrompt({
     follower: {
       did: "did:plc:test",
@@ -68,7 +68,7 @@ test("日本語会話は質問を強制せず再質問と冗長な返答を禁�
     },
   });
 
-  assert.match(prompt, /毎回質問で終える必要はありません/);
+  assert.match(prompt, /返事は質問で終えないのが基本です/);
   assert.match(prompt, /意味的にほぼ同じ質問/);
   assert.match(prompt, /以前の質問に答えず別の話題へ進んだ場合/);
   assert.match(prompt, /休息の勧め/);
@@ -91,7 +91,7 @@ test("英語会話にも同じ再質問防止と簡潔さを適用する", () =>
     langStr: "English",
   });
 
-  assert.match(prompt, /do not need to end every reply with a question/i);
+  assert.match(prompt, /do not end your reply with a question/i);
   assert.match(prompt, /semantically equivalent rewording/i);
   assert.match(prompt, /encouragement to rest/i);
   assert.match(prompt, /2–4 sentences/);
@@ -239,4 +239,87 @@ test("定期ポスト向けは記憶の見出しと使い方のルールを付�
   assert.match(en, /only one or two entries/i);
   // リプライ向けの文言は混ざらない。
   assert.doesNotMatch(ja, /返答をパーソナライズ/);
+});
+
+const nagiUser = (langStr: "日本語" | "English", surface?: "nagi" | "bluesky") => ({
+  follower: { did: "did:plc:test", handle: "test.example", displayName: "テスト" },
+  posts: [langStr === "日本語" ? "アプリがそうしたらって提案してくれたんだから、いいでしょ？" : "The app suggested it, so it's fine, right?"],
+  langStr,
+  ...(surface
+    ? {
+        botContext: {
+          datetime: "2026年12月24日20時",
+          weather: "晴れ",
+          botActivity: "おうちにいるよ",
+          botActivityEn: "At home.",
+          botEnergy: 50,
+          surface,
+        },
+      }
+    : {}),
+});
+
+test("質問してよい場面を3つに限り、話を広げるだけの質問を名指しで禁じる（#429）", () => {
+  const ja = buildConversationPrompt(nagiUser("日本語"));
+  assert.match(ja, /肯定・あなた自身の感想・短いねぎらい/);
+  assert.match(ja, /相手が聞いてほしそうなとき/);
+  assert.match(ja, /選ぶ・決める必要があり/);
+  assert.match(ja, /前に本人から聞いた予定の結果を聞くとき/);
+  assert.match(ja, /「どんな〜だった？」「何をしたの？」「教えて？」/);
+  assert.doesNotMatch(ja, /会話を自然に前へ進める場合だけ/);
+
+  const en = buildConversationPrompt(nagiUser("English"));
+  assert.match(en, /affirmation of what they said, your own feeling about it, or a short word of appreciation/);
+  assert.match(en, /seem to want to be asked/);
+  assert.match(en, /need to choose or decide/);
+  assert.match(en, /how a plan they mentioned earlier went/);
+  assert.match(en, /"What was it like\?", "What did you do\?", "Tell me more!"/);
+  assert.doesNotMatch(en, /naturally moves the conversation forward/);
+});
+
+test("前に聞いた予定の結果を聞く指示は残す（#429）", () => {
+  const prompt = buildConversationPrompt({
+    ...nagiUser("日本語"),
+    followUp: { text: "明日は試験を受けてくる", occurredAt: new Date(Date.now() - 3 * 86_400_000) },
+  });
+  assert.match(prompt, /前に聞いていた予定: .*「明日は試験を受けてくる」/);
+  assert.match(prompt, /最後に「そういえば、〇〇どうだった？」と1つだけ聞いてください（質問してよい場面です）/);
+  const en = buildConversationPrompt({ ...nagiUser("English"), followUp: { text: "take an exam", occurredAt: new Date(Date.now() - 3 * 86_400_000) } });
+  assert.match(en, /end by asking once how it went \(this is a question you may ask\)/);
+});
+
+test("おうち（Nagi）の機能を渡し、アプリの提案は聞き返さず当事者として受ける（#429）", () => {
+  const ja = buildConversationPrompt(nagiUser("日本語", "nagi"));
+  for (const feature of ["3行日記", "感情グラフ", "えもじずかん", "ゼンカツ", "全肯定ラジオ", "全肯定ニュース", "おたすけbotたん", "プレゼントお絵描き", "名刺"]) {
+    assert.ok(ja.includes(feature), feature);
+  }
+  assert.match(ja, /相手の言う「アプリ」は Nagi のことです/);
+  assert.match(ja, /何を提案したのか・何をしたのかを聞き返さないでください/);
+  assert.match(ja, /「Nagiが選んでくれた」のように他人のことのように言わず/);
+  assert.doesNotMatch(ja, /チャンネル/);
+
+  const en = buildConversationPrompt(nagiUser("English", "nagi"));
+  for (const feature of ["3-line diary", "mood graph", "えもじずかん", "Zenkatsu", "Affirmation Radio", "Affirmative News", "おたすけbotたん", "Gift drawings", "Business card"]) {
+    assert.ok(en.includes(feature), feature);
+  }
+  assert.match(en, /"the app" they mean Nagi/);
+  assert.match(en, /do not ask what it suggested or what it did/);
+});
+
+test("Bluesky では「アプリ」だけで Nagi と決めつけない（#429）", () => {
+  const ja = buildConversationPrompt(nagiUser("日本語", "bluesky"));
+  assert.match(ja, /「アプリ」だけでは Nagi とは限りません/);
+  assert.doesNotMatch(ja, /相手の言う「アプリ」は Nagi のことです/);
+  const en = buildConversationPrompt(nagiUser("English", "bluesky"));
+  assert.match(en, /"the app" alone may not mean Nagi/);
+});
+
+test("質問のルールとおうちの知識は、ユーザのメッセージより前（指示側）に置く（#429）", () => {
+  for (const langStr of ["日本語", "English"] as const) {
+    const prompt = buildConversationPrompt(nagiUser(langStr, "nagi"));
+    const message = prompt.indexOf(langStr === "日本語" ? "メッセージ: " : "Message: ");
+    assert.ok(message > 0);
+    assert.ok(prompt.indexOf(langStr === "日本語" ? "# おうち（Nagi）のこと" : "# Your home (Nagi)") < message);
+    assert.ok(prompt.indexOf(langStr === "日本語" ? "質問で終えないのが基本" : "do not end your reply with a question") < message);
+  }
 });

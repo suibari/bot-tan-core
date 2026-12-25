@@ -22,7 +22,7 @@ const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
 const { markAuthorActive, markAuthorInactive } = await import("./emojiAuthorActivity.js");
-const { suggestAssistEmoji, suggestEmojis } = await import("../src/services/emojiSuggest.js");
+const { suggestAssistEmoji, suggestBotMonologueEmojis, suggestEmojis } = await import("../src/services/emojiSuggest.js");
 const { searchEmojisSemantic } = await import("../src/services/emoji.js");
 const { embedPendingBatch } = await import("../src/ingest/embeddingWorker.js");
 const { CUSTOM_EMOJI_EMBED_VERSION } = await import("../src/services/emojiSearchText.js");
@@ -412,4 +412,43 @@ test("直近に活動の無い作者の絵文字は、文章からの候補に�
   assert.notEqual((await suggestAssistEmoji(ALICE, "I finally passed the exam!"))?.emoji.name, ":omedetou:");
   await markAuthorActive(client, "did:plc:quiet", "back");
   assert.deepEqual(names(await suggestEmojis(ALICE, { text: "I finally passed the exam!" })), [":omedetou:", ":kita:"]);
+});
+
+const BOT = process.env.NAGI_BOT_DID!;
+const explained = (ja: string) => ({ ja, en: `${ja} (en)` });
+
+test("ひとりごとの候補は、解説のある一覧の絵文字だけを、名前・URI・解説で返す（#433）", { skip: !testUrl }, async () => {
+  const good = await emoji(":nemui:", { distance: 0.4, explanation: explained("ねむいとき") });
+  await emoji(":noExplanation:", { distance: 0.41 });
+  await emoji(":labeled:", { distance: 0.41, moderationLabels: ["sexual"], explanation: explained("ラベル付き") });
+  const adult = await emoji(":adult:", { distance: 0.41, explanation: explained("成人向け") });
+  await client`update nagi.emojis set adult_only = true where uri = ${adult}`;
+  const hidden = await emoji(":hidden:", { distance: 0.41, explanation: explained("全体非表示") });
+  await client`insert into nagi.operator_actions (target_type, action, target_key) values ('emoji', 'hide', ${hidden})`;
+  const pending = await emoji(":pending:", { distance: 0.41, explanation: explained("判定待ち") });
+  await client`update nagi.emojis set moderation_version = null where uri = ${pending}`;
+  const mutedEmoji = await emoji(":botMuted:", { distance: 0.42, explanation: explained("botたんがミュート") });
+  await emoji(":byMutedAuthor:", { did: "did:plc:mutedauthor", distance: 0.42, explanation: explained("ミュートした作者") });
+  await client`insert into nagi.mutes (muter_did, subject_type, subject)
+    values (${BOT}, 'emoji', ${mutedEmoji}), (${BOT}, 'actor', 'did:plc:mutedauthor')`;
+  // ほかの人のミュートは効かない。
+  const aliceMuted = await emoji(":aliceMuted:", { distance: 0.43, explanation: explained("アリスがミュート") });
+  await client`insert into nagi.mutes (muter_did, subject_type, subject) values (${ALICE}, 'emoji', ${aliceMuted})`;
+  await emoji(":inactive:", { did: "did:plc:inactive", distance: 0.43, explanation: explained("活動の無い作者") });
+  await markAuthorInactive(client, "did:plc:inactive");
+  await emoji(":far:", { distance: 0.7, explanation: explained("遠い") });
+
+  const result = await suggestBotMonologueEmojis("ねむい https://example.com/x");
+  assert.deepEqual(result.map((c) => c.name), [":nemui:", ":aliceMuted:"]);
+  assert.deepEqual(result[0], { name: ":nemui:", uri: good, explanation: explained("ねむいとき") });
+  assert.deepEqual(queries(), ["ねむい"]);
+});
+
+test("ひとりごとの候補は、埋め込みが取れなければ空を返す", { skip: !testUrl }, async () => {
+  await emoji(":nemui:", { distance: 0.4, explanation: explained("ねむいとき") });
+  assert.deepEqual(await suggestBotMonologueEmojis("   "), []);
+  assert.deepEqual(embedInputs, []);
+  embedAvailable = false;
+  assert.deepEqual(await suggestBotMonologueEmojis("ねむい"), []);
+  while (!database.isEmbeddingAvailable()) await new Promise((resolve) => setTimeout(resolve, 1));
 });

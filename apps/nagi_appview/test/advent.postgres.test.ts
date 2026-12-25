@@ -218,7 +218,7 @@ test("公開済みでも運営が措置した投稿を元にしたカードは�
 
 const CHRISTMAS = new Date("2026-12-24T15:00:00Z"); // 12/25 0:00 JST
 
-test("みんなの飾りは25日から位置の順で返し、人の情報は閲覧者付きの応答にだけ付ける（SEASON-18・19）", { skip }, async () => {
+test("みんなの飾りは25日から位置の順で返し、人の情報はゲストにも付け、ミュートした相手には付けない（SEASON-18・19）", { skip }, async () => {
   for (const did of ["did:plc:a", "did:plc:b", "did:plc:muted", "did:plc:viewer"]) await actor(did);
   await actor("did:plc:paused", "suspended");
   await client`insert into nagi.profiles (did, display_name, avatar_cid, moderation_labels, created_at, indexed_at)
@@ -248,14 +248,21 @@ test("みんなの飾りは25日から位置の順で返し、人の情報は閲
     displayName: "エー",
     avatar: "/api/blob/did%3Aplc%3Aa/acid",
   });
+  assert.deepEqual(viewer.ornaments!.map((o) => o.present), [undefined, {}, {}, {}]);
   assert.deepEqual(viewer.present, { token: "viewertoken00000000000" });
   assert.equal(JSON.stringify(viewer).includes("did:plc:muted"), false);
 
+  // ゲストにもカードと等価に人の情報を付ける（#431 追加決定）。ミュートは閲覧者付きの応答だけのもの。
   const anonymous = await getAdventCalendar(2026, CHRISTMAS);
-  assert.deepEqual(anonymous.ornaments!.map((o) => Object.keys(o)), [
-    ["x", "y"], ["x", "y"], ["x", "y"], ["x", "y"],
+  assert.deepEqual(anonymous.ornaments!.map((o) => [o.actor?.did, o.present]), [
+    ["did:plc:muted", {}],
+    ["did:plc:a", {}],
+    ["did:plc:b", {}],
+    ["did:plc:viewer", {}],
   ]);
+  assert.deepEqual(anonymous.ornaments![1].actor, viewer.ornaments![1].actor); // アバターと名前も同じ
   assert.equal(anonymous.present, undefined);
+  assert.equal(JSON.stringify(anonymous).includes("token"), false);
 });
 
 test("カードに選ばれた人にはプレゼントカードを渡さない（SEASON-20）", { skip }, async () => {
@@ -263,7 +270,8 @@ test("カードに選ばれた人にはプレゼントカードを渡さない�
   await ornament("did:plc:a", 500, 500, "atoken0000000000000000");
   await card(3, "did:plc:a", "at://did:plc:a/p/1");
   const view = await getAdventCalendar(2026, CHRISTMAS, "did:plc:a");
-  assert.equal(view.ornaments!.length, 1);
+  // 選ばれた人の飾りはその日の番号付きの飾りなので、みんなの飾りには含めない（#431）。
+  assert.deepEqual(view.ornaments, []);
   assert.equal(view.present, undefined);
   await assert.rejects(getAdventPresent("atoken0000000000000000", CHRISTMAS), { status: 404 });
 });
@@ -311,4 +319,95 @@ test("個別の文面があれば、本人の応答と公開の取得の両方�
   const fixed = await getAdventCalendar(2026, CHRISTMAS, "did:plc:b");
   assert.deepEqual(fixed.present, { token: "btoken0000000000000000" });
   assert.equal((await getAdventPresent("btoken0000000000000000", CHRISTMAS)).message, undefined);
+});
+
+test("飾りは1人1つにし、ゲストにもほかの人のプレゼントの文面を付ける（#431）", { skip }, async () => {
+  for (const did of ["did:plc:picked", "did:plc:a", "did:plc:b", "did:plc:muted", "did:plc:hidden"])
+    await actor(did);
+  await card(1, "did:plc:picked", "at://did:plc:picked/p/1");
+  // 運営が伏せたカードの人も「選ばれた」に数える（プレゼントの対象と同じ定義）。
+  await card(2, "did:plc:hidden", "at://did:plc:hidden/p/1");
+  await client`insert into nagi.operator_actions (target_type, target_key, action, actor, created_at)
+    values ('post', 'at://did:plc:hidden/p/1', 'hide', 'moderator fixture', now())`;
+  await ornament("did:plc:picked", 100, 100, "pickedtoken00000000000");
+  await ornament("did:plc:hidden", 150, 100, "hiddentoken00000000000");
+  await ornament("did:plc:a", 200, 200, "atoken0000000000000000");
+  await ornament("did:plc:b", 300, 300, "btoken0000000000000000");
+  await ornament("did:plc:muted", 400, 400, "mutedtoken000000000000");
+  const message = {
+    titleJa: "あたたかいマフラー",
+    titleEn: "A warm scarf",
+    commentJa: "いつもあったかい言葉をありがとう。メリークリスマス！",
+    commentEn: "Thanks for your warm words. Merry Christmas!",
+  };
+  await client`update nagi.advent_ornaments set present_title_ja = ${message.titleJa},
+      present_title_en = ${message.titleEn}, present_comment_ja = ${message.commentJa},
+      present_comment_en = ${message.commentEn}, present_written_at = now()
+    where did = 'did:plc:a'`;
+  await client`update nagi.advent_ornaments set present_title_ja = '伏せる', present_title_en = 'hide',
+      present_comment_ja = '伏せる', present_comment_en = 'hide', present_written_at = now()
+    where did = 'did:plc:muted'`;
+  for (const muter of ["did:plc:picked", "did:plc:b"])
+    await client`insert into nagi.mutes (muter_did, subject_type, subject, created_at)
+      values (${muter}, 'actor', 'did:plc:muted', now())`;
+
+  const tokens = ["pickedtoken", "hiddentoken", "atoken", "btoken", "mutedtoken"];
+  const noForeignToken = (view: unknown, own?: string) => {
+    const json = JSON.stringify(view);
+    for (const token of tokens) if (token !== own) assert.equal(json.includes(token), false, token);
+  };
+  const summary = (view: Awaited<ReturnType<typeof getAdventCalendar>>) =>
+    view.ornaments!.map((o) => [o.x, o.actor?.did, o.present]);
+
+  // 選ばれた人の視点：自分の飾りは番号付き（カード）だけ。ほかの人の飾りからプレゼントを開ける。
+  const picked = await getAdventCalendar(2026, CHRISTMAS, "did:plc:picked");
+  assert.deepEqual(picked.cards.map((c) => c.actor.did), ["did:plc:picked"]);
+  assert.deepEqual(summary(picked), [
+    [200, "did:plc:a", { message }],
+    [300, "did:plc:b", {}],
+    [400, undefined, undefined],
+  ]);
+  assert.equal(picked.present, undefined);
+  assert.equal(JSON.stringify(picked).includes("伏せる"), false);
+  noForeignToken(picked);
+
+  // 選ばれなかった人の視点：自分の飾りにも文面が付き、公開 URL の値は応答の present だけで返す。
+  const a = await getAdventCalendar(2026, CHRISTMAS, "did:plc:a");
+  assert.deepEqual(summary(a), [
+    [200, "did:plc:a", { message }],
+    [300, "did:plc:b", {}],
+    [400, "did:plc:muted", { message: { titleJa: "伏せる", titleEn: "hide", commentJa: "伏せる", commentEn: "hide" } }],
+  ]);
+  assert.deepEqual(a.present, { token: "atoken0000000000000000", message });
+  noForeignToken(a, "atoken");
+
+  // ミュートした視点：ミュートした相手の飾りは位置だけ（人も文面も付けない）。
+  const b = await getAdventCalendar(2026, CHRISTMAS, "did:plc:b");
+  assert.deepEqual(summary(b), [
+    [200, "did:plc:a", { message }],
+    [300, "did:plc:b", {}],
+    [400, undefined, undefined],
+  ]);
+  assert.deepEqual(Object.keys(b.ornaments![2]), ["x", "y"]);
+  assert.deepEqual(b.present, { token: "btoken0000000000000000" });
+  assert.equal(JSON.stringify(b).includes("did:plc:muted"), false);
+  assert.equal(JSON.stringify(b).includes("伏せる"), false);
+  noForeignToken(b, "btoken");
+
+  // ゲストの視点：選ばれなかった人の飾りに人と文面が付き、飾りからプレゼントを開ける（#431 追加決定）。
+  // 選ばれた人の飾りは数にも入らない。自分のプレゼントは無いので、シェアできる token は1つも無い。
+  const guest = await getAdventCalendar(2026, CHRISTMAS);
+  assert.deepEqual(summary(guest), [
+    [200, "did:plc:a", { message }],
+    [300, "did:plc:b", {}],
+    [400, "did:plc:muted", { message: { titleJa: "伏せる", titleEn: "hide", commentJa: "伏せる", commentEn: "hide" } }],
+  ]);
+  assert.deepEqual(guest.ornaments![0].actor, { did: "did:plc:a", handle: "a.test" });
+  assert.equal(guest.present, undefined);
+  // 選ばれた人はカード（番号付きの飾り）にだけいる。運営が伏せたカードの人はどこにも出ない。
+  assert.deepEqual(guest.cards.map((c) => c.actor.did), ["did:plc:picked"]);
+  assert.equal(JSON.stringify(guest.ornaments).includes("did:plc:picked"), false);
+  assert.equal(JSON.stringify(guest).includes("did:plc:hidden"), false);
+  assert.equal(JSON.stringify(guest).includes("token"), false);
+  noForeignToken(guest);
 });

@@ -90,6 +90,8 @@ const OTHER_SPEECH: Record<string, string[]> = {
   "packages/bot_brain/src/ai/generateChronicleNews.ts": ["NAGI_CHRONICLE_NEWS"],
   "packages/bot_brain/src/ai/generateFortuneResult.ts": ["BSKY_FORTUNE"],
   "packages/bot_brain/src/ai/generateMonologue.ts": ["BIORHYTHM_MONOLOGUE"],
+  // ひとりごとの本文に :name: を差し込むだけ。本文が変わらないことはコードで検査する。
+  "packages/bot_brain/src/ai/decorateMonologueEmojis.ts": ["NAGI_MONOLOGUE_EMOJI"],
   "packages/bot_brain/src/ai/generateNagiCardComment.ts": ["NAGI_CARD_COMMENT"],
   "packages/bot_brain/src/ai/generateNagiOmikuji.ts": ["NAGI_OMIKUJI"],
   "packages/bot_brain/src/ai/generateNagiWelcome.ts": ["NAGI_WELCOME"],

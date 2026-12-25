@@ -457,7 +457,7 @@ export async function generateWrappedBuzzwords(input: WrappedBuzzwordInput): Pro
     for (let attempt = 0; attempt < COMMENT_ATTEMPTS; attempt += 1) {
       const comment = await writeBuzzwordComment(candidate, candidate.term, input.japanese, awards.length === 0);
       if (comment && !buzzwordCommentProblem(comment, input.japanese, candidate.term)) {
-        awards.push({ term: candidate.term, comment });
+        awards.push({ term: candidate.term, comment, ...(candidate.postUri ? { postUri: candidate.postUri } : {}) });
         break;
       }
     }

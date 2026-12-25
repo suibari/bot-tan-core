@@ -1907,19 +1907,29 @@ export type AdventCalendarView = {
   mutedDays?: number[];
   /** 書いた人のアカウントが使えない（全データ削除・PDS の停止など）カードを伏せた日。閲覧者によらない。 */
   unavailableDays?: number[];
-  /** みんなの飾り。12/25 0:00 以降だけ付く。位置の順。 */
+  /** みんなの飾り。12/25 0:00 以降だけ付く。位置の順。カードに選ばれた人の飾りは含まない。 */
   ornaments?: AdventOrnamentView[];
   /** 閲覧者がプレゼントカードの対象者のときだけ付く。 */
   present?: { token: string; message?: AdventPresentMessage };
 };
 /**
- * みんなの飾り1つ。座標はツリーの箱に対する 1000 分率。actor は認証した閲覧者への応答で、
- * ミュートしていない相手にだけ付く（未認証の応答は位置だけ）。
+ * みんなの飾り1つ。座標はツリーの箱に対する 1000 分率。actor と present はゲストにも付き、
+ * ログイン中の閲覧者がミュートした相手にだけ付かない（位置だけ）。
+ * カードに選ばれた人の飾りは含まない（その人の飾りはその日の番号付きの飾り。#431）。
  */
 export type AdventOrnamentView = {
   x: number;
   y: number;
   actor?: ActorView;
+  /**
+   * その人のプレゼントカード。actor と同じ条件で必ず付く（旧サーバーは付けないので、有無で見分けられる。
+   * 旧サーバーはゲストに actor も付けない）。
+   * message が無ければ定型文。公開 URL の値（token）は付けない。
+   */
+  present?: AdventOrnamentPresent;
+};
+export type AdventOrnamentPresent = {
+  message?: AdventPresentMessage;
 };
 /** プレゼントカードの受け取った人。文面は定型文なのでクライアントが持つ。 */
 /**
@@ -1994,8 +2004,12 @@ export type WrappedWeekView = { start: string; median?: number; q1?: number; q3?
 export type WrappedEmojiView = { emoji: string; emojiUri?: string; weight: number; count?: number };
 /** よく関わった人。本人にだけ返す（SEASON-13）。weight はアバターの大きさの段階（1〜5）。 */
 export type WrappedPersonView = { actor: ActorView; weight: number; count: number };
-/** 全肯定流行語大賞の1語と botたんの一言（SEASON-25）。回数は誰にも返さない。 */
-export type WrappedBuzzwordView = { term: string; comment: string };
+/**
+ * 全肯定流行語大賞の1語と botたんの一言（SEASON-25）。回数は誰にも返さない。
+ * postUri は代表ポスト（その言葉が出てくる材料の公開投稿のうち、いちばん古いもの）の AT-URI。
+ * 代表ポストを持つ前に作った結果には付かない（リンクなしで出す）。
+ */
+export type WrappedBuzzwordView = { term: string; comment: string; postUri?: string };
 export type WrappedView = {
   year: number;
   actor: ActorView;
@@ -2019,6 +2033,20 @@ export type WrappedView = {
   people?: WrappedPersonView[];
   review?: string;
   reviewLang?: "ja" | "en";
+  /** 運営者の公開前プレビュー（保存していない仮の集計）。シェアはできない。通常の応答には付かない。 */
+  preview?: boolean;
+  /**
+   * プレビューで仮に書く総評・流行語大賞の状態。プレビューの応答で、まだ結果の行が無いときだけ付く。
+   * 書けたものは review / buzzwords に入る（作り直し中は前の結果）。
+   */
+  previewGeneration?: WrappedPreviewGenerationView;
+};
+
+/** generating: 書いている（作り直し中を含む） / ready: 書けた / failed: 書けなかった（集計だけ出す。refresh まで書き直さない）。 */
+export type WrappedPreviewGenerationView = {
+  state: "generating" | "ready" | "failed";
+  /** 書き終えた時刻（ISO 8601）。作り直し中は前の結果の時刻。 */
+  generatedAt?: string;
 };
 
 /** 項目と、その欄に書く botたんの一言（SEASON-10）。一言は書けたあとに付く。 */
@@ -2039,7 +2067,15 @@ export type OmikujiView = OmikujiPaperView & {
 };
 /** 結び目。閲覧者がミュートした相手なら actor を付けず muted を立てる（SEASON-11）。 */
 /** muted は閲覧者がミュートした相手、unavailable は書いた人のアカウントが使えない（どちらも actor を付けない）。 */
-export type OmikujiKnotView = { slot: number; actor?: ActorView; muted?: boolean; unavailable?: boolean };
+/** dummy は運営者の公開前プレビューのダミーの結び目（実在の人も draw の行も無い）。中身は paper に入れて返す。 */
+export type OmikujiKnotView = {
+  slot: number;
+  actor?: ActorView;
+  muted?: boolean;
+  unavailable?: boolean;
+  dummy?: boolean;
+  paper?: OmikujiPaperView;
+};
 export type OmikujiMineView = {
   paper: OmikujiPaperView;
   /** 結んだ場所。まだ結んでいなければ付かない。 */
@@ -2058,6 +2094,10 @@ export type OmikujiBoardView = {
   /** 場所を取ったがまだ並んでいない結び目。選べないようにだけ使う。 */
   reservedSlots: number[];
   mine?: OmikujiMineView;
+  /** 運営者の公開前プレビュー。knots はダミーで、引く・結ぶ・控えの保存はできない。通常の応答には付かない。 */
+  preview?: boolean;
+  /** プレビューで「引いたら出る紙」の見本（ダミー）。mine ではないので、控えを書きに行かないこと。 */
+  previewPaper?: OmikujiPaperView;
 };
 
 /** Nagi の通常の投稿・返信へのbotたんの返事の長さ（PROFILE-02）。未設定は normal。 */

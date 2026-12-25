@@ -118,7 +118,7 @@ export async function getAdventCalendar(
 
   const openedDay = adventOpenedDay(year, now);
   const ornaments =
-    openedDay >= ADVENT_DAYS ? await loadAdventOrnaments(year, viewerDid, mutedActors) : undefined;
+    openedDay >= ADVENT_DAYS ? await loadAdventOrnaments(year, mutedActors) : undefined;
   // プレゼントカードは、カードに選ばれていない対象者だけ（SEASON-20）。
   const present =
     ornaments && viewerDid ? await loadOwnPresent(year, viewerDid) : undefined;
@@ -139,11 +139,19 @@ export async function getAdventCalendar(
 /**
  * みんなの飾り（SEASON-18・19）。アカウントが使える人だけを、位置の順で返す。
  * 取り込んだ順に返すと対象になった時刻の手がかりになるため。
- * 人の情報は閲覧者付きの応答にだけ付け、ミュートした相手には付けない（API-15）。
+ *
+ * 飾りは1人1つ（#431）。カードに選ばれた人はその日の番号付きの飾りがあるので、ここには含めない。
+ * 残る人はみなプレゼントカードの対象者で、その飾りからプレゼントを開ける。
+ *
+ * 選ばれた人（cards）と等価に、人の情報とプレゼントの文面はゲストにも付ける（Bluesky でシェアされた
+ * ページをゲストが開くため。#431 追加決定）。ゲストの応答は共有キャッシュに載るが、閲覧者によらない内容だけ。
+ * ログイン中の閲覧者がミュートした相手にだけ、どちらも付けない（API-15）。
+ * 公開されるのは「12月に Nagi に来ていた」ことだけで、何をしたか・内容・件数は出さない。
+ * 個別の文面は公開投稿のある人だけにある（nagi_bot_server の nagiAdventPresents.ts）。
+ * 公開 URL の値（present_token）は本人のものも含めてここでは返さない。本人には応答の present で返す。
  */
 async function loadAdventOrnaments(
   year: number,
-  viewerDid: string | undefined,
   mutedActors: readonly string[],
 ): Promise<AdventOrnamentView[]> {
   const rows = await db
@@ -154,6 +162,7 @@ async function loadAdventOrnaments(
       handle: nagiActors.handle,
       displayName: nagiProfiles.displayName,
       avatarCid: nagiProfiles.avatarCid,
+      ...presentColumns,
     })
     .from(nagiAdventOrnaments)
     .innerJoin(
@@ -161,11 +170,17 @@ async function loadAdventOrnaments(
       and(eq(nagiActors.did, nagiAdventOrnaments.did), eq(nagiActors.status, "active")),
     )
     .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiAdventOrnaments.did))
-    .where(eq(nagiAdventOrnaments.year, year))
+    .where(and(eq(nagiAdventOrnaments.year, year), notPicked))
     .orderBy(asc(nagiAdventOrnaments.y), asc(nagiAdventOrnaments.x), asc(nagiAdventOrnaments.did));
   return rows.map((row) => {
-    if (!viewerDid || mutedActors.includes(row.did)) return { x: row.x, y: row.y };
-    return { x: row.x, y: row.y, actor: ornamentActor(row) };
+    if (mutedActors.includes(row.did)) return { x: row.x, y: row.y };
+    const message = presentMessage(row);
+    return {
+      x: row.x,
+      y: row.y,
+      actor: ornamentActor(row),
+      present: message ? { message } : {},
+    };
   });
 }
 
