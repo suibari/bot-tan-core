@@ -72,6 +72,52 @@ test("選ばなかった・検査に落ちた・候補探しやモデルが失�
   assert.deepEqual(off.calls.suggest, []);
 });
 
+async function captureLogs<T>(run: () => Promise<T>) {
+  const logs: unknown[][] = [];
+  const { info, warn } = console;
+  console.info = (...args: unknown[]) => void logs.push(args);
+  console.warn = (...args: unknown[]) => void logs.push(args);
+  try {
+    return { result: await run(), logs };
+  } finally {
+    console.info = info;
+    console.warn = warn;
+  }
+}
+
+test("ログには候補の名前を残し、本文と解説は出さない", async () => {
+  const texts = { textJa: "ねむい☕ あと5分", textEn: "so sleepy ☕ five more minutes" };
+  const other = { name: ":koohii:", uri: OTHER_URI, explanation: { ja: "コーヒーの絵。", en: "A coffee cup." } };
+  const suggest = async () => [candidate, other];
+  const cases = [
+    {
+      overrides: { suggest, decorate: async () => ({ ok: false as const, reason: "none_chosen" as const }) },
+      expected: { event: "skipped", reason: "none_chosen", candidates: 2, candidateNames: [":nemui:", ":koohii:"] },
+    },
+    {
+      overrides: { suggest },
+      expected: { event: "decorated", candidates: 2, candidateNames: [":nemui:", ":koohii:"], emojis: [":nemui:"] },
+    },
+    {
+      overrides: { suggest, decorate: async () => { throw new Error("ollama down"); } },
+      expected: { event: "failed", error: "ollama down", candidates: 2, candidateNames: [":nemui:", ":koohii:"] },
+    },
+    {
+      // 候補を取る前に落ちたときは、候補の欄を出さない。
+      overrides: { suggest: async () => { throw new Error("appview down"); } },
+      expected: { event: "failed", error: "appview down" },
+    },
+  ] satisfies Array<{ overrides: Partial<MonologueEmojiDeps>; expected: Record<string, unknown> }>;
+  for (const { overrides, expected } of cases) {
+    const { logs } = await captureLogs(() => decorateMonologue(texts, deps(overrides).value));
+    assert.deepEqual(logs, [["[nagi-monologue-emoji]", expected]]);
+    const dumped = JSON.stringify(logs);
+    for (const leak of ["ねむい", "sleepy", "あと5分", "ねむいときの顔", "コーヒーの絵"]) {
+      assert.ok(!dumped.includes(leak), `${expected.event} のログに「${leak}」が出ている`);
+    }
+  }
+});
+
 test("ひとりごと以外では飾り付けを呼ばない。英訳の無いひとりごとも飾らない", async () => {
   let calls = 0;
   const decorate = async () => {
