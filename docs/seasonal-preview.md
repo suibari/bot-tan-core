@@ -42,7 +42,7 @@ lexicon には `preview` パラメータと応答の `preview` を optional で�
 | イベント | API | 公開時刻 | プレビューの中身 |
 |---|---|---|---|
 | ふりかえり | `getWrapped?actor=<本人>&preview=1`（作り直しは `&refresh=1`） | 12/26 0:00 JST（`wrappedSnapshotAt`） | 本人の分だけ。結果の行があればそれ、無ければ `loadWrappedMaterial` + `buildWrappedStats`（packages/database/src/wrappedMaterial.ts、本番の生成と共有）でその場で集計して即返す。総評・流行語大賞は下の仮生成（`previewGeneration`）。書けるまで・書けなかったときは `status: "ready"` の集計だけ（総評が書けなかったときと同じ形）。投稿が無ければ `empty`（仮生成もしない）。他人の did は通常どおり 404。アクティビティ解析を止めていれば 404 |
-| 初凪 | `getOmikujiBoard?preview=1` | 1/1 0:00 JST（`hatsunagiStartsAt`）。12月（JST）だけ翌年の回 | 翌年の盤面に、ダミーの結び目（`knots[].dummy: true` と `knots[].paper`）と引いたら出る紙の見本（`previewPaper`）を重ねる。`mine` は返さず、`drawOpen` は false。引く・結ぶは公開前は 403（Closed）のまま |
+| 初凪 | `getOmikujiBoard?preview=1` | 1/1 0:00 JST（`hatsunagiStartsAt`）。12月（JST）だけ翌年の回 | 翌年の盤面に、ダミーの結び目（`knots[].dummy: true` と `knots[].paper`）と引いたら出る紙の見本（`previewPaper`）を重ねる。`mine` は返さず、`drawOpen` は false。引く・結ぶは公開前は 403（Closed）のまま。本人の repo の `com.suibari.nagi.omikuji`（紙の写しを含む、[hatsunagi-omikuji-records.md](hatsunagi-omikuji-records.md)）はサーバーには書く経路が無く、プレビューではクライアントも書かない |
 
 ## ふりかえりの仮生成（総評・流行語大賞）
 
