@@ -295,7 +295,9 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 （[docs/seasonal-preview.md](docs/seasonal-preview.md)）。運営者は `NAGI_SEASON_PREVIEW_DIDS`（未設定なら無効）。
 
 - 新しいイベントは `SEASON_PREVIEW_EVENTS` に公開時刻とプレビューする年を足す。イベントごとの if を各所に書かない。
-- プレビューでは一切書かない（結果・draw の行、シェア、既読、PDS のレコード、LLM の生成）。応答は `private, no-store` と `preview: true`。
+- プレビューでは一切書かない（結果・draw の行、シェア、既読、PDS のレコード）。応答は `private, no-store` と `preview: true`。
+- LLM の仮生成はふりかえりの総評・流行語大賞だけで、nagi_bot_server のメモリにだけ置く（`wrappedPreviewCache.ts`）。
+  開くたび・ポーリングのたびに作り直さず、失敗も覚えて `refresh=1` まで書き直さない。生成は本番の関数を共有する。
 - 公開後・運営者以外・ゲストは `preview` を無視し、通常の経路と同じ応答にする。
 - プレビューのデータは本番の読み取り・集計の関数を共有して作る（ふりかえりは `packages/database/src/wrappedMaterial.ts`）。
 

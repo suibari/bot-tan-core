@@ -21,6 +21,7 @@ import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
 import { seasonPreviewYear } from "../services/seasonPreview.js";
+import { fetchWrappedPreviewGeneration } from "../services/wrappedPreviewGeneration.js";
 import { loadMutes } from "./mutes.js";
 import { getBotActor } from "./timeline.js";
 
@@ -187,6 +188,8 @@ export async function getWrapped(input: {
   now?: Date;
   /** 運営者の公開前プレビュー（services/seasonPreview.ts）。運営者本人・公開前でなければ無視する。 */
   preview?: boolean;
+  /** プレビューの総評・流行語大賞を作り直す。プレビューとして扱えるときだけ効く。 */
+  refresh?: boolean;
 }): Promise<WrappedView> {
   const owner = input.viewerDid === input.did;
   // ふりかえりはアクティビティ解析の一部（#407）。止めているあいだは本人にもシェア先にも出さない。
@@ -202,7 +205,7 @@ export async function getWrapped(input: {
         ...(input.now ? { now: input.now } : {}),
       })
     : undefined;
-  if (previewYear !== undefined) return getWrappedPreview(input.did, previewYear);
+  if (previewYear !== undefined) return getWrappedPreview(input.did, previewYear, !!input.refresh);
   const [row] = await db
     .select()
     .from(nagiWrappedResults)
@@ -227,26 +230,38 @@ export async function getWrapped(input: {
 }
 
 /**
- * 運営者の公開前プレビュー（docs/seasonal-preview.md）。読み取りだけで、何も書かない。
+ * 運営者の公開前プレビュー（docs/seasonal-preview.md）。AppView は何も書かない。
  *
  * 結果の行があればそれを使う（公開後に出るものと同じ）。まだ無ければ、本番の生成と同じ材料の読み取り
  * （loadWrappedMaterial：こっそり・止めていた期間・削除済み・AppView だけの投稿を除く）と集計
- * （buildWrappedStats）でその場で数える。総評と流行語大賞は LLM で作るので、プレビューでは作らない
- * （保存できない結果に Ollama を使わない・応答を待たせない）。そのとき状態は、総評が書けなかったとき
- * （failed）と同じ「集計だけの ready」にして、クライアントの表示が「まとめているところ」に落ちないようにする。
+ * （buildWrappedStats）でその場で数えて、すぐ返す。
+ *
+ * 総評と流行語大賞は nagi_bot_server が本番と同じ生成で仮に書き、そのプロセスのメモリにだけ置く
+ * （wrappedPreviewCache.ts）。ここでは状態を聞いて `previewGeneration` に載せるだけで、生成を待たない。
+ * 書けるまで・書けなかったときは、総評が書けなかったとき（failed）と同じ「集計だけの ready」にして、
+ * クライアントの表示が「まとめているところ」に落ちないようにする。
  */
-async function getWrappedPreview(did: string, year: number): Promise<WrappedView> {
+async function getWrappedPreview(did: string, year: number, refresh: boolean): Promise<WrappedView> {
   const [stored] = await db
     .select()
     .from(nagiWrappedResults)
     .where(and(eq(nagiWrappedResults.did, did), eq(nagiWrappedResults.year, year)))
     .limit(1);
   let row: NonNullable<Parameters<typeof toWrappedView>[0]["row"]>;
+  let generation: Awaited<ReturnType<typeof fetchWrappedPreviewGeneration>> | undefined;
   if (stored && (stored.state === "ready" || stored.state === "failed" || stored.state === "empty")) {
     row = { ...stored, sharedAt: null };
   } else {
     const stats = buildWrappedStats(await loadWrappedMaterial(did, year), year, did);
-    row = { state: stats.postCount ? "failed" : "empty", stats, review: null, reviewLang: null, sharedAt: null, buzzwords: null };
+    generation = stats.postCount ? await fetchWrappedPreviewGeneration({ did, year, refresh }) : undefined;
+    row = {
+      state: stats.postCount ? "failed" : "empty",
+      stats,
+      review: generation?.review ?? null,
+      reviewLang: generation?.review ? (generation.reviewLang ?? null) : null,
+      sharedAt: null,
+      buzzwords: generation?.buzzwords ?? null,
+    };
   }
   const stats = row.stats as WrappedStats;
   const people = row.state !== "empty" && stats.people?.length ? await loadWrappedPeople(stats.people, did) : undefined;
@@ -255,7 +270,18 @@ async function getWrappedPreview(did: string, year: number): Promise<WrappedView
     loadActor(did),
     hasBuzzwords ? getBotActor() : Promise.resolve(undefined),
   ]);
-  return { ...toWrappedView({ year, actor, owner: true, row, people, botActor }), preview: true };
+  return {
+    ...toWrappedView({ year, actor, owner: true, row, people, botActor }),
+    preview: true,
+    ...(generation
+      ? {
+          previewGeneration: {
+            state: generation.state,
+            ...(generation.generatedAt ? { generatedAt: generation.generatedAt } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 /** シェアする・取り消す。結果ができていないうちはシェアできない。 */

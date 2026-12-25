@@ -2024,6 +2024,18 @@ export type WrappedView = {
   reviewLang?: "ja" | "en";
   /** 運営者の公開前プレビュー（保存していない仮の集計）。シェアはできない。通常の応答には付かない。 */
   preview?: boolean;
+  /**
+   * プレビューで仮に書く総評・流行語大賞の状態。プレビューの応答で、まだ結果の行が無いときだけ付く。
+   * 書けたものは review / buzzwords に入る（作り直し中は前の結果）。
+   */
+  previewGeneration?: WrappedPreviewGenerationView;
+};
+
+/** generating: 書いている（作り直し中を含む） / ready: 書けた / failed: 書けなかった（集計だけ出す。refresh まで書き直さない）。 */
+export type WrappedPreviewGenerationView = {
+  state: "generating" | "ready" | "failed";
+  /** 書き終えた時刻（ISO 8601）。作り直し中は前の結果の時刻。 */
+  generatedAt?: string;
 };
 
 /** 項目と、その欄に書く botたんの一言（SEASON-10）。一言は書けたあとに付く。 */

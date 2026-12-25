@@ -15,6 +15,23 @@ process.env.NAGI_BOT_DID = "did:plc:bot";
 const OPERATOR = "did:plc:operator";
 const OTHER = "did:plc:other";
 process.env.NAGI_SEASON_PREVIEW_DIDS = `${OPERATOR}, not-a-did`;
+
+// 総評・流行語大賞の仮生成は nagi_bot_server が持つ（POST /wrapped/preview）。ここでは偽物を立てて、
+// 何を聞いたかと、どう答えたら何が出るかを見る。
+const { createServer } = await import("node:http");
+const botRequests: unknown[] = [];
+let botReply: { status: number; body: unknown } = { status: 200, body: { state: "generating" } };
+const botServer = createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => (body += chunk));
+  req.on("end", () => {
+    botRequests.push({ path: req.url, body: JSON.parse(body || "null") });
+    res.writeHead(botReply.status, { "content-type": "application/json" }).end(JSON.stringify(botReply.body));
+  });
+});
+await new Promise<void>((resolve) => botServer.listen(0, "127.0.0.1", resolve));
+const botPort = (botServer.address() as import("node:net").AddressInfo).port;
+process.env.NAGI_BOT_SERVER_URL = `http://127.0.0.1:${botPort}`;
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
@@ -70,13 +87,19 @@ before(async () => {
 });
 beforeEach(async () => {
   config.seasonPreviewDids = [...operators];
+  botRequests.length = 0;
+  botReply = { status: 200, body: { state: "generating" } };
+  process.env.NAGI_BOT_SERVER_URL = `http://127.0.0.1:${botPort}`;
   if (!testUrl) return;
   await client`truncate nagi.actors, nagi.profiles, nagi.mutes, nagi.wrapped_results, nagi.seasonal_read_states,
     nagi.omikuji_draws, nagi.activity_analysis_pauses, nagi.posts, nagi.post_moods, nagi.reactions,
     nagi.diary_day_preferences`;
   for (const did of [OPERATOR, OTHER, "did:plc:bob"]) await actor(did);
 });
-after(() => client.end());
+after(async () => {
+  botServer.close();
+  await client.end();
+});
 
 async function actor(did: string) {
   await client`insert into nagi.actors (did, handle, pds_url, status, resolved_at)
@@ -166,9 +189,11 @@ test("公開前・運営者: ふりかえりの仮の集計を返し、何も書
   assert.equal(view.hours?.[12], 3);
   assert.deepEqual(view.emojis?.map((e) => [e.emoji, e.count]), [["🎉", 1]]);
   assert.deepEqual(view.people?.map((p) => [p.actor.did, p.count]), [["did:plc:bob", 2]]);
-  // 総評・流行語大賞は作らない。
+  // 総評・流行語大賞は bot server に仮生成を頼み、書けるまでは集計だけを先に返す。
+  assert.deepEqual(view.previewGeneration, { state: "generating" });
   assert.equal(view.review, undefined);
   assert.equal(view.buzzwords, undefined);
+  assert.deepEqual(botRequests, [{ path: "/wrapped/preview", body: { did: OPERATOR, year: 2026, refresh: false } }]);
 
   assert.equal(await snapshot(), before);
   // シェアも、結果の行が無いのでできない（プレビューから行は作られていない）。
@@ -179,6 +204,88 @@ test("公開前・運営者: 投稿の無い年は empty", { skip }, async () =>
   const view = await getWrapped({ did: OPERATOR, year: 2026, viewerDid: OPERATOR, now: beforeWrapped, preview: true });
   assert.equal(view.status, "empty");
   assert.equal(view.preview, true);
+  // 書く材料が無いので、仮生成も頼まない。
+  assert.equal(view.previewGeneration, undefined);
+  assert.equal(botRequests.length, 0);
+});
+
+const askPreview = (refresh?: boolean) =>
+  getWrapped({ did: OPERATOR, year: 2026, viewerDid: OPERATOR, now: beforeWrapped, preview: true, ...(refresh ? { refresh } : {}) });
+
+test("公開前・運営者: 仮生成が書けたら総評・流行語大賞・生成日時を載せる（何も書かない）", { skip }, async () => {
+  await post(OPERATOR, { text: "カレーをつくった", at: "2026-03-01T03:00:00Z" });
+  await actor("did:plc:bot");
+  botReply = {
+    status: 200,
+    body: {
+      state: "ready",
+      generatedAt: "2026-12-25T03:01:00.000Z",
+      review: "カレーの1年だったね",
+      reviewLang: "ja",
+      buzzwords: [{ term: "カレー", comment: "いい言葉" }],
+    },
+  };
+  const before = await snapshot();
+  const view = await askPreview();
+  assert.equal(view.status, "ready");
+  assert.equal(view.preview, true);
+  assert.equal(view.review, "カレーの1年だったね");
+  assert.equal(view.reviewLang, "ja");
+  assert.deepEqual(view.buzzwords, [{ term: "カレー", comment: "いい言葉" }]);
+  assert.equal(view.botActor?.did, "did:plc:bot");
+  assert.deepEqual(view.previewGeneration, { state: "ready", generatedAt: "2026-12-25T03:01:00.000Z" });
+  assert.ok(view.hours);
+  assert.equal(await snapshot(), before);
+});
+
+test("公開前・運営者: 作り直し中は前の結果を載せたまま generating", { skip }, async () => {
+  await post(OPERATOR);
+  botReply = {
+    status: 200,
+    body: { state: "generating", generatedAt: "2026-12-25T03:01:00.000Z", review: "前の総評", reviewLang: "ja", buzzwords: [] },
+  };
+  const view = await askPreview(true);
+  assert.equal(view.review, "前の総評");
+  assert.equal(view.buzzwords, undefined);
+  assert.deepEqual(view.previewGeneration, { state: "generating", generatedAt: "2026-12-25T03:01:00.000Z" });
+  assert.deepEqual(botRequests, [{ path: "/wrapped/preview", body: { did: OPERATOR, year: 2026, refresh: true } }]);
+});
+
+test("公開前・運営者: 書けなかった・bot server に届かないときは集計だけ（failed）", { skip }, async () => {
+  await post(OPERATOR);
+  const before = await snapshot();
+  for (const reply of [
+    { status: 200, body: { state: "failed" } },
+    { status: 500, body: { error: "boom" } },
+    { status: 409, body: { error: "closed" } },
+    { status: 200, body: { state: "unknown", review: 3 } },
+  ]) {
+    botReply = reply;
+    const view = await askPreview();
+    assert.equal(view.status, "ready");
+    assert.equal(view.review, undefined);
+    assert.deepEqual(view.previewGeneration, { state: "failed" });
+  }
+  process.env.NAGI_BOT_SERVER_URL = "http://127.0.0.1:9";
+  const unreachable = await askPreview();
+  assert.deepEqual(unreachable.previewGeneration, { state: "failed" });
+  assert.ok(unreachable.hours);
+  assert.equal(await snapshot(), before);
+});
+
+test("refresh はプレビューのときだけ効く。運営者以外・公開後は仮生成を頼まない", { skip }, async () => {
+  await post(OPERATOR);
+  await post(OTHER);
+  for (const input of [
+    { did: OTHER, viewerDid: OTHER, now: beforeWrapped },
+    { did: OPERATOR, viewerDid: OPERATOR, now: beforeWrapped, preview: false },
+    { did: OPERATOR, viewerDid: OPERATOR, now: afterWrapped },
+  ]) {
+    await getWrapped({ ...input, year: 2026, preview: input.preview ?? true, refresh: true }).catch(() => undefined);
+  }
+  assert.equal(botRequests.length, 0);
+  const after = await getWrapped({ did: OPERATOR, year: 2026, viewerDid: OPERATOR, now: afterWrapped, preview: true, refresh: true });
+  assert.equal("previewGeneration" in after, false);
 });
 
 test("公開前・運営者: 結果の行が既にあればそれを使う（シェアは付けない）", { skip }, async () => {
@@ -190,6 +297,9 @@ test("公開前・運営者: 結果の行が既にあればそれを使う（シ
   assert.equal(view.review, "いい1年");
   assert.equal(view.shared, false);
   assert.equal(view.preview, true);
+  // 本番の結果があるときは、それをそのまま見せる。仮生成は頼まない。
+  assert.equal(view.previewGeneration, undefined);
+  assert.equal(botRequests.length, 0);
 });
 
 test("公開前・運営者以外/ゲスト/他人の did/未設定: ふりかえりは今までどおり 404", { skip }, async () => {
@@ -212,6 +322,7 @@ test("公開前・運営者以外/ゲスト/他人の did/未設定: ふりか�
     notFound,
   );
   assert.equal(await snapshot(), before);
+  assert.equal(botRequests.length, 0);
 });
 
 test("アクティビティ解析を止めている運営者には、プレビューでも出さない", { skip }, async () => {
@@ -236,6 +347,7 @@ test("公開後: preview の有無で応答が同じ（行なし・行ありと�
   const operatorView = await getWrapped({ did: OPERATOR, year: 2026, viewerDid: OPERATOR, now: afterWrapped, preview: true });
   assert.equal(operatorView.status, "preparing");
   assert.equal("preview" in operatorView, false);
+  assert.equal(botRequests.length, 0);
 
   const stats = { from: "2026-01-01", to: "2026-12-25", timeZone: "Asia/Tokyo", postCount: 1, weeks: [], hours: Array(24).fill(0),
     words: [], emojis: [], people: [] };

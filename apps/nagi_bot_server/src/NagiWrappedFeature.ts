@@ -19,6 +19,7 @@ import {
   localParts,
   selectBuzzwordPosts,
   wrappedSnapshotAt,
+  type WrappedBuzzword,
   type WrappedBuzzwordInput,
   type WrappedStats,
 } from "@bsky-affirmative-bot/shared-configs";
@@ -157,18 +158,26 @@ export async function sweepWrapped(year: number, now: Date, limit: number): Prom
 }
 
 /**
- * 流行語大賞を選んで保存する（SEASON-25）。総評より先に一度だけ作り、総評の再試行では作り直さない。
- * 生成に失敗しても総評は止めず、空配列（欄を出さない）にする。頻度だけの機械的な大賞には落とさない。
+ * 流行語大賞を選ぶ（SEASON-25）。生成に失敗しても総評は止めず、空配列（欄を出さない）にする。
+ * 頻度だけの機械的な大賞には落とさない。本番の保存（writeWrappedBuzzwords）と運営者のプレビュー
+ * （generateWrappedPreviewTexts）が同じものを使う。
  */
-async function writeWrappedBuzzwords(did: string, year: number, input: StoredWrappedReviewInput): Promise<void> {
-  let buzzwords: unknown[] = [];
-  if (input.buzzword?.posts?.length) {
-    try {
-      buzzwords = await generateWrappedBuzzwords(input.buzzword);
-    } catch (error) {
-      console.error("[NAGI_WRAPPED] buzzword generation failed:", error);
-    }
+export async function selectWrappedBuzzwords(
+  input: StoredWrappedReviewInput,
+  generate: typeof generateWrappedBuzzwords = generateWrappedBuzzwords,
+): Promise<WrappedBuzzword[]> {
+  if (!input.buzzword?.posts?.length) return [];
+  try {
+    return await generate(input.buzzword);
+  } catch (error) {
+    console.error("[NAGI_WRAPPED] buzzword generation failed:", error);
+    return [];
   }
+}
+
+/** 流行語大賞を選んで保存する。総評より先に一度だけ作り、総評の再試行では作り直さない。 */
+async function writeWrappedBuzzwords(did: string, year: number, input: StoredWrappedReviewInput): Promise<void> {
+  const buzzwords = await selectWrappedBuzzwords(input);
   await db
     .update(nagiWrappedResults)
     .set({ buzzwords, updatedAt: new Date() })
@@ -198,4 +207,38 @@ export async function writeWrappedReview(did: string, year: number): Promise<voi
       updatedAt: new Date(),
     })
     .where(and(eq(nagiWrappedResults.did, did), eq(nagiWrappedResults.year, year)));
+}
+
+/** 運営者のプレビューで仮に書いた総評と流行語大賞。保存しない（wrappedPreviewCache.ts のメモリにだけ置く）。 */
+export type WrappedPreviewTexts = {
+  review?: string;
+  reviewLang?: "ja" | "en";
+  buzzwords: WrappedBuzzword[];
+};
+
+/** テストで LLM の呼び出しを差し替えるための口。既定は本番と同じ生成。 */
+export type WrappedTextGenerators = {
+  review: typeof generateWrappedReview;
+  buzzwords: typeof generateWrappedBuzzwords;
+};
+
+/**
+ * 運営者の公開前プレビュー（docs/seasonal-preview.md）の総評と流行語大賞。**何も書かない。**
+ *
+ * 材料（loadWrappedMaterial → buildWrappedStats → buildStoredReviewInput）も生成（selectWrappedBuzzwords →
+ * generateWrappedReview）も本番の writeWrappedReview と同じ関数を通し、プロンプトと選び方を二重に持たない。
+ * 違いは保存しないことと、総評の再試行（本番は最大5回のバックオフ）をしないことだけ。総評が書けなければ投げる。
+ */
+export async function generateWrappedPreviewTexts(
+  did: string,
+  year: number,
+  generators: WrappedTextGenerators = { review: generateWrappedReview, buzzwords: generateWrappedBuzzwords },
+): Promise<WrappedPreviewTexts> {
+  const material = await loadWrappedMaterial(did, year);
+  const stats = buildWrappedStats(material, year, did);
+  if (!stats.postCount) return { buzzwords: [] };
+  const input = buildStoredReviewInput(material, stats, year);
+  const buzzwords = await selectWrappedBuzzwords(input, generators.buzzwords);
+  const review = await generators.review(input);
+  return { review, reviewLang: input.japanese ? "ja" : "en", buzzwords };
 }

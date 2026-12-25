@@ -1745,6 +1745,8 @@ xrpc.get(
       const year = parseWrappedYear(req.query.year);
       // preview=1 は運営者の公開前プレビュー（services/seasonPreview.ts）。それ以外の人・公開後は無視される。
       const preview = parsePreviewFlag(req.query.preview);
+      // refresh=1 はプレビューの総評・流行語大賞の作り直し。プレビューとして扱えるときだけ効く。
+      const refresh = preview && parsePreviewFlag(req.query.refresh);
       res
         .set("Cache-Control", "private, no-store")
         .json(
@@ -1753,6 +1755,7 @@ xrpc.get(
             year,
             ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
             ...(preview ? { preview } : {}),
+            ...(refresh ? { refresh } : {}),
           }),
         );
     } catch (e) {
