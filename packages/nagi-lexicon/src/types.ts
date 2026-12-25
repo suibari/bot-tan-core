@@ -1997,8 +1997,12 @@ export type WrappedWeekView = { start: string; median?: number; q1?: number; q3?
 export type WrappedEmojiView = { emoji: string; emojiUri?: string; weight: number; count?: number };
 /** よく関わった人。本人にだけ返す（SEASON-13）。weight はアバターの大きさの段階（1〜5）。 */
 export type WrappedPersonView = { actor: ActorView; weight: number; count: number };
-/** 全肯定流行語大賞の1語と botたんの一言（SEASON-25）。回数は誰にも返さない。 */
-export type WrappedBuzzwordView = { term: string; comment: string };
+/**
+ * 全肯定流行語大賞の1語と botたんの一言（SEASON-25）。回数は誰にも返さない。
+ * postUri は代表ポスト（その言葉が出てくる材料の公開投稿のうち、いちばん古いもの）の AT-URI。
+ * 代表ポストを持つ前に作った結果には付かない（リンクなしで出す）。
+ */
+export type WrappedBuzzwordView = { term: string; comment: string; postUri?: string };
 export type WrappedView = {
   year: number;
   actor: ActorView;

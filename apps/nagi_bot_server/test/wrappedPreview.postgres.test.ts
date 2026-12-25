@@ -59,7 +59,7 @@ beforeEach(async () => {
 after(() => client.end());
 
 let seq = 0;
-async function post(text: string, at: string) {
+async function post(text: string, at: string, input: { kossori?: boolean; root?: string; deleted?: boolean } = {}) {
   seq += 1;
   const uri = `at://${OPERATOR}/com.suibari.nagi.post/${seq}`;
   // 流行語大賞の材料はうれしい気持ちの投稿なので、気分を付けておく。
@@ -67,9 +67,11 @@ async function post(text: string, at: string) {
     values (${uri}, ${OPERATOR}, 'cid', 3, true, 'test', now())`;
   await client`insert into nagi.posts
     (uri, cid, rkey, did, text, record_json, moderation_labels, self_labels, kossori, record_created_at, indexed_at,
-     quote_valid, appview_only, edited)
+     quote_valid, appview_only, edited, reply_root_uri, reply_parent_uri, deleted_at)
     values (${uri}, 'cid', ${String(seq)}, ${OPERATOR}, ${text}, '{}'::jsonb,
-      '{}', '{}', false, ${at}, now(), false, false, false)`;
+      '{}', '{}', ${input.kossori ?? false}, ${at}, now(), false, false, false, ${input.root ?? null}, ${input.root ?? null},
+      ${input.deleted ? new Date().toISOString() : null})`;
+  return uri;
 }
 
 /** 流行語大賞の材料が揃う件数（BUZZWORD_MIN_POSITIVE_POSTS）の投稿。 */
@@ -114,6 +116,27 @@ test("仮生成は本番と同じ材料で総評と流行語大賞を書き、�
   assert.deepEqual(calls.review, [expected]);
   assert.ok(expected.buzzword?.posts.length);
   assert.deepEqual(calls.buzzwords, [expected.buzzword]);
+  assert.equal((await wrappedRows()).length, 0);
+});
+
+test("流行語大賞の材料は公開投稿だけで uri を持ち、代表ポストの postUri は生成結果のまま返す（保存しない）", { skip }, async () => {
+  await yearOfPosts();
+  const secret = await post("カレーをこっそりつくった", "2026-02-01T03:00:00Z", { kossori: true });
+  const secretReply = await post("カレーの返事", "2026-02-02T03:00:00Z", { root: secret });
+  const removed = await post("カレーを消した", "2026-02-03T03:00:00Z", { deleted: true });
+  const material = await loadWrappedMaterial(OPERATOR, 2026);
+  const expected = buildStoredReviewInput(material, buildWrappedStats(material, 2026, OPERATOR), 2026);
+  const uris = expected.buzzword?.posts.map((p) => p.uri) ?? [];
+  assert.equal(uris.length, 5);
+  assert.ok(uris.every((uri) => uri?.startsWith(`at://${OPERATOR}/com.suibari.nagi.post/`)));
+  for (const hidden of [secret, secretReply, removed]) assert.equal(uris.includes(hidden), false);
+
+  const postUri = uris[0]!;
+  const texts = await generateWrappedPreviewTexts(OPERATOR, 2026, {
+    review: async () => "カレーの1年だったね",
+    buzzwords: async () => [{ term: "カレー", comment: "いい言葉", postUri }],
+  });
+  assert.deepEqual(texts.buzzwords, [{ term: "カレー", comment: "いい言葉", postUri }]);
   assert.equal((await wrappedRows()).length, 0);
 });
 

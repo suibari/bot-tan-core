@@ -7,7 +7,7 @@ import {
   nagiProfiles,
   nagiWrappedResults,
 } from "@bsky-affirmative-bot/database";
-import type { ActorView, WrappedPersonView, WrappedView } from "@bsky-affirmative-bot/nagi-lexicon";
+import { NAGI, type ActorView, type WrappedPersonView, type WrappedView } from "@bsky-affirmative-bot/nagi-lexicon";
 import {
   WRAPPED_MIN_YEAR,
   isWrappedSnapshotTaken,
@@ -107,12 +107,32 @@ async function loadWrappedPeople(
   });
 }
 
-/** 保存した流行語大賞のうち、形の正しいものだけ。 */
-function toBuzzwords(value: unknown): WrappedBuzzword[] {
+/**
+ * 代表ポストの AT-URI として出してよい形か。本人の Nagi の投稿（at://<本人の DID>/com.suibari.nagi.post/<rkey>）だけ。
+ * 材料は本人の公開投稿なので、それ以外の形は壊れた保存値として落とす。
+ */
+function isOwnPostUri(value: unknown, did: string): value is string {
+  if (typeof value !== "string") return false;
+  const parts = value.split("/");
+  return (
+    value.startsWith("at://") &&
+    parts.length === 5 &&
+    parts[2] === did &&
+    parts[3] === NAGI.post &&
+    /^[A-Za-z0-9._:~-]{1,512}$/.test(parts[4])
+  );
+}
+
+/**
+ * 保存した流行語大賞のうち、形の正しいものだけ。postUri は本人の投稿の AT-URI のときだけ付け、
+ * 無い（代表ポストを持つ前の結果）・形の正しくないものは落として言葉と一言だけを返す。
+ */
+function toBuzzwords(value: unknown, did: string): WrappedBuzzword[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
-    const { term, comment } = (item ?? {}) as Partial<WrappedBuzzword>;
-    return typeof term === "string" && term && typeof comment === "string" && comment ? [{ term, comment }] : [];
+    const { term, comment, postUri } = (item ?? {}) as Partial<Record<keyof WrappedBuzzword, unknown>>;
+    if (typeof term !== "string" || !term || typeof comment !== "string" || !comment) return [];
+    return [{ term, comment, ...(isOwnPostUri(postUri, did) ? { postUri } : {}) }];
   });
 }
 
@@ -146,7 +166,7 @@ export function toWrappedView(input: {
   if (!row || (row.state !== "ready" && row.state !== "failed"))
     return { year: input.year, actor: input.actor, status: "preparing", shared };
   const stats = row.stats as WrappedStats;
-  const buzzwords = toBuzzwords(row.buzzwords);
+  const buzzwords = toBuzzwords(row.buzzwords, input.actor.did);
   const maxEmoji = Math.max(0, ...stats.emojis.map((e) => e.count));
   return {
     year: input.year,

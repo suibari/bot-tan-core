@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+import { resetAiRouteCache } from "@bsky-affirmative-bot/shared-configs";
 import type { BuzzwordCandidate } from "@bsky-affirmative-bot/shared-configs";
 import {
   BUZZWORD_MIN_FUN,
@@ -198,4 +199,76 @@ test("受賞した言葉そのものの記号や数字は、選評の検査で�
   assert.equal(buzzwordCommentProblem(comment, true, "#月曜日撲滅委員会"), undefined);
   const numbered = "「まさかの名鉄100」は、思いがけず出会った電車にびっくりしたときの言い方だね。撮影に出かけた日の投稿で使われてたよ。驚きと喜びがそのまま詰まった響きで選んだよ！";
   assert.equal(buzzwordCommentProblem(numbered, true, "まさかの名鉄100"), undefined);
+});
+
+/**
+ * 拾う・選ぶ・書くの各段階を、応答の形（format の欄）で見分けて答える偽の Ollama。fetch ごと差し替え、
+ * 開発機の Ollama へは送らない。渡されたプロンプトは prompts に残す（uri を読ませていないことを確かめるため）。
+ */
+async function runWithFakeModel(posts: Array<{ text: string; month: number; uri?: string }>, expressions: string[]) {
+  const env: Record<string, string> = {
+    AI_TEXT_PROVIDER: "ollama", OLLAMA_MODEL: "test", OLLAMA_BASE_URL: "http://ollama.test/v1", AI_GROUNDING_PROVIDER: "off",
+  };
+  const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  resetAiRouteCache();
+  const prompts: string[] = [];
+  const reply = (body: unknown) => new Response(JSON.stringify({ model: "test", message: { content: JSON.stringify(body) } }), { status: 200 });
+  const fetchMock = mock.method(globalThis, "fetch", async (url: any, init: any) => {
+    assert.match(String(url), /^http:\/\/ollama\.test\//);
+    const body = JSON.parse(init.body);
+    prompts.push(JSON.stringify(body.messages));
+    const keys = Object.keys(body.format?.properties ?? {});
+    if (keys.includes("expressions")) return reply({ expressions: expressions.map((expression) => ({ expression, kind: "口ぐせ" })) });
+    if (keys.includes("ratings")) return reply({ ratings: expressions.map((_, i) => ({ number: i + 1, fun: 5 - i, ordinary: false })) });
+    if (keys.includes("order")) return reply({ order: expressions.map((_, i) => i + 1) });
+    return reply({
+      comment: "あなたが寒い朝に湯気を見ながら言っていた、ふんわりした言い回しだね。ほっとする響きがそのまま詰まっていて、思わず笑顔になる言葉として選んだよ！",
+    });
+  });
+  try {
+    return { awards: await generateWrappedBuzzwords({ japanese: true, posts }), prompts };
+  } finally {
+    fetchMock.mock.restore();
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetAiRouteCache();
+  }
+}
+
+test("受賞した言葉に、その言葉が出てくるいちばん古い材料の投稿を代表ポストとして付ける。uri は LLM に読ませない", async () => {
+  const uri = (rkey: string) => `at://did:plc:alice/com.suibari.nagi.post/${rkey}`;
+  const { awards, prompts } = await runWithFakeModel(
+    [
+      { text: "朝からカセットフーフーした", month: 2, uri: uri("a") },
+      { text: "ぽかぽかタイム始まった", month: 3, uri: uri("b") },
+      { text: "またカセットフーフー", month: 5, uri: uri("c") },
+      { text: "ぽかぽかタイム延長", month: 6, uri: uri("d") },
+    ],
+    ["カセットフーフー", "ぽかぽかタイム"],
+  );
+  assert.deepEqual(
+    awards.map(({ term, postUri }) => ({ term, postUri })),
+    [
+      { term: "カセットフーフー", postUri: uri("a") },
+      { term: "ぽかぽかタイム", postUri: uri("b") },
+    ],
+  );
+  assert.ok(prompts.length > 0);
+  assert.ok(prompts.every((p) => !p.includes("at://")));
+});
+
+test("uri を持たない材料（代表ポストを持つ前に固定した review_input）からは postUri を付けない", async () => {
+  const { awards } = await runWithFakeModel(
+    [
+      { text: "朝からカセットフーフーした", month: 2 },
+      { text: "またカセットフーフー", month: 5 },
+    ],
+    ["カセットフーフー"],
+  );
+  assert.equal(awards.length, 1);
+  assert.equal(awards[0].term, "カセットフーフー");
+  assert.equal("postUri" in awards[0], false);
 });

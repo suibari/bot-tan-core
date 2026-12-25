@@ -222,7 +222,10 @@ test("公開前・運営者: 仮生成が書けたら総評・流行語大賞・
       generatedAt: "2026-12-25T03:01:00.000Z",
       review: "カレーの1年だったね",
       reviewLang: "ja",
-      buzzwords: [{ term: "カレー", comment: "いい言葉" }],
+      buzzwords: [
+        { term: "カレー", comment: "いい言葉", postUri: `at://${OPERATOR}/com.suibari.nagi.post/curry` },
+        { term: "散歩", comment: "いい言葉", postUri: "https://example.com/not-a-post" },
+      ],
     },
   };
   const before = await snapshot();
@@ -231,7 +234,11 @@ test("公開前・運営者: 仮生成が書けたら総評・流行語大賞・
   assert.equal(view.preview, true);
   assert.equal(view.review, "カレーの1年だったね");
   assert.equal(view.reviewLang, "ja");
-  assert.deepEqual(view.buzzwords, [{ term: "カレー", comment: "いい言葉" }]);
+  // 代表ポストのリンクも本番と同じ検査を通る（本人の投稿の AT-URI だけ）。
+  assert.deepEqual(view.buzzwords, [
+    { term: "カレー", comment: "いい言葉", postUri: `at://${OPERATOR}/com.suibari.nagi.post/curry` },
+    { term: "散歩", comment: "いい言葉" },
+  ]);
   assert.equal(view.botActor?.did, "did:plc:bot");
   assert.deepEqual(view.previewGeneration, { state: "ready", generatedAt: "2026-12-25T03:01:00.000Z" });
   assert.ok(view.hours);
