@@ -53,11 +53,12 @@ import { getWrapped, parseWrappedYear, putWrappedShare } from "../queries/wrappe
 import {
   drawOmikuji,
   getOmikuji,
-  getOmikujiBoard,
+  getOmikujiBoardForRequest,
   parseOmikujiYear,
   tieOmikuji,
 } from "../queries/omikuji.js";
 import { startOmikujiComment } from "../services/omikujiComment.js";
+import { parsePreviewFlag } from "../services/seasonPreview.js";
 import {
   getNewsByDay,
   getNewsItemByRkey,
@@ -1742,9 +1743,18 @@ xrpc.get(
         throw new ApiError(400, "invalid_request", "actor is required");
       const did = await resolveActorDid(req.query.actor);
       const year = parseWrappedYear(req.query.year);
+      // preview=1 は運営者の公開前プレビュー（services/seasonPreview.ts）。それ以外の人・公開後は無視される。
+      const preview = parsePreviewFlag(req.query.preview);
       res
         .set("Cache-Control", "private, no-store")
-        .json(await getWrapped({ did, year, ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}) }));
+        .json(
+          await getWrapped({
+            did,
+            year,
+            ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+            ...(preview ? { preview } : {}),
+          }),
+        );
     } catch (e) {
       next(e);
     }
@@ -1771,10 +1781,15 @@ xrpc.get(
   optionalServiceAuth(NAGI.getOmikujiBoard),
   async (req, res, next) => {
     try {
-      const year = parseOmikujiYear(req.query.year);
+      // preview=1 は運営者の公開前プレビュー（services/seasonPreview.ts）。それ以外の人・公開後は無視される。
+      const board = await getOmikujiBoardForRequest({
+        year: req.query.year,
+        preview: parsePreviewFlag(req.query.preview),
+        ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+      });
       res
         .set("Cache-Control", req.viewerDid ? "private, no-store" : "public, max-age=30")
-        .json(await getOmikujiBoard(year, req.viewerDid));
+        .json(board);
     } catch (e) {
       next(e);
     }

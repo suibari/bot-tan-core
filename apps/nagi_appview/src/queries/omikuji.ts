@@ -17,6 +17,7 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
+import { seasonPreviewYear } from "../services/seasonPreview.js";
 import { loadMutes } from "./mutes.js";
 import type { DbLike } from "./zenkatsu.js";
 
@@ -126,6 +127,84 @@ export async function getOmikujiBoard(year: number, viewerDid?: string, now = ne
     reservedSlots: viewerDid ? reservedSlots.filter((slot) => slot !== mine?.slot) : reservedSlots,
     ...(mine ? { mine } : {}),
   };
+}
+
+/** プレビューのダミーの結び目を置く場所（最初の3段に散らす）。 */
+const PREVIEW_DUMMY_SLOTS = [0, 2, 3, 5, 8, 9, 11, 14, 17, 18, 20, 22];
+
+/** 毎回同じダミーになるよう、場所ごとに決まる乱数（mulberry32）。 */
+function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+function dummyPaper(year: number, seed: number): OmikujiPaperView {
+  const picked = pickOmikuji(seededRandom(year * 1000 + seed));
+  return {
+    year,
+    title: picked.title,
+    items: picked.items.flatMap((key) => {
+      const item = omikujiItemByKey(key);
+      return item ? [{ key, labelJa: item.labelJa, labelEn: item.labelEn }] : [];
+    }),
+    commentJa: "（プレビュー用のダミーのおみくじです）",
+    commentEn: "(A dummy fortune for preview)",
+    commentStatus: "ready",
+  };
+}
+
+/**
+ * 運営者の公開前プレビューの紐（docs/seasonal-preview.md）。読み取りだけで、draw の行も控えも作らない。
+ * その年の実際の紐（公開前なので普通は空）に、ダミーの結び目と「引いたら出る紙」の見本を重ねて返す。
+ * mine は返さない（クライアントが控えの書き込みや結ぶ操作へ進まないように）。drawOpen は常に false。
+ */
+export async function getOmikujiPreviewBoard(year: number, viewerDid: string, now = new Date()): Promise<OmikujiBoardView> {
+  const board = await getOmikujiBoard(year, viewerDid, now);
+  const taken = new Set([...board.knots.map((k) => k.slot), ...board.reservedSlots, ...(board.mine?.slot !== undefined ? [board.mine.slot] : [])]);
+  const dummies = PREVIEW_DUMMY_SLOTS.filter((slot) => !taken.has(slot)).map((slot) => ({
+    slot,
+    dummy: true,
+    paper: dummyPaper(year, slot),
+  }));
+  const { mine: _mine, ...rest } = board;
+  return {
+    ...rest,
+    rows: Math.max(board.rows, omikujiRowCount(taken.size + dummies.length)),
+    drawOpen: false,
+    knots: [...board.knots, ...dummies].sort((a, b) => a.slot - b.slot),
+    preview: true,
+    previewPaper: dummyPaper(year, 999),
+  };
+}
+
+/**
+ * getOmikujiBoard の入口。preview を指定した運営者が公開前に見ているときだけプレビューの紐を返し、
+ * それ以外（運営者以外・ゲスト・公開後・別の年の指定）は preview を無視して通常の経路と同じにする。
+ * まだ始まっていない年を開くのはプレビューだけで、通常の経路（parseOmikujiYear）は未来の年を誰にも開かない。
+ * プレビューの応答は閲覧者つき（認証済み）なので、route は private, no-store で返す。
+ */
+export async function getOmikujiBoardForRequest(input: {
+  year: unknown;
+  preview: boolean;
+  viewerDid?: string;
+  now?: Date;
+}): Promise<OmikujiBoardView> {
+  const now = input.now ?? new Date();
+  const requested = typeof input.year === "string" && input.year !== "" ? Number(input.year) : undefined;
+  const previewYear = seasonPreviewYear("hatsunagi", {
+    preview: input.preview,
+    viewerDid: input.viewerDid,
+    now,
+    ...(requested !== undefined ? { year: requested } : {}),
+  });
+  if (previewYear !== undefined && input.viewerDid) return getOmikujiPreviewBoard(previewYear, input.viewerDid, now);
+  return getOmikujiBoard(parseOmikujiYear(input.year, now), input.viewerDid, now);
 }
 
 /** 1枚。レコードを消したもの・まだ並んでいないものは NotFound（SEASON-12）。 */

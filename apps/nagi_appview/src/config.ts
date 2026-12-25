@@ -36,6 +36,23 @@ function appviewRole(): AppviewRole {
   return value;
 }
 
+/**
+ * 季節イベントの公開前プレビューを見られる運営者の DID（カンマ区切り、docs/seasonal-preview.md）。
+ * 未設定・空ならプレビューは無効（通常の経路と同じ応答）。DID の形でない値は捨てる（安全側）。
+ * DEVELOPER_DID は流用しない。あちらは全プロセス共通で、日記などの開発用の優遇にも効くため、
+ * 「公開前の結果を見せる」範囲をこの変数だけで明示的に決める。
+ */
+function seasonPreviewDids(): string[] {
+  const values = (process.env.NAGI_SEASON_PREVIEW_DIDS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const valid = values.filter((value) => /^did:(plc|web):[^\s]+$/.test(value));
+  if (valid.length !== values.length)
+    console.error("[ERROR][SEASON_PREVIEW] NAGI_SEASON_PREVIEW_DIDS has a value that is not a DID; ignored");
+  return valid;
+}
+
 export type EmojiExplanationSource = "db" | "pds";
 
 /**
@@ -259,6 +276,8 @@ export const config = {
   appviewDid: did("NAGI_APPVIEW_DID", "did:web:nagi-api.suibari.com"),
   appviewServiceId: "nagi_appview",
   botDid: did("NAGI_BOT_DID"),
+  // 季節イベントの公開前プレビューを見られる運営者（services/seasonPreview.ts）。空なら無効。
+  seasonPreviewDids: seasonPreviewDids(),
   // 開発補助をまとめて有効にする唯一のスイッチ。フラグを増やさないため、
   // 個別の DEV 系環境変数はできるだけこれに寄せる。
   dev: isDev,
