@@ -31,7 +31,7 @@ nagi-lexicon の `NAGI_FEATURE_SWITCHES` のキーと同じ文字列。CHECK 制
 ## 設定の受け渡し
 
 Nagi は `getPreferences` / `putPreferences` の `featureSwitches`（#407 と同じ口）。キーは
-`drawingGift` / `postAssist` / `autoReaction` / `radio` / `spacesBadge` / `videoSelection` / `businessCard`（#406）。
+`drawingGift` / `postAssist` / `autoReaction` / `radio` / `spacesBadge` / `videoSelection` / `businessCard`（#406） / `homeDigest`（#423、おるすばんbotたん）。
 保存先の登録は `apps/nagi_appview/src/services/featureSwitches.ts`。
 
 切り替えの入口は Nagi の設定画面だけ。Bluesky の依頼文では切り替えない（2026-12-23 オーナー決定）。
@@ -49,6 +49,7 @@ Bluesky 側の動画の候補は実質サブスク（botたんのファン）だ
 | `spacesBadge` | ナビの Space の「開催中」の印。サーバは保存するだけで、出し入れはクライアント | — |
 | `videoSelection` | 夜の動画（bot-tan-youtuber）の紹介候補。Nagi・Bluesky の両方 | bot-tan-youtuber `shorts/pipeline.py` の候補 SQL |
 | `businessCard` | 名刺（#406）。候補を作らず、今の名刺（ひとこと・人物検索の埋め込みを含む）も出さない。再開しても前の名刺は戻らない。切り替えは `setBusinessCardEnabled` を通す | [business-card.md](business-card.md) |
+| `homeDigest` | おるすばんbotたん（#423）。作らず、Push も送らない。止めると開いている要約を消す（「わかった」の位置は残す） | [home-digest.md](home-digest.md)・`services/featureSwitches.ts` |
 
 止めないもの:
 

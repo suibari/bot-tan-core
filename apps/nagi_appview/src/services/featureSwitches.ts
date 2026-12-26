@@ -19,6 +19,7 @@ import { withPrivateSpaceLock } from "../ingest/didLock.js";
 import { ApiError } from "../middleware/errors.js";
 import { loadPrivateStorage, settingsInSpace, storageMode } from "../privateSpace/guard.js";
 import { cancelBlueskyMoodImport } from "./blueskyMoodImport.js";
+import { closeHomeDigest } from "./homeDigest/store.js";
 
 /**
  * 本人が止められる botたんの機能（getPreferences / putPreferences の featureSwitches）。
@@ -72,6 +73,15 @@ const STORES: Record<NagiFeatureSwitch, FeatureSwitchStore> = {
   spacesBadge: botFeature("spacesBadge"),
   // Bluesky の投稿にも効く（DID 単位）。
   videoSelection: botFeature("videoSelection"),
+  // おるすばんbotたん（#423）。止めたら開いている要約を消す。見た位置は残す。
+  homeDigest: {
+    read: async (_did, off) => !off.has("homeDigest"),
+    write: async (did, enabled, now) => {
+      const changed = await setBotFeatureEnabled(did, "homeDigest", enabled, now);
+      if (changed && !enabled) await closeHomeDigest(did);
+      return changed;
+    },
+  },
   // 名刺（#406）。止めると今の名刺も出さなくなり、候補は捨てる。再開すると候補を作り直す
   // （前の名刺は戻さない）。切り替えは database の businessCard.ts。
   businessCard: {

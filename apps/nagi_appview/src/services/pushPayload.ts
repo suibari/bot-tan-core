@@ -35,7 +35,7 @@ export type PushNotificationType =
 export interface PushPayload {
   title: string;
   body: string;
-  type: PushNotificationType | BlueskyPushType | "announcement";
+  type: PushNotificationType | BlueskyPushType | "announcement" | "homeDigest";
   /** 通知1件ごとに一意。理由は上のコメントを必ず読むこと。 */
   tag: string;
   /** 通知タップ時に開くパス。 */
@@ -361,5 +361,20 @@ export function buildAnnouncementPushPayload(
     type: "announcement",
     tag: `announcement-${announcement.id}`,
     url: `/settings/announcements#${announcement.id}`,
+  };
+}
+
+/**
+ * おるすばんbotたん（#423）の Push。文面は決まった1文で、投稿の中身・名前・件数は載せない
+ * （通知の本文はロック画面に出るため）。tag は要約ごとに一意（要約は「わかった」で消え、次は別の id になる）。
+ */
+export function buildHomeDigestPushPayload(digestId: string, locale: PushLocale = "ja"): PushPayload {
+  return {
+    // 英語の機能名は未定なので、英語は名前を出さない。
+    title: locale === "en" ? "Bot-tan" : "おるすばんbotたん",
+    body: locale === "en" ? "Bot-tan summarized new posts on your home." : "ホームの新しい投稿をまとめました",
+    type: "homeDigest",
+    tag: `homeDigest-${digestId}`,
+    url: "/",
   };
 }

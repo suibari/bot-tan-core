@@ -17,6 +17,7 @@ import { feature_opt_outs } from "./schema.js";
  * - videoSelection: 夜の動画の紹介候補（bot-tan-youtuber）。Nagi と Bluesky の両方に効く。
  * - businessCard: 名刺（#406）。止めると候補を作らず、今の名刺も出さない。切り替えは businessCard.ts の
  *   setBusinessCardEnabled を通す（名刺を隠す・候補を作り直す処理が一緒に要る）。
+ * - homeDigest: おるすばんbotたん（#423）。止めると要約を作らず、今の要約も消す。Push も止まる。
  *
  * 値は nagi-lexicon の NAGI_FEATURE_SWITCHES のキーと同じ文字列にしている
  * （activityAnalysis は別の表。activityAnalysis.ts）。
@@ -29,6 +30,7 @@ export const BOT_FEATURE_SWITCHES = [
   "spacesBadge",
   "videoSelection",
   "businessCard",
+  "homeDigest",
 ] as const;
 export type BotFeatureSwitch = (typeof BOT_FEATURE_SWITCHES)[number];
 
@@ -43,6 +45,7 @@ export const NAGI_ONLY_BOT_FEATURE_SWITCHES: readonly BotFeatureSwitch[] = [
   "radio",
   "spacesBadge",
   "businessCard",
+  "homeDigest",
 ];
 
 const optOuts = feature_opt_outs;

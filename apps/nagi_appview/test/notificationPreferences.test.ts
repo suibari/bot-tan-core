@@ -49,6 +49,14 @@ test("未設定のカテゴリは list / push とも有効", () => {
   );
 });
 
+test("おるすばんbotたんの Push は、選ぶまで送らない（2026-12-24 オーナー決定）", () => {
+  assert.deepEqual(preferenceFor({}, "homeDigest"), { list: false, push: false });
+  assert.deepEqual(
+    preferenceFor({ homeDigest: { list: true, push: true } }, "homeDigest"),
+    { list: true, push: true },
+  );
+});
+
 test("入力は既知カテゴリの boolean だけを受け、知らないカテゴリは捨てる", () => {
   assert.deepEqual(
     parseNotificationPreferences({

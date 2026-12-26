@@ -1,0 +1,57 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getHomeDigest",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "認証した本人のおるすばんbotたん（ホームの要約）。最後にホームを見た（ホームTLを開いた・「わかった」を押した）ところより後のホームの投稿すべてから、最大5個（うち別枠は最大2個）を選んだもの。開いている要約が無ければ digest を省く。",
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "digest": { "type": "ref", "ref": "#digest" }
+          }
+        }
+      },
+      "errors": [{ "name": "AuthRequired" }]
+    },
+    "digest": {
+      "type": "object",
+      "required": ["digestId", "coveredFrom", "coveredUntil", "items"],
+      "properties": {
+        "digestId": { "type": "string" },
+        "coveredFrom": { "type": "string", "format": "datetime" },
+        "coveredUntil": { "type": "string", "format": "datetime", "description": "ackHomeDigest にそのまま渡す。" },
+        "items": {
+          "type": "array",
+          "maxLength": 5,
+          "items": { "type": "ref", "ref": "#item" }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["section", "uri", "postCount", "authorCount", "heavy", "rare"],
+      "properties": {
+        "section": {
+          "type": "string",
+          "knownValues": ["diary", "creative", "main"],
+          "description": "diary・creative は別枠（3行日記・創作物の画像）。main は本枠。閲覧者に通知が届く投稿（返信・メンション）は載らない。"
+        },
+        "uri": { "type": "string", "format": "at-uri", "description": "代表の投稿。" },
+        "postCount": { "type": "integer", "minimum": 1 },
+        "authorCount": { "type": "integer", "minimum": 1 },
+        "heavy": { "type": "boolean", "description": "重い開示を含む。本文（post）を返さず author だけを返す。" },
+        "rare": { "type": "boolean", "description": "ふだんあまり投稿しない人の投稿。" },
+        "post": { "type": "unknown", "description": "代表の FeedItem。heavy のときは無い。" },
+        "author": { "type": "unknown", "description": "heavy のときだけ。代表の作者（ActorView）。" },
+        "summary": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "botたんの1文（日本語。例: 昨日の夜、〇〇さんが〜って言ってたよ！）。時刻は返す時点から数える。作れなかった件・書いた投稿が見えなくなった件には無い。heavy の件は具体を書かない一般的な言葉。"
+        }
+      }
+    }
+  }
+}
