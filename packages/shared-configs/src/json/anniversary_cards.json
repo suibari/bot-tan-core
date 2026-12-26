@@ -5,7 +5,10 @@
     "atk": 101,
     "def": 2600,
     "textJa": "まっさらな一年の入口に立つ札。まだ何も起きていないという、ただそれだけの理由で美しい。",
-    "textEn": "A card standing at the doorway of an untouched year. Beautiful for one reason only: nothing has happened yet."
+    "textEn": "A card standing at the doorway of an untouched year. Beautiful for one reason only: nothing has happened yet.",
+    "artByYear": {
+      "2027": "anniv-new-year-2027"
+    }
   },
   {
     "id": "valentines_day",
