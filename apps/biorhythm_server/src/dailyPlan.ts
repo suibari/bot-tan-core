@@ -340,6 +340,46 @@ export function placeStage(
   return kind === "school" ? 0 : kind === "outing" ? 1 : 2;
 }
 
+/**
+ * 帰宅したあとの家の場面か。放課後の区切り（17〜翌4時）で家にいる予定がそれにあたる。
+ * placeStage が家（2）より前へ戻さないので、ここで家の予定を引いたらもう出かけない。
+ *
+ * 帰宅後にことみちゃん・ラテちゃんは出さない（家族ではないので、夜の自室にいるのは不自然）。
+ * 2026-12-13〜14 は companion がラテちゃんの日に、23時・0時台の自室でラテちゃんと動画を観ていた。
+ * Nagi のドット絵ではメイド服のラテちゃんが私服のbotたんの隣に立つ。
+ * 飼い犬のモルフォは家にいてよい。Sleep（夢の中）は対象外で、夢には誰が出てきてもよい。
+ */
+export function isHomeAfterReturn(
+  event: Pick<PlannedEvent, "status" | "placeKind">,
+  slot: TimeSlot,
+): boolean {
+  return placePhaseOf(slot) === "afterSchool" && event.status !== "Sleep" && event.placeKind === "home";
+}
+
+/** 帰宅後の家に出さない相手。モルフォは飼い犬なので含めない。 */
+const VISITING_FRIENDS = ["ことみちゃん", "ラテちゃん"] as const;
+const VISITING_FRIEND_PATTERN = /ことみ|ラテ/;
+
+/**
+ * 予定に、家に来ている友だちが出てくるか。
+ * withCompanion は「companion の誰か」なので、モルフォだけの予定と区別するために本文も見る。
+ * companion に友だちがいる日の「みんなで」のような名前の無い同行は、モルフォの名前が
+ * 無ければ友だち側として扱う。
+ */
+export function involvesVisitingFriend(
+  event: Pick<PlannedEvent, "activity" | "place" | "withCompanion">,
+  companion: string,
+): boolean {
+  const text = `${event.place} ${event.activity}`;
+  if (VISITING_FRIEND_PATTERN.test(text)) return true;
+  return event.withCompanion && VISITING_FRIEND_PATTERN.test(companion) && !/モルフォ/.test(text);
+}
+
+/** 帰宅後の家の場面で描写へ渡す同行者。companion からモルフォだけを残す。 */
+export function companionAtHome(companion: string): string {
+  return companion.split("・").includes("モルフォ") ? "モルフォ" : "";
+}
+
 const isPlaceProgress = (value: unknown): value is PlaceProgress => {
   if (!value || typeof value !== "object") return false;
   const { phase, stage } = value as Record<string, unknown>;
@@ -482,6 +522,8 @@ export function takePlannedEvent(
         (!phase || placeStage(entry.event, phase) >= minStage) &&
         // 同じおでかけ先へ1日に2回行くことになるので、おでかけだけは使い回さない。
         !(used.has(entry.index) && entry.event.placeKind === "outing" && entry.event.status !== "Sleep") &&
+        // 帰宅後の家に友だちを出さない。予定表のルールを破った予定はここで捨てる。
+        !(isHomeAfterReturn(entry.event, slot) && involvesVisitingFriend(entry.event, plan.companion)) &&
         !(avoidOutdoor && isOutdoorEvent(entry.event, plan.outingPlaces)),
     );
   if (matching.length === 0) return undefined;
@@ -560,15 +602,22 @@ export function isPlaceAllowed(
 export function buildPlannedEventSection(
   plan: DailyPlan | undefined,
   event: PlannedEvent | undefined,
+  hour?: number,
 ): string {
   if (!plan || !event) return "";
+  // 帰宅後の家では「今日の同行者」を渡さない。渡すと、予定に名前が無くても
+  // 「ラテちゃんと一緒に動画を観ている」と足してしまう（2026-12-13 の実例）。
+  const atHome = hour !== undefined && isHomeAfterReturn(event, timeSlotForHour(hour));
+  const companionLines = atHome
+    ? `  - いまは帰宅したあとの自宅です。${VISITING_FRIENDS.join("・")}は帰ったあとなので、**この場面には絶対に登場させないこと**（話題に出すのはよい）。${companionAtHome(plan.companion) ? "\n  - 飼い犬のモルフォは家にいます。予定に名前がなければ無理に登場させなくてよい。" : "\n  - ひとりで過ごしている場面として描写すること。"}`
+    : `  - 今日の主な同行者: ${plan.companion || "とくにいない"}
+  - 主な同行者がすべての予定にいるとは限りません。予定に名前がない場面へ無理に登場させないこと。`;
   return `
 -----今日の予定-----
 * 今日1日ぶんの筋書きです。status_text はこの予定を描写に起こしてください。
   - 予定: ${event.activity}${event.place ? `\n  - 場所: ${event.place}（この場所にいる場面として描写すること）` : ""}
-  - 今日の主な同行者: ${plan.companion || "とくにいない"}
   - 今日の気分: ${plan.moodDirection || "ふつう"}
-  - 主な同行者がすべての予定にいるとは限りません。予定に名前がない場面へ無理に登場させないこと。
+${companionLines}
   - **ラテちゃんはクラスメイトではありません。学校・教室・授業・校庭の場面には登場させず、放課後や休日など学校の外だけで交流させること。**
   - **モルフォは学校へ連れて行きません。学校・教室・授業・校庭の場面には絶対に登場させないこと。**
   - **予定に出てくる作品名・曲名・人の名前は、一般名詞に言い換えず、そのまま status_text に書くこと。**`;
@@ -710,6 +759,7 @@ ${input.isWeekend
 - ことみちゃん・ラテちゃん・モルフォのうち、今日の companion に含まれない相手を行動へ登場させないこと。
 - **クラスメイトはことみちゃんだけ。ラテちゃんは学校・教室・授業・校庭の行動には登場させず、放課後や休日など学校の外だけで交流させること。**
 - **モルフォは学校へ連れて行かない。学校・教室・授業・校庭の行動には、companion がモルフォの日でも絶対にモルフォを登場させないこと。**
+- **ことみちゃん・ラテちゃんは、夕方以降（evening・night・midnight）の自宅（home）の行動には登場させないこと。帰宅したらひとりで過ごす。友だちと家で過ごす行動を作るなら、休日の daytime だけにすること。飼い犬のモルフォは夜の家にいてよい。Sleep（夢の中）はこの限りではない。**
 - 記念日が今日にあれば、そのうち1つか2つを行動に反映すること。
 
 # 趣味
@@ -850,6 +900,18 @@ export function findPlanPlaceShortfalls(
     )
   ) {
     shortfalls.push(`FreeTime に、${outingSlot} を含む自宅${isDayOff ? "" : "か学校"}の行動がありません`);
+  }
+  for (const event of events) {
+    if (
+      event.status !== "Sleep" &&
+      event.placeKind === "home" &&
+      event.timeSlots.some((slot) => placePhaseOf(slot) === "afterSchool") &&
+      involvesVisitingFriend(event, companion)
+    ) {
+      shortfalls.push(
+        `「${event.activity}」は、夕方以降の自宅に友だちが出てきます。帰宅後はひとり（モルフォはよい）にするか、休日の daytime だけにしてください`,
+      );
+    }
   }
   if (companion !== "ひとり") {
     const outings = events.filter((event) => event.placeKind === "outing");

@@ -174,6 +174,13 @@ export type NewsSubmissionPreview = {
   publishedAt?: string;
   image?: string;
 };
+/** getNewsSubmissionPreview・requestNewsReview の duplicate_news（409）の本文。 */
+export type DuplicateNewsError = {
+  error: "duplicate_news";
+  message: string;
+  /** 既存ニュース。運用者が隠したニュースでは付かない。 */
+  existing?: { uri: string; cid: string };
+};
 export type NewsSubmissionState =
   "pending" | "processing" | "approved" | "rejected" | "failed" | "cancelled";
 export type NewsSubmissionItem = {
@@ -250,6 +257,57 @@ export type EmojiView = {
   /** 運営が全体非表示にした絵文字（API-19）。画像の代わりに名前で表示する。 */
   operatorHidden?: boolean;
 };
+/** 解説の日英の文。 */
+export type EmojiExplanationText = { ja: string; en: string };
+/**
+ * カスタム絵文字の解説（nagi_client #480）。判定が allow の絵文字にだけある。同じ根拠から書いた2版。
+ * short はホバー・長押し用（元ネタと使う場面だけ。ja 80字・en 210文字まで）、
+ * long はえもじずかん用（botたんのひとことを含みうる。ja 110字・en 330文字まで）。
+ */
+export type EmojiExplanationVersions = { short: EmojiExplanationText; long: EmojiExplanationText };
+/**
+ * uri は絵文字の URI。record は解説の出典の botたんの解説レコード（com.suibari.nagi.emojiExplanation）への
+ * strongRef（#385）。AppView がまだ取り込んでいないあいだは省く。コメントの subject には使わない（絵文字の URI を使う）。
+ */
+export type EmojiExplanationView = { uri: string; record?: { uri: string; cid: string } } & EmojiExplanationVersions;
+/** えもじずかんの1件。回数や順位は持たない。解説の無い絵文字は explanation を省く。 */
+export type EmojiGuideItem = {
+  emoji: EmojiView;
+  explanation?: EmojiExplanationVersions;
+};
+/** えもじずかんの応答。recent は新しい順、popular は無作為の順。同じ絵文字は片方にだけ入る。 */
+export type EmojiGuideView = { recent: EmojiGuideItem[]; popular: EmojiGuideItem[] };
+/**
+ * えもじずかんの詳細に出す作者（#381）。クレジットであって人気の表示ではない。
+ * - 停止・凍結中：did と accountStatus だけ（表示名・アバター・handle を返さない）。
+ * - 削除済み・AppView がまだ知らない・handle 未解決：did だけ。
+ */
+export type EmojiAuthorView = {
+  did: string;
+  handle?: string;
+  displayName?: string;
+  avatar?: string;
+  accountStatus?: AccountInactiveStatus;
+};
+/**
+ * えもじずかんの「くわしく」1枚分（getEmojiCard、#381）。similar は意味の近い順で最大5個、
+ * 近いものが無ければ空。距離・順位・回数・重みは持たず、各件に作者は付けない。
+ */
+export type EmojiCardView = {
+  emoji: EmojiView;
+  author: EmojiAuthorView;
+  explanation?: EmojiExplanationVersions;
+  similar: EmojiGuideItem[];
+};
+/**
+ * 文章・ポストから選んだ絵文字の候補1件（suggestEmojis、#380）。距離・順位・利用回数は持たない。
+ * explanation は解説の短い版（日英）で、解説の無い絵文字は省く。
+ */
+export type EmojiSuggestion = { emoji: EmojiView; explanation?: EmojiExplanationText };
+/** Unicode 絵文字の候補（searchEmojis の unicode と同じ形）。 */
+export type UnicodeEmojiSuggestion = { emoji: string; labelJa: string; labelEn: string };
+/** suggestEmojis の応答。意味の近い順。unicode は includeUnicode のときだけ。 */
+export type EmojiSuggestionsView = { emojis: EmojiSuggestion[]; unicode?: UnicodeEmojiSuggestion[] };
 /**
  * botたんが書くユーザーの日記。本人だけが読むので PDS には置かず、AppView にだけ作る。
  * rkey は `${subject の ":" を "_" にしたもの}-${date}` で決定論的にする。
@@ -290,6 +348,50 @@ export type DiaryMoodView = {
   text: string;
   selfLabels?: string[];
   moderationLabels?: string[];
+};
+/**
+ * Bluesky の過去投稿から作った感情グラフの点（由来 source=bluesky、nagi_client#365）。
+ * getDiaries の期間指定に moods=true と blueskyMoods=true を付けたときだけ返る。本人だけが読む。
+ * 採点結果だけのスナップショットなので本文は無く、本人が直すこと（setPostMood）もできない。
+ */
+export type BlueskyMoodView = {
+  /** Bluesky 投稿の AT-URI。 */
+  uri: string;
+  /** 日記と同じ区切りで切った日付。 */
+  date: string;
+  createdAt: string;
+  /** -5〜+5。0 は含まない。 */
+  valence: number;
+  source: "bluesky";
+};
+/** Bluesky 過去投稿の取り込みの状態（com.suibari.nagi.getBlueskyMoodImport#status）。 */
+export type BlueskyMoodImportState =
+  | "none"
+  | "queued"
+  | "scoring"
+  | "done"
+  | "insufficient"
+  | "failed"
+  | "canceled";
+export type BlueskyMoodImportView = {
+  state: BlueskyMoodImportState;
+  requestedAt?: string;
+  finishedAt?: string;
+  /** 対象期間。取得が済んでから。 */
+  windowStart?: string;
+  windowEnd?: string;
+  /** 対象にした投稿数（本文のあるもの）。 */
+  postCount: number;
+  /** そのうち採点が済んだ数。 */
+  scoredCount: number;
+  /** グラフに載る点の数（気分が読み取れた投稿）。 */
+  moodCount: number;
+  /** queued / scoring のとき、自分より前に待っている人数。 */
+  queuePosition?: number;
+  /** insufficient / failed の理由（too_few_posts / actor_unavailable / fetch_failed / expired）。 */
+  error?: string;
+  /** これより前は start を受け付けない（取り込みの再実行の間隔）。 */
+  retryAfter?: string;
 };
 export type DiaryView = {
   uri: string;
@@ -399,7 +501,15 @@ export type ActorView = {
    * プロフィールとフィードなどの投稿者情報に埋める。
    */
   zenkatsuChief?: boolean;
+  /**
+   * アカウントが停止（deactivated）・凍結（takendown / suspended）中（#330）。
+   * 付いているときは表示名・自己紹介・アバターを返さないので、表示側は「停止中のアカウント」と出す。
+   * 判定はそのアカウントの PDS の com.atproto.sync.getRepoStatus で、リレーだけの凍結では付かない。
+   */
+  accountStatus?: AccountInactiveStatus;
 };
+/** 表示を止めるアカウントの状態。削除（deleted）はデータごと消すので、ここには来ない。 */
+export type AccountInactiveStatus = "deactivated" | "takendown" | "suspended";
 export type ReactionView = {
   emoji: string;
   bluemoji?: EmojiView;
@@ -415,13 +525,19 @@ export type PostView = {
   replyDisabled?: boolean;
   /** 記事表示。新規記事の正本は site.standard.document。 */
   article?: boolean;
+  /** Bluesky にもクロスポストした投稿。閲覧者にかかわらず返す（API-24）。こっそりには付けない。 */
+  crossposted?: boolean;
   /**
    * Bluesky に同時投稿したコピーへの参照。**作者本人にだけ返す。**
    * root はコピーの先頭、tail は分割したときの末尾、threadRoot は Bluesky 上のスレッドの先頭。
    */
   crosspost?: { root: StrongRef; tail: StrongRef; threadRoot: StrongRef };
   /** 3行日記表示。正本は com.suibari.trilinesat.diary。画像は images の添字で指す。 */
-  trilines?: { lines: { text: string; imageIndex?: number }[] };
+  trilines?: {
+    lines: { text: string; imageIndex?: number }[];
+    /** TriLinesAt の♡（新旧 like コレクション）が1件以上あるとき true。無い・照会できないときは付けない。 */
+    liked?: boolean;
+  };
   uri: string;
   cid: string;
   author: ActorView;
@@ -469,7 +585,12 @@ export type PostView = {
   deleted?: boolean;
   /** 投稿者による削除と AppView の保存拒否を表示側で区別する。 */
   /** operator-hidden は運営の全体非表示（API-19）。作者本人には付かず、operatorHidden が付く。 */
-  unavailableReason?: "moderation-policy" | "processing-failed" | "operator-hidden";
+  /** account-inactive は投稿者のアカウントが停止・凍結中（#330）。本文・画像は返さない。 */
+  unavailableReason?:
+    | "moderation-policy"
+    | "processing-failed"
+    | "operator-hidden"
+    | "account-inactive";
   /** 作者本人の投稿が、運営の判断で他の人に表示されていない（API-19）。 */
   operatorHidden?: boolean;
 };
@@ -529,7 +650,80 @@ export type ProfileDetail = ActorView & {
   cardUpdatedAt?: string;
   /** 本人がシェアしている最新のふりかえりの年（SEASON-07）。シェアしていなければ付かない。 */
   sharedWrappedYear?: number;
+  /** 最近使っているアプリを、最後に使った順に（PROFILE-13）。無い・本人が表示しない設定にしているなら付かない。 */
+  apps?: ProfileAppSummary[];
 };
+/** 表示言語ごとの文言。文字列だけなら、どの言語でも同じものを出す。 */
+export type LocalizedText = string | { ja: string; en: string };
+/** 使っているアプリの名前・リンク・アイコン。 */
+export type ProfileAppSummary = {
+  id: string;
+  name: LocalizedText;
+  /** 公式サイト。特定のサービスに限らないものには無い。 */
+  url?: string;
+  /** AppView の origin からの相対パス。 */
+  icon: string;
+  /** 省略したものと、クライアントが知らないものは標準の見た目で描く（PROFILE-19）。 */
+  look?: ProfileAppLook;
+};
+/** アプリごとの雰囲気の名前。 */
+export type ProfileAppLook =
+  | "paper"
+  | "letter"
+  | "quest"
+  | "record"
+  | "cards"
+  | "scoreboard"
+  | "stickers";
+/** アプリごとの表示の設定（PROFILE-15・PROFILE-17）。本人にだけ返す。 */
+export type ProfileAppChoice = ProfileAppSummary & {
+  /** プロフィールに何が出るか。 */
+  description: LocalizedText;
+  shown: boolean;
+  /** ほかの開発元のアプリ。既定では出さない。 */
+  optional?: true;
+};
+export type ProfileAppItem = {
+  /** 行の頭に小さく添える印（番号・守備位置など）。 */
+  label?: LocalizedText;
+  text: LocalizedText;
+  /** 下に小さく添える1行（説明・リンク先のドメインなど）。 */
+  detail?: LocalizedText;
+  /** 行の後ろに添える補足（枚数など）。 */
+  note?: LocalizedText;
+  image?: { url: string; alt: string };
+  href?: string;
+};
+/**
+ * ウィジェットの中身。アプリの種類に依らない部品の組み合わせで表し、クライアントは id を見ずに描ける。
+ * 上から avatar / title / note / caption、lead / body、items、link の順に並ぶ。
+ */
+export type ProfileAppContent = {
+  /** 中身全体のリンク先。items が個別の href を持つときは付けない。 */
+  href?: string;
+  /** Nagi の中でも読める3行日記の URI。未ログインの閲覧者はこちらへつなぐ（PROFILE-14）。 */
+  diaryUri?: string;
+  /** url が無ければ、クライアントは持ち主のアバターで補う。 */
+  avatar?: { name: string; url?: string };
+  title?: LocalizedText;
+  note?: LocalizedText;
+  caption?: LocalizedText;
+  /** 曲のジャケット。AppView の origin からの相対パス。レコードの見た目だけが使い、無い曲は 404 を返す。 */
+  jacket?: string;
+  /** label は読み上げ用。 */
+  lead?: { label: LocalizedText; text: LocalizedText };
+  body?: { label: LocalizedText; text: LocalizedText };
+  items?: ProfileAppItem[];
+  /** items の並べ方。省略すると縦の一覧。 */
+  layout?: "grid";
+  link?: { text: LocalizedText; url: string };
+};
+export type ProfileAppView = ProfileAppSummary & {
+  usedAt?: string;
+  /** 名前とアイコンだけのアプリと、中身を読めなかったときは付かない。 */
+  content?: ProfileAppContent;
+};
+export type ProfileAppsView = { apps: ProfileAppView[] };
 export type ProfileNewsReactionItem = { kind: "news"; news: NewsView };
 /**
  * こっそり投稿に対するリアクション。作者も本文も辿れないので、リアクションタブでは
@@ -563,6 +757,10 @@ export type NotificationView = {
   /** "chronicle" は年表に週のトピックが載った。actor は常に botたん、post も diary も付かない。 */
   /** "mood" は新しく始めた人の最初の気持ちが感情グラフに載った。actor は常に botたん、post も diary も付かない。 */
   /** "advent" はアドベントカレンダーのカードに選ばれた。actor は常に botたん。reasonUri の末尾が日付（at://did/advent/2026-12-03）。 */
+  /**
+   * "cardCandidate" は名刺の候補ができた（#406）。actor は常に botたん、businessCardCandidate に候補が入る。
+   * いまの候補の通知だけを返す（選んだ・置き換わった候補の通知は返さない）。通知設定は analysis（名刺）に従う。
+   */
   type:
     | "reply"
     | "reaction"
@@ -573,7 +771,8 @@ export type NotificationView = {
     | "emoji"
     | "chronicle"
     | "mood"
-    | "advent";
+    | "advent"
+    | "cardCandidate";
   actor: ActorView;
   post?: PostView;
   /** type が "diary" のときの日記本体。post は付かない。 */
@@ -593,6 +792,8 @@ export type NotificationView = {
    * これが無いと「リアクションされた」とだけ出て何にされたのか分からなくなる。
    */
   cardSubject?: NotificationCardSubject;
+  /** type が "cardCandidate" のときの候補。 */
+  businessCardCandidate?: BusinessCardCandidateView;
   subjectUri: string;
   reasonUri: string;
   createdAt: string;
@@ -865,6 +1066,7 @@ export const NOTIFICATION_PREFERENCE_CATEGORIES = [
   "reaction",
   "botInteraction",
   "diary",
+  /** 名刺。名刺の候補（cardCandidate、#406）もこの設定に従う。候補の通知は Push しない。 */
   "analysis",
   "chronicle",
   "mood",
@@ -874,6 +1076,8 @@ export const NOTIFICATION_PREFERENCE_CATEGORIES = [
    * （アドベントカレンダー。今後おみくじなども入れる）。
    */
   "seasonal",
+  /** Nagiからのお知らせ（NOTIFY-13）。Push だけで、通知欄に行を持たない。list は使わない。 */
+  "announcement",
   ...BLUESKY_PUSH_CATEGORIES,
 ] as const;
 
@@ -897,6 +1101,57 @@ export type DiaryDayPreferences = {
   /** まだ有効になっていない変更。effectiveFrom の日の日記から反映される。 */
   pending?: { timezone: string; startHour: number; effectiveFrom: string };
 };
+/**
+ * 本人が止められる botたんの機能（#407・#405、#406 もここへ足す）。キーごとに ON/OFF を持ち、
+ * 既定はすべて ON。クライアントはキーを見てメニューの入口を出し入れする。
+ *
+ * - activityAnalysis: アクティビティ解析。日記・感情グラフ・自分年表・ふりかえり・関心テーマ
+ *   （プロフィールの関心タグ・ニュースのおすすめ理由）と、Bluesky からの感情グラフの引き継ぎ。
+ *   止めていた期間の投稿は、再開した後も解析しない。記録は退会のときだけ消す。
+ * - drawingGift: プレゼントお絵描き（気持ちが大きく動いた投稿へ贈る絵）。依頼のお絵描きは止めない。
+ * - postAssist: おたすけbotたん（書きかけへのひとこと）。絵文字の候補（suggestEmojis）も一緒に止まる。
+ * - autoReaction: botたんの最初の1件のリアクション（返信前・ゼンカツ総評後・ようこそ）。
+ * - radio: botたんラジオ。メニューから外し、自動選曲もしない。過去の選曲は残す。
+ * - spacesBadge: ナビの Space に付く「開催中」の印。保存だけで、出し入れはクライアント。
+ * - videoSelection: 夜の動画の紹介候補。DID 単位で Nagi と Bluesky の両方の投稿に効く。
+ * - businessCard: 名刺（#406）。止めると候補を作らず、今の名刺（プロフィールの名刺・ひとこと・ホバー）も
+ *   出さない。再開しても前の名刺は戻らず、新しい候補を選ぶまで空のまま。
+ *
+ * activityAnalysis 以外の保存先は affirmative_bot.feature_opt_outs（database の botFeatureSwitches.ts）。
+ */
+export const NAGI_FEATURE_SWITCHES = [
+  "activityAnalysis",
+  "drawingGift",
+  "postAssist",
+  "autoReaction",
+  "radio",
+  "spacesBadge",
+  "videoSelection",
+  "businessCard",
+] as const;
+export type NagiFeatureSwitch = (typeof NAGI_FEATURE_SWITCHES)[number];
+/** getPreferences は全キーを返す。旧 AppView は featureSwitches 自体を返さない（すべて ON として扱う）。 */
+export type FeatureSwitches = Record<NagiFeatureSwitch, boolean>;
+/** 名刺の候補の、1言語ぶんの中身。 */
+export type BusinessCardCandidateText = {
+  /** botたんのひとこと（プロフィールの吹き出し）。 */
+  comment: string;
+  /** 名刺の短い紹介文。無ければ comment から詰める。 */
+  tagline?: string;
+  /** 名刺のハッシュタグ（`#` は含まない）。 */
+  tags: string[];
+};
+/**
+ * 名刺の候補（#406）。本人が「これにする」を選ぶまでプロフィールには出ない。1人1件（最新だけ）。
+ * 日英の両方を返す（通知と設定の取得は言語を受け取らないため）。
+ */
+export type BusinessCardCandidateView = {
+  /** putPreferences の acceptBusinessCardCandidate に渡す。置き換わると変わる。 */
+  id: string;
+  createdAt: string;
+  ja: BusinessCardCandidateText;
+  en: BusinessCardCandidateText;
+};
 export type PreferencesView = {
   /** 年ごとに最後に読んだ内容ハッシュ。1アカウント・1年につき1件。 */
   chronicleReadYears?: ChronicleReadYear[];
@@ -904,6 +1159,8 @@ export type PreferencesView = {
   adventRead?: AdventReadState;
   /** ふりかえり・初凪の既読（見た年）。旧 AppView は返さない。 */
   seasonalSeen?: SeasonalSeen[];
+  /** 閉じたお知らせの id。旧 AppView は返さない。 */
+  announcementsClosed?: string[];
   /** 本人のふりかえりの結果ができている年。まだ無ければ付かない（未読の点はこれがあるときだけ出す）。 */
   wrappedReadyYear?: number;
   readPositions: ReadPosition[];
@@ -919,6 +1176,12 @@ export type PreferencesView = {
   tagFavoritesUpdatedAt?: string;
   /** botたんからの返信確率（0〜100%）。未設定なら undefined。 */
   replyFreq?: number;
+  /** Nagi の通常の返事の長さ。旧 AppView は返さない（normal として扱う）。 */
+  replyLength?: NagiReplyLength;
+  /** プロフィールに使っているアプリを出すか（PROFILE-15）。旧 AppView は返さない（true として扱う）。 */
+  showProfileApps?: boolean;
+  /** アプリごとの表示の設定（API-28）。旧 AppView は返さない。 */
+  profileAppChoices?: ProfileAppChoice[];
   /** botたんに呼んでほしい名前。未設定なら undefined＝表示名で呼ばれる。 */
   preferredName?: string;
   languagePreferences?: SyncedLanguagePreferences;
@@ -942,6 +1205,10 @@ export type PreferencesView = {
   };
   /** 日記の1日の区切り。旧 AppView は返さない。 */
   diaryDay?: DiaryDayPreferences;
+  /** botたんの機能の ON/OFF。旧 AppView は返さない（すべて ON として扱う）。 */
+  featureSwitches?: FeatureSwitches;
+  /** まだ選んでいない名刺の候補（#406）。名刺を止めているとき・候補が無いときは付かない。 */
+  businessCardCandidate?: BusinessCardCandidateView;
 };
 export type PutPreferencesInput = {
   /**
@@ -959,6 +1226,8 @@ export type PutPreferencesInput = {
   adventRead?: PutAdventReadInput;
   /** 見た季節イベント。送ったものを既読に足すだけで、未読へは戻せない。 */
   seasonalSeen?: SeasonalSeen[];
+  /** 閉じたお知らせの id。足すだけで、開いた状態へは戻せない。 */
+  announcementsClosed?: string[];
   readPositions?: ReadPosition[];
   emojiFavorites?: EmojiFavorite[];
   /** emojiFavorites を送るときは必須。保存済みより古ければ書き込まない。 */
@@ -971,6 +1240,19 @@ export type PutPreferencesInput = {
   tagFavoritesUpdatedAt?: string;
   /** botたんからの返信確率（0〜100%）。送らなければ変更しない。 */
   replyFreq?: number;
+  /** Nagi の通常の返事の長さ。送らなければ変更しない。 */
+  replyLength?: NagiReplyLength;
+  /** プロフィールに使っているアプリを出すか。送らなければ変更しない。 */
+  showProfileApps?: boolean;
+  /** 1アプリだけ出す・止める。ほかのアプリの状態は変えない。 */
+  profileAppChoice?: { id: string; shown: boolean };
+  /** 機能の ON/OFF。送ったキーだけを変える。知らないキーは 400。 */
+  featureSwitches?: Partial<FeatureSwitches>;
+  /**
+   * 名刺の候補を「これにする」（#406）。値は候補の id。いまの候補と違えば 409 card_candidate_replaced。
+   * 「名刺をやめる」は featureSwitches.businessCard: false。
+   */
+  acceptBusinessCardCandidate?: string;
   /**
    * botたんに呼んでほしい名前。空文字を送ると登録を解除して表示名に戻す。
    * 送らなければ変更しない（他の項目と同じく差分更新）。
@@ -1064,6 +1346,11 @@ export type CardView = {
   commentEn?: string;
   /** 同じカードを引いた回数（初回=1）。 */
   duplicateCount?: number;
+  /**
+   * 累計枚数（docs/zenkatsu.md 13.11）。導入後に自分で引いた枚数と、ボードで初めて受け取った1枚。
+   * 置いても減らない。本人の図鑑・引いた結果・受け取った結果にだけ入り、他人には返さない。
+   */
+  drawnTotal?: number;
   acquiredAt?: string;
   /** この行を最初に得た人の DID。受け渡しでは行を作り直すので、常に所有者と同じ。 */
   firstOwnerDid?: string;
@@ -1163,6 +1450,18 @@ export type DrawCardResult = {
    * ぶんを全部返す。card にはこの先頭が入る（1枚しか読まない旧クライアント互換）。
    */
   cards?: CardView[];
+  /**
+   * 引いて所持が4枚以上になり、引いた1枚をおすそわけボードへ置いたとき（13.11）。
+   * 同じ日の冪等応答では返さない。
+   */
+  autoDonated?: AutoDonatedCard;
+};
+/** 引いたときに自動で置いた1枚。 */
+export type AutoDonatedCard = {
+  /** 受け取った Ƶ。 */
+  zenny: number;
+  /** 受け取った後の残高。 */
+  balance: number;
 };
 /**
  * 「〜からもらった」の相手。kind=bot は botたんの分（ボードに無い AAR）、anonymous は提供者が退会済み。
@@ -1178,7 +1477,7 @@ export type CardBoardEntry = {
   card: CardView;
   /** ボードに1枚以上ある。AAR は botたんの分があるので常に true。 */
   available: boolean;
-  /** 受け取るのに払う Ƶ。ボードに無い AAR は botたんの額（600）。 */
+  /** 受け取るのに払う Ƶ。ボードに無い AAR は botたんの額（300）。 */
   price: number;
   /** 置いたときにもらえる Ƶ（1枚あたり）。 */
   zenny: number;
@@ -1186,6 +1485,10 @@ export type CardBoardEntry = {
   donatable: number;
   /** 未所持で在庫があり、残高が足りる。 */
   canTake: boolean;
+  /** 自分がほしい宣言をしている（未所持のカードだけ）。 */
+  wanted: boolean;
+  /** 自分以外にほしい人がいる。持っているカードにだけ返し、人数と提供者は返さない。 */
+  wantedByOthers: boolean;
 };
 export type CardBoardView = {
   balance: number;
@@ -1219,6 +1522,12 @@ export type TakeBoardCardResult = {
   paid: number;
   balance: number;
 };
+export type PutCardWantInput = {
+  card: { volume: number; id: number };
+  /** true で付け、false で外す。 */
+  wanted: boolean;
+};
+export type PutCardWantResult = { wanted: boolean };
 
 /** 未サインイン端末の当日カード。所持化前なので card.owned は false。 */
 export type GuestCardDrawResult = DrawCardResult & {
@@ -1246,6 +1555,57 @@ export type NagiZenkatsu = {
   langs?: string[];
   createdAt: string;
 };
+/** えもじずかんのコメント（lexicons/com/suibari/nagi/emojiExplanationComment.json）。 */
+export type NagiEmojiExplanationComment = {
+  $type?: "com.suibari.nagi.emojiExplanationComment";
+  /** コメントする絵文字の URI（blue.moji.collection.item）。cid は持たない。 */
+  subject: string;
+  /** 本文。150書記素まで（countEmojiCommentGraphemes で数える）。 */
+  text: string;
+  /** 本文の言語。翻訳の原文言語に使う。 */
+  langs?: string[];
+  createdAt: string;
+};
+/** えもじずかんのコメント1件（getEmojiComments#commentView）。 */
+export type EmojiCommentView = {
+  $type: "com.suibari.nagi.getEmojiComments#commentView";
+  uri: string;
+  cid: string;
+  author: ActorView;
+  text: string;
+  /** 翻訳の原文言語。訳文は translatePosts にコメントの URI を渡して取る。 */
+  langs?: string[];
+  /** 並びに使う時刻。レコードの createdAt と AppView が受け取った時刻の早いほう。 */
+  createdAt: string;
+};
+/** 区切りで置き換わった前の解説の版（本文は getEmojiExplanationHistory で取る）。 */
+export type ReplacedEmojiExplanation = {
+  cid: string;
+  publishedAt: string;
+  replacedAt: string;
+  /** 運営が取り下げた版。開けずに「運営が取り下げた解説です」とだけ出す。 */
+  withdrawn: boolean;
+  /** 今と違う画像について書いた版。 */
+  previousImage: boolean;
+};
+/** 「解説が更新されました」の区切り（getEmojiComments#explanationUpdate）。replaced は新しい順。 */
+export type EmojiExplanationUpdateView = {
+  $type: "com.suibari.nagi.getEmojiComments#explanationUpdate";
+  updatedAt: string;
+  replaced: ReplacedEmojiExplanation[];
+};
+/** getEmojiComments の応答。古い順。件数は持たない。 */
+export type EmojiCommentsView = {
+  items: (EmojiCommentView | EmojiExplanationUpdateView)[];
+  cursor?: string;
+};
+/** getEmojiExplanationHistory の応答。withdrawn のときは short・long を持たない。 */
+export type EmojiExplanationHistoryView = {
+  uri: string;
+  cid: string;
+  withdrawn: boolean;
+  previousImage: boolean;
+} & Partial<EmojiExplanationVersions>;
 /** お題のトーン。ネタ8割・素直2割で混ぜる。 */
 export type ZenkatsuTone = "neta" | "sunao";
 /** その日のお題。初回アクセス時に確定し、以後は動かない。 */
@@ -1316,7 +1676,7 @@ export type ZenkatsuSubmissionCombo = {
   descJa: string;
   descEn: string;
 };
-/** 今日出せる札1種。所持している札だけが並ぶ。 */
+/** 今日出せる札1種。所持している札と、期間中のおためしカードが並ぶ。 */
 export type ZenkatsuPlayableCard = {
   volume: number;
   id: number;
@@ -1324,13 +1684,15 @@ export type ZenkatsuPlayableCard = {
   available: number;
   /** available が 0 のとき、いちばん早く戻る1枚があと何日でおきるか。 */
   restingDays?: number;
+  /** おためしカード（所持していない、おためし手札の期間だけ使える1枚）。 */
+  trial?: true;
 };
 /** 認証した本人にだけ返す状態。 */
 export type ZenkatsuViewerState = {
   /** 今日すでに提出したか。提出は1日1回・確定。 */
   submitted: boolean;
   submissionUri?: string;
-  /** 所持している札の、今日の可否。クールダウン中のものも残り日数付きで含む。 */
+  /** 所持している札（とおためしカード）の、今日の可否。クールダウン中のものも残り日数付きで含む。 */
   playable: ZenkatsuPlayableCard[];
   /** 1回に出せる最大枚数。手持ちが少ないうちは少なく出してよい。 */
   maxCards: number;
@@ -1536,6 +1898,47 @@ export type AdventCalendarView = {
   cards: AdventCardView[];
   /** 閲覧者がミュートした相手のカードを伏せた日。閲覧者付きの応答にだけ付く。 */
   mutedDays?: number[];
+  /** 書いた人のアカウントが使えない（全データ削除・PDS の停止など）カードを伏せた日。閲覧者によらない。 */
+  unavailableDays?: number[];
+  /** みんなの飾り。12/25 0:00 以降だけ付く。位置の順。カードに選ばれた人の飾りは含まない。 */
+  ornaments?: AdventOrnamentView[];
+  /** 閲覧者がプレゼントカードの対象者のときだけ付く。 */
+  present?: { token: string; message?: AdventPresentMessage };
+};
+/**
+ * みんなの飾り1つ。座標はツリーの箱に対する 1000 分率。actor と present はゲストにも付き、
+ * ログイン中の閲覧者がミュートした相手にだけ付かない（位置だけ）。
+ * カードに選ばれた人の飾りは含まない（その人の飾りはその日の番号付きの飾り。#431）。
+ */
+export type AdventOrnamentView = {
+  x: number;
+  y: number;
+  actor?: ActorView;
+  /**
+   * その人のプレゼントカード。actor と同じ条件で必ず付く（旧サーバーは付けないので、有無で見分けられる。
+   * 旧サーバーはゲストに actor も付けない）。
+   * message が無ければ定型文。公開 URL の値（token）は付けない。
+   */
+  present?: AdventOrnamentPresent;
+};
+export type AdventOrnamentPresent = {
+  message?: AdventPresentMessage;
+};
+/** プレゼントカードの受け取った人。文面は定型文なのでクライアントが持つ。 */
+/**
+ * プレゼントカードの botたんが書いた個別の文面（公開投稿のある人だけ）。
+ * 無ければクライアントが定型文を出す。
+ */
+export type AdventPresentMessage = {
+  titleJa: string;
+  titleEn: string;
+  commentJa: string;
+  commentEn: string;
+};
+export type AdventPresentView = {
+  year: number;
+  actor: ActorView;
+  message?: AdventPresentMessage;
 };
 /** 送った項目だけを進める。既読の日は戻らず、開封済みの日は消えない。 */
 export type PutAdventReadInput = {
@@ -1546,6 +1949,13 @@ export type PutAdventReadInput = {
 
 /** 本人の非公開データの正本の置き場所。docs/atproto-spaces-migration.md 3.5。 */
 export type PrivateStorageMode = "appview" | "migrating" | "space";
+/**
+ * botたんの自動機能の ON/OFF とアクティビティ解析の停止期間（featureSwitches）の正本（#421）。
+ * storage が space でも、設定を space へ移し終える（照合が一致する）までは appview。
+ */
+export type PrivateSettingsStorage = "appview" | "space";
+/** space への書き込みに失敗したときに AppView が受け付けた OFF。space に反映されるまで止めた状態を優先する。 */
+export type PendingFeatureOff = { feature: NagiFeatureSwitch; at: string };
 export type PrivateSpaceStatusView = {
   /** AppView が移行を受け付けているか（NAGI_PRIVATE_SPACE_ENABLED）。 */
   enabled: boolean;
@@ -1554,12 +1964,20 @@ export type PrivateSpaceStatusView = {
   changedAt?: string;
   /** space から最後に取り込んだ時刻。 */
   syncedAt?: string;
+  /** 設定（featureSwitches）の正本。旧 AppView は返さない（appview として扱う）。 */
+  settingsStorage?: PrivateSettingsStorage;
+  pendingFeatureOffs?: PendingFeatureOff[];
+  /** 停止期間が100を超えたため、古い側から1つに束ねた期間の数。 */
+  bundledPausePeriods?: number;
 };
+/** exportPrivateData / completePrivateSpaceMigration の対象。settings は移行済みの人の設定だけ。 */
+export type PrivateDataScope = "all" | "settings";
 export type SyncPrivateSpaceInput = { delegationToken: string };
 export type CompletePrivateSpaceMigrationView = PrivateSpaceStatusView & {
   /** 照合で食い違ったレコードの数。0 なら space へ切り替わっている。 */
   mismatched: number;
 };
+export type CompletePrivateSpaceMigrationInput = { delegationToken: string; scope?: PrivateDataScope };
 export type BeginPrivateSpaceMigrationInput = { space: string };
 /** space へそのまま applyWrites できる1件。 */
 export type PrivateSpaceRecordWrite = {
@@ -1576,10 +1994,15 @@ export type SeasonalSeen = { event: SeasonalEvent; year: number };
 /** ふりかえりの1週。気分は -5〜+5（本人の修正を優先）の中央値と中央50%帯。 */
 export type WrappedWeekView = { start: string; median?: number; q1?: number; q3?: number };
 /** weight はワードクラウドの大きさの段階（1〜5）。回数は本人にだけ付く（SEASON-05）。 */
-export type WrappedTermView = { term: string; weight: number; count?: number };
 export type WrappedEmojiView = { emoji: string; emojiUri?: string; weight: number; count?: number };
 /** よく関わった人。本人にだけ返す（SEASON-13）。weight はアバターの大きさの段階（1〜5）。 */
 export type WrappedPersonView = { actor: ActorView; weight: number; count: number };
+/**
+ * 全肯定流行語大賞の1語と botたんの一言（SEASON-25）。回数は誰にも返さない。
+ * postUri は代表ポスト（その言葉が出てくる材料の公開投稿のうち、いちばん古いもの）の AT-URI。
+ * 代表ポストを持つ前に作った結果には付かない（リンクなしで出す）。
+ */
+export type WrappedBuzzwordView = { term: string; comment: string; postUri?: string };
 export type WrappedView = {
   year: number;
   actor: ActorView;
@@ -1594,12 +2017,29 @@ export type WrappedView = {
   hours?: number[];
   /** 月〜日の投稿数。本人にだけ返す（SEASON-13）。 */
   weekdays?: number[];
-  words?: WrappedTermView[];
+  /** 全肯定流行語大賞。先頭が大賞、続く最大2語がノミネート。出さない人には付かない（SEASON-25）。 */
+  buzzwords?: WrappedBuzzwordView[];
+  /** 流行語大賞の一言に添える botたん（名前・アバター）。buzzwords があるときだけ付く。 */
+  botActor?: ActorView;
   emojis?: WrappedEmojiView[];
   /** よく関わった人。本人にだけ返す（SEASON-13）。 */
   people?: WrappedPersonView[];
   review?: string;
   reviewLang?: "ja" | "en";
+  /** 運営者の公開前プレビュー（保存していない仮の集計）。シェアはできない。通常の応答には付かない。 */
+  preview?: boolean;
+  /**
+   * プレビューで仮に書く総評・流行語大賞の状態。プレビューの応答で、まだ結果の行が無いときだけ付く。
+   * 書けたものは review / buzzwords に入る（作り直し中は前の結果）。
+   */
+  previewGeneration?: WrappedPreviewGenerationView;
+};
+
+/** generating: 書いている（作り直し中を含む） / ready: 書けた / failed: 書けなかった（集計だけ出す。refresh まで書き直さない）。 */
+export type WrappedPreviewGenerationView = {
+  state: "generating" | "ready" | "failed";
+  /** 書き終えた時刻（ISO 8601）。作り直し中は前の結果の時刻。 */
+  generatedAt?: string;
 };
 
 /** 項目と、その欄に書く botたんの一言（SEASON-10）。一言は書けたあとに付く。 */
@@ -1619,7 +2059,16 @@ export type OmikujiView = OmikujiPaperView & {
   tiedAt: string;
 };
 /** 結び目。閲覧者がミュートした相手なら actor を付けず muted を立てる（SEASON-11）。 */
-export type OmikujiKnotView = { slot: number; actor?: ActorView; muted?: boolean };
+/** muted は閲覧者がミュートした相手、unavailable は書いた人のアカウントが使えない（どちらも actor を付けない）。 */
+/** dummy は運営者の公開前プレビューのダミーの結び目（実在の人も draw の行も無い）。中身は paper に入れて返す。 */
+export type OmikujiKnotView = {
+  slot: number;
+  actor?: ActorView;
+  muted?: boolean;
+  unavailable?: boolean;
+  dummy?: boolean;
+  paper?: OmikujiPaperView;
+};
 export type OmikujiMineView = {
   paper: OmikujiPaperView;
   /** 結んだ場所。まだ結んでいなければ付かない。 */
@@ -1638,4 +2087,12 @@ export type OmikujiBoardView = {
   /** 場所を取ったがまだ並んでいない結び目。選べないようにだけ使う。 */
   reservedSlots: number[];
   mine?: OmikujiMineView;
+  /** 運営者の公開前プレビュー。knots はダミーで、引く・結ぶ・控えの保存はできない。通常の応答には付かない。 */
+  preview?: boolean;
+  /** プレビューで「引いたら出る紙」の見本（ダミー）。mine ではないので、控えを書きに行かないこと。 */
+  previewPaper?: OmikujiPaperView;
 };
+
+/** Nagi の通常の投稿・返信へのbotたんの返事の長さ（PROFILE-02）。未設定は normal。 */
+export const NAGI_REPLY_LENGTHS = ["short", "normal", "long"] as const;
+export type NagiReplyLength = (typeof NAGI_REPLY_LENGTHS)[number];

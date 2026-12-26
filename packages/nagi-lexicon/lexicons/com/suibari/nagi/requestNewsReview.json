@@ -28,7 +28,13 @@
           }
         }
       },
-      "errors": [{ "name": "AuthRequired" }, { "name": "RateLimited" }, { "name": "InvalidRecord" }]
+      "errors": [
+        { "name": "AuthRequired" }, { "name": "RateLimited" }, { "name": "InvalidRecord" },
+        {
+          "name": "Duplicate",
+          "description": "同じ記事が先に掲載された（error: duplicate_news）。運用者が隠していなければ、応答の existing に既存ニュースの com.atproto.repo.strongRef が入る。"
+        }
+      ]
     }
   }
 }

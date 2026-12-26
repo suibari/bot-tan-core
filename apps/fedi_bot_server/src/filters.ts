@@ -45,7 +45,7 @@ export type NoteSkipReason =
 /**
  * フォロワーのノートをどう扱うかを決める。フォロワーかどうかは呼び出し側で確かめる。
  *
- * - 公開範囲では除外しない。返信の範囲を元の投稿より広げない（replyVisibilityFor）ことで漏らさない。
+ * - 公開範囲では除外しない。返信の公開範囲は replyVisibilityFor が決める（パブリックには広げない）。
  * - CW 付きは Bluesky のラベル付き投稿の除外に相当。
  * - 他人への返信・他人だけへのメンションには割り込まない。
  */
@@ -84,18 +84,20 @@ export function isAddressedToBot(
 }
 
 /**
- * 返信の公開範囲。「元の投稿より広げない。ただし最大でも home」（docs/fedi-bot.md）。
+ * 返信の公開範囲。「ダイレクトにはダイレクト、それ以外は home」（docs/fedi-bot.md）。
  *
  * - パブリック・ホーム → home。パブリックで返さないのは io の規約「連続した投稿をパブリックで行わない」のため。
- * - フォロワー限定・ダイレクト → 本人だけのダイレクト。botたんのフォロワー限定で返すと、見えるのは
- *   **botたんの**フォロワーで、投稿者のフォロワーではない（範囲が逆に広がる）。
+ * - フォロワー限定 → home。Misskey のフォロワー限定は「知らない人に見せたくない日常」の用途が主で、
+ *   ダイレクトで返すと個別に話しかけられた形になる（利用者からの要望、2026-12-14 オーナー決定）。
+ *   元の投稿は返信を見た人にも見えないまま、返信だけが botたんのフォロワーのタイムラインに載る。
+ * - ダイレクト → 本人だけのダイレクト。本人がダイレクトで話しかけてきたときだけ、そのまま返す。
  */
 export function replyVisibilityFor(
   target: Pick<MisskeyNote, "visibility" | "userId">,
 ): { visibility: "home" } | { visibility: "specified"; visibleUserIds: string[] } {
-  return target.visibility === "public" || target.visibility === "home"
-    ? { visibility: "home" }
-    : { visibility: "specified", visibleUserIds: [target.userId] };
+  return target.visibility === "specified"
+    ? { visibility: "specified", visibleUserIds: [target.userId] }
+    : { visibility: "home" };
 }
 
 /** 投稿が古すぎるなら返さない（再接続で拾った分を遅れて返さない） */

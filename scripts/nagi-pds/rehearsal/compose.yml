@@ -1,0 +1,46 @@
+# Tranquil の更新試験用。run.py が作業ディレクトリへ写して使う（本番の ~/nagi-pds と同じ並び）。
+# 本番の署名鍵が入った DB を動かすので、外へ出られないネットワーク（internal）から外さないこと。
+# つながると、v0.10.0 以降は起動しただけで本物の plc.directory へ botたんの鍵を書き込む。
+name: nagi-pds-rehearsal
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: tranquil
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: pds
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./dump:/dump:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tranquil", "-d", "pds"]
+      interval: 2s
+      retries: 60
+
+  stub:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/stub.py"]
+    user: "${HOST_UID}"
+    volumes:
+      - ./stub.py:/stub.py:ro
+      - ./seed:/seed:ro
+      - ./out:/out
+
+  app:
+    image: ${IMAGE}
+    env_file: [.env, rehearsal.env]
+    environment:
+      DATABASE_URL: postgres://tranquil:${DB_PASSWORD}@db:5432/pds
+    volumes:
+      - ./config.toml:/etc/tranquil-pds/config.toml:ro
+      - blobs:/var/lib/tranquil-pds/blobs
+    command: ["--config", "/etc/tranquil-pds/config.toml"]
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  pgdata:
+  blobs:

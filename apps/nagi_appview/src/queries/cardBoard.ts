@@ -3,8 +3,8 @@ import {
   nagiCardBoardStock,
   nagiCardCommentJobs,
   nagiCardInstances,
+  nagiCardWants,
   nagiNotifications,
-  nagiZennyBalances,
   nagiZennyLedger,
   RECEIVED_FROM_ANONYMOUS,
 } from "@bsky-affirmative-bot/database";
@@ -28,6 +28,7 @@ import type {
   CardView,
   DonateCardsResult,
   DonatedCard,
+  PutCardWantResult,
   TakeBoardCardResult,
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { randomInt } from "node:crypto";
@@ -35,6 +36,7 @@ import { and, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
 import { dispatchPush } from "../services/pushDispatch.js";
+import { addBalance, clearWant, placeOnBoard, readBalance } from "./boardLedger.js";
 import { cardView, INSTANCE_COLUMNS, loadReceivedFrom } from "./cards.js";
 import { loadRecentPlays, type DbLike } from "./zenkatsu.js";
 
@@ -64,48 +66,8 @@ function boardCardDef(ref: CardRef): CardDefinition {
   return def;
 }
 
-/** 残高に Ƶ を足す（引くときは負の値）。行が無ければ作る。CHECK が負の残高を弾く。 */
-async function addBalance(tx: DbLike, did: string, delta: number) {
-  // 引くときは upsert にしない。Postgres は ON CONFLICT より先に「挿入しようとした行」
-  // （残高 = delta < 0）で CHECK を評価するので、行があっても必ず違反になる。
-  if (delta < 0) {
-    const [row] = await tx
-      .update(nagiZennyBalances)
-      .set({
-        balance: sql`${nagiZennyBalances.balance} + ${delta}`,
-        updatedAt: new Date(),
-      })
-      .where(eq(nagiZennyBalances.did, did))
-      .returning({ balance: nagiZennyBalances.balance });
-    if (!row) throw new ApiError(409, "insufficient_zenny", "Not enough Ƶ");
-    return row.balance;
-  }
-  const [row] = await tx
-    .insert(nagiZennyBalances)
-    .values({ did, balance: delta })
-    .onConflictDoUpdate({
-      target: nagiZennyBalances.did,
-      set: {
-        balance: sql`${nagiZennyBalances.balance} + ${delta}`,
-        updatedAt: new Date(),
-      },
-    })
-    .returning({ balance: nagiZennyBalances.balance });
-  return row.balance;
-}
-
-async function readBalance(handle: DbLike, did: string, lock = false) {
-  const query = handle
-    .select({ balance: nagiZennyBalances.balance })
-    .from(nagiZennyBalances)
-    .where(eq(nagiZennyBalances.did, did))
-    .limit(1);
-  const [row] = lock ? await query.for("update") : await query;
-  return row?.balance ?? 0;
-}
-
 /**
- * 図鑑のカードごとの所持と、今置ける枚数。
+ * 図鑑のカードごとの所持と、今置ける枚数（手元に3枚を残す）。
  * lock を立てると所持の行を押さえる（置く処理で、同時に2回置かれて減らしすぎないため）。
  */
 async function loadDonatable(handle: DbLike, did: string, lock = false) {
@@ -159,6 +121,27 @@ async function loadStockedCards(): Promise<Set<string>> {
   );
 }
 
+/**
+ * ほしい宣言。自分が付けたカードと、自分以外に付けた人がいるカード（キーだけ）を返す。
+ * 人数と DID はここから先へ出さない（13.12）。
+ */
+async function loadWants(viewerDid: string) {
+  const rows = await db
+    .selectDistinct({
+      did: nagiCardWants.did,
+      cardVolume: nagiCardWants.cardVolume,
+      cardNumber: nagiCardWants.cardNumber,
+    })
+    .from(nagiCardWants);
+  const mine = new Set<string>();
+  const others = new Set<string>();
+  for (const row of rows) {
+    const key = cardKey({ volume: row.cardVolume, id: row.cardNumber });
+    (row.did === viewerDid ? mine : others).add(key);
+  }
+  return { mine, others };
+}
+
 /** はじめての Ƶ。台帳の部分一意索引で1人1回に収束する。配ったらその額を返す。 */
 async function grantWelcome(did: string): Promise<number | undefined> {
   return db.transaction(async (tx) => {
@@ -175,10 +158,11 @@ async function grantWelcome(did: string): Promise<number | undefined> {
 
 export async function getCardBoard(viewerDid: string): Promise<CardBoardView> {
   const welcomeGranted = await grantWelcome(viewerDid);
-  const [balance, mine, stocked] = await Promise.all([
+  const [balance, mine, stocked, wants] = await Promise.all([
     readBalance(db, viewerDid),
     loadDonatable(db, viewerDid),
     loadStockedCards(),
+    loadWants(viewerDid),
   ]);
 
   const entry = (
@@ -187,7 +171,8 @@ export async function getCardBoard(viewerDid: string): Promise<CardBoardView> {
     price: number,
     donatable: number,
   ): CardBoardEntry => {
-    const owned = mine.owned.has(cardKey(def));
+    const key = cardKey(def);
+    const owned = mine.owned.has(key);
     return {
       card: { ...def, owned },
       available,
@@ -195,6 +180,9 @@ export async function getCardBoard(viewerDid: string): Promise<CardBoardView> {
       zenny: ZENNY_PER_CARD[def.rarity],
       donatable,
       canTake: !owned && available && balance >= price,
+      // 付けた後に手に入れていても、表示は所持を優先する（引いた時点で消しているが念のため）。
+      wanted: !owned && wants.mine.has(key),
+      wantedByOthers: owned && wants.others.has(key),
     };
   };
 
@@ -266,53 +254,8 @@ export async function donateCards(
     }
 
     const donated: DonatedCard[] = [];
-    for (const { ref, quantity } of targets) {
-      const def = boardCardDef(ref);
-      const zenny = ZENNY_PER_CARD[def.rarity] * quantity;
-      await tx
-        .update(nagiCardInstances)
-        .set({
-          duplicateCount: sql`${nagiCardInstances.duplicateCount} - ${quantity}`,
-        })
-        .where(
-          and(
-            eq(nagiCardInstances.ownerDid, viewerDid),
-            eq(nagiCardInstances.cardVolume, ref.volume),
-            eq(nagiCardInstances.cardNumber, ref.id),
-          ),
-        );
-      await tx
-        .insert(nagiCardBoardStock)
-        .values({
-          donorDid: viewerDid,
-          cardVolume: ref.volume,
-          cardNumber: ref.id,
-          count: quantity,
-        })
-        .onConflictDoUpdate({
-          target: [
-            nagiCardBoardStock.donorDid,
-            nagiCardBoardStock.cardVolume,
-            nagiCardBoardStock.cardNumber,
-          ],
-          set: { count: sql`${nagiCardBoardStock.count} + ${quantity}` },
-        });
-      await tx.insert(nagiZennyLedger).values({
-        did: viewerDid,
-        delta: zenny,
-        reason: "donate",
-        cardVolume: ref.volume,
-        cardNumber: ref.id,
-        quantity,
-      });
-      donated.push({
-        volume: ref.volume,
-        id: ref.id,
-        rarity: def.rarity,
-        quantity,
-        zenny,
-      });
-    }
+    for (const { ref, quantity } of targets)
+      donated.push(await placeOnBoard(tx, viewerDid, boardCardDef(ref), quantity));
 
     const earned = donated.reduce((sum, d) => sum + d.zenny, 0);
     const balance = earned
@@ -418,12 +361,16 @@ export async function takeBoardCard(
         ownerDid: viewerDid,
         firstOwnerDid: viewerDid,
         receivedFromDid: donorDid,
+        // 初めて受け取った1枚は累計に数える（13.11）。持っているカードは受け取れない。
+        drawnTotal: 1,
       })
       // 同じ瞬間に自分でそのカードを引いていた。未所持の前提が崩れたので取引ごと戻す。
       .onConflictDoNothing()
       .returning({ id: nagiCardInstances.id });
     if (!instance)
       throw new ApiError(409, "already_owned", "You already own this card");
+
+    await clearWant(tx, viewerDid, card);
 
     // 「〜からもらった」を文脈に入れたコメントを付ける（NagiCardCommentWorker）。
     await tx
@@ -470,7 +417,7 @@ export async function takeBoardCard(
       type: "gift",
       actorDid: viewerDid,
       notificationId: taken.notificationId,
-      actionText: def.nameJa,
+      actionText: { ja: def.nameJa, en: def.nameEn },
     });
 
   const [row] = await db
@@ -486,10 +433,52 @@ export async function takeBoardCard(
     .limit(1);
   const receivedFrom = await loadReceivedFrom([taken.donorDid]);
   return {
-    card: cardView(def, row, receivedFrom.get(taken.donorDid)),
+    card: cardView(def, row, receivedFrom.get(taken.donorDid), { self: true }),
     paid: taken.price,
     balance: taken.balance,
   };
+}
+
+/**
+ * ほしい宣言の付け外し（13.12）。持っているカードには付けられない。通知は送らない。
+ * 付けるのと手に入れるのが同時に起きても、所持の確認と宣言の書き込みを同じトランザクションに置く。
+ */
+export async function putCardWant(
+  viewerDid: string,
+  input: unknown,
+): Promise<PutCardWantResult> {
+  const body = input as { card?: unknown; wanted?: unknown } | undefined;
+  if (typeof body?.wanted !== "boolean")
+    throw new ApiError(400, "invalid_request", "wanted must be a boolean");
+  const card = parseCardRef(body.card);
+  boardCardDef(card);
+  const wanted = body.wanted;
+
+  return db.transaction(async (tx) => {
+    if (!wanted) {
+      await clearWant(tx, viewerDid, card);
+      return { wanted: false };
+    }
+    const [owned] = await tx
+      .select({ id: nagiCardInstances.id })
+      .from(nagiCardInstances)
+      .where(
+        and(
+          eq(nagiCardInstances.ownerDid, viewerDid),
+          eq(nagiCardInstances.cardVolume, card.volume),
+          eq(nagiCardInstances.cardNumber, card.id),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (owned)
+      throw new ApiError(409, "already_owned", "You already own this card");
+    await tx
+      .insert(nagiCardWants)
+      .values({ did: viewerDid, cardVolume: card.volume, cardNumber: card.id })
+      .onConflictDoNothing();
+    return { wanted: true };
+  });
 }
 
 /**

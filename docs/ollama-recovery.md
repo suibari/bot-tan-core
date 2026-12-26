@@ -53,3 +53,26 @@ Polkitルールはsuibariユーザーにこの補助サービスのstartだけ�
 監視自体を撤去する場合は `systemctl --user disable --now ollama-recovery.service`。
 ダッシュボードはハートビートの鮮度切れを検知し、正常配置を表示し続けない。
 Jetstreamの切り替え履歴と5分以上古い配送測定値は現在の異常判定から外す。
+
+## ダウン・復帰の通知
+
+本番の biorhythm_server（`apps/biorhythm_server/src/llmOutageAlert.ts`）が、30秒ごとのヘルス判定で
+LLM 機を外から見張り、`OPS_DISCORD_WEBHOOK_URL` へ知らせる。LLM 機が落ちると自分では報告
+できないため、判定は本番機側で行う。`NODE_ENV=production` 以外では送らない
+（開発で試すときは `ALLOW_DEV_OPS_ALERTS=true`）。
+
+ダウンとみなすのは次のどれか。GPU 一部の混在は上の自動回復の担当なので含めない。
+
+- Ollama API（`OLLAMA_BASE_URL/models`）に繋がらない
+- `health:ollama-placement` のハートビートが途絶えた（`ollama-recovery.service` かトンネルの停止。機械が落ちたときもここに出る）
+- モデル配置が GPU 0%（GPU が認識されていない）
+
+| 通知 | 条件 |
+|---|---|
+| ❌ ダウンしています | ダウンが10分続いた。送信に失敗したら次の判定で再送 |
+| ✅ 復帰しました（ダウン n分） | ダウンが1分以上あり、その後アップが1分続いた。落ちた通知の有無は問わない |
+
+毎週月曜 4:30 の自動再起動（約2分ダウン）では、落ちた通知は出ず、復帰の通知だけが毎週届く。
+**月曜の朝に復帰の通知が無ければ、LLM 機か通知経路のどこかが壊れている。**
+
+状態はプロセス内にだけ持つ。biorhythm_server の再起動をまたぐと、ダウンの継続時間は数え直しになる。

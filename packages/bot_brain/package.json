@@ -10,6 +10,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./catalog": {
+      "types": "./dist/api/catalog/index.d.ts",
+      "import": "./dist/api/catalog/index.js",
+      "default": "./dist/api/catalog/index.js"
+    },
     "./ollama-chat": {
       "types": "./dist/ollamaChat.d.ts",
       "import": "./dist/ollamaChat.js",
@@ -20,10 +25,25 @@
       "import": "./dist/ai/aiCallStats.js",
       "default": "./dist/ai/aiCallStats.js"
     },
+    "./image-gen-client": {
+      "types": "./dist/ai/imageGenClient.d.ts",
+      "import": "./dist/ai/imageGenClient.js",
+      "default": "./dist/ai/imageGenClient.js"
+    },
+    "./post-mood": {
+      "types": "./dist/ai/scorePostMood.d.ts",
+      "import": "./dist/ai/scorePostMood.js",
+      "default": "./dist/ai/scorePostMood.js"
+    },
     "./emoji-caption": {
       "types": "./dist/ai/captionEmoji.d.ts",
       "import": "./dist/ai/captionEmoji.js",
       "default": "./dist/ai/captionEmoji.js"
+    },
+    "./emoji-explain": {
+      "types": "./dist/ai/explainEmoji.d.ts",
+      "import": "./dist/ai/explainEmoji.js",
+      "default": "./dist/ai/explainEmoji.js"
     },
     "./predefined-affirmation": {
       "types": "./dist/predefinedAffirmation.d.ts",

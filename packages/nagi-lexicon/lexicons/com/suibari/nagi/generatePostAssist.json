@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "投稿を書いている本人へ、書きかけの具体的な良さを肯定するか、未入力・削除時に発想を促すひとことを生成する。書きかけの本文は生成にだけ使い、保存しない。",
+      "description": "投稿を書いている本人へ、書きかけの具体的な良さを肯定するか、未入力・削除時に発想を促すひとことを生成する。肯定のときは、書きかけに合うカスタム絵文字を自信があれば1件まで添える。書きかけの本文は生成と候補探しにだけ使い、保存しない。",
       "input": {
         "encoding": "application/json",
         "schema": {
@@ -44,7 +44,15 @@
         "schema": {
           "type": "object",
           "required": ["message"],
-          "properties": { "message": { "type": "string", "maxGraphemes": 200 } }
+          "properties": {
+            "message": { "type": "string", "maxGraphemes": 200 },
+            "emojis": {
+              "type": "array",
+              "maxLength": 1,
+              "items": { "type": "ref", "ref": "com.suibari.nagi.suggestEmojis#suggestion" },
+              "description": "書きかけに合うカスタム絵文字の候補（肯定のときだけ、0〜1件）。自信が低い・見つからない・探せなかったときは空。本人がミュートした絵文字と相手の絵文字は含めない。距離・順位は返さない。"
+            }
+          }
         }
       },
       "errors": [

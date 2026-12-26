@@ -4,6 +4,7 @@ import {
   nagiPosts,
   recordNagiReplyToBot,
   isNagiRegistered,
+  loadReplyFreq,
 } from "@bsky-affirmative-bot/database";
 import {
   NAGI,
@@ -21,6 +22,9 @@ import {
 } from "@bsky-affirmative-bot/bot-runtime";
 import { and, eq, isNull } from "drizzle-orm";
 import { isNagiStandardDocument } from "./NagiStandardSite.js";
+import { offerNagiDrawingGiftWithoutReply } from "./nagiDrawing.js";
+import { nagiPostModerationState } from "./nagiModerationState.js";
+import { offerNagiReactionWithoutReply } from "./nagiReactionWithoutReply.js";
 
 /** 本文中に bot への mention facet があるか。 */
 export function mentionsBot(record: any, botDid: string) {
@@ -76,6 +80,45 @@ export function replySourceRecord(collection: string, sourceRecord: any): any {
   return sourceRecord;
 }
 
+/**
+ * AppView が取り込み済みで、モデレーションなどで落とした投稿か。
+ * 未取り込み・判定待ち（pending）は false になる。贈り物はこれを頼らず、
+ * 絵を投稿する直前に描画キューが状態を確かめ直す（nagiDrawing.ts の confirmGiftVisible）。
+ */
+async function isRemovedByModeration(uri: string): Promise<boolean> {
+  return (await nagiPostModerationState(uri)) === "removed";
+}
+
+type ReplyFreqSkippedPost = { uri: string; cid: string; authorDid: string; record: any };
+
+/**
+ * 返信確率で返信ジョブを作らなかった新規投稿の後始末。
+ *
+ * 返信確率が止めるのは文章の返信だけ（#293）。絵文字リアクションと贈り物は返信とは別の機能なので、
+ * 見送った投稿にもここから回す。AppView の取り込みはこのプロセスのキューへ入れられないが、
+ * 判定は URI で決まるので、AppView で外れた投稿はこちらでも必ず外れ、ここで拾われる。
+ * ここはモデレーション判定より先に動くことがあるので、ここで弾けるのは既に落ちた投稿だけ。
+ * 判定待ちの投稿は、贈り物は描画キューが絵を投稿する直前に確かめ直す（#286）。
+ */
+export async function handleReplyFreqSkip(
+  post: ReplyFreqSkippedPost,
+  deps: {
+    isRemoved: (uri: string) => Promise<boolean>;
+    offerReaction: (post: { uri: string; authorDid: string; record: any }) => boolean;
+    offerGift: (post: ReplyFreqSkippedPost) => Promise<boolean>;
+  } = {
+    isRemoved: isRemovedByModeration,
+    offerReaction: offerNagiReactionWithoutReply,
+    offerGift: offerNagiDrawingGiftWithoutReply,
+  },
+): Promise<void> {
+  if (await deps.isRemoved(post.uri)) return;
+  // 絵文字は返信確率によらず常に付ける。ここでは積むだけで、返信ワーカーの tick が
+  // 返信の空き時間に拾う（nagiReactionWithoutReply.ts）。
+  deps.offerReaction({ uri: post.uri, authorDid: post.authorDid, record: post.record });
+  await deps.offerGift(post);
+}
+
 export async function onNagiPost(evt: any) {
   if (!evt.commit?.record) {
     return;
@@ -103,13 +146,21 @@ export async function onNagiPost(evt: any) {
   if (!botDid || record?.$type !== NAGI.post) {
     return;
   }
+  const uri = `at://${did}/${collection}/${evt.commit.rkey}`;
+  // bot 自身の投稿は own-post で止まるので、確率を読む必要はない。
+  const freq = did === botDid ? 100 : await loadReplyFreq(did);
   const decision = decideNagiReplyJob(
     record,
     did,
     botDid,
     did === botDid || (await isNagiRegistered(did)),
+    { sourceUri: uri, freq },
   );
   if (!decision.enqueue) {
+    if (decision.reason === "freq") {
+      console.log(`[INFO][NAGI][${did}] Ignored post, REASON: freq (user_freq: ${freq})`);
+      await handleReplyFreqSkip({ uri, cid: evt.commit.cid, authorDid: did, record });
+    }
     if (decision.reason === "bot-silent")
       console.log(`[INFO][NAGI][${did}] Skipping reply: botSilent flag enabled`);
     if (decision.reason === "third-party-thread")
@@ -117,16 +168,9 @@ export async function onNagiPost(evt: any) {
     return;
   }
 
-  const uri = `at://${did}/${collection}/${evt.commit.rkey}`;
-
   // こちらの Jetstream が遅れて届く間に、AppView のモデレーションが投稿を落として
   // ジョブを消していることがある。そこへ積み直すと、非表示の投稿に返信してしまう。
-  const [indexed] = await db
-    .select({ deletedAt: nagiPosts.deletedAt })
-    .from(nagiPosts)
-    .where(eq(nagiPosts.uri, uri))
-    .limit(1);
-  if (indexed?.deletedAt) {
+  if (await isRemovedByModeration(uri)) {
     console.log(`[INFO][NAGI][${did}] Skipping reply: post already removed`);
     return;
   }

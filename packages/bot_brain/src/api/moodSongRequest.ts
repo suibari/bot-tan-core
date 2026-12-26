@@ -19,9 +19,29 @@ const isTimeoutError = (error: unknown) => {
     ("code" in error && (error as Error & { code?: string }).code === "ERR_CANCELED");
 };
 
+export type MoodSongApiService = "itunes" | "deezer" | "animethemes" | "youtube";
+
+const callCounts = new Map<string, { ok: number; error: number }>();
+
+/** プロセス内で数えた外部通信の回数（評価スクリプト用）。キーは `service operation`。 */
+export function moodSongApiCallCounts(): Record<string, { ok: number; error: number }> {
+  return Object.fromEntries([...callCounts].map(([key, value]) => [key, { ...value }]));
+}
+
+export function resetMoodSongApiCallCounts() {
+  callCounts.clear();
+}
+
+const countCall = (service: MoodSongApiService, operation: string, status: "ok" | "error") => {
+  const key = `${service} ${operation}`;
+  const current = callCounts.get(key) ?? { ok: 0, error: 0 };
+  current[status] += 1;
+  callCounts.set(key, current);
+};
+
 /** 投稿本文・検索語・APIキーを出さず、実際の外部通信だけを計測する。 */
 export async function withMoodSongApiCall<T>(
-  service: "lastfm" | "animethemes" | "youtube",
+  service: MoodSongApiService,
   operation: string,
   call: (signal: AbortSignal) => Promise<T>,
   deps: {
@@ -35,11 +55,13 @@ export async function withMoodSongApiCall<T>(
   const startedAt = now();
   try {
     const result = await call(AbortSignal.timeout(deps.timeoutMs ?? moodSongApiTimeoutMs()));
+    countCall(service, operation, "ok");
     (deps.info ?? console.log)(
       `[INFO][MOOD_SONG_API] service=${service} operation=${operation} status=ok elapsed_ms=${Math.max(0, Math.round(now() - startedAt))}`,
     );
     return result;
   } catch (error) {
+    countCall(service, operation, "error");
     (deps.warn ?? console.warn)(
       `[WARN][MOOD_SONG_API] service=${service} operation=${operation} status=error timeout=${isTimeoutError(error)} elapsed_ms=${Math.max(0, Math.round(now() - startedAt))}`,
     );

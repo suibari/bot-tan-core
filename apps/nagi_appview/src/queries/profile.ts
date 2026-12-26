@@ -1,6 +1,7 @@
 import { getSharedWrappedYear } from "./wrapped.js";
 import {
   db,
+  isActivityAnalysisPaused,
   nagiActorAnalyses,
   nagiActorInterestKeywords,
   nagiActors,
@@ -12,6 +13,7 @@ import {
   nagiPosts,
   nagiProfiles,
   nagiReactions,
+  publishedBusinessCard,
 } from "@bsky-affirmative-bot/database";
 import type {
   ProfileDetail,
@@ -43,6 +45,8 @@ import {
 import { getApprovedNewsViews, type NewsLang } from "./positiveNews.js";
 import { emojiColumns, emojiView } from "../services/emoji.js";
 import { isBirthdayToday } from "../services/ageAssurance.js";
+import { getActiveApps } from "../services/profileApps.js";
+import { inactiveAccountStatus } from "./postVisibility.js";
 
 export function profileInterestKeywords(
   rows: readonly { keyword: string }[],
@@ -66,6 +70,8 @@ export async function getActorProfile(
     [ageAssurance],
     zenkatsuChief,
     sharedWrappedYear,
+    apps,
+    activityAnalysisPaused,
   ] = await Promise.all([
     db.select().from(nagiActors).where(eq(nagiActors.did, did)),
     db.select().from(nagiProfiles).where(eq(nagiProfiles.did, did)),
@@ -89,7 +95,8 @@ export async function getActorProfile(
         updatedAt: nagiActorAnalyses.updatedAt,
       })
       .from(nagiActorAnalyses)
-      .where(eq(nagiActorAnalyses.did, did)),
+      // 非表示にした名刺・名刺を止めている人の名刺は、ひとことも含めて出さない（#406）。
+      .where(and(eq(nagiActorAnalyses.did, did), publishedBusinessCard())),
     db
       .select({ keyword: nagiActorInterestKeywords.keyword })
       .from(nagiActorInterestKeywords)
@@ -102,9 +109,23 @@ export async function getActorProfile(
     // 「今日のナギカツ部長」。
     isZenkatsuChief(did, now),
     getSharedWrappedYear(did),
+    getActiveApps(did, now),
+    isActivityAnalysisPaused(did),
   ]);
   if (!actor && !profile && !stats?.postCount)
     throw new ApiError(404, "not_found", "Actor not found");
+  // 停止・凍結中（#330）は 404 にせず、「停止中のアカウント」と出せる最小限だけ返す。
+  // 表示名・自己紹介・アバター・分析・称号などは返さない。
+  const accountStatus =
+    did === config.botDid ? undefined : inactiveAccountStatus(actor);
+  if (accountStatus)
+    return {
+      did,
+      handle: actor?.handle ?? did,
+      accountStatus,
+      isBot: false,
+      postCount: 0,
+    };
   const firstPostAt = stats?.firstPostAt
     ? new Date(stats.firstPostAt).toISOString()
     : undefined;
@@ -141,9 +162,12 @@ export async function getActorProfile(
     comment,
     tagline,
     tags,
-    interestKeywords: profileInterestKeywords(interestKeywords),
+    // 関心タグとふりかえりはアクティビティ解析の一部（#407）。止めているあいだは出さない
+    // （行は残すので、再開するとまた出る）。名刺のタグ（tags）は名刺の設定で決める（#406、上の publishedBusinessCard）。
+    interestKeywords: activityAnalysisPaused ? [] : profileInterestKeywords(interestKeywords),
     cardUpdatedAt: analysis?.updatedAt?.toISOString(),
-    ...(sharedWrappedYear !== undefined ? { sharedWrappedYear } : {}),
+    ...(sharedWrappedYear !== undefined && !activityAnalysisPaused ? { sharedWrappedYear } : {}),
+    ...(apps.length ? { apps } : {}),
   };
 }
 export async function getReactedFeed(opts: {

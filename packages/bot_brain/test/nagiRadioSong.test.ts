@@ -1,87 +1,92 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getLastFmTrackInfo, lastFmAlbumImage, lastFmSongUrl } from "../src/api/lastfm/index.js";
+import { spotifySearchUrl } from "@bsky-affirmative-bot/shared-configs";
 import { recentArtistSets, resolveLinkedMoodSong, resolveNagiRadioSong, resolveNagiRadioSongLink } from "../src/ai/linkedMoodSong.js";
-import { discoverLastFmMoodSongCandidates, type RankedLastFmTrack } from "../src/ai/lastFmMoodSong.js";
+import { discoverMoodSongCandidates, type RankedSongCandidate } from "../src/ai/moodSong.js";
 import { songIdentityKey } from "../src/ai/songIdentity.js";
 import { selectNagiRadioCandidate } from "../src/ai/nagiRadioCandidate.js";
+import type { SongCard } from "../src/api/catalog/index.js";
 
-const songUrl = "https://www.last.fm/music/Artist/_/Song";
-const thumbnailUrl = "https://lastfm-img.freetls.fastly.net/i/u/300x300/album.png";
-const info = { title: "Song", artist: "Artist", lastFmUrl: songUrl, thumbnailUrl, listeners: 10, summary: "", topTags: [] };
-const candidate: RankedLastFmTrack = { title: "Song", artist: "Artist", lastFmUrl: songUrl, rank: 1, tags: [], weight: 1, info };
+const thumbnailUrl = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/cover.jpg/600x600bb.jpg";
+const songUrl = spotifySearchUrl("Artist", "Song");
+// ランキングや検索の結果はジャケットを持っているので、追加の通信なしにカードになる。
+const candidate: RankedSongCandidate = { title: "Song", artist: "Artist", rank: 1, tags: [], weight: 1, imageUrl: thumbnailUrl };
 const scope = { purpose: "dj", subjectDid: "did:plc:alice" } as const;
-const pool = (allowed: RankedLastFmTrack[]) => ({ allowed, screenedOutCount: 0, contextualPostText: "Hello", tags: [] });
-
-test("曲詳細から曲URLと最大サイズの実ジャケットを取得する", async () => {
-  const actual = await getLastFmTrackInfo("Song", "Artist", {
-    apiKey: "test", fetchImpl: async () => new Response(JSON.stringify({ track: {
-      name: "Song", artist: { name: "Artist" }, url: songUrl, listeners: "10",
-      album: { image: [{ size: "small", "#text": thumbnailUrl.replace("300x300", "34s") },
-        { size: "extralarge", "#text": thumbnailUrl }] },
-    } })),
-  });
-  assert.deepEqual(actual, info);
+const pool = (allowed: RankedSongCandidate[]) => ({ allowed, screenedOutCount: 0, contextualPostText: "Hello", tags: [] });
+const card = (title: string, artist = "Artist"): SongCard => ({
+  title, artist, songUrl: spotifySearchUrl(artist, title), thumbnailUrl,
 });
 
-test("空・ダミー・別ホストの画像と曲でないURLは使わない", () => {
-  for (const value of ["", "https://evil.test/image.png", "https://lastfm-img.freetls.fastly.net/i/u/300x300/2a96cbd8b46e442fc41c2b86b821562f.png"]) {
-    assert.equal(lastFmAlbumImage([{ size: "extralarge", "#text": value }]), undefined);
-  }
-  for (const value of ["javascript:alert(1)", "https://last.fm.evil.test/music/A/_/B", "https://www.last.fm/music/Artist"])
-    assert.equal(lastFmSongUrl(value), undefined);
-  assert.equal(lastFmSongUrl(songUrl.replace("https:", "http:")), songUrl);
-});
-
-test("曲リンクだけで候補を選べ、既取得の曲詳細を再取得しない", async () => {
+test("ジャケットを持つ候補はそのままカードにし、曲カードの検索をしない", async () => {
   const song = await resolveNagiRadioSong("Hello", "English", scope, {
     getRecentSelections: async () => [], discover: async () => pool([candidate]),
-    trackInfo: async () => { throw new Error("must reuse info"); },
+    songCard: async () => { throw new Error("must use the candidate's artwork"); },
   });
-  assert.deepEqual(song, { title: "Song", artist: "Artist", songKey: songIdentityKey(candidate), songUrl, thumbnailUrl, url: songUrl, lastFmUrl: songUrl, comment: "" });
+  assert.deepEqual(song, { title: "Song", artist: "Artist", songKey: songIdentityKey(candidate), songUrl, thumbnailUrl, url: songUrl, comment: "" });
   assert.equal(song?.videoId, undefined);
   assert.equal((await selectNagiRadioCandidate(async () => song, async () => null, 1))?.song, song);
 });
 
-test("サムネイルなしの曲を飛ばし、正規化後の曲キーも重複判定する", async () => {
+test("ジャケットの無い候補は iTunes / Deezer で探し、見つからなければ飛ばす。正規化後の曲キーも重複判定する", async () => {
+  const looked: string[] = [];
   const song = await resolveNagiRadioSong("Hello", "English", scope, {
     getRecentSelections: async () => [], excludeSongKeys: new Set([songIdentityKey(candidate)]),
     discover: async (_input, _language, options) => {
       assert.ok(options?.excludedSongKeys?.has(songIdentityKey(candidate)));
       return pool([
-        { ...candidate, title: "Alias" },
-        { ...candidate, title: "No cover", info: { ...info, title: "No cover", thumbnailUrl: undefined } },
-        { ...candidate, title: "Other", info: { ...info, title: "Other", lastFmUrl: songUrl + "Other" } },
+        { ...candidate, title: "Alias", imageUrl: undefined },
+        { ...candidate, title: "No cover", imageUrl: undefined },
+        { ...candidate, title: "Other", imageUrl: undefined },
       ]);
     },
+    songCard: async (title, _artist, options) => {
+      looked.push(title);
+      assert.equal(options?.language, "English");
+      // 表記ゆれで、既に流した曲（Song）に解決された候補は使わない。
+      if (title === "Alias") return card("Song");
+      if (title === "No cover") return null;
+      return card("Other");
+    },
   });
+  assert.deepEqual(looked, ["Alias", "No cover", "Other"]);
   assert.equal(song?.title, "Other");
+  assert.equal(song?.songUrl, spotifySearchUrl("Artist", "Other"));
 });
 
-test("画像やLast.fm曲ページがなければ推測リンクを作らない", async () => {
-  assert.equal(await resolveNagiRadioSongLink("Song", "Artist", async () => ({ ...info, thumbnailUrl: undefined })), null);
-  assert.equal(await resolveNagiRadioSongLink("Song", "Artist", async () => ({ ...info, lastFmUrl: undefined })), null);
+test("手動指定の曲もジャケットが無ければ推測リンクを作らない", async () => {
+  assert.equal(await resolveNagiRadioSongLink("Song", "Artist", async () => null), null);
+  const linked = await resolveNagiRadioSongLink("Song", "Artist", async () => card("Song"));
+  assert.equal(linked?.songUrl, songUrl);
+  assert.equal(linked?.thumbnailUrl, thumbnailUrl);
+});
+
+test("ラジオの候補はSpotify検索のリンクとカタログのジャケットがそろったものだけ通す", async () => {
+  const song = { title: "Song", artist: "Artist", songKey: "song:artist" };
+  const accept = async (value: object) => (await selectNagiRadioCandidate(async () => ({ ...song, ...value }), async () => null, 1))?.song;
+  assert.ok(await accept({ songUrl, thumbnailUrl }));
+  assert.equal(await accept({ songUrl: "https://www.last.fm/music/Artist/_/Song", thumbnailUrl }), undefined);
+  assert.equal(await accept({ songUrl, thumbnailUrl: "https://evil.test/cover.jpg" }), undefined);
+  assert.equal(await accept({ songUrl }), undefined);
 });
 
 test("実際の候補探索からラジオ曲リンクまでYouTube検索を一度も呼ばない", async () => {
-  let youtubeCalls = 0;
   const song = await resolveNagiRadioSong("晴れた朝", "English", scope, {
     getRecentSelections: async () => [],
-    discover: (input, language, options) => discoverLastFmMoodSongCandidates(input, language, {
+    discover: (input, language, options) => discoverMoodSongCandidates(input, language, {
       ...options,
+      catalogAvailable: () => true,
       analyze: async () => ({ request: { anime: null, artist: null, topic: null },
         history: { anime: null, artist: null, topic: null }, tags: ["happy"] }),
-      topTracks: async () => [candidate], trackInfo: async () => info,
-      screen: async () => ({ allowedIndices: [0], additionalCandidates: [] }),
-      searchYoutube: async () => { youtubeCalls++; throw new Error("YouTube quota exceeded"); },
+      genreChart: async () => [candidate],
+      knownSongs: async () => [],
+      screen: async () => ({ allowedIndices: [0] }),
     }),
   });
   assert.equal(song?.songUrl, songUrl);
-  assert.equal(youtubeCalls, 0);
+  assert.equal(song?.thumbnailUrl, thumbnailUrl);
 });
 
-
-test("Bluesky DJ用はLast.fmリンクに紹介文を添え、動画検索は不要", async () => {
+test("Bluesky DJ用はSpotify検索リンクに紹介文を添え、動画検索は不要", async () => {
   const song = await resolveLinkedMoodSong("Hello", "English", scope, {
     getRecentSelections: async () => [], discover: async () => pool([candidate]),
     comment: async (_post, _language, picked) => `Listen to ${picked.title}!`,

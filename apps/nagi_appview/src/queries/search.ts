@@ -33,6 +33,7 @@ import {
   type SearchMode,
 } from "./hybridSearch.js";
 import { loadMutes, muteVisibility, operatorVisibility } from "./mutes.js";
+import { activeAuthorVisibility } from "./postVisibility.js";
 
 const encodeCursor = (offset: number) =>
   Buffer.from(String(offset)).toString("base64url");
@@ -121,6 +122,8 @@ export async function searchPostsByText(opts: {
     // ミュート。条件の組み立ては getTimeline と共通（規則がズレないよう mutes.ts に集約）。
     ...muteVisibility(mutes, { actors: true, tags: true }),
     operatorVisibility(),
+    // 停止・凍結中のアカウントの投稿（#330）。
+    activeAuthorVisibility(),
     // こっそりはスレッドルートが所有。未解決の返信は非共有側へ倒す。
     searchPostVisibility(opts.viewerDid),
   ];

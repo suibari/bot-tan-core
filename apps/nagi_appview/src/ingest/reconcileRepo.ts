@@ -6,6 +6,7 @@ import {
   nagiRadioShares,
   nagiOmikujiDraws,
   nagiChannels,
+  nagiEmojiComments,
   nagiEmojis,
   nagiNews,
   nagiPosts,
@@ -103,10 +104,13 @@ const USER_COLLECTIONS = [
   // ゼンカツの提出。クライアントは createRecord 直後に ensureRecord を呼び、
   // Jetstream の到着を待たずに記録へ反映させる。
   NAGI.zenkatsu,
+  // えもじずかんのコメント。クライアントは createRecord 直後に ensureRecord を呼ぶ。
+  NAGI.emojiExplanationComment,
 ] as const;
 
 // 日記は PDS に置かない（AppView にだけある）ので、照合の対象にしない。
-const BOT_COLLECTIONS = [...USER_COLLECTIONS, NAGI.news] as const;
+// 絵文字の解説は botたんのリポジトリのものだけを取り込む（#385）。
+const BOT_COLLECTIONS = [...USER_COLLECTIONS, NAGI.news, NAGI.emojiExplanation] as const;
 
 export const isReconcilableCollection = (
   did: string,
@@ -242,6 +246,15 @@ async function localRecords(
       rows.map((row) => [row.uri, { cid: row.cid, active: true }]),
     );
   }
+  if (collection === NAGI.emojiExplanationComment) {
+    const rows = await db
+      .select({ uri: nagiEmojiComments.uri, cid: nagiEmojiComments.cid })
+      .from(nagiEmojiComments)
+      .where(eq(nagiEmojiComments.did, did));
+    return new Map(
+      rows.map((row) => [row.uri, { cid: row.cid, active: true }]),
+    );
+  }
   if (collection === NAGI.channel) {
     const rows = await db
       .select({
@@ -276,6 +289,18 @@ async function localRecords(
         row.uri,
         { cid: row.cid, active: isNormalizedBluemojiFormats(row.formats) },
       ]),
+    );
+  }
+  if (collection === NAGI.emojiExplanation) {
+    // 取り込んで出典として覚えているレコード。PDS から消えていれば照合で削除として流し、外す。
+    const rows = await db
+      .select({ uri: nagiEmojis.explanationRecordUri, cid: nagiEmojis.explanationRecordCid })
+      .from(nagiEmojis)
+      .where(like(nagiEmojis.explanationRecordUri, `at://${did}/${collection}/%`));
+    return new Map(
+      rows
+        .filter((row): row is { uri: string; cid: string } => row.uri !== null && row.cid !== null)
+        .map((row) => [row.uri, { cid: row.cid, active: true }]),
     );
   }
   if (collection === NAGI.news) {
@@ -458,6 +483,7 @@ async function removeUnregisteredRepo(
   did: string,
   onlyCollection: string | undefined,
   startedAt: number,
+  signal: AbortSignal | undefined,
 ): Promise<ReconcileStats> {
   const stats: ReconcileStats = {
     created: 0,
@@ -471,12 +497,14 @@ async function removeUnregisteredRepo(
     ? USER_COLLECTIONS.filter((collection) => collection === onlyCollection)
     : USER_COLLECTIONS;
   for (const collection of collections) {
+    signal?.throwIfAborted();
     const local = await localRecords(did, collection);
     for (const [uri, localRecord] of local) {
       if (localRecord.tombstoned) {
         stats.unchanged++;
         continue;
       }
+      signal?.throwIfAborted();
       await withDidLock(did, () =>
         applyMutation(eventFor(did, collection, "delete", { uri })),
       );
@@ -492,13 +520,19 @@ async function removeUnregisteredRepo(
   return stats;
 }
 
+/**
+ * `signal` は停止時の中断用。レコード1件の反映（applyMutation）の切れ目でだけ確かめるので、
+ * 中断しても行が半端に書かれることはない。残りは次の巡回が拾う。
+ */
 export async function reconcileRepo(
   did: string,
   onlyCollection?: string,
+  options: { signal?: AbortSignal } = {},
 ): Promise<ReconcileStats> {
+  const { signal } = options;
   const startedAt = Date.now();
   if (did !== config.botDid && !(await isNagiRegistered(did)))
-    return removeUnregisteredRepo(did, onlyCollection, startedAt);
+    return removeUnregisteredRepo(did, onlyCollection, startedAt, signal);
   const pds = await resolvePdsUrl(did);
   const allowed = did === config.botDid ? BOT_COLLECTIONS : USER_COLLECTIONS;
   const collections = onlyCollection
@@ -519,6 +553,7 @@ export async function reconcileRepo(
   };
 
   for (const collection of collections) {
+    signal?.throwIfAborted();
     let remote: RepoRecord[];
     let local: Awaited<ReturnType<typeof localRecords>>;
     try {
@@ -548,6 +583,7 @@ export async function reconcileRepo(
         stats.unchanged++;
         continue;
       }
+      signal?.throwIfAborted();
       const result = await applyCurrentRecord(pds, did, collection, uri);
       if (result === "deleted") stats.deleted++;
       else stats.updated++;
@@ -559,6 +595,7 @@ export async function reconcileRepo(
         stats.invalid++;
         // PDSに規格外レコードが残る限り、未投影のものを毎回 delete 扱いしない。
         if (localRecord) {
+          signal?.throwIfAborted();
           const result = await applyCurrentRecord(
             pds,
             did,
@@ -574,6 +611,7 @@ export async function reconcileRepo(
         stats.unchanged++;
         continue;
       }
+      signal?.throwIfAborted();
       const result = await applyCurrentRecord(pds, did, collection, record.uri);
       if (result === "deleted") stats.deleted++;
       else if (local.has(record.uri)) stats.updated++;

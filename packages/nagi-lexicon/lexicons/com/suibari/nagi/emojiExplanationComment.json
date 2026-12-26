@@ -1,0 +1,35 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.emojiExplanationComment",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "description": "えもじずかんのコメント。書いた人の repo に置く。解説の版ではなく絵文字そのものに付ける（解説が作り直されてもコメントは残る）。AppView は Nagi の利用登録がある人のものだけを取り込み、自動判定で問題なしとされ、その絵文字に今公開している解説があるときだけ表示する。Nagi で表示しなくても、書いた人の repo には残る。",
+      "record": {
+        "type": "object",
+        "required": ["subject", "text", "createdAt"],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "コメントする絵文字の URI（blue.moji.collection.item）。画像を差し替えても同じ絵文字として残すため、cid は持たない。"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 1500,
+            "maxGraphemes": 150,
+            "description": "本文。プレーンテキスト（facet・メンション・リンクカードは無い）。上限は言語を問わず150書記素で、NFC に正規化して前後の空白を落としてから数える（nagi-lexicon の countEmojiCommentGraphemes と同じ数え方）。空白だけ・上限を超えたものは AppView が表示しない。"
+          },
+          "langs": {
+            "type": "array",
+            "maxLength": 3,
+            "items": { "type": "string", "format": "language" },
+            "description": "本文の言語。翻訳の原文言語に使う。上限の判定には使わない。"
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

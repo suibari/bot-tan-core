@@ -9,7 +9,13 @@ import {
 import { NAGI_INGEST_COLLECTIONS } from "@bsky-affirmative-bot/nagi-lexicon";
 import { eq } from "drizzle-orm";
 import { config } from "../config.js";
+import {
+  createAccountEventFilter,
+  isAccountEvent,
+  syncAccountStatus,
+} from "./accountStatus.js";
 import { botWriteWatch } from "./botWriteWatch.js";
+import { JetstreamStallPolicy } from "./jetstreamStall.js";
 import { withDidLock } from "./didLock.js";
 import { processEvent } from "./processEvent.js";
 import { prioritizeReconcile, setIngestDegraded } from "./reconcileWorker.js";
@@ -29,17 +35,27 @@ const STALL_CHECK_MS = 30_000;
 export async function startJetstream() {
   const endpoints = config.jetstreamUrls;
   const queue = new SerialRetryQueue<any>(
-    (evt) =>
-      withDidLock(String(evt.did ?? ""), async () => {
+    async (evt) => {
+      // アカウントの削除・停止・凍結（#330）。削除は deleteAccountData が同じ DID の鍵を
+      // 取り直すので、ここでは withDidLock で包まない。状態を確かめられなかったときは
+      // 投げずに進め（定期の確認が拾う）、DB の失敗だけを再試行に回す。
+      if (isAccountEvent(evt)) {
+        await syncAccountStatus(String(evt.did ?? ""));
+        await processEvent(evt);
+        return;
+      }
+      return withDidLock(String(evt.did ?? ""), async () => {
         // 取り込めたイベントの持ち主だけ優先巡回に回す。購読している site.standard.document は
         // ネットワーク全体から届くので、無条件に回すと Nagi と無関係なブログの持ち主まで
         // 15分おきに全コレクション照合することになり（2026-10-01 は1日で約1,400 DID）、
         // 本当に急ぐ DID の順番が回ってこなくなる。
         if (await processEvent(evt)) prioritizeReconcile(String(evt.did ?? ""));
-      }),
+      });
+    },
     ({ item: evt, error, attempt, delayMs }) => {
       console.error("[ERROR][jetstream] Event processing failed; retrying", {
         did: evt?.did,
+        kind: evt?.kind,
         collection: evt?.commit?.collection,
         rkey: evt?.commit?.rkey,
         attempt,
@@ -48,6 +64,18 @@ export async function startJetstream() {
       });
     },
   );
+
+  const accountEventFilter = createAccountEventFilter();
+  const enqueueAccount = (evt: any) => {
+    // #account はネットワーク全体から届くので、Nagi の利用者のものだけを列に入れる。
+    accountEventFilter(evt?.did)
+      .then((relevant) => {
+        if (relevant) queue.enqueue(evt);
+      })
+      .catch((error) =>
+        console.error("[ERROR][jetstream] Failed to filter account event", error),
+      );
+  };
 
   const enqueue = (evt: any) => {
     // 到着の記録は処理待ちの列に入る前に取る。測りたいのは上流の遅れで、こちらの列の長さではない。
@@ -70,7 +98,11 @@ export async function startJetstream() {
 
   const reportConnected = () => {
     // 遅延中に ok を書くと、直前の失敗報告を上書きして監視上は正常に戻ってしまう。
-    if (!connected || stalled) return;
+    // ただし botたんの分だけが届かない（他の利用者は届いている）ときは、接続も処理も
+    // 動いているので ok を書き続け、遅延は detail の stallScope で知らせる。監視側は
+    // これを indexer の障害ではなく上流（Jetstream）の不調として表示する（#398）。
+    if (!connected) return;
+    if (stalled && botWriteWatch.stallScope() !== "bot-only") return;
     reportHeartbeat("jetstream-appview", {
       endpoint: endpoint(),
       rotations,
@@ -151,13 +183,50 @@ export async function startJetstream() {
   };
 
   /**
+   * 警告ログに載せる、全体の受信状況。botたんの分だけが止まっているのか、全部止まって
+   * いるのかをログだけで切り分けるため（#398）。lastEventAt・streamTimeAt は commit・
+   * #identity・#account のすべてで進む（#402）。
+   */
+  const receiveStatus = () => {
+    const snapshot = botWriteWatch.snapshot();
+    const lastEventMs = snapshot.lastEventAt ? Date.parse(snapshot.lastEventAt) : Number.NaN;
+    const cursor = stream?.cursor;
+    return {
+      ...snapshot,
+      cursor,
+      // カーソルは unix マイクロ秒。どこまで読んだかを時刻で見られるようにする。
+      ...(typeof cursor === "number" ? { cursorAt: new Date(cursor / 1_000).toISOString() } : {}),
+      ...(Number.isFinite(lastEventMs) ? { sinceLastEventMs: Date.now() - lastEventMs } : {}),
+    };
+  };
+
+  const stallPolicy = new JetstreamStallPolicy({
+    watch: botWriteWatch,
+    endpointCount: endpoints.length,
+  });
+
+  const reportStalled = (waitedMs: number) => {
+    const waitedMinutes = Math.round(waitedMs / 60_000);
+    reportHealthFailure(
+      "jetstream-appview",
+      new Error(
+        `接続中だが botたんの書き込みが${waitedMinutes}分届いていない (${endpoint()})`,
+      ),
+    ).catch(() => {});
+  };
+
+  /**
    * 接続は生きているのに、botたんの書き込みが期限を過ぎても届かない状態を拾う。
    * 2026-10-01 は jetstream2.us-east が約52分遅れて配り続け、接続が切れないので
    * 切り替えも degraded も一度も起きなかった。
+   *
+   * いつ切り替えるかは JetstreamStallPolicy が決める。届かないまま全候補を一巡したら
+   * 間隔を伸ばすので、警告ログは点検のたびではなく切り替えたときだけ出す。
    */
   const checkStall = () => {
     if (stopping || !connected) return;
-    if (!botWriteWatch.isLagging()) {
+    const decision = stallPolicy.check();
+    if (decision.kind === "ok") {
       if (stalled) {
         stalled = false;
         console.log("[INFO][jetstream] Bot writes are arriving again", {
@@ -170,28 +239,38 @@ export async function startJetstream() {
       return;
     }
     // 切り替え直後は延ばした期限まで新しい接続先の追いつきを待つ。
-    const overdue = botWriteWatch.overdue();
-    if (!overdue.length) return;
+    if (decision.kind === "waiting") return;
+    const wasStalled = stalled;
     stalled = true;
-    const waitedMinutes = Math.round(overdue[0].waitedMs / 60_000);
-    console.warn("[WARN][jetstream] Connected but bot writes are not arriving", {
-      endpoint: endpoint(),
-      overdue: overdue.length,
-      oldest: overdue[0],
-    });
-    reportHealthFailure(
-      "jetstream-appview",
-      new Error(
-        `接続中だが botたんの書き込みが${waitedMinutes}分届いていない (${endpoint()})`,
-      ),
-    ).catch(() => {});
+    if (botWriteWatch.stallScope() === "bot-only") reportConnected();
+    else reportStalled(decision.overdue[0].waitedMs);
     // 届くまでは PDS 直読みの短周期巡回で埋める。表示に効く bot の書き込みは
     // 取り込み依頼で反映済みなので、ここで拾うのはユーザー側の取りこぼし。
     setIngestDegraded(true);
-    const abandoned = botWriteWatch.markStalled();
-    if (abandoned.length)
+    if (decision.kind === "hold") {
+      // 間隔を伸ばしている最中に、いったん解けた遅延がまた始まった。切り替えは見送るが、
+      // 遅延に入ったことだけはログに残す。
+      if (!wasStalled)
+        console.warn("[WARN][jetstream] Connected but bot writes are not arriving; holding rotation", {
+          endpoint: endpoint(),
+          overdue: decision.overdue.length,
+          oldest: decision.overdue[0],
+          nextRotationAt: new Date(decision.nextActionAt).toISOString(),
+          ...receiveStatus(),
+        });
+      return;
+    }
+    console.warn("[WARN][jetstream] Connected but bot writes are not arriving", {
+      endpoint: endpoint(),
+      overdue: decision.overdue.length,
+      oldest: decision.overdue[0],
+      switchesWithoutArrival: decision.switchesWithoutArrival,
+      nextRotationAfterMs: decision.nextIntervalMs,
+      ...receiveStatus(),
+    });
+    if (decision.abandoned.length)
       console.warn("[WARN][jetstream] Gave up waiting for bot writes", {
-        uris: abandoned,
+        uris: decision.abandoned,
       });
     if (endpoints.length > 1) switchEndpoint("lagging");
   };
@@ -222,6 +301,18 @@ export async function startJetstream() {
       started.onUpdate(collection, enqueue);
       started.onDelete(collection, enqueue);
     }
+    // #identity / #account は wantedCollections に関係なくネットワーク全体の分が届く。
+    // Nagi の利用者が誰も書いていない時間帯でも、これでイベント時刻が進んでいるかを
+    // 確かめられる（#402）。#identity は取り込まないので、時刻を測るためだけに受ける。
+    started.on("account", (evt) => {
+      if (started !== stream) return;
+      botWriteWatch.observe(evt);
+      enqueueAccount(evt);
+    });
+    started.on("identity", (evt) => {
+      if (started !== stream) return;
+      botWriteWatch.observe(evt);
+    });
     started.on("open", () => {
       // ローテーション後に旧接続の open が遅れて届いても、現行接続の状態を壊さない。
       if (started !== stream) return;
@@ -272,7 +363,9 @@ export async function startJetstream() {
       clearInterval(stallTimer);
       clearTimers();
       stream?.close();
-      await queue.close();
+      // カーソルは処理し終えたイベントでしか進まない（loadCursor）。未処理の分は捨てても
+      // 次の起動で読み直すので、バックログの消化を停止の中で待たない。
+      await queue.close({ discardPending: true });
     },
     get queued() {
       return queue.size;

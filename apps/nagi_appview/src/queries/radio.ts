@@ -1,6 +1,7 @@
 import { db, nagiRadioReadStates, nagiRadioTracks } from "@bsky-affirmative-bot/database";
 import { currentRadioSlotKey } from "@bsky-affirmative-bot/nagi-lexicon";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { spotifySearchUrl } from "@bsky-affirmative-bot/shared-configs";
 import { ApiError } from "../middleware/errors.js";
 
 type RadioRow = typeof nagiRadioTracks.$inferSelect;
@@ -8,10 +9,7 @@ const SLOT_KEY = /^\d{4}-\d{2}-\d{2}-(?:08|14|20)$/;
 
 const LAST_FM_SONG = /^https:\/\/www\.last\.fm\/music\/[^/]+\/_\/[^/]+\/?$/;
 
-/** Odesli も Spotify API も使えないので、曲ページの代わりに検索結果へ飛ばす。 */
-export function spotifySearchUrl(artist: string, title: string) {
-  return `https://open.spotify.com/search/${encodeURIComponent(`${artist} ${title}`)}`;
-}
+export { spotifySearchUrl };
 
 export function toRadioTrack(row: RadioRow) {
   const storedUrl = row.songUrl || (row.videoId ? `https://www.youtube.com/watch?v=${row.videoId}` : null);
@@ -19,7 +17,8 @@ export function toRadioTrack(row: RadioRow) {
   const comment = row.commentJa || row.commentEn;
   if (!row.title || !row.artist || !comment || !storedUrl || !thumbnailUrl || !row.publishedAt)
     return null;
-  // DB には出典として Last.fm を残し、配信時だけ再生できる先へ差し替える。
+  // 2026-12 までの行は Last.fm の曲ページを持っている。配信時だけ再生できる先へ差し替える。
+  // それ以降の行は Spotify 検索の URL をそのまま保存している（#262）。
   const songUrl = LAST_FM_SONG.test(storedUrl) ? spotifySearchUrl(row.artist, row.title) : storedUrl;
   return {
     slotKey: row.slotKey,

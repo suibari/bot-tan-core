@@ -3,9 +3,12 @@
  * discord.js に触れないのでそのままテストできる。
  */
 
-/** AppView が送ってくる、ボタンの対象。embed のフッターに書いて押下時に読み戻す。 */
+/**
+ * AppView が送ってくる、ボタンの対象。embed のフッターに書いて押下時に読み戻す。
+ * emoji_comment はえもじずかんのコメント（bot-tan-core #386）。u はコメントの URI。
+ */
 export type ReportSubject = {
-  t: 'post' | 'reaction' | 'emoji';
+  t: 'post' | 'reaction' | 'emoji' | 'emoji_comment';
   u: string;
   r?: string;
   a?: string[];
@@ -14,7 +17,7 @@ export type ReportSubject = {
 export type ReportButtonAction = 'blur' | 'hide' | 'exclude';
 
 export type OperatorTarget = {
-  targetType: 'post' | 'reaction' | 'emoji' | 'emoji_author';
+  targetType: 'post' | 'reaction' | 'emoji' | 'emoji_author' | 'emoji_comment';
   targetKey: string;
   action: ReportButtonAction;
 };
@@ -39,7 +42,8 @@ export function parseReportSubject(footer: string | null | undefined): ReportSub
 
 export function normalizeReportSubject(value: unknown): ReportSubject | null {
   const v = value as Partial<ReportSubject> | null;
-  if (!v || (v.t !== 'post' && v.t !== 'reaction' && v.t !== 'emoji')) return null;
+  if (!v || (v.t !== 'post' && v.t !== 'reaction' && v.t !== 'emoji' && v.t !== 'emoji_comment'))
+    return null;
   if (typeof v.u !== 'string' || !AT_URI.test(v.u)) return null;
   if (v.t === 'reaction' && (typeof v.r !== 'string' || !DID.test(v.r))) return null;
   const authors = Array.isArray(v.a) ? v.a.filter((did) => typeof did === 'string' && DID.test(did)) : [];
@@ -89,8 +93,16 @@ export function reportTarget(
   if (subject.t === 'post') return { targetType: 'post', targetKey: subject.u, action };
   if (action !== 'hide') return null;
   if (subject.t === 'reaction') return { targetType: 'reaction', targetKey: `${subject.r} ${subject.u}`, action };
+  if (subject.t === 'emoji_comment') return { targetType: 'emoji_comment', targetKey: subject.u, action };
   return { targetType: 'emoji', targetKey: subject.u, action };
 }
+
+/** 投稿以外の対象に付ける全体非表示のボタン。 */
+const HIDE_LABEL: Record<Exclude<ReportSubject['t'], 'post'>, string> = {
+  reaction: 'リアクションを全体非表示',
+  emoji: '絵文字を全体非表示',
+  emoji_comment: 'コメントを全体非表示',
+};
 
 export type ButtonSpec = { customId: string; label: string; style: 'danger' | 'secondary' };
 
@@ -107,7 +119,7 @@ export function reportButtons(subject: ReportSubject): ButtonSpec[] {
       : [
           {
             customId: reportCustomId('hide'),
-            label: subject.t === 'reaction' ? 'リアクションを全体非表示' : '絵文字を全体非表示',
+            label: HIDE_LABEL[subject.t],
             style: 'danger',
           },
         ];

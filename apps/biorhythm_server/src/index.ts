@@ -20,6 +20,7 @@ import { startBotMemoryImpressionWorker } from "./botMemoryImpressions.js";
 import { startBotMemoryPronunciationWorker } from "./botMemoryPronunciations.js";
 import { startBotMemoryResearchWorker } from "./botMemoryResearchWorker.js";
 import { startBotMemoryDigestWorker } from "./botMemoryDigestWorker.js";
+import { startMoodSpriteWorker } from "./moodSpriteWorker.js";
 import {
   readBotMemoryInternalServerConfig,
   startBotMemoryInternalServer,
@@ -202,6 +203,8 @@ server.listen(Number(PORT), HOST, async () => {
     startBotMemoryResearchWorker();
     // 短期記憶。前日ぶんを1日1回まとめ、検索とは独立に常時プロンプトへ載せる。
     startBotMemoryDigestWorker();
+    // Nagi の「いまのbotたん」のドット絵。MOOD_SPRITE_ENABLED=true のときだけ動く。
+    startMoodSpriteWorker();
 
     await manager.init();
     const { scheduleWeatherSync } = await import("./weatherSync.js");

@@ -1,3 +1,4 @@
+import { isPainfulMaterial } from "@bsky-affirmative-bot/bot-brain";
 import {
   getRecentlyUsedBotMemoryDocumentIds,
   searchBotMemory,
@@ -50,8 +51,14 @@ export function selectBotMemoryTopics(
   now = new Date(),
 ) {
   const used = new Set(usedDocumentIds);
-  const unique = [...new Map(rows.map((row) => [row.id, row])).values()]
+  const unused = [...new Map(rows.map((row) => [row.id, row])).values()]
     .filter((row) => !used.has(row.id));
+  // 未読返信と同じ話が、記憶に保存されたあとここへ戻ってくる（#372）。順位づけの前に除くので、
+  // 空いた枠は次の候補で埋まる。
+  const unique = unused.filter((row) => !isPainfulMaterial(row.content));
+  if (unique.length < unused.length) {
+    console.log(`[INFO][CARE_MATERIAL] use=memory candidates=${unused.length} omitted=${unused.length - unique.length}`);
+  }
   const rowGrams = new Map(unique.map((row) => [row.id, grams(row.content)]));
   const scored = unique.map((row) => {
     const relatedSources = new Set<BotMemorySourceType>([row.sourceType]);

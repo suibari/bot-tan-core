@@ -8,6 +8,9 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { generateContentWithRetry } from "./util.js";
 import { validateChaosExcerpt } from "./generateUserDiary.js";
+import { isPainfulText, withNarrativeCareGuard, type NarrativeForbidden } from "./careGuard.js";
+import { careNarrativeRules } from "./careRules.js";
+import { containsHealthInfo } from "./validateTitle.js";
 
 /**
  * 自分年表の月次ロールアップ。
@@ -22,13 +25,13 @@ import { validateChaosExcerpt } from "./generateUserDiary.js";
  * **自由記述させない**（下の responseSchema を参照）。
  */
 
-/** v1: 初版。 */
-export const NAGI_CHRONICLE_PROMPT_VERSION = "nagi-chronicle-v1";
+/** v2: つらい話を節目に選ばない（#366）。v1: 初版。 */
+export const NAGI_CHRONICLE_PROMPT_VERSION = "nagi-chronicle-v2";
 /**
  * 週次ロールアップ版。2026-11 から年表は週ごと（月曜〜日曜）に0〜1件を拾う。
  * 材料・検証は月次と共通で、変わるのは期間の言い方と上限件数だけ。
  */
-export const NAGI_CHRONICLE_WEEK_PROMPT_VERSION = "nagi-chronicle-week-v1";
+export const NAGI_CHRONICLE_WEEK_PROMPT_VERSION = "nagi-chronicle-week-v2";
 
 /** 見出し・ひとことの上限。年表は一覧で読むので、長いと軸が崩れる。 */
 /*
@@ -218,6 +221,7 @@ ${diaries}
 /** 指示ブロック。SYSTEM_INSTRUCTION に continue する形で systemInstruction へ入れる。 */
 export function buildChronicleMonthInstruction(
   input: ChronicleMonthInput,
+  correction?: string,
 ): string {
   const lang = input.japanese ? "日本語" : "英語";
   const { label, unit } = chroniclePeriod(input);
@@ -252,8 +256,20 @@ ${input.displayName} さんの「自分年表」に載せる節目を、${label}
 * evidence は、その日の日記から**一字も変えずに抜き出した ${EVIDENCE_MIN_CHARS} 文字以上の連続した部分**。
   要約や言い換えを入れてはいけません。ここが合わないとその節目は捨てられます。
 ${TONE_RULES_JA}
-`;
+
+${careNarrativeRules(true, CHRONICLE_CARE_RULES)}
+${correction ? `\n${correction}\n` : ""}`;
 }
+
+/** 年表は何度も見返す場所なので、思い出したくない日を目印にしない。 */
+const CHRONICLE_CARE_RULES = [
+  "つらい出来事や、病気・けが・体調のことは、節目に選ばないこと。回復や退院のような明るい知らせでも同じです。ほかに目印が無ければ0件にすること。",
+];
+
+const CHRONICLE_FORBIDDEN: NarrativeForbidden = {
+  id: "painful-highlight",
+  test: (sentence) => isPainfulText(sentence) || containsHealthInfo(sentence),
+};
 
 /**
  * 応答スキーマ。
@@ -372,7 +388,24 @@ export async function generateChronicleMonth(
   input: ChronicleMonthInput,
 ): Promise<ChronicleMonthResult> {
   if (!input.diaries.length) return { highlights: [] };
+  return withNarrativeCareGuard<ChronicleMonthResult>({
+    route: input.week ? "chronicle_week" : "chronicle_month",
+    japanese: true,
+    forbidden: CHRONICLE_FORBIDDEN,
+    generate: (correction) => writeChronicleMonth(input, correction),
+    // 見出しは短いので、文ではなく節目ごと落とす。0件は正常。
+    mapText: (result, fn) => ({
+      highlights: result.highlights.filter((item) =>
+        [item.titleJa, item.titleEn, item.detailJa, item.detailEn]
+          .map((value) => fn(value) === value).every(Boolean)),
+    }),
+  });
+}
 
+async function writeChronicleMonth(
+  input: ChronicleMonthInput,
+  correction?: string,
+): Promise<ChronicleMonthResult> {
   const response = await generateContentWithRetry(
     {
       feature: "NAGI_CHRONICLE_MONTH",
@@ -381,7 +414,7 @@ export async function generateChronicleMonth(
       // 投稿本文ではないので、投稿用の長さ制限を当てない。
       maxTextLength: null,
       config: {
-        systemInstruction: `${SYSTEM_INSTRUCTION}\n${buildChronicleMonthInstruction(input)}`,
+        systemInstruction: `${SYSTEM_INSTRUCTION}\n${buildChronicleMonthInstruction(input, correction)}`,
         responseMimeType: "application/json",
         responseSchema: chronicleMonthSchema(
           input.diaries.map((diary) => diary.date),

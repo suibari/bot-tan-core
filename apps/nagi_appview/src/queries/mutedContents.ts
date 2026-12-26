@@ -7,8 +7,10 @@ import {
   nagiProfiles,
 } from "@bsky-affirmative-bot/database";
 import type { MutedContentView } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { viewerIsAdult } from "../services/ageAssurance.js";
 import { emojiColumns, emojiView, type EmojiRow } from "../services/emoji.js";
+import { adultContentVisibility, operatorVisibility, searchPostVisibility } from "./postVisibility.js";
 
 const actorViewOf = (
   did: string,
@@ -55,12 +57,19 @@ export async function getMutedContentViews(ownerDid: string): Promise<MutedConte
   });
   const postUris = [...new Set(rows.flatMap((r) => (r.subjectType === "emoji" ? [] : [r.postUri])))];
   const emojiUris = rows.flatMap((r) => (r.subjectType === "emoji" ? [r.subject] : []));
+  const isAdult = postUris.length ? await viewerIsAdult(ownerDid) : false;
   const [posts, emojis] = await Promise.all([
     postUris.length
       ? db
           .select({ uri: nagiPosts.uri, did: nagiPosts.did, text: nagiPosts.text })
           .from(nagiPosts)
-          .where(inArray(nagiPosts.uri, postUris))
+          .where(and(
+            inArray(nagiPosts.uri, postUris),
+            isNull(nagiPosts.deletedAt),
+            searchPostVisibility(ownerDid),
+            operatorVisibility(ownerDid),
+            ...adultContentVisibility(isAdult),
+          ))
       : Promise.resolve([] as { uri: string; did: string; text: string }[]),
     emojiUris.length
       ? db.select(emojiColumns).from(nagiEmojis).where(inArray(nagiEmojis.uri, emojiUris))
@@ -88,31 +97,31 @@ export async function getMutedContentViews(ownerDid: string): Promise<MutedConte
   const postByUri = new Map(posts.map((p) => [p.uri, p]));
   const emojiByUri = new Map(emojis.map((e) => [e.uri, e]));
   return rows.map((row): MutedContentView => {
-      const post = postByUri.get(row.postUri);
-      const emoji = emojiByUri.get(row.subject);
-      const emojiViewValue = emoji ? emojiView(emoji) : null;
-      return {
-        subjectType: row.subjectType,
-        subject: row.subject,
-        ...(row.subjectType === "reaction"
-          ? { reactor: actorViewOf(row.reactorDid, actorByDid.get(row.reactorDid)) }
-          : {}),
-        ...(post && row.subjectType !== "emoji"
-          ? {
-              post: {
-                author: actorViewOf(post.did, actorByDid.get(post.did)),
-                text: [...post.text].slice(0, 80).join(""),
-              },
-            }
-          : {}),
-        ...(row.subjectType === "emoji"
-          ? emojiViewValue
-            ? { emoji: emojiViewValue }
-            : emoji
-              ? { emojiName: emoji.name }
-              : {}
-          : {}),
-        createdAt: row.createdAt.toISOString(),
-      };
-    });
+    const post = postByUri.get(row.postUri);
+    const emoji = emojiByUri.get(row.subject);
+    const emojiViewValue = emoji ? emojiView(emoji) : null;
+    return {
+      subjectType: row.subjectType,
+      subject: row.subject,
+      ...(row.subjectType === "reaction"
+        ? { reactor: actorViewOf(row.reactorDid, actorByDid.get(row.reactorDid)) }
+        : {}),
+      ...(post && (row.subjectType === "post" || post.did === ownerDid)
+        ? {
+            post: {
+              author: actorViewOf(post.did, actorByDid.get(post.did)),
+              text: [...post.text].slice(0, 80).join(""),
+            },
+          }
+        : {}),
+      ...(row.subjectType === "emoji"
+        ? emojiViewValue
+          ? { emoji: emojiViewValue }
+          : emoji
+            ? { emojiName: emoji.name }
+            : {}
+        : {}),
+      createdAt: row.createdAt.toISOString(),
+    };
+  });
 }

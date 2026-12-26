@@ -59,6 +59,9 @@ export const notificationType = nagiSchema.enum("notification_type", [
   // アドベントカレンダーのカードに選ばれた。nagi_bot_server（選出ワーカー）→
   // AppView の内部エンドポイント経由。公開時刻（JST 0:00）を過ぎてから1日1通。
   "advent",
+  // 名刺の候補ができた（#406）。nagi_bot_server（分析ワーカー）→ AppView の内部エンドポイント経由。
+  // 1人1件だけ残し、候補を選ぶ・置き換わると消す。Push は送らない。設定は analysis（名刺）に従う。
+  "cardCandidate",
 ]);
 /** Ƶ（全肯定ポイント）の台帳の理由。docs/zenkatsu.md 13.3。 */
 export const zennyLedgerReason = nagiSchema.enum("zenny_ledger_reason", [
@@ -533,6 +536,71 @@ export const nagiPostMoods = nagiSchema.table(
     ),
   ],
 );
+/**
+ * Bluesky の過去投稿から作る感情グラフの初期表示（nagi_client#365）の取り込みジョブ。1人1行。
+ *
+ * オプトイン（本人が startBlueskyMoodImport を呼んだときだけ）で、対象は本人の Bluesky 投稿の
+ * 直近90日・最大300件（返信・引用を含み、リポストとラベル付き投稿は除く）。
+ * state: queued（取得待ち）→ scoring（採点中）→ done。投稿が少なければ insufficient、
+ * 取得に失敗し続ければ failed、本人が止めれば canceled。行を消すと「未開始」に戻る。
+ */
+export const nagiBlueskyMoodImports = nagiSchema.table(
+  "bluesky_mood_imports",
+  {
+    did: text("did").primaryKey(),
+    state: text("state").notNull(),
+    /** 取得の失敗回数。上限を超えたら failed。 */
+    attempts: integer("attempts").default(0).notNull(),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    /** 失敗・不足の理由（機械向けの短いコード）。 */
+    error: text("error"),
+    /** 取得した対象期間。取得が済むまで null。 */
+    windowStart: timestamp("window_start", { withTimezone: true }),
+    windowEnd: timestamp("window_end", { withTimezone: true }),
+    requestedAt: timestamp("requested_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("nagi_bluesky_mood_imports_state_idx").on(t.state, t.requestedAt)],
+);
+/**
+ * Bluesky 投稿1件ごとの気分（由来 source=bluesky）。post_moods とは表を分ける。
+ *
+ * **ここは感情グラフの表示だけが読む。** ふりかえり・botたんの日記／相談・初めての気持ち通知は
+ * post_moods / posts を読むので、表が別ならうっかり混ざらない（オーナー決定、2026-12-09）。
+ *
+ * 保存は採点結果だけのスナップショットで、Bluesky 側の削除・編集には追随しない。
+ * 本文は採点待ちの間だけ pending_text に置き、採点したら null に戻す（抜粋も持たない）。
+ */
+export const nagiBlueskyPostMoods = nagiSchema.table(
+  "bluesky_post_moods",
+  {
+    /** Bluesky 投稿の AT-URI（at://did/app.bsky.feed.post/rkey）。 */
+    postUri: text("post_uri").primaryKey(),
+    did: text("did").notNull(),
+    postCreatedAt: timestamp("post_created_at", { withTimezone: true }).notNull(),
+    /** 採点待ちの本文。採点したら null。 */
+    pendingText: text("pending_text"),
+    /** -5〜+5。採点不能なら null。 */
+    valence: smallint("valence"),
+    expressive: boolean("expressive").default(false).notNull(),
+    /** 採点した基準の版（POST_MOOD_VERSION）。スナップショットなので版上げで採点し直さない。 */
+    version: text("version"),
+    /** 採点した時刻。null なら採点待ち。 */
+    scoredAt: timestamp("scored_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("nagi_bluesky_post_moods_did_idx").on(t.did, t.postCreatedAt),
+    check(
+      "nagi_bluesky_post_moods_valence_range",
+      sql`${t.valence} IS NULL OR ${t.valence} BETWEEN -5 AND 5`,
+    ),
+  ],
+);
 export const nagiReactions = nagiSchema.table(
   "reactions",
   {
@@ -586,15 +654,137 @@ export const nagiEmojis = nagiSchema.table(
     searchText: text("search_text"),
     /** searchText を作ったときの cid。cid と違えば作り直す（画像の差し替え）。 */
     searchTextCid: text("search_text_cid"),
-    // 名前 + alt + searchText の埋め込み。searchText を書き直すときに NULL へ戻し、
-    // EmbeddingWorker が埋め直す。
+    // 名前 + alt + searchText + 解説の短い版（日英、#380）の埋め込み。searchText を書き直すときに
+    // NULL へ戻し、EmbeddingWorker が埋め直す。
     embedding: vector("embedding", { dimensions: 1024 }),
+    /**
+     * embedding を作ったときの埋め込み文の版（CUSTOM_EMOJI_EMBED_VERSION）。今の版と違う行は、
+     * embedding を残したまま（意味検索から消さずに）EmbeddingWorker が作り直す。解説の公開・取り下げで
+     * NULL に戻す。導入前の行は NULL なので、デプロイ後に全件が一度だけ作り直される。
+     */
+    embeddingVersion: integer("embedding_version"),
+    // 絵文字の解説（botたんの解説、nagi_client #480）。判定が allow の絵文字にだけ
+    // EmojiExplainWorker が書く。返すときも allow を確かめる（判定は後から変わりうる）。
+    // 短い版（ホバー・長押し）と長い版（えもじずかん）を同じ根拠から書き、4列とも揃えて書く。
+    explanationShortJa: text("explanation_short_ja"),
+    explanationShortEn: text("explanation_short_en"),
+    explanationLongJa: text("explanation_long_ja"),
+    explanationLongEn: text("explanation_long_en"),
+    /** 解説を作ったときの cid。cid と違えば作り直し、それまでは返さない（画像の差し替え）。 */
+    explanationCid: text("explanation_cid"),
+    /** 解説の根拠（検索語・裏の取れた作品名・根拠の URL とドメイン）。API には出さない。 */
+    explanationSources: jsonb("explanation_sources"),
+    /**
+     * この絵文字の解説に使った Web 検索の累計。保存に至らなかった回も足す。全行の合計が
+     * 検索の累計の上限（EmojiExplainWorker）で、1行の値が絵文字ごとの上限になる。
+     */
+    explanationSearches: integer("explanation_searches").notNull().default(0),
+    /**
+     * 自動で公開せず運営の確認に回した解説（性別・容姿・差別などに関わる語を含むもの）。
+     * { status: pending | rejected | regenerate | approved | failed, cid, short?: {ja, en}, long?: {ja, en}, reasons, sources?,
+     *   heldAt, decidedAt?, extraSearches?, hint?, phrase?, description? }。API には出さない。failed は書けないまま打ち切ったもの（文は無い）。
+     * pending・rejected・failed の間は同じ cid で作り直さない。
+     */
+    explanationReview: jsonb("explanation_review"),
+    /**
+     * 公開の列の解説を書いた時刻（生成した時刻。承認したものは確認に回したときの heldAt）。
+     * botたんの PDS の解説レコード（com.suibari.nagi.emojiExplanation）の createdAt に入れ、レコードの cid を
+     * 中身だけで決めるために使う。null の行（この列を足す前に書いた解説）は indexed_at を使う（2026-12-22 オーナー決定）。
+     */
+    explanationWrittenAt: timestamp("explanation_written_at", { withTimezone: true }),
+    /**
+     * 公開したい解説（#385、docs/emoji-explanation-records.md 5節）。生成・承認の結果をここに書き、
+     * 調整ワーカーがここから botたんの解説レコードを作る。正本の切り替え（NAGI_EMOJI_EXPLANATION_SOURCE）が
+     * db でも pds でも常に書くので、行き来しても移し替えは要らない。取り下げ・作り直しでは公開の列と一緒に空にする。
+     * API には出さない。
+     */
+    desiredShortJa: text("desired_short_ja"),
+    desiredShortEn: text("desired_short_en"),
+    desiredLongJa: text("desired_long_ja"),
+    desiredLongEn: text("desired_long_en"),
+    /** 公開したい解説を書いたときの画像の cid。 */
+    desiredCid: text("desired_cid"),
+    /** 公開したい解説を書いた時刻（レコードの createdAt になる）。 */
+    desiredWrittenAt: timestamp("desired_written_at", { withTimezone: true }),
+    /**
+     * 公開の列と同じ中身の botたんの解説レコード（取り込んだもの）。getEmojiExplanations が出典として返す。
+     * 削除イベントは URI しか持たず、rkey（sha256）から絵文字を逆に引けないので、URI に索引を張る。
+     */
+    explanationRecordUri: text("explanation_record_uri"),
+    explanationRecordCid: text("explanation_record_cid"),
   },
   // embedding に HNSW は張らない。行数が千単位なら全件の厳密計算で数ms で、
   // 近似探索に距離の WHERE を重ねると近い行を取りこぼす（2026-10-28 に「かなしい」で 😢 が消えた）。
   (t) => [
     index("nagi_emoji_did_name_idx").on(t.did, t.name),
     index("nagi_emoji_name_idx").on(t.name),
+    index("nagi_emoji_explanation_record_uri_idx").on(t.explanationRecordUri),
+  ],
+);
+/**
+ * botたんの PDS に書いた絵文字の解説レコードの印（bot-tan-core #384、docs/emoji-explanation-records.md 4節）。
+ * 調整ワーカー（emojiExplanationPublisher）だけが書く。あるべき状態とこの印が違う絵文字だけを処理する。
+ * nagi.emojis とは結び付けない（絵文字の削除や退会で行が消えても、レコードを消す手がかりを残すため）。
+ * 行があれば「PDS にこの cid のレコードを書いた」、無ければ「書いていない（消した）」。
+ */
+export const nagiEmojiExplanationRecords = nagiSchema.table("emoji_explanation_records", {
+  emojiUri: text("emoji_uri").primaryKey(),
+  rkey: text("rkey").notNull(),
+  /** 書いたレコードの cid。 */
+  recordCid: text("record_cid").notNull(),
+  /** PDS に書いた時刻。 */
+  writtenAt: timestamp("written_at", { withTimezone: true }).defaultNow().notNull(),
+});
+/**
+ * 絵文字の解説の公開の履歴（docs/emoji-explanation-records.md 4節・7.3節）。
+ * 調整ワーカーがレコードを書き、その cid がその絵文字で前に公開した cid と違うときだけ1行足す
+ * （同じ cid に戻っただけでは足さない）。コメント欄の「解説が更新されました」の区切りと、前の解説の本文はここから作る。
+ * 取り下げ（withdrawn_at）の版は、前の解説として本文を返さない（決定12）。
+ */
+export const nagiEmojiExplanationHistory = nagiSchema.table(
+  "emoji_explanation_history",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    emojiUri: text("emoji_uri").notNull(),
+    /** 解説レコードの cid。 */
+    recordCid: text("record_cid").notNull(),
+    shortJa: text("short_ja").notNull(),
+    shortEn: text("short_en").notNull(),
+    longJa: text("long_ja").notNull(),
+    longEn: text("long_en").notNull(),
+    /** 解説を書いたときの画像の cid（レコードの subject.cid）。 */
+    subjectCid: text("subject_cid").notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true }).defaultNow().notNull(),
+    /** 次の版に置き換わった時刻。今の版（と、消えたまま次の版が無い版）は null。 */
+    replacedAt: timestamp("replaced_at", { withTimezone: true }),
+    /** 運営が取り下げた（`--withdraw`、Discord の「取り下げる」）時刻。 */
+    withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
+  },
+  (t) => [index("nagi_emoji_explanation_history_emoji_idx").on(t.emojiUri, t.publishedAt)],
+);
+/**
+ * 利用者からの絵文字の解説の報告（nagi_client #480）。報告では解説を消さず、運営の確認の一覧に載せるだけ。
+ * 1人が同じ絵文字の同じ解説（explanation_cid）に送れるのは1件で、送り直すと理由（と、書いてあれば元ネタの記入）を置き換える。
+ * 運営が「そのまま」と決めた報告（dismissed_at）は、同じ人が送り直しても開き直さない。
+ */
+export const nagiEmojiExplanationReports = nagiSchema.table(
+  "emoji_explanation_reports",
+  {
+    emojiUri: text("emoji_uri").notNull(),
+    reporterDid: text("reporter_did").notNull(),
+    /** 報告した解説を書いたときの画像の cid。解説が書き直されたら別の報告になる。 */
+    explanationCid: text("explanation_cid").notNull(),
+    /** wrongOrigin | hurtful | other */
+    reason: text("reason").notNull(),
+    /** 報告した人が書いた正しい元ネタ（任意、500文字まで）。運営が作り直しを選ぶときの材料で、根拠にはしない。 */
+    hint: text("hint"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.emojiUri, t.reporterDid, t.explanationCid] }),
+    index("nagi_emoji_explanation_reports_open_idx").on(t.emojiUri, t.explanationCid, t.dismissedAt),
   ],
 );
 /**
@@ -842,6 +1032,28 @@ export const nagiIngestState = nagiSchema.table("ingest_state", {
     .defaultNow()
     .notNull(),
 });
+/**
+ * API プロセスから indexer（取り込み・worker の1本）への依頼（#274）。
+ *
+ * API を分けた後は、照合の優先依頼やクライアントの再ビルドをプロセス内の関数呼び出しで
+ * 渡せない。HTTP で渡すと indexer の再起動中に落ちるので、DB に積んで indexer が拾う。
+ * 同じ依頼は (kind, subject) で1行にまとまる。indexer が止まっていても行は残る。
+ *
+ * - kind=reconcile: subject は DID。照合が済んだら消す（reconcileWorker）。
+ * - kind=client_rebuild: subject は "article"、payload は理由。拾った時点で消す。
+ */
+export const nagiIndexerRequests = nagiSchema.table(
+  "indexer_requests",
+  {
+    kind: text("kind").notNull(),
+    subject: text("subject").notNull(),
+    payload: text("payload"),
+    requestedAt: timestamp("requested_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.subject] })],
+);
 export const nagiProcessedEvents = nagiSchema.table("processed_events", {
   id: text("id").primaryKey(),
   timeUs: bigint("time_us", { mode: "number" }).notNull(),
@@ -1018,6 +1230,35 @@ export const nagiActorAnalyses = nagiSchema.table("actor_analyses", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
+  /**
+   * 本人が名刺を非表示にした時刻（#406）。入っていれば、この行はどこにも出さない（プロフィール・
+   * ホバー・ひとこと・人物検索の埋め込み）。行は消さない（削除は退会のときだけ）。
+   * 名刺を再開しても null に戻さず、次に候補を「これにする」で選んだときに上書きされて戻る。
+   * 読み書きは database の businessCard.ts を通す。
+   */
+  withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
+});
+/**
+ * 名刺の候補（#406）。自動の分析はここへ書き、本人が「これにする」を選んだときだけ
+ * actor_analyses（公開する名刺）へ写す。1人1件（最新だけ）。新しい候補ができたら置き換える。
+ * 列は actor_analyses と同じ。id は「見ていた候補」と「いまの候補」が同じかを確かめるためのもの。
+ */
+export const nagiActorCardCandidates = nagiSchema.table("actor_card_candidates", {
+  did: text("did").primaryKey(),
+  id: uuid("id").defaultRandom().notNull(),
+  analysisJa: text("analysis_ja").notNull(),
+  analysisEn: text("analysis_en").notNull(),
+  taglineJa: text("tagline_ja"),
+  taglineEn: text("tagline_en"),
+  tagsJa: text("tags_ja").array(),
+  tagsEn: text("tags_en").array(),
+  source: text("source").notNull(),
+  postCountAt: integer("post_count_at"),
+  model: text("model"),
+  promptVersion: text("prompt_version"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
 });
 /**
  * 「おすすめの理由：〜」に出すテーマ。重心は 1024 次元のベクトルなので言葉を持たない。
@@ -1145,6 +1386,8 @@ export const nagiPushSubscriptions = nagiSchema.table(
     installationId: uuid("installation_id"),
     /** OAuthなしで同じ installation の購読だけを更新するbearer capabilityのSHA-256。 */
     capabilityHash: text("capability_hash"),
+    /** 通知の文面の言語（"ja" | "en"）。登録時のクライアントのUI言語。null は日本語。 */
+    locale: text("locale"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -1196,7 +1439,13 @@ export const nagiMutes = nagiSchema.table(
  * - emoji: Bluemoji の URI。hide（全体非表示）。
  * - emoji_author: 絵文字の作者の DID。hide（既存・今後の絵文字すべてを全体非表示）。
  *   全体非表示にする前の記録は exclude のまま残ることがあり、同じ扱いにする。
- * 投稿と絵文字は URI に結び付け、編集されても外れない。元に戻すと行を消す。
+ * - emoji_comment: えもじずかんのコメントの URI。hide（全体非表示、#386）。
+ * 投稿・絵文字・コメントは URI に結び付け、編集されても外れない。元に戻すと行を消す。
+ * コメントの行とは独立していて、コメントの行が消えて取り込み直されても措置は残る。
+ *
+ * CHECK 制約の中身の違いは drizzle-kit push では反映されない（#350）。
+ * emoji_comment を足した定義と、0111 の emoji_author hide は、本番ではオーナーが
+ * 手で CHECK を張り替える（PR #391 本文の SQL。#350 へ吸収する記録）。
  */
 export const nagiOperatorActions = nagiSchema.table(
   "operator_actions",
@@ -1215,9 +1464,70 @@ export const nagiOperatorActions = nagiSchema.table(
     check(
       "nagi_operator_actions_target_check",
       sql`(${t.targetType} = 'post' AND ${t.action} IN ('blur', 'hide'))
-        OR (${t.targetType} IN ('reaction', 'emoji') AND ${t.action} = 'hide')
+        OR (${t.targetType} IN ('reaction', 'emoji', 'emoji_comment') AND ${t.action} = 'hide')
         OR (${t.targetType} = 'emoji_author' AND ${t.action} IN ('hide', 'exclude'))`,
     ),
+  ],
+);
+
+/**
+ * えもじずかんのコメントの索引（docs/emoji-explanation-records.md 7節、#386）。
+ * 正本は書いた人の PDS の com.suibari.nagi.emojiExplanationComment。作りはゼンカツの作者の意図
+ * （zenkatsu_submissions.note）に合わせ、判定が済むまで出さない。
+ *
+ * 表示してよいかは queries/emojiComments.ts の visibleEmojiComment 1か所で決める。
+ * 出さないコメントも行は消さない（条件が戻ればまた出る）。消すのは本人の削除・退会・絵文字の削除だけ。
+ */
+export const nagiEmojiComments = nagiSchema.table(
+  "emoji_comments",
+  {
+    /** at://<書いた人>/com.suibari.nagi.emojiExplanationComment/<tid>。 */
+    uri: text("uri").primaryKey(),
+    cid: text("cid").notNull(),
+    /** 書いた人。 */
+    did: text("did").notNull(),
+    /** 絵文字の URI（blue.moji.collection.item）。解説の版には結び付けない（決定3）。 */
+    subjectUri: text("subject_uri").notNull(),
+    /**
+     * 本文。自動判定で却下しても消さない（moderation_rejected で出さない）。照合で取り込み直すたびに
+     * 戻ってしまうのと、運営の解除で判定し直す材料を残すため。
+     */
+    text: text("text").notNull(),
+    /** レコードの langs。翻訳の原文言語に使う。 */
+    langs: text("langs").array(),
+    /**
+     * nagi-lexicon の emojiCommentTextStatus で数えた書記素の数。150を超える・0・バイト数の
+     * 上限を超えるものは text_displayable が false になり、表示しない（7.4節）。
+     */
+    textGraphemes: integer("text_graphemes").notNull(),
+    /** 長さの条件（emojiCommentTextStatus の ok）。SQL では書記素を数えられないので取り込み時に決める。 */
+    textDisplayable: boolean("text_displayable").notNull(),
+    /** レコードに書かれた値。書いた人のクライアントが付けるので、並びには使わない。 */
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    /** AppView が最初に受け取った時刻。更新では変えない。 */
+    indexedAt: timestamp("indexed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    /**
+     * 並べる時刻。created_at と最初に受け取った時刻の早いほう（7.3節）。未来の createdAt で
+     * 先頭や末尾に居座れないようにする。更新では変えない。
+     */
+    sortAt: timestamp("sort_at", { withTimezone: true }).notNull(),
+    moderationLabels: text("moderation_labels").array().default([]).notNull(),
+    /** null=判定待ち（ワーカーが拾う）。それ以外はルールの版。 */
+    moderationVersion: text("moderation_version"),
+    /** 自動判定で却下した（決定7。label と同じく出さない）。 */
+    moderationRejected: boolean("moderation_rejected").default(false).notNull(),
+  },
+  (t) => [
+    // 絵文字ごとの一覧（書かれた順・カーソル）。
+    index("nagi_emoji_comment_subject_idx").on(t.subjectUri, t.sortAt, t.uri),
+    // 退会・照合で書いた人ごとに引く。
+    index("nagi_emoji_comment_did_idx").on(t.did),
+    // 判定待ちの回収（moderationWorker）。
+    index("nagi_emoji_comment_pending_idx")
+      .on(t.indexedAt)
+      .where(sql`${t.moderationVersion} is null`),
   ],
 );
 
@@ -1431,6 +1741,22 @@ export const nagiPrivateSpaces = nagiSchema.table(
     lastError: text("last_error"),
     /** 直近の取り込みで検証に通らず飛ばしたレコード数。 */
     skippedRecords: integer("skipped_records").default(0).notNull(),
+    /**
+     * botたんの自動機能の ON/OFF とアクティビティ解析の停止期間（#421）も space へ移し、照合が一致した時刻。
+     * null のあいだは storage が space でも設定の正本は AppView の表で、取り込みは space の設定を読まない
+     * （段階移行前の人の OFF が、空の space で消えないようにする）。appview に戻すと null に戻す。
+     */
+    settingsMovedAt: timestamp("settings_moved_at", { withTimezone: true }),
+    /**
+     * space への書き込みに失敗したクライアントから AppView が受け付けた OFF（キー → 受け付けた時刻の ISO 文字列）。
+     * space にその時刻以降の記録が入るまで、取り込みは止めた状態を優先する。
+     */
+    pendingFeatureOffs: jsonb("pending_feature_offs")
+      .$type<Record<string, string>>()
+      .default({})
+      .notNull(),
+    /** 直近の取り込みで、停止期間が上限を超えたため古い側から1つに束ねた期間の数。 */
+    bundledPausePeriods: integer("bundled_pause_periods").default(0).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -1487,6 +1813,11 @@ export const nagiCardInstances = nagiSchema.table(
     /** 所持枚数（初回=1）。ゼンカツの在庫で、4枚目以降はおすそわけボードに置ける。 */
     duplicateCount: integer("duplicate_count").default(1).notNull(),
     /**
+     * 累計枚数（docs/zenkatsu.md 13.11）。2026-12 の導入後に自分で引いた枚数と、ボードで初めて
+     * 受け取った1枚を数える。置いても減らさない。導入前の所持は埋め戻さず 0 から始める。
+     */
+    drawnTotal: integer("drawn_total").default(0).notNull(),
+    /**
      * 記念日カード（card_volume = 0）のうち、ユーザーが自分で登録した記念日の名前。
      * 受け取った時点の名前を焼き付けるので、あとで本人が改名しても過去のカードは変わらない。
      * プリセット祝日と Nagi 登録記念日は NULL で、名前は card_number の slot から引く。
@@ -1537,6 +1868,26 @@ export const nagiCardBoardStock = nagiSchema.table(
     // 受け取り時にカードごとの在庫行をまとめてロックする。
     index("nagi_card_board_stock_card_idx").on(t.cardVolume, t.cardNumber),
     check("nagi_card_board_stock_count_check", sql`${t.count} >= 0`),
+  ],
+);
+
+/**
+ * ほしい宣言（docs/zenkatsu.md 13.12）。未所持のカードにだけ付き、引くか受け取ったら消す。
+ * ボードには「自分以外に付けた人がいるか」の真偽値だけを返し、人数と DID は出さない。
+ */
+export const nagiCardWants = nagiSchema.table(
+  "card_wants",
+  {
+    did: text("did").notNull(),
+    cardVolume: integer("card_volume").notNull(),
+    cardNumber: integer("card_number").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.did, t.cardVolume, t.cardNumber] }),
+    index("nagi_card_wants_card_idx").on(t.cardVolume, t.cardNumber),
   ],
 );
 
@@ -1753,6 +2104,29 @@ export const nagiPreferredNames = nagiSchema.table("preferred_names", {
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
+});
+
+/**
+ * プロフィールに出す「使っているアプリ」（nagi_client PROFILE-13）。
+ *
+ * last_used は { アプリID: 最後に使った日時（ISO） }。AppView の判定ワーカーが本人の PDS の
+ * 公開レコードを読んで書く。中身そのものは持たない。3行日記は posts に取り込み済みなので入れない。
+ * hidden は本人の「表示しない」の設定で、ワーカーは書き換えない。
+ */
+export const nagiActorApps = nagiSchema.table("actor_apps", {
+  did: text("did").primaryKey(),
+  hidden: boolean("hidden").default(false).notNull(),
+  lastUsed: jsonb("last_used")
+    .$type<Record<string, string>>()
+    .default({})
+    .notNull(),
+  /** 本人が選んだ、アプリごとの表示の有無。無いアプリは既定に従う。ワーカーは書き換えない。 */
+  choices: jsonb("choices")
+    .$type<Record<string, boolean>>()
+    .default({})
+    .notNull(),
+  /** 最後に判定を試した時刻。読めなかったときも進める。null はまだ一度も試していない。 */
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
 });
 
 export const nagiEmojiFavorites = nagiSchema.table("emoji_favorites", {
@@ -2146,20 +2520,23 @@ export const nagiAdventCards = nagiSchema.table(
   {
     year: integer("year").notNull(),
     day: integer("day").notNull(),
-    did: text("did").notNull(),
-    postUri: text("post_uri").notNull(),
-    postCid: text("post_cid").notNull(),
+    /** 本人の列は、全データ削除で抜け殻にした行（withdrawn_at あり）だけ null になる。 */
+    did: text("did"),
+    postUri: text("post_uri"),
+    postCid: text("post_cid"),
     /** 嬉しい「もの・できごと」の見出し。 */
-    titleJa: text("title_ja").notNull(),
-    titleEn: text("title_en").notNull(),
+    titleJa: text("title_ja"),
+    titleEn: text("title_en"),
     /** botたんの一言。 */
-    commentJa: text("comment_ja").notNull(),
-    commentEn: text("comment_en").notNull(),
-    displayName: text("display_name").notNull(),
-    handle: text("handle").notNull(),
+    commentJa: text("comment_ja"),
+    commentEn: text("comment_en"),
+    displayName: text("display_name"),
+    handle: text("handle"),
     avatarCid: text("avatar_cid"),
     publishAt: timestamp("publish_at", { withTimezone: true }).notNull(),
     notifiedAt: timestamp("notified_at", { withTimezone: true }),
+    /** 書いた人が全データ削除をした時刻。日付だけを残す（SEASON-16）。 */
+    withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -2169,6 +2546,13 @@ export const nagiAdventCards = nagiSchema.table(
     index("nagi_advent_cards_did_idx").on(t.did),
     // 同じポストは2度選ばない。
     uniqueIndex("nagi_advent_cards_post_idx").on(t.postUri),
+    check(
+      "nagi_advent_cards_author_present",
+      sql`${t.withdrawnAt} IS NOT NULL OR (${t.did} IS NOT NULL AND ${t.postUri} IS NOT NULL
+        AND ${t.postCid} IS NOT NULL AND ${t.titleJa} IS NOT NULL AND ${t.titleEn} IS NOT NULL
+        AND ${t.commentJa} IS NOT NULL AND ${t.commentEn} IS NOT NULL
+        AND ${t.displayName} IS NOT NULL AND ${t.handle} IS NOT NULL)`,
+    ),
   ],
 );
 
@@ -2236,6 +2620,11 @@ export const nagiWrappedResults = nagiSchema.table(
      */
     reviewInput: jsonb("review_input"),
     review: text("review"),
+    /**
+     * 全肯定流行語大賞（WrappedBuzzword[]、先頭が大賞）。null はまだ選んでいない、空配列は出さない。
+     * 総評より先に作って保存し、総評の再試行で作り直さない。
+     */
+    buzzwords: jsonb("buzzwords"),
     /** 総評の言語（"ja" / "en"）。 */
     reviewLang: text("review_lang"),
     promptVersion: text("prompt_version"),
@@ -2274,6 +2663,24 @@ export const nagiSeasonalReadStates = nagiSchema.table(
   },
   (t) => [primaryKey({ columns: [t.did, t.event, t.year] })],
 );
+
+/** 閉じたお知らせ（UI-20）。本文は AppView の announcements.json にあるので、id だけを持つ。 */
+export const nagiAnnouncementClosures = nagiSchema.table(
+  "announcement_closures",
+  {
+    did: text("did").notNull(),
+    announcementId: text("announcement_id").notNull(),
+    closedAt: timestamp("closed_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.did, t.announcementId] })],
+);
+
+/** お知らせの Push の台帳（NOTIFY-13）。行があるお知らせは二度と送らない。個人の記録は持たない。 */
+export const nagiAnnouncementPushes = nagiSchema.table("announcement_pushes", {
+  announcementId: text("announcement_id").primaryKey(),
+  startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+});
 
 /**
  * 初凪のおみくじ（SEASON-08〜12）。1人1年1枚。
@@ -2317,6 +2724,42 @@ export const nagiOmikujiDraws = nagiSchema.table(
     primaryKey({ columns: [t.did, t.year] }),
     uniqueIndex("nagi_omikuji_year_slot_idx").on(t.year, t.slot),
     index("nagi_omikuji_comment_idx").on(t.commentState, t.nextAttemptAt),
+  ],
+);
+
+/**
+ * アドカレのみんなの飾り（nagi_client SEASON-18〜21）。12月に Nagi へ投稿かリアクションをした人。
+ *
+ * 25日の公開の1時間前から 26日 0:10 まで、ワーカーが対象者を足していく（スナップショット）。
+ * 位置（1000 分率）は足したときに決めて以後動かさない。あとで投稿を消しても行は残し、
+ * 全データ削除でだけ消す。present_token はプレゼントカードの公開 URL に載せる推測できない値。
+ * present_* は公開投稿のある人へ botたんが書いた文面で、取り込みに続けて書く。
+ */
+export const nagiAdventOrnaments = nagiSchema.table(
+  "advent_ornaments",
+  {
+    year: integer("year").notNull(),
+    did: text("did").notNull(),
+    x: integer("x").notNull(),
+    y: integer("y").notNull(),
+    presentToken: text("present_token").notNull(),
+    // プレゼントカードの個別の文面（SEASON-23）。NULL は定型文。
+    presentTitleJa: text("present_title_ja"),
+    presentTitleEn: text("present_title_en"),
+    presentCommentJa: text("present_comment_ja"),
+    presentCommentEn: text("present_comment_en"),
+    /** 文面を書き終えた時刻。文面の列が NULL のまま入っていれば定型文に決めた。 */
+    presentWrittenAt: timestamp("present_written_at", { withTimezone: true }),
+    /** 生成が例外で終わった回数。上限で諦めて定型文にする。 */
+    presentAttempts: integer("present_attempts").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.year, t.did] }),
+    uniqueIndex("nagi_advent_ornaments_present_token_idx").on(t.presentToken),
+    index("nagi_advent_ornaments_did_idx").on(t.did),
   ],
 );
 
@@ -2610,6 +3053,34 @@ export const nagiDiaryDaySchedules = nagiSchema.table(
     check(
       "nagi_diary_day_schedules_start_hour",
       sql`${t.startHour} BETWEEN 0 AND 6 OR ${t.startHour} BETWEEN 18 AND 23`,
+    ),
+  ],
+);
+
+/**
+ * アクティビティ解析（日記・感情グラフ・自分年表・ふりかえり・関心テーマ）を止めていた期間（#407）。
+ * **解析してよいかの正本はこの表。** ended_at が null の行があるあいだは止めている。
+ *
+ * 止めていた期間に書いた投稿は、再開した後も解析の材料にしない。だからスイッチの真偽だけでなく
+ * 期間を残す。行は退会（deleteAccountData）でだけ消す。
+ */
+export const nagiActivityAnalysisPauses = nagiSchema.table(
+  "activity_analysis_pauses",
+  {
+    did: text("did").notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    /** 再開した時刻。null なら今も止めている。 */
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.did, t.startedAt] }),
+    // 止めている期間は1人1つだけ。
+    uniqueIndex("nagi_activity_analysis_pauses_open_idx")
+      .on(t.did)
+      .where(sql`${t.endedAt} is null`),
+    check(
+      "nagi_activity_analysis_pauses_range",
+      sql`${t.endedAt} IS NULL OR ${t.endedAt} >= ${t.startedAt}`,
     ),
   ],
 );

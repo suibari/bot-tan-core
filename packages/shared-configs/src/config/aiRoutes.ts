@@ -208,7 +208,7 @@ export const AI_FEATURES = {
   COMMON_DIARY_ATTEMPT_EARLY: "35-lite-flex", // 日記 1〜2回目
   COMMON_DIARY_ATTEMPT_MID: "35-lite-standard", // 日記 3〜4回目
   COMMON_DIARY_ATTEMPT_LATE: "35-lite-standard", // 日記 5回目以降
-  // Last.fm候補のタグ分類・安全確認・紹介文。外部知識はAPIから得るため必ずローカル。
+  // DJ・ラジオの選曲解析・安全確認・紹介文と、実績プールのタグ付け。外部知識はカタログAPIから得るため必ずローカル。
   COMMON_MOOD_SONG_LOCAL: "ollama-chat",
 
   // ══════ Bluesky 全肯定botたん（bsky_bot_server のみ） ══════════════
@@ -256,6 +256,9 @@ export const AI_FEATURES = {
   // 「何を・誰と・何分」を決めているので、ここに残るのは決まった予定を情景に起こす作業だけ。
   // systemInstruction も BOT_SCENE_BRIEF_JA（約1,000字）に絞ってあるので lite で足りる。
   BIORHYTHM_STATUS: "lite-flex",
+  // Nagi の「いまのbotたん」のドット絵: mood から見えている動作・小物・服を英文で起こす（moodSprite.ts）。
+  // mood の更新ごと（1日約30回、Sleep は呼ばない）に走る抽出作業で、描くのも GPU 機なのでローカル。
+  BIORHYTHM_SPRITE_SCENE: "ollama-chat",
   BIORHYTHM_GOOD_NIGHT: "flash-flex", // おやすみポスト
   BIORHYTHM_QUESTION: "flash-flex", // 質問生成
   BIORHYTHM_WHIMSICAL_POST_PLAN: "flash-flex", // 気まぐれ投稿: 企画フェーズ（function calling）
@@ -283,6 +286,9 @@ export const AI_FEATURES = {
   // アドベントカレンダー（12/1〜25）のカードを1日1回選ぶ。候補はサーバが数件へ絞って渡す。
   // 部長賞と同じく、落ちるとその日の枠が空くので standard。読むのは公開ポストだけ。
   NAGI_ADVENT_PICK: "lite-standard",
+  // アドカレ25日のプレゼントカードの個別の文面。12/24 23:00 からの取り込みに続けて、
+  // 公開投稿のある対象者1人につき1〜3回。読むのは本人の公開ポストだけ。
+  NAGI_ADVENT_PRESENT: "lite-standard",
   // お絵描きの贈り物: 投稿者の気持ちが大きく動いているかの判定と、贈る絵の場面。
   // 返信とは別の直列キューで回す（nagiDrawing.ts）。今日まだ描いていない人の
   // トップレベル投稿にしか走らない。
@@ -298,6 +304,9 @@ export const AI_FEATURES = {
   // ふりかえりの botたんの総評。本人の1年ぶんの公開投稿をまとめて読むので、年表と同じく
   // **必ずローカルで回す。** 12/26 に全員ぶんが積まれるが、待っている人はいない（ワーカーで順に）。
   NAGI_WRAPPED_REVIEW: "ollama-chat",
+  // ふりかえりの全肯定流行語大賞の選考と一言。総評と同じく本人の1年ぶんの公開投稿の抜粋を
+  // 読むので**必ずローカルで回す。** 1人1年に選考1回＋一言3回まで。
+  NAGI_WRAPPED_BUZZWORD: "ollama-chat",
   // 初凪のおみくじの解説。利用者の情報は渡さない（タイトルと3項目だけ）。
   // 引いた本人が紙を開いて待っているので standard。1人1年1回。
   NAGI_OMIKUJI: "lite-standard",
@@ -307,9 +316,16 @@ export const AI_FEATURES = {
   // botたんの「最初の1件」リアクションの絵文字選び。候補から1つ選ぶだけの分類作業で、
   // 投稿後1〜6時間の未反応投稿にしか走らない。**必ずローカルで回す。**
   NAGI_AUTO_REACTION: "ollama-chat",
+  // botたんの短文のひとりごとに入れるカスタム絵文字選び（#433）。意味検索で出した候補から
+  // 0〜5個選んで本文へ差し込むだけ。ひとりごと1本につき1回。**ローカルで回す**（候補選びは分類作業）。
+  NAGI_MONOLOGUE_EMOJI: "ollama-chat",
   // カスタム絵文字の画像から、描かれた文字と連想語を読み取る（絵文字の意味検索の材料）。
   // 絵文字1件につき1回（画像が差し替わったときだけ再実行）。**必ずローカルで回す。**
   NAGI_EMOJI_CAPTION: "ollama-chat",
+  // カスタム絵文字の解説（botたんのひとこと、日英）。判定が allow の絵文字1件につき1回
+  // （画像が差し替わったときだけ再実行）。読むのは公開の絵文字だけだが、全件のバックフィルを
+  // 外へ出す理由も無いので**ローカルで回す。**（nagi_client #480）
+  NAGI_EMOJI_EXPLAIN: "ollama-chat",
   // Nagi への初投稿に、返信のあとへ足すようこそのひと言。1人につき一生に1回しか走らない。
   // 返信と同じ直列ワーカーで待つ短文なので、返信と同じローカルで回す。
   NAGI_WELCOME: "ollama-chat",

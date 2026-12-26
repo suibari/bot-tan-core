@@ -10,7 +10,7 @@ import {
   resetCasualOutfitCacheForTest,
   type SceneCues,
 } from "../src/ai/botOutfit.js";
-import { buildImagePrompt, normalizeScenePlan, type ImageScenePlan } from "../src/ai/buildImagePrompt.js";
+import { buildImagePrompt, buildMossImagePrompt, normalizeScenePlan, schoolNapScene, type ImageScenePlan } from "../src/ai/buildImagePrompt.js";
 
 const cues = (patch: Partial<SceneCues> = {}): SceneCues => ({ place: "home", swimming: false, bathing: false, stated: "", ...patch });
 // 2026-10-22（木）と 2026-10-25（日）。時刻は JST。
@@ -60,6 +60,48 @@ test("本文が明記した服と、泳いでいる場面が優先される", ()
   // 「飛び起きて制服に着替えている」の WakeUp。
   assert.equal(chooseBotOutfit({ cues: cues({ stated: "uniform" }), status: "WakeUp", now: weekday("08:05") }), "uniform");
   assert.equal(chooseBotOutfit({ cues: cues({ place: "outing", swimming: true, stated: "casual" }), now: sunday("13:00") }), "swimsuit");
+});
+
+test("平日の二度寝は寝ている間も寝起きも制服。本文の服や夢の場面より優先する", () => {
+  const nap = { schoolNap: true, now: weekday("07:30") };
+  assert.equal(chooseBotOutfit({ cues: cues(), status: "Sleep", ...nap }), "uniform");
+  assert.equal(chooseBotOutfit({ cues: cues({ stated: "pajamas" }), status: "WakeUp", ...nap }), "uniform");
+  assert.equal(chooseBotOutfit({ cues: cues({ place: "outing", swimming: true }), status: "Sleep", ...nap }), "uniform");
+  assert.equal(chooseBotOutfit({ cues: cues({ bathing: true }), status: "Sleep", ...nap }), "uniform");
+  assert.equal(chooseBotOutfit({ cues: cues(), status: "Sleep", schoolNap: false, now: weekday("07:30") }), "pajamas");
+});
+
+test("平日の二度寝の絵は、本文が自宅の寝起きでも教室になる", () => {
+  const home = normalizeScenePlan({
+    pose: ["sitting"],
+    expression: ["surprised"],
+    action: ["stretching"],
+    setting: ["indoors", "living room", "morning"],
+    objects: ["alarm clock", "sofa"],
+    companions: ["morpho", "kotomi-chan"],
+    framing: "full-body",
+    outdoor: false,
+    characters: [{ name: "初音ミク", series: "" }],
+    bot_tan: false,
+    sentence: "Bot-tan stretches on the sofa in her living room with Morpho.",
+    props: ["Next to her is an alarm clock."],
+    background: "A cozy living room.",
+    text: "",
+  });
+  for (const status of ["Sleep", "WakeUp"]) {
+    const scene = schoolNapScene(home, status);
+    assert.deepEqual(scene.companions, ["kotomi-chan"]);
+    assert.deepEqual(scene.characters, []);
+    const solo = { ...scene, companions: [] };
+    const moss = buildMossImagePrompt(solo, "suibari", [], { outfit: { kind: "uniform" } })!;
+    const sdxl = buildImagePrompt(solo, "suibari", [], { outfit: botOutfitSpec("uniform") })!;
+    for (const prompt of [moss.prompt, sdxl.prompt]) {
+      assert.match(prompt, /classroom/);
+      assert.doesNotMatch(prompt, /living room|sofa|alarm clock|Morpho|samoyed|\bbed\b|pajamas/i);
+    }
+    assert.match(sdxl.prompt, /school uniform/);
+  }
+  assert.deepEqual(schoolNapScene(home, "WakeUp").expression, ["surprised"]);
 });
 
 test("手がかりが読めなければ「家・泳いでいない・書かれていない」に倒す", () => {

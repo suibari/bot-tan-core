@@ -1,0 +1,48 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getEmojiExplanationHistory",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "えもじずかんのコメント欄の「解説が更新されました」の区切りから、置き換わった前の解説を開く。今の解説ではないので、ホバー・サジェスト・検索・図鑑カードの解説には使わない。運営が取り下げた版は本文を返さず withdrawn だけを返す。その絵文字に今公開している解説が無いとき、置き換わっていない版（今の版）の cid を渡したときは NotFound。認証不要。",
+      "parameters": {
+        "type": "params",
+        "required": ["uri", "cid"],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "format": "at-uri",
+            "description": "絵文字の URI（blue.moji.collection.item）。"
+          },
+          "cid": {
+            "type": "string",
+            "format": "cid",
+            "description": "getEmojiComments の区切り（replacedExplanation.cid）の値。"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["uri", "cid", "withdrawn", "previousImage"],
+          "properties": {
+            "uri": { "type": "string", "format": "at-uri" },
+            "cid": { "type": "string", "format": "cid" },
+            "withdrawn": {
+              "type": "boolean",
+              "description": "運営が取り下げた版。true のときは short・long を返さない。"
+            },
+            "previousImage": {
+              "type": "boolean",
+              "description": "今と違う画像について書いた版（画像の差し替え前の解説）。"
+            },
+            "short": { "type": "ref", "ref": "com.suibari.nagi.getEmojiExplanations#shortText" },
+            "long": { "type": "ref", "ref": "com.suibari.nagi.getEmojiExplanations#longText" }
+          }
+        }
+      },
+      "errors": [{ "name": "NotFound" }]
+    }
+  }
+}

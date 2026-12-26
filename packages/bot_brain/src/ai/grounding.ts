@@ -14,8 +14,14 @@ export type GroundingPolicy = "off" | "deferred" | "required" | "preferred";
 export type GroundingPlan = { needed: boolean; queries: string[]; urls: string[] };
 export type GroundingDeps = {
   plan?: (model: string, subject: string, forced: boolean) => Promise<GroundingPlan>;
-  research?: (input: { queries: string[]; urls: string[] }) => Promise<string>;
+  research?: (
+    input: { queries: string[]; urls: string[] },
+    limits?: SummaryLimits,
+  ) => Promise<string>;
 };
+
+/** 調査要約の上限。省けば SUMMARY_MAX_ITEMS / SUMMARY_OUTPUT_TOKENS。 */
+export type SummaryLimits = { maxItems?: number; outputTokens?: number };
 
 /** 呼び出し元だけが持っている材料。params からは取れないのでここで渡す。 */
 export type GroundingContext = {
@@ -311,6 +317,17 @@ const MAX_URLS = 3;
  */
 const SUMMARY_OUTPUT_TOKENS = 2_048;
 const SUMMARY_MAX_ITEMS = 20;
+/**
+ * リプライの前に読むリンクの要約上限。ユーザーが返信を待っている間に走るので、上のバッチ用より
+ * 絞る。要約の所要時間はほぼ出力の長さで決まる（出力1トークン約10.6ms）。
+ *
+ * 2026-12-08、本番のリプライ経路で読んだリンク10件を同じ素材で測った中央値は、
+ * 20項目/2048で16.5秒、8項目/1024で10.5秒、5項目/512で6.9秒。温度0なので、絞った出力は
+ * 広い出力の先頭とほぼ同じ項目になる（ページ後半の具体から落ちる）。実際の返信6件が使った
+ * 具体は1〜6項目目に収まっていた（6項目目の例: 車の記事の「フリースタイルドア」）ので、
+ * 5項目では足りず、8項目なら残る。
+ */
+const REPLY_LINK_SUMMARY_LIMITS = { maxItems: 8, outputTokens: 1_024 } as const;
 const RESEARCH_TEXT_LIMIT = 8_000;
 const KNOWLEDGE_CARD_OUTPUT_TOKENS = 1_536;
 const KNOWLEDGE_CARD_TEXT_LIMIT = 12_000;
@@ -346,12 +363,12 @@ material states as fact about its subject.`;
  * 下流の RESEARCH_ONLY_NOTE は「固有名詞が調査ブロックに逐語で存在すること」を要求する。
  * 弱いローカルモデルに散文で要約させると言い換えが混ざり、その逐語照合が成立しなくなる。
  */
-const summarySchema = normalizeJsonSchema({
+const summarySchema = (maxItems: number) => normalizeJsonSchema({
   type: "OBJECT",
   properties: {
     items: {
       type: "ARRAY",
-      maxItems: SUMMARY_MAX_ITEMS,
+      maxItems,
       items: {
         type: "OBJECT",
         properties: {
@@ -505,10 +522,14 @@ async function gatherMaterial(input: {
  * 実測では「3 文字＝1 トークン」と見積もって 39,855/31,616 トークンの超過を出した。
  * generationClient と同じ estimateMessagesTokens で測り、二分探索で詰める。
  */
-function packCorpus(sources: ResearchSource[], infoboxes: string[]): string {
+function packCorpus(
+  sources: ResearchSource[],
+  infoboxes: string[],
+  outputTokens = SUMMARY_OUTPUT_TOKENS,
+): string {
   const budget = ollamaPromptBudget({
     numCtx: ollamaTextContextLength(),
-    outputTokens: SUMMARY_OUTPUT_TOKENS,
+    outputTokens,
   });
   const fits = (corpus: string) =>
     estimateMessagesTokens([
@@ -693,10 +714,15 @@ function renderKnowledgeCard(parsed: unknown, sources: ResearchSource[]): string
  * 回す）。素材が何ひとつ集まらなかったときだけ throw し、required の
  * 「調べられなければ生成しない」契約を保つ。
  */
-export async function researchSelfHosted(input: {
-  queries: string[];
-  urls: string[];
-}): Promise<string> {
+export async function researchSelfHosted(
+  input: {
+    queries: string[];
+    urls: string[];
+  },
+  limits: SummaryLimits = {},
+): Promise<string> {
+  const maxItems = limits.maxItems ?? SUMMARY_MAX_ITEMS;
+  const outputTokens = limits.outputTokens ?? SUMMARY_OUTPUT_TOKENS;
   const { sources, infoboxes } = await gatherMaterial(input);
   // 貼られたURLから本文がどれだけ取れたか。SPA は数十字しか取れないので、
   // 要約が薄いときに「読めなかった」のか「要約で潰れた」のかをここで切り分ける。
@@ -712,16 +738,16 @@ export async function researchSelfHosted(input: {
   if (!sources.length && !infoboxes.length)
     throw new Error("Self-hosted research returned no material");
 
-  const corpus = packCorpus(sources, infoboxes);
+  const corpus = packCorpus(sources, infoboxes, outputTokens);
   if (!corpus) throw new Error("Self-hosted research produced an empty corpus");
 
   const response = await generateContentForProvider("ollama", {
     model: aiModel("GROUNDING_RESEARCH"),
     config: {
       temperature: 0,
-      maxOutputTokens: SUMMARY_OUTPUT_TOKENS,
+      maxOutputTokens: outputTokens,
       responseMimeType: "application/json",
-      responseSchema: summarySchema,
+      responseSchema: summarySchema(maxItems),
       systemInstruction: SUMMARY_INSTRUCTION,
     },
     contents: [{ role: "user", parts: [{ text: corpus }] }],
@@ -1022,7 +1048,10 @@ export async function prepareOllamaGrounding(
     const urls = (context.urls ?? []).slice(0, MAX_URLS);
     if (urls.length && isAiGroundingEnabled()) {
       try {
-        linkResearch = await (deps.research ?? researchSelfHosted)({ queries: [], urls });
+        linkResearch = await (deps.research ?? researchSelfHosted)(
+          { queries: [], urls },
+          REPLY_LINK_SUMMARY_LIMITS,
+        );
         blocks.push(linkResearch);
       } catch (error) {
         // 読めなくてもカードの title / description はプロンプトに残っている。

@@ -50,6 +50,45 @@
           "type": "string",
           "format": "datetime",
           "description": "space から最後に取り込んだ時刻。"
+        },
+        "settingsStorage": {
+          "type": "string",
+          "knownValues": [
+            "appview",
+            "space"
+          ],
+          "description": "botたんの自動機能の ON/OFF とアクティビティ解析の停止期間の正本。storage が space でも、設定を space へ移し終えるまでは appview。"
+        },
+        "pendingFeatureOffs": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "com.suibari.nagi.getPrivateSpaceStatus#pendingFeatureOff"
+          },
+          "description": "space への書き込みに失敗したときに AppView が受け付けた OFF。space に反映されるまで、止めた状態を優先する。"
+        },
+        "bundledPausePeriods": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "停止期間が100を超えたため、古い側から1つに束ねた期間の数。0 なら束ねていない。"
+        }
+      }
+    },
+    "pendingFeatureOff": {
+      "type": "object",
+      "required": [
+        "feature",
+        "at"
+      ],
+      "properties": {
+        "feature": {
+          "type": "string",
+          "description": "getPreferences#featureSwitches のキー。"
+        },
+        "at": {
+          "type": "string",
+          "format": "datetime",
+          "description": "AppView が OFF を受け付けた時刻。activityAnalysis ではこの時刻から止めている。"
         }
       }
     }

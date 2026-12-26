@@ -14,7 +14,7 @@ const title = process.argv.find((arg) => arg.startsWith("--title="))?.slice(8);
 const artist = process.argv.find((arg) => arg.startsWith("--artist="))?.slice(9);
 if (Boolean(title) !== Boolean(artist)) throw new Error("--title and --artist must be specified together");
 const matched = title && artist ? await resolveNagiRadioSongLink(title, artist) : null;
-if (title && artist && !matched) throw new Error("No Last.fm song link with album artwork for preferred song");
+if (title && artist && !matched) throw new Error("No song card with album artwork for preferred song (iTunes / Deezer)");
 const preferredSong = matched ?? undefined;
 const [actor] = await db.select({ did: nagiActors.did })
   .from(nagiActors).where(eq(nagiActors.handle, handle)).limit(1);

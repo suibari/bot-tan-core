@@ -22,7 +22,7 @@ type LuckyCategory = {
   labelEn: string;
   /**
    * 名称はモデルに書かせず、実在を確かめてからコードが決める（fortuneLuckyWorks.ts）。
-   * verified はモデルの候補を Wikipedia で確かめるもの、music は Last.fm から選ぶもの。
+   * verified はモデルの候補を Wikipedia で確かめるもの、music は iTunes のジャンル別ランキングから選ぶもの。
    */
   source: { type: "verified"; kind: LuckyKind; genres: string[] } | { type: "music" };
   /** 確認の経路が全部だめだったときだけ使う、従来どおりモデルに名称まで書かせる指示。 */

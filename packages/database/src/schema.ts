@@ -2,6 +2,7 @@ import {
   pgTable,
   text,
   integer,
+  boolean,
   timestamp,
   jsonb,
   serial,
@@ -37,6 +38,8 @@ export const followers = affirmativeBotSchema.table("followers", {
   is_ai_only: integer("is_ai_only").default(0),
   last_uranai_at: timestamp("last_uranai_at"),
   reply_freq: integer("reply_freq").default(100),
+  // Nagi の返事の長さ（short / normal / long）。null は normal として扱う。
+  reply_length: text("reply_length"),
   last_conv_at: timestamp("last_conv_at"),
   conv_history: jsonb("conv_history"),
   conv_root_cid: text("conv_root_cid"),
@@ -69,7 +72,12 @@ export const followers = affirmativeBotSchema.table("followers", {
   regular_level: integer("regular_level").default(0),
   last_regular_badge_at: timestamp("last_regular_badge_at"),
   room_interaction_count: integer("room_interaction_count").default(0),
-});
+}, (table) => [
+  check(
+    "followers_reply_length_check",
+    sql`${table.reply_length} is null or ${table.reply_length} in ('short', 'normal', 'long')`,
+  ),
+]);
 
 export const posts = affirmativeBotSchema.table("posts", {
   did:        text("did").primaryKey(),
@@ -381,6 +389,38 @@ export const bot_song_selections = affirmativeBotSchema.table(
 );
 
 /**
+ * botたんが覚えている曲（実績プール）。公開した選曲（bot_song_selections）を曲ごとにまとめ、
+ * ムード・ジャンル・歌唱言語のタグを付けて持つ。Last.fm のタグ別人気曲の代わりに、
+ * 「雰囲気から曲を探す」候補源にする（#262）。DJ・ラジオ以外の機能からも引けるよう、
+ * 用途や依頼者は持たない（誰の依頼で選んだかは bot_song_selections に残る）。
+ *
+ * 行は `scripts/tagKnownSongs.mts` が bot_song_selections から足し、Ollama でタグを付ける。
+ */
+export const bot_known_songs = affirmativeBotSchema.table(
+  "bot_known_songs",
+  {
+    song_key: text("song_key").primaryKey(),
+    title: text("title").notNull(),
+    artist: text("artist").notNull(),
+    /** MOOD_TAGS の値。曲を知らないときは空。 */
+    mood_tags: text("mood_tags").array().default(sql`'{}'::text[]`).notNull(),
+    /** GENRE_TAGS の値（日本語・英語の両方から）。 */
+    genre_tags: text("genre_tags").array().default(sql`'{}'::text[]`).notNull(),
+    /** 歌唱言語。ja / en / other。判定できなければ null。 */
+    sung_language: text("sung_language"),
+    selection_count: integer("selection_count").default(0).notNull(),
+    last_selected_at: timestamp("last_selected_at", { withTimezone: true }).notNull(),
+    /** タグを付けた時刻。null はまだ付けていない行。 */
+    tagged_at: timestamp("tagged_at", { withTimezone: true }),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check("bot_known_song_language_check", sql`${table.sung_language} is null or ${table.sung_language} in ('ja', 'en', 'other')`),
+    index("bot_known_song_untagged_idx").on(table.tagged_at),
+  ],
+);
+
+/**
  * 短期記憶。直近の出来事を1日1行にまとめたダイジェスト。
  *
  * **これは検索で引かない。** 「直近に何があったか」は類似度で引くものではなく、
@@ -438,16 +478,47 @@ export const repo_write_points = affirmativeBotSchema.table(
   (table) => [index("repo_write_points_did_created_idx").on(table.did, table.created_at)],
 );
 
-export const gifts = affirmativeBotSchema.table("gifts", {
-  id: serial("id").primaryKey(),
-  did: text("did").notNull(),
-  content: text("content").notNull(),
-  created_at: timestamp("created_at").defaultNow().notNull(),
-  updated_at: timestamp("updated_at").defaultNow().notNull(),
-  status: text("status").default("new").notNull(),
-  // "new": 未言及, "introduced": 新着紹介済み, "used": 使用報告済み（再選択あり）
-  // updated_at から3日経過で再使用可能
-});
+export const gifts = affirmativeBotSchema.table(
+  "gifts",
+  {
+    id: serial("id").primaryKey(),
+    did: text("did").notNull(),
+    content: text("content").notNull(),
+    created_at: timestamp("created_at").defaultNow().notNull(),
+    updated_at: timestamp("updated_at").defaultNow().notNull(),
+    status: text("status").default("new").notNull(),
+    // "new": 未言及, "introduced": 新着紹介済み, "used": 使用報告済み（再選択あり）
+    // updated_at から3日経過で再使用可能
+    //
+    // decor_* はお部屋（bot-tan-room）に贈り物の絵を飾るための列。status とは独立している。
+    // bot-tan-room の /api/gift が審査（Gemini）と同じ呼び出しで得た描写を書き、
+    // 自宅の画像生成ワーカーが pending を描いて ready にする（bot-tan-room ops/gift-decor.md）。
+    /** 贈り物の見た目の英語描写。画像生成の材料。物として描けない贈り物は null。 */
+    decor_visual: text("decor_visual"),
+    /** 女の子が手で持てるか（手に持たせる演出用）。 */
+    decor_holdable: boolean("decor_holdable"),
+    /** S: 手のひら / M: 両手 / L: 胴体より大きい。 */
+    decor_size: text("decor_size"),
+    /**
+     * none: 飾らない / pending: 描画待ち / generating: 描画中 / ready: 飾り中（display_until まで） /
+     * failed: 描画をあきらめた / hidden: 運用で外した（問題のある絵をすぐ消すため）
+     */
+    decor_status: text("decor_status").default("none").notNull(),
+    /** R2 上の透過PNGのキー（decor/<id>.png）。 */
+    decor_image_key: text("decor_image_key"),
+    /** 飾る期限。ready にした時刻 + 7日。 */
+    decor_display_until: timestamp("decor_display_until", { withTimezone: true }),
+    /** 描画を試した回数。上限を超えたら failed にする。 */
+    decor_attempts: integer("decor_attempts").default(0).notNull(),
+  },
+  (table) => [
+    check(
+      "gifts_decor_status_check",
+      sql`${table.decor_status} in ('none', 'pending', 'generating', 'ready', 'failed', 'hidden')`,
+    ),
+    check("gifts_decor_size_check", sql`${table.decor_size} is null or ${table.decor_size} in ('S', 'M', 'L')`),
+  ],
+);
 
 /**
  * お部屋で起きたできごと。
@@ -657,4 +728,60 @@ export const diaryJobs = affirmativeBotSchema.table(
       sql`${table.status} in ('pending', 'running', 'done', 'skipped', 'expired')`,
     ),
   ],
+);
+
+/**
+ * Nagi の「いまのbotたん」のドット絵（docs/mood-sprite.md）。
+ *
+ * biorhythm が mood を更新するたびに1行積み、ワーカーが MOSS で描いて 128px の透過 PNG を入れる。
+ * AppView は done の最新1行を配信するだけ。要るのは「いまの1枚」なので、新しい mood が来たら
+ * 描いていない古い行は superseded にして捨てる。失敗しても前の絵を出し続ける。
+ *
+ * Sleep は寝姿を固定で描くので、描けた Sleep の絵が溜まったらそこから使い回す（reused_from）。
+ */
+export const bot_mood_sprites = affirmativeBotSchema.table(
+  "bot_mood_sprites",
+  {
+    id: serial("id").primaryKey(),
+    status: text("status").notNull(),
+    mood: text("mood").notNull(),
+    /** 平日の二度寝（学校）か。Sleep の使い回しは、これが同じ絵の中だけで行う。 */
+    school_nap: boolean("school_nap").default(false).notNull(),
+    state: text("state").default("queued").notNull(),
+    /** gemma が mood から起こした描写（MoodSpritePlan）。Sleep は固定の描写。 */
+    plan: jsonb("plan"),
+    /** 128px の透過 PNG を base64 で（1枚20KB前後）。 */
+    image: text("image"),
+    /** Sleep の絵を使い回したときの元の行。 */
+    reused_from: integer("reused_from"),
+    error: text("error"),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    finished_at: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    index("bot_mood_sprites_state_idx").on(table.state, table.id),
+    check(
+      "bot_mood_sprites_state_check",
+      sql`${table.state} in ('queued', 'done', 'failed', 'superseded')`,
+    ),
+  ],
+);
+
+/**
+ * botたんの自動機能を本人が止めた記録（#405）。行があれば止めている、無ければ ON（既定）。
+ * DID 単位なので、動画選出（videoSelection）は Nagi と Bluesky の両方に効く。
+ * 判定と書き込みは botFeatureSwitches.ts だけに置く。
+ *
+ * feature の値は botFeatureSwitches.ts の BOT_FEATURE_SWITCHES。CHECK は付けない
+ * （スイッチを足すたびに制約の付け替えで drizzle:push を止めないため。値はコードで検める）。
+ * bot-tan-youtuber の候補 SQL も、この表を feature = 'videoSelection' で読む。
+ */
+export const feature_opt_outs = affirmativeBotSchema.table(
+  "feature_opt_outs",
+  {
+    did: text("did").notNull(),
+    feature: text("feature").notNull(),
+    created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.did, table.feature] })],
 );

@@ -4,6 +4,11 @@ import {
   putAdventReadState,
 } from "./advent.js";
 import { getSeasonalSeen, parseSeasonalSeen, putSeasonalSeen } from "./seasonalRead.js";
+import {
+  getAnnouncementsClosed,
+  parseAnnouncementsClosed,
+  putAnnouncementsClosed,
+} from "./announcements.js";
 import { getWrappedReadyYear } from "./wrapped.js";
 import {
   putChronicleReadYears,
@@ -13,6 +18,7 @@ import {
 import {
   db,
   followers,
+  getBusinessCardCandidate,
   getDiaryDayPreferences,
   putDiaryDayPreferences,
   type DiaryDayPreferencesInput,
@@ -32,6 +38,7 @@ import {
   EMOJI_FAVORITES_LIMIT,
   FEED_TAB_KINDS,
   FEED_TABS_LIMIT,
+  NAGI_REPLY_LENGTHS,
   NAGI_SUPPORTED_LANGUAGES,
   READ_POSITION_SECTIONS,
   TAG_FAVORITE_MAX_LENGTH,
@@ -39,6 +46,7 @@ import {
   type EmojiFavorite,
   type FeedTab,
   type FeedTabKind,
+  type NagiReplyLength,
   type PreferencesView,
   type PutPreferencesInput,
   type ReadPosition,
@@ -61,6 +69,23 @@ import {
   sanitizeStoredNotificationPreferences,
 } from "../services/notificationPreferences.js";
 import { refreshBlueskyPushRecipient } from "../services/blueskyPush.js";
+import {
+  assertFeatureSwitchesWritable,
+  getFeatureSwitches,
+  parseFeatureSwitches,
+  putFeatureSwitches,
+} from "../services/featureSwitches.js";
+import {
+  acceptBusinessCard,
+  businessCardCandidateView,
+  parseAcceptBusinessCardCandidate,
+} from "../services/businessCard.js";
+import {
+  getProfileAppSettings,
+  isProfileApp,
+  putProfileAppChoice,
+  putShowProfileApps,
+} from "../services/profileApps.js";
 
 const MAX_URI_LENGTH = 2048;
 const MAX_UNICODE_EMOJI_LENGTH = 64;
@@ -393,6 +418,27 @@ function parsePreferredName(input: unknown): string | null | undefined {
   return name;
 }
 
+export function parseReplyLength(input: unknown): NagiReplyLength | undefined {
+  if (input === undefined) return undefined;
+  if (!NAGI_REPLY_LENGTHS.includes(input as NagiReplyLength)) invalid("replyLength");
+  return input as NagiReplyLength;
+}
+
+export function parseShowProfileApps(input: unknown): boolean | undefined {
+  if (input !== undefined && typeof input !== "boolean") invalid("showProfileApps");
+  return input as boolean | undefined;
+}
+
+export function parseProfileAppChoice(
+  input: unknown,
+): { id: string; shown: boolean } | undefined {
+  if (input === undefined) return undefined;
+  const { id, shown } = (input ?? {}) as Record<string, unknown>;
+  if (!isProfileApp(id) || typeof shown !== "boolean")
+    return invalid("profileAppChoice");
+  return { id, shown };
+}
+
 function parseReplyFreq(input: unknown): number | undefined {
   if (input === undefined) return undefined;
   if (
@@ -421,6 +467,7 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
     chronicleRows,
     adventRead,
     seasonalSeen,
+    announcementsClosed,
     wrappedReadyYear,
   ] = await Promise.all([
     db
@@ -458,7 +505,7 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
       .where(eq(nagiPreferredNames.did, did))
       .limit(1),
     db
-      .select({ reply_freq: followers.reply_freq })
+      .select({ reply_freq: followers.reply_freq, reply_length: followers.reply_length })
       .from(followers)
       .where(eq(followers.did, did))
       .limit(1),
@@ -485,6 +532,7 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
     getChronicleReadYears(did),
     getAdventReadState(did),
     getSeasonalSeen(did),
+    getAnnouncementsClosed(did),
     getWrappedReadyYear(did),
   ]);
   const favoritesRow = favorites[0];
@@ -500,6 +548,7 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
     chronicleReadYears: chronicleRows,
     ...(adventRead ? { adventRead } : {}),
     seasonalSeen,
+    announcementsClosed,
     ...(wrappedReadyYear !== undefined ? { wrappedReadyYear } : {}),
     readPositions: positions
       .filter((row) => isSection(row.section))
@@ -532,6 +581,9 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
       ? { tagFavoritesUpdatedAt: tagFavoritesRow.updatedAt.toISOString() }
       : {}),
     replyFreq: followerRow?.reply_freq != null ? followerRow.reply_freq : 100,
+    replyLength: NAGI_REPLY_LENGTHS.includes(followerRow?.reply_length as NagiReplyLength)
+      ? (followerRow!.reply_length as NagiReplyLength)
+      : "normal",
     // 未設定なら省略する。クライアントはこれを「表示名で呼ばれる」の合図に使う。
     ...(preferredName ? { preferredName } : {}),
     ...(languageRow
@@ -585,14 +637,26 @@ async function selectPreferences(did: string): Promise<PreferencesView> {
 export async function getPreferences(did: string): Promise<PreferencesView> {
   // 年齢確認は専用の lexicon を足さず設定へ相乗りさせる。新しい XRPC を公開すると
   // permission-set の再公開が要り、認可サーバのキャッシュが最大24時間残るため。
-  const [preferences, age, diaryDay] = await Promise.all([
+  const [preferences, age, diaryDay, profileApps, featureSwitches, cardCandidate] = await Promise.all([
     selectPreferences(did),
     getAgeAssurance(did),
     getDiaryDayPreferences(did),
+    getProfileAppSettings(did),
+    getFeatureSwitches(did),
+    // 名刺の候補（#406）。設定画面の名刺の項目から選べるようにする（通知を切っている人の入口）。
+    getBusinessCardCandidate(did),
   ]);
+  // ふりかえりはアクティビティ解析の一部（#407）。止めているあいだは未読の点も出さない。
+  const { wrappedReadyYear, ...rest } = preferences;
   return {
-    ...preferences,
+    ...rest,
+    ...(wrappedReadyYear !== undefined && featureSwitches.activityAnalysis
+      ? { wrappedReadyYear }
+      : {}),
+    ...profileApps,
     diaryDay,
+    featureSwitches,
+    ...(cardCandidate ? { businessCardCandidate: businessCardCandidateView(cardCandidate) } : {}),
     ageAssurance: {
       isAdult: age.isAdult,
       declared: age.declared,
@@ -610,6 +674,7 @@ export async function putPreferences(
   const chronicleReadYears = parseChronicleReadYears(input.chronicleReadYears);
   const adventRead = parseAdventReadInput(input.adventRead);
   const seasonalSeen = parseSeasonalSeen(input.seasonalSeen);
+  const announcementsClosed = parseAnnouncementsClosed(input.announcementsClosed);
   const hasFavorites = input.emojiFavorites !== undefined;
   const emojiFavorites = hasFavorites
     ? parseEmojiFavorites(input.emojiFavorites)
@@ -633,6 +698,11 @@ export async function putPreferences(
     : undefined;
   const preferredName = parsePreferredName(input.preferredName);
   const replyFreq = parseReplyFreq(input.replyFreq);
+  const replyLength = parseReplyLength(input.replyLength);
+  const showProfileApps = parseShowProfileApps(input.showProfileApps);
+  const profileAppChoice = parseProfileAppChoice(input.profileAppChoice);
+  const featureSwitches = parseFeatureSwitches(input.featureSwitches);
+  const acceptCardCandidate = parseAcceptBusinessCardCandidate(input.acceptBusinessCardCandidate);
   const hasLanguagePreferences = input.languagePreferences !== undefined;
   const languagePreferences = hasLanguagePreferences
     ? parseLanguagePreferences(input.languagePreferences)
@@ -685,6 +755,8 @@ export async function putPreferences(
   // space へ移った（移行中の）人からは、space へ移る項目を受け付けない。
   // 一部だけ書いて残りを弾くと端末ごとに結果が食い違うので、書き込みを始める前に丸ごと止める。
   await assertPreferencesWritable(did, input);
+  // 設定を space へ移した人（#421）は、ON にするのを space への書き込みだけで受け付ける。
+  await assertFeatureSwitchesWritable(did, featureSwitches);
 
   // 生年月日は他の設定と違って上書きできない。2度目以降は declareBirthDate が 409。
   if (input.birthDate !== undefined)
@@ -693,6 +765,7 @@ export async function putPreferences(
   await putChronicleReadYears(did, chronicleReadYears);
   if (adventRead) await putAdventReadState(did, adventRead);
   await putSeasonalSeen(did, seasonalSeen);
+  await putAnnouncementsClosed(did, announcementsClosed);
 
   if (readPositions.length) {
     await db
@@ -759,6 +832,19 @@ export async function putPreferences(
           },
         });
     }
+  }
+
+  if (replyLength !== undefined) {
+    await db
+      .insert(followers)
+      .values({ did, reply_length: replyLength })
+      .onConflictDoUpdate({
+        target: followers.did,
+        set: {
+          reply_length: sql`excluded.reply_length`,
+          updated_at: sql`now()`,
+        },
+      });
   }
 
   if (replyFreq !== undefined) {
@@ -899,6 +985,11 @@ export async function putPreferences(
   }
 
   if (diaryDay) await putDiaryDayPreferences(did, diaryDay);
+  if (showProfileApps !== undefined) await putShowProfileApps(did, showProfileApps);
+  if (profileAppChoice) await putProfileAppChoice(did, profileAppChoice);
+  // 「これにする」を先に行う。同じ要求で名刺を止めたなら、止めるほうが後から勝つ。
+  if (acceptCardCandidate) await acceptBusinessCard(did, acceptCardCandidate);
+  if (featureSwitches) await putFeatureSwitches(did, featureSwitches);
 
   // 送った値ではなくマージ後の確定値を返す。負けた端末はこれで自分側を直せる。
   return getPreferences(did);

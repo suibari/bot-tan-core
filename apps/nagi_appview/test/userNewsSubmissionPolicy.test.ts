@@ -3,6 +3,7 @@ import test from "node:test";
 import { ApiError } from "../src/middleware/errors.js";
 import {
   jstDayStart,
+  msUntilNextJstDay,
   normalizeNewsUrl,
   submissionStatus,
   validateNewsReviewSubject,
@@ -57,4 +58,11 @@ test("reports hidden news as rejected and deleted news as cancelled", () => {
 test("falls back to the job state for legacy jobs without an approval", () => {
   assert.equal(submissionStatus("pending", null, null), "pending");
   assert.equal(submissionStatus("rejected", null, null), "rejected");
+});
+
+test("waits until the next JST midnight once the daily limit is reached", () => {
+  // 2026-08-01T23:30 JST
+  assert.equal(msUntilNextJstDay(new Date("2026-08-01T14:30:00.000Z")), 30 * 60_000);
+  // JST 0 時ちょうどは丸一日
+  assert.equal(msUntilNextJstDay(new Date("2026-08-01T15:00:00.000Z")), 86_400_000);
 });

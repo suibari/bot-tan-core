@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { DiaryValidationError } from "./diaryValidation.js";
 import { classifyAiError, runWithAiLadder, type AiLadderStep, type UserInfoGemini } from "@bsky-affirmative-bot/shared-configs";
+import { dropNarrativeCareParagraphs, findNarrativeCareRisks } from "./careGuard.js";
 import {
+  diaryCareBasis,
   generateUserDiaryDraft,
   resolveUserDiaryResponseFormat,
   type DiaryDraft,
@@ -31,6 +33,18 @@ export const DIARY_MAX_ATTEMPTS = 6;
  */
 const DIARY_RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000, 60 * 60_000];
 
+/**
+ * つらい日の下書きがガードに当たったとき、この回数まで既存の再試行に乗せる。使い切るか、ほかの理由で
+ * 再試行が尽きたら、当たった段落を除いて出す。待ち時間が段々延びるので、日記を何時間も遅らせない。
+ */
+const DIARY_CARE_RETRIES = 2;
+
+/** 段落を除いたら何も残らなかったとき。 */
+const DIARY_CARE_FALLBACK = {
+  ja: "今日も書いてくれてありがとう。\n\n無理に元気を出さなくていいからね。ここでゆっくりしていってね。",
+  en: "Thank you for writing today, too.\n\nYou don't have to force yourself to be cheerful. Take it slow here.",
+};
+
 /** 開始から3時間で打ち切る。翌日の22時スケジュールと重ならない範囲に収める。 */
 const DIARY_DEADLINE_MS = 3 * 60 * 60_000;
 
@@ -52,6 +66,8 @@ export async function generateUserDiaryResilient(
     /** ログ用の識別子。例: "[NAGI][did:plc:xxx][DIARY]" */
     label: string;
     surface?: "bsky" | "nagi" | "evaluation";
+    /** その日の投稿の気分の採点（-5〜+5）のうち、いちばん低いもの。無ければ投稿文だけで判定する。 */
+    lowestValence?: number | null;
     responseFormat?: UserDiaryResponseFormat;
     /** テスト注入用。 */
     generateDraft?: (userinfo: UserInfoGemini, options: GenerateUserDiaryOptions) => Promise<DiaryDraft>;
@@ -70,6 +86,14 @@ export async function generateUserDiaryResilient(
   let outputTokens = 0;
   let totalTokens = 0;
   let completed = false;
+  const careBasis = diaryCareBasis(userinfo.posts, options.lowestValence);
+  let careHits = 0;
+  let careDraft: DiaryDraft | undefined;
+  const withoutCareRisks = (value: DiaryDraft): DiaryDraft => ({
+    ...value,
+    diary: dropNarrativeCareParagraphs(value.diary)
+      || DIARY_CARE_FALLBACK[userinfo.langStr === "日本語" ? "ja" : "en"],
+  });
   let draft: DiaryDraft;
   try {
     draft = await runWithAiLadder({
@@ -99,6 +123,8 @@ export async function generateUserDiaryResilient(
             ...(options.mediaReference ? { mediaReference: options.mediaReference } : {}),
             aiRoute,
             responseFormat,
+            careDay: careBasis !== null,
+            ...(careHits ? { careCorrection: true } : {}),
             diagnosticContext: { runId, attempt, surface: options.surface ?? "unknown" },
             onRequest: () => {
               calls++;
@@ -125,6 +151,18 @@ export async function generateUserDiaryResilient(
           if (!result || result.diary === "") {
             throw new DiaryValidationError("empty", "generateUserDiary returned empty");
           }
+          // ガードは、つらい日と判定した日だけに掛ける。普通の日の「しんどいけど頑張った」まで
+          // 書き直させると、日記の届く時刻がそのたびに遅れる。
+          const careRisks = careBasis ? findNarrativeCareRisks(result.diary) : [];
+          if (careRisks.length) {
+            careHits++;
+            careDraft = result;
+            const last = careHits > DIARY_CARE_RETRIES;
+            console.warn(`[WARN][CARE_GUARD] route=diary patterns=${careRisks.join(",")} outcome=${last ? "dropped" : "retry"}`);
+            if (!last) throw new DiaryValidationError("care", "Diary contains wording that needs care");
+            logAttempt(true, "care_dropped");
+            return withoutCareRisks(result);
+          }
           logAttempt(true, "ok");
           return result;
         } catch (error) {
@@ -139,9 +177,17 @@ export async function generateUserDiaryResilient(
         }
       },
       ...(options.sleep ? { sleep: options.sleep } : {}),
+    }).catch((error) => {
+      // 書き直しのあいだに別の理由で尽きた。手元の下書きから該当の段落を除けば、日記は欠けない。
+      if (!careDraft) throw error;
+      console.warn("[WARN][CARE_GUARD] route=diary outcome=dropped-error");
+      return withoutCareRisks(careDraft);
     });
     completed = true;
   } finally {
+    // つらい日の判定がどのくらい起きているかを見る行。DID も run_id も本文も載せない。下の diary_run に
+    // 足すと、誰がつらい日だったかがログに残る。
+    console.info(`[INFO][DIARY] diary_care_day surface=${options.surface ?? "unknown"} basis=${careBasis ?? "none"} care_hits=${careHits} completed=${completed}`);
     console.info(`${options.label} diary_run ${identity} attempts=${attempts} calls=${calls} responses=${responses} input_tokens=${inputTokens} output_tokens=${outputTokens} total_tokens=${totalTokens} elapsed_ms=${Date.now() - startedAt} completed=${completed}`);
   }
 

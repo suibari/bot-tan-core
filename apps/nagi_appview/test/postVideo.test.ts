@@ -4,7 +4,7 @@ import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
 import { validateRecord } from "../src/ingest/validateRecord.js";
 import { postVideoView } from "../src/queries/postVideo.js";
 import { moderationSubject } from "../src/services/moderation/subject.js";
-import { postPushBody } from "../src/services/pushPayload.js";
+import { postPushBody, pushText } from "../src/services/pushPayload.js";
 
 const DID = "did:plc:author";
 const CID = "bafkreivideo";
@@ -119,7 +119,7 @@ test("モデレーションには動画のサムネイルと alt を渡す", () 
 });
 
 test("本文の無い動画投稿の通知は添付の種類を伝える", () => {
-  assert.equal(postPushBody({ text: "", hasVideo: true }), "動画付きの投稿");
+  assert.equal(pushText(postPushBody({ text: "", hasVideo: true }), "ja"), "動画付きの投稿");
 });
 
 const galleryImage = { $type: `${NAGI.post}#image`, ...image };

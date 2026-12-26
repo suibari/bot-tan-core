@@ -4,6 +4,7 @@ import {
   embeddingProfile,
   embedSearchQuery,
   nagiEmojis,
+  nagiRecentlyActive,
   nagiUnicodeEmojis,
   notOperatorHiddenEmoji,
 } from "@bsky-affirmative-bot/database";
@@ -46,12 +47,52 @@ import { operatorHiddenEmojis } from "../queries/reportActions.js";
 /**
  * 表示に使う列。検索用の embedding（1024次元）と読み取り文は一覧のたびに運ばない。
  */
-const { embedding: _embedding, searchText: _searchText, searchTextCid: _searchTextCid, ...emojiColumnSet } =
-  getTableColumns(nagiEmojis);
+const {
+  embedding: _embedding,
+  embeddingVersion: _embeddingVersion,
+  searchText: _searchText,
+  searchTextCid: _searchTextCid,
+  explanationShortJa: _explanationShortJa,
+  explanationShortEn: _explanationShortEn,
+  explanationLongJa: _explanationLongJa,
+  explanationLongEn: _explanationLongEn,
+  explanationCid: _explanationCid,
+  explanationSources: _explanationSources,
+  explanationSearches: _explanationSearches,
+  explanationReview: _explanationReview,
+  desiredShortJa: _desiredShortJa,
+  desiredShortEn: _desiredShortEn,
+  desiredLongJa: _desiredLongJa,
+  desiredLongEn: _desiredLongEn,
+  desiredCid: _desiredCid,
+  desiredWrittenAt: _desiredWrittenAt,
+  explanationRecordUri: _explanationRecordUri,
+  explanationRecordCid: _explanationRecordCid,
+  ...emojiColumnSet
+} = getTableColumns(nagiEmojis);
 export const emojiColumns = emojiColumnSet;
 export type EmojiRow = Omit<
   typeof nagiEmojis.$inferSelect,
-  "embedding" | "searchText" | "searchTextCid"
+  | "embedding"
+  | "embeddingVersion"
+  | "searchText"
+  | "searchTextCid"
+  | "explanationShortJa"
+  | "explanationShortEn"
+  | "explanationLongJa"
+  | "explanationLongEn"
+  | "explanationCid"
+  | "explanationSources"
+  | "explanationSearches"
+  | "explanationReview"
+  | "desiredShortJa"
+  | "desiredShortEn"
+  | "desiredLongJa"
+  | "desiredLongEn"
+  | "desiredCid"
+  | "desiredWrittenAt"
+  | "explanationRecordUri"
+  | "explanationRecordCid"
 >;
 export type EmojiAliasRequest = { name: string; preferredUri?: string };
 export type EmojiAliasResolution = { name: string; emoji?: EmojiView };
@@ -78,16 +119,28 @@ const displayableEmoji = and(
 export const EMOJI_REJECTED_LABEL = "!reject";
 
 /**
- * 他の人の候補・検索・botたんの生成文に出してよい絵文字。現在の内容について判定が allow
- * （ラベル無し）のものだけ。判定待ち（NULL）と、判定導入前で未判定の legacy は出さない。
+ * 他の人の候補・検索・botたんの生成文・絵文字の解説に出してよい絵文字。現在の内容について
+ * 判定が allow（ラベル無し）のものだけ。判定待ち（NULL）と、判定導入前で未判定の legacy は出さない。
  */
-const suggestableEmoji = and(
+export const suggestableEmoji = and(
   displayableEmoji,
   isNotNull(nagiEmojis.moderationVersion),
   sql<boolean>`${nagiEmojis.moderationVersion} <> 'legacy'`,
   sql<boolean>`cardinality(${nagiEmojis.moderationLabels}) = 0`,
   notOperatorHiddenEmoji(),
 )!;
+
+/**
+ * 一覧（ピッカーの新着・検索・意味検索、えもじずかんの新着・よく使われている、似た絵文字、
+ * 文章からの候補とおたすけ）に並べてよい絵文字。suggestableEmoji に加えて、作者が直近
+ * NAGI_ACTIVITY_WINDOW 以内に投稿かリアクションをしていること（#426、2026-12-24 オーナー決定）。
+ *
+ * 行は消さず、表示のたびに判定するので、作者の活動が戻れば一覧に戻る。
+ * 解説の生成・公開・取り込み、埋め込み・判定のワーカー、個別の表示（getEmoji・解説・カード本体・
+ * botたんの :name: の解決）は suggestableEmoji のままにすること。そちらへ入れると、作者の活動が
+ * 途切れるたびに解説の取り下げと作り直し（再解析）が走る（test/emojiListedScope.test.ts が固定）。
+ */
+export const listedEmoji = and(suggestableEmoji, nagiRecentlyActive(nagiEmojis.did))!;
 
 /** 作者単位の除外の確認用。その人の取り込み済みの絵文字の数。 */
 export async function countEmojisByAuthor(did: string): Promise<number> {
@@ -317,7 +370,8 @@ export async function searchEmojis(params: {
   const { q, repo, excludeRepo, limit, cursor } = params;
   const conditions = [
     // adultOnly・旧形式・表示不能な資産と、判定を通っていないものはピッカーにもbotたんにも渡さない。
-    suggestableEmoji,
+    // 直近に活動の無い作者の絵文字も並べない（#426）。
+    listedEmoji,
   ];
   if (q)
     conditions.push(
@@ -385,8 +439,16 @@ async function embedEmojiQuery(q: string): Promise<number[] | null> {
   return embedding;
 }
 
-const vectorParam = (embedding: number[]) =>
+export const vectorParam = (embedding: number[]) =>
   sql`${`[${embedding.join(",")}]`}::vector`;
+
+/** 意味検索の切り方。単語のクエリ（既定）と文章（suggestEmojis）でしきい値を分ける。 */
+export type SemanticCut = { distMax: number; relMargin: number; limit: number };
+const wordCut = (): SemanticCut => ({
+  distMax: embeddingProfile().emojiDistMax,
+  relMargin: embeddingProfile().emojiRelMargin,
+  limit: SEMANTIC_EMOJI_LIMIT,
+});
 
 /** 語彙一致の LIKE パターン。q は正規化済み。 */
 function likePatterns(q: string) {
@@ -450,7 +512,7 @@ async function searchCustomLexical(q: string, limit: number, preferRepo?: string
     .from(nagiEmojis)
     .where(
       and(
-        suggestableEmoji,
+        listedEmoji,
         or(
           sql`${name} like ${p.contains}`,
           sql`${text} like ${p.contains}`,
@@ -475,7 +537,7 @@ async function searchCustomSemantic(embedding: number[], exclude: string[]) {
     .from(nagiEmojis)
     .where(
       and(
-        suggestableEmoji,
+        listedEmoji,
         isNotNull(nagiEmojis.embedding),
         sql`${distance} < ${embeddingProfile().emojiDistMax}`,
       ),
@@ -515,7 +577,11 @@ async function searchUnicodeLexical(q: string, limit: number) {
     .limit(limit);
 }
 
-async function searchUnicodeSemantic(embedding: number[], exclude: string[]) {
+export async function searchUnicodeSemantic(
+  embedding: number[],
+  exclude: string[],
+  cut: SemanticCut = wordCut(),
+) {
   const distance = sql<number>`(${nagiUnicodeEmojis.embedding} <=> ${vectorParam(embedding)})`.mapWith(
     Number,
   );
@@ -525,15 +591,15 @@ async function searchUnicodeSemantic(embedding: number[], exclude: string[]) {
     .where(
       and(
         isNotNull(nagiUnicodeEmojis.embedding),
-        sql`${distance} < ${embeddingProfile().emojiDistMax}`,
+        sql`${distance} < ${cut.distMax}`,
       ),
     )
     .orderBy(distance)
-    .limit(SEMANTIC_EMOJI_LIMIT + exclude.length);
+    .limit(cut.limit + exclude.length);
   const excluded = new Set(exclude);
-  return relativeCut(rows, (r) => r.distance, embeddingProfile().emojiRelMargin)
+  return relativeCut(rows, (r) => r.distance, cut.relMargin)
     .filter((r) => !excluded.has(r.row.emoji))
-    .slice(0, SEMANTIC_EMOJI_LIMIT);
+    .slice(0, cut.limit);
 }
 
 /**

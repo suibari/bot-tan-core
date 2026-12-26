@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { after, before, beforeEach, test } from "node:test";
 
 // 使い捨ての専用 DB でだけ走らせる。アプリの DB に対してフィクスチャを流さないこと。
@@ -16,6 +15,7 @@ process.env.NAGI_PRIVATE_SPACE_ENABLED = "true";
 
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
+const { createPrivateSpaceTables } = await import("./privateSpaceTables.js");
 const { getTableConfig } = await import("drizzle-orm/pg-core");
 const { NAGI_PRIVATE, nagiPrivateSpaceUri } = await import(
   "@bsky-affirmative-bot/nagi-lexicon"
@@ -57,15 +57,7 @@ before(async () => {
         .join(", ")})`,
     );
   }
-  await client.unsafe(
-    readFileSync(
-      new URL(
-        "../../../packages/database/drizzle/0108_nagi_private_spaces.sql",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  );
+  await createPrivateSpaceTables(client);
   await client`create table nagi.mutes (
     muter_did text not null, subject_type text not null, subject text not null,
     created_at timestamptz not null default now(),
@@ -76,7 +68,8 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.private_spaces, nagi.mutes, nagi.drafts`;
+  await client`truncate nagi.private_spaces, nagi.mutes, nagi.drafts,
+    nagi.activity_analysis_pauses, affirmative_bot.feature_opt_outs`;
 });
 after(() => client.end());
 

@@ -3,6 +3,7 @@ import { diaryDayWindow, dueDiaryDay, shiftDate, type DiaryDayHistory, type Diar
 import { db, diaryJobs, followers, subscribers } from "./db.js";
 import { nagiDiaries, nagiPosts } from "./nagiSchema.js";
 import { loadDiaryDayHistories, loadDiaryDayHistory } from "./diaryDay.js";
+import { isActivityAnalysisPaused, outsideActivityAnalysisPauses } from "./activityAnalysis.js";
 
 /**
  * 日記を「どの面が書くか」を1か所で決める。決め方はこのファイルだけにあり、
@@ -31,12 +32,17 @@ const ACTIVE_LOOKBACK_MS = 3 * DAY_MS;
  * 書く面の決め方。その日の窓に Nagi への投稿があれば Nagi。無ければ、Bluesky の日記モードの人
  * （コミュニティメンバー）は Bluesky。Bluesky に投稿があるかは API を呼ばないとわからないので
  * ここでは見ない（Bluesky 側が材料の無い日を skipped にする）。
+ *
+ * アクティビティ解析を止めている人（#407）は Nagi の日記を書かない。Bluesky の日記は止めないので、
+ * 日記モードの人はその日から Bluesky 側へ戻る。hasNagiPosts は解析してよい投稿だけで数える。
  */
 export function decideDiarySurface(input: {
   hasNagiPosts: boolean;
   blueskyDiary: boolean;
+  /** アクティビティ解析を止めているか。省略は止めていない。 */
+  activityAnalysisPaused?: boolean;
 }): DiarySurface | "none" {
-  if (input.hasNagiPosts) return "nagi";
+  if (input.hasNagiPosts && !input.activityAnalysisPaused) return "nagi";
   if (input.blueskyDiary) return "bsky";
   return "none";
 }
@@ -84,6 +90,7 @@ function nextDiaryEnd(window: DiaryDayWindow, history: DiaryDayHistory): Date {
   throw new Error(`No next diary window after ${window.date}`);
 }
 
+/** 窓の中に、日記の材料にしてよい Nagi の投稿があるか（解析を止めていた期間の投稿は数えない）。 */
 async function hasNagiPostsIn(did: string, window: DiaryDayWindow): Promise<boolean> {
   const rows = await db
     .select({ uri: nagiPosts.uri })
@@ -94,6 +101,7 @@ async function hasNagiPostsIn(did: string, window: DiaryDayWindow): Promise<bool
         isNull(nagiPosts.deletedAt),
         gt(nagiPosts.recordCreatedAt, window.start),
         lte(nagiPosts.recordCreatedAt, window.end),
+        outsideActivityAnalysisPauses(nagiPosts.did, nagiPosts.recordCreatedAt),
       ),
     )
     .limit(1);
@@ -159,8 +167,12 @@ export async function decideDiaryJobs(now: Date = new Date()): Promise<number> {
       const alreadyNagi = await hasNagiDiary(did, window.date);
       // 移行前に書いた Bluesky の日記も再生成しない。旧列は読むだけで、今後は更新しない。
       const alreadyBsky = legacyDates.get(did) === window.date;
-      const hasNagiPosts = alreadyNagi || (await hasNagiPostsIn(did, window));
-      const surface = alreadyBsky ? "bsky" : decideDiarySurface({ hasNagiPosts, blueskyDiary: bluesky.has(did) });
+      // 解析を止めている人（#407）は Nagi の投稿を数えない。すでに書いた日記はそのまま「Nagi の日」。
+      const activityAnalysisPaused = !alreadyNagi && (await isActivityAnalysisPaused(did));
+      const hasNagiPosts = alreadyNagi || (!activityAnalysisPaused && (await hasNagiPostsIn(did, window)));
+      const surface = alreadyBsky
+        ? "bsky"
+        : decideDiarySurface({ hasNagiPosts, blueskyDiary: bluesky.has(did), activityAnalysisPaused });
       const rows = await tx
         .insert(diaryJobs)
         .values({

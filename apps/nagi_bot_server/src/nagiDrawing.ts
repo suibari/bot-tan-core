@@ -4,6 +4,7 @@ import {
   db,
   drawingServiceDailyLimit,
   hasDailyDrawingGift,
+  isBotFeatureEnabled,
   nagiActors,
   nagiPreferredNames,
   nagiProfiles,
@@ -23,15 +24,24 @@ import {
   type ImageWriting,
 } from "@bsky-affirmative-bot/bot-brain";
 import { hasDrawingHint } from "@bsky-affirmative-bot/shared-configs";
+import {
+  blobImagesToImageRefs,
+  didFromAtUri,
+  mentionsDid,
+  resolvePdsUrl,
+  type PostRecordLike,
+} from "@bsky-affirmative-bot/bot-runtime";
 import type { ImageRef } from "@bsky-affirmative-bot/shared-configs";
-import { NAGI, type StrongRef } from "@bsky-affirmative-bot/nagi-lexicon";
+import { NAGI, nagiPostMedia, type StrongRef } from "@bsky-affirmative-bot/nagi-lexicon";
 import { publishNagiPost } from "./nagiPost.js";
 import { uploadScheduledImage } from "./ScheduledPostFeature.js";
+import { nagiPostModerationState, type NagiModerationState } from "./nagiModerationState.js";
 
 /**
  * Nagi のお絵描き。全ユーザーが対象で、2つの入口がある。
  *
- *  - 依頼: Bluesky と同じく「botたん、猫の絵描いて」と頼まれて描く（prepareNagiDrawingRequest）
+ *  - 依頼: Bluesky と同じく「botたん、猫の絵描いて」と頼まれて描く（prepareNagiDrawingRequest）。
+ *    botたんへのメンションか、botたんへの返信のときだけ（isNagiDrawingRequestAddressed）
  *  - 贈り物: botたんの判断で描く。投稿者がとても喜んでいる / ひどく落ち込んでいるときだけ
  *    （enqueueNagiDrawingGift）
  *
@@ -46,6 +56,12 @@ import { uploadScheduledImage } from "./ScheduledPostFeature.js";
  * （手紙、カード、看板、ケーキのプレートなど）は場面に合わせて gemma が決める。
  * 依頼は、依頼文が頼んだ言葉だけを書く。どちらでもない文字は書かせない（謎の文字になる）。
  *
+ * ## 本人が贈り物を止めたら（#405）
+ * 設定の「プレゼントお絵描き」を OFF にした人には贈らない。確かめるのは、積む前
+ * （enqueueNagiDrawingGift）・判定の前・投稿の直前の3か所（giftEnabled）。待ち行列にいる間や
+ * 描いている間に OFF にされても、判定の LLM を回さず、描き上がった絵も投稿しない。
+ * 依頼のお絵描きは本人が頼んだものなので、この設定では止めない。
+ *
  * ## 依頼には AI の返信を返さない
  * 返信ワーカーは依頼に気付くと、AI の返信の代わりに「描いてみるね」を返す（NagiReplyWorker）。
  * AI に任せると「絵は描けないよ」のように、この後に届く絵と食い違う返事を書くことがある。
@@ -59,6 +75,15 @@ import { uploadScheduledImage } from "./ScheduledPostFeature.js";
 
 /** Nagi の blob 上限 1,000,000 バイトに対する余裕。おやすみポストの絵と同じ値。 */
 const IMAGE_MAX_BYTES = 950_000;
+
+/**
+ * 贈り物の絵を投稿する直前、元の投稿のモデレーションが判定待ちだったときの再確認。
+ * 確認は最初の1回を含めてこの回数まで。間隔はその間に挟む待ち時間。
+ * 判定は取り込みから数秒で付くのがふつうで、描画（数十秒〜数分）の間にほぼ済んでいる。
+ * キューは直列なので、待つ間は後ろの依頼も止まる。長くしすぎないこと（最悪30秒）。
+ */
+export const NAGI_GIFT_MODERATION_CHECKS = 4;
+export const NAGI_GIFT_MODERATION_RETRY_MS = 10_000;
 
 /** 贈り物の待ち行列の上限。依頼はこの上限に数えない。 */
 export const NAGI_DRAWING_GIFT_QUEUE_LIMIT = 20;
@@ -201,11 +226,19 @@ export type NagiDrawingOutcome =
   | "not_moved"
   | "limited"
   | "failed"
+  /** 元の投稿がモデレーション・削除で落とされていたので贈らなかった。 */
+  | "removed"
+  /** 元の投稿のモデレーションが再確認の上限まで判定待ちだったので贈らなかった。 */
+  | "unmoderated"
+  /** 本人がプレゼントお絵描きを止めていたので贈らなかった（#405）。 */
+  | "disabled"
   | "drawn";
 
 export type NagiDrawingContent = { text: string; image?: GeneratedImage; alt?: string };
 
 export type NagiDrawingDeps = {
+  /** 本人がプレゼントお絵描きを止めていないか（#405）。贈り物だけが見る。 */
+  giftEnabled(did: string): Promise<boolean>;
   hasDrawnToday(did: string): Promise<boolean>;
   judgeGift(text: string, images?: readonly ImageRef[]): Promise<DrawingGiftJudgement>;
   claim(did: string, sourceUri: string): Promise<DrawingClaimResult>;
@@ -215,7 +248,43 @@ export type NagiDrawingDeps = {
   /** sourceText はシーン変換（planImageScene）の材料。見出し付きで渡す。 */
   draw(sourceText: string, writing?: ImageWriting): Promise<GeneratedImage | null>;
   publish(thread: NagiDrawingThread, content: NagiDrawingContent): Promise<void>;
+  /** 元の投稿の AppView から見たモデレーション状態（nagiModerationState.ts）。 */
+  moderationState(uri: string): Promise<NagiModerationState>;
+  /** 判定待ちの再確認の間に挟む待ち。 */
+  sleep(ms: number): Promise<void>;
 };
+
+/**
+ * 贈り物の絵を投稿してよいか、投稿の直前に確かめる（#286）。
+ *
+ * 贈り物の入口（返信ワーカー・返信確率で見送った投稿）はどちらも AppView のモデレーション
+ * 判定より先に動きうるので、判定はこの描画キューの中、公開の直前に置く。判定待ちなら短い間隔で
+ * 数回まで確かめ直し、それでも決まらなければ贈らない（贈り物はベストエフォート）。
+ */
+async function confirmGiftVisible(
+  job: NagiDrawingJob,
+  deps: NagiDrawingDeps,
+): Promise<"visible" | "removed" | "unmoderated"> {
+  for (let check = 1; check <= NAGI_GIFT_MODERATION_CHECKS; check++) {
+    if (check > 1) await deps.sleep(NAGI_GIFT_MODERATION_RETRY_MS);
+    const state = await deps.moderationState(job.sourceUri);
+    if (state === "visible") return "visible";
+    if (state === "removed") {
+      console.log(`[INFO][NAGI][DRAWING] gift skipped: source post was removed by moderation ${job.sourceUri}`);
+      return "removed";
+    }
+  }
+  console.log(
+    `[INFO][NAGI][DRAWING] gift skipped: source post still awaiting moderation after ${NAGI_GIFT_MODERATION_CHECKS} checks ${job.sourceUri}`,
+  );
+  return "unmoderated";
+}
+
+async function releaseClaim(job: NagiDrawingJob, day: string, deps: NagiDrawingDeps) {
+  await deps.release(job.sourceUri, day).catch((error) => {
+    console.error("[ERROR][NAGI][DRAWING] Failed to release claim:", error);
+  });
+}
 
 /**
  * 描いて投稿する。描けなかった・投稿できなかったときは枠を返す。
@@ -230,6 +299,20 @@ async function drawAndPublish(
   try {
     const image = await deps.draw(content.sourceText, content.writing);
     if (image) {
+      if (job.kind === "gift") {
+        const visibility = await confirmGiftVisible(job, deps);
+        if (visibility !== "visible") {
+          // 贈らなかったので、今日の枠は返す（別の投稿で贈れるように）。
+          await releaseClaim(job, day, deps);
+          return visibility;
+        }
+        // 描いている間に止められていたら、描き上がった絵も投稿しない。
+        if (!(await deps.giftEnabled(job.authorDid))) {
+          console.log(`[INFO][NAGI][DRAWING] gift skipped: turned off while drawing ${job.sourceUri}`);
+          await releaseClaim(job, day, deps);
+          return "disabled";
+        }
+      }
       await deps.publish(job, { text: content.text, image, alt: content.alt });
       return "drawn";
     }
@@ -237,9 +320,7 @@ async function drawAndPublish(
     console.error(`[ERROR][NAGI][DRAWING] ${job.sourceUri} failed:`, error);
   }
 
-  await deps.release(job.sourceUri, day).catch((error) => {
-    console.error("[ERROR][NAGI][DRAWING] Failed to release claim:", error);
-  });
+  await releaseClaim(job, day, deps);
   if (content.failedText) {
     await deps.publish(job, { text: content.failedText }).catch((error) => {
       console.error(`[ERROR][NAGI][DRAWING] ${job.sourceUri} failed to report the failure:`, error);
@@ -269,7 +350,15 @@ export async function processNagiDrawingJob(
   }
 
   if (!job.text.trim()) return "empty";
+  // 待ち行列にいる間に止められていたら、判定の LLM も回さない。
+  if (!(await deps.giftEnabled(job.authorDid))) return "disabled";
   if (await deps.hasDrawnToday(job.authorDid)) return "already_drawn";
+  // 既に落とされた投稿には、判定の LLM も GPU も使わない。判定待ちはここでは待たず、
+  // 描き終えた後の confirmGiftVisible で確かめる（描画の間に判定が付くことが多い）。
+  if ((await deps.moderationState(job.sourceUri)) === "removed") {
+    console.log(`[INFO][NAGI][DRAWING] gift skipped: source post was removed by moderation ${job.sourceUri}`);
+    return "removed";
+  }
 
   const judgement = await deps.judgeGift(job.text, job.images);
   if (!judgement.gift) return "not_moved";
@@ -410,7 +499,10 @@ export async function prepareNagiDrawingRequest(
   };
 }
 
+const giftEnabled = (did: string) => isBotFeatureEnabled(did, "drawingGift");
+
 const defaultDeps: NagiDrawingDeps = {
+  giftEnabled,
   hasDrawnToday: (did) => hasDailyDrawingGift({ did }),
   judgeGift: (text, images) => judgeDrawingGift(text, images),
   claim: (did, sourceUri) => claimDailyDrawing({ surface: "nagi", did, sourceUri, kind: "gift" }),
@@ -449,6 +541,8 @@ const defaultDeps: NagiDrawingDeps = {
       ...(uploaded ? { embed: { $type: `${NAGI.post}#images` as const, images: [uploaded] } } : {}),
     });
   },
+  moderationState: nagiPostModerationState,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
 let defaultQueue: ReturnType<typeof createNagiDrawingQueue> | undefined;
@@ -464,18 +558,31 @@ const defaultRequestDeps: NagiDrawingRequestDeps = {
   enqueue: (job) => queue().enqueue(job),
 };
 
-/** 返信ワーカーから呼ぶ贈り物の入口。判定はキューの中で行う。 */
-export function enqueueNagiDrawingGift(input: {
-  sourceUri: string;
-  authorDid: string;
-  text: string;
-  images?: ImageRef[];
-  langs?: unknown;
-  root: StrongRef;
-  parent: StrongRef;
-}): boolean {
-  if (!drawingAvailable()) return false;
-  return queue().enqueue({
+/**
+ * 贈り物の入口。判定はキューの中で行う。
+ * 返信ワーカー（AI 返信を投稿した後）と、返信確率でジョブを作らなかった投稿
+ * （onNagiPost）から呼ぶ。贈り物は返信とは別の機能なので、返信確率には絡めない。
+ */
+export async function enqueueNagiDrawingGift(
+  input: {
+    sourceUri: string;
+    authorDid: string;
+    text: string;
+    images?: ImageRef[];
+    langs?: unknown;
+    root: StrongRef;
+    parent: StrongRef;
+  },
+  deps: { available: () => boolean; giftEnabled: (did: string) => Promise<boolean>; enqueue: (job: NagiDrawingJob) => boolean } = {
+    available: drawingAvailable,
+    giftEnabled,
+    enqueue: (job) => queue().enqueue(job),
+  },
+): Promise<boolean> {
+  if (!deps.available()) return false;
+  // 止めている人の投稿は積まない（#405）。
+  if (!(await deps.giftEnabled(input.authorDid))) return false;
+  return deps.enqueue({
     kind: "gift",
     sourceUri: input.sourceUri,
     authorDid: input.authorDid,
@@ -485,6 +592,56 @@ export function enqueueNagiDrawingGift(input: {
     root: input.root,
     parent: input.parent,
   });
+}
+
+/**
+ * お絵描きの依頼として扱える投稿か。botたんへのメンションか、botたんへの返信のときだけ。
+ *
+ * メンションの無いトップレベル投稿は「〜描いた」のような報告・披露が多く、LLM の判定に
+ * 回すと依頼と取り違える余地がある。宛先で先に絞って、構造的に起きないようにする。
+ * これで依頼は返信確率（トップレベル投稿だけに効く）とも絡まなくなる。
+ */
+export function isNagiDrawingRequestAddressed(record: PostRecordLike, botDid: string): boolean {
+  return didFromAtUri(record?.reply?.parent?.uri) === botDid || mentionsDid(record, botDid);
+}
+
+type GiftInput = Parameters<typeof enqueueNagiDrawingGift>[0];
+
+/**
+ * 返信確率でジョブを作らなかった新規投稿にも、贈り物の判定機会を残す（onNagiPost から呼ぶ）。
+ *
+ * 贈り物の入口はふだん返信ワーカーの AI 返信の後にあるので、そのままだと確率で落ちた投稿は
+ * 贈り物まで失い、確率が間接的に絡む。贈り物の制限（キュー・気分判定・1日枠）はキュー側の
+ * まま。こっそりは Jetstream を通らないので、ここへは来ない（今までどおり対象外）。
+ */
+export async function offerNagiDrawingGiftWithoutReply(
+  post: { uri: string; cid: string; authorDid: string; record: any },
+  deps: {
+    enqueue: (input: GiftInput) => boolean | Promise<boolean>;
+    imageRefs: (authorDid: string, record: any) => Promise<ImageRef[]>;
+  } = { enqueue: enqueueNagiDrawingGift, imageRefs: defaultGiftImageRefs },
+): Promise<boolean> {
+  const { record } = post;
+  if (record?.reply || typeof record?.text !== "string") return false;
+  const images = await deps.imageRefs(post.authorDid, record).catch((error) => {
+    console.warn(`[WARN][NAGI][DRAWING] gift images unavailable for ${post.uri}:`, error);
+    return [];
+  });
+  const source = { uri: post.uri, cid: post.cid };
+  return deps.enqueue({
+    sourceUri: post.uri,
+    authorDid: post.authorDid,
+    text: record.text,
+    images,
+    langs: record.langs,
+    ...nagiDrawingReplyThread(source, source),
+  });
+}
+
+async function defaultGiftImageRefs(authorDid: string, record: any): Promise<ImageRef[]> {
+  const attachments = nagiPostMedia(record.embed).images;
+  if (!attachments.length) return [];
+  return blobImagesToImageRefs(authorDid, await resolvePdsUrl(authorDid), attachments);
 }
 
 /** 参考画像を読めなかった場合は枠を取らず、再送をお願いする。 */

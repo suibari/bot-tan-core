@@ -124,8 +124,12 @@ gemma4 の視覚エンコーダは**実効896px相当で頭打ち**になる。2
 （画像整形 104→119ms、生成 1,456〜1,553→1,555〜1,853ms、プロンプト 6,857→7,948 トークン）。
 
 `@napi-rs/canvas` の `loadImage` は**壊れた入力で reject せず永久に固まる**
-（`Buffer.from([1,2,3])` で再現）。`prepareModelImages` は署名判定とタイムアウトで塞いでいる。
-自前でデコードを書くとここを踏む。
+（`Buffer.from([1,2,3])` で再現）うえ、**途中で切れた PNG・JPEG・WebP、正常な HEIC、巨大な寸法の画像では
+プロセスごと落ちる**（SIGSEGV / abort、#343）。try/catch でもタイムアウトでも防げない。
+画像を開くときは `decodeImageSafely`（`imagePreprocess.ts`）を通すこと。デコード前に
+`inspectImageStructure`（`imageStructure.ts`）がファイルの終わりまでの構造を確かめている。
+自前で `loadImage` を呼ぶとここを踏む。落ちうる入力を試すときは必ず子プロセスで
+（`test/imageDecodeChild.ts` を参照）。
 
 画像の並びは「全体 → そのタイル」を守ること。`fitOllamaMessages` は画像を**後ろから**落とすので、
 この順序であれば予算が苦しいときに細部から捨てられ、全体像が最後まで残る。
@@ -189,6 +193,125 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
   `origins` は自前サービスの固定 URL に限る。
 - `createUrlAllowance` の材料にモデル自身の出力（2段生成の1段目など）を入れない。
   捏造した URL が出典扱いになる。
+
+## つらい話への返信（配慮ルールとガード）
+
+**利用者の言葉を受けて返す経路は、`careTopicRules`（`packages/bot_brain/src/ai/careRules.ts`）を
+プロンプトに入れ、生成結果を `withCareGuard`（`careGuard.ts`）に通すこと。**
+
+2026-12-21、体の痛みが治らないという話に、会話モードが「早く楽になっちゃえばいいのに」と返した。
+主語が無いので、死を願う言い方に読める。配慮ルールは全肯定モードにだけ入っていて、
+同じ話でも、botたんへの返信として続けた途端に効かなくなっていた（#365）。
+
+- ルールの正本は `careRules.ts` の1か所。経路ごとの違いは `CareRoute` の差分として足し、文面をコピーしない。
+- ルールも書き直しの指示も**指示側**（ユーザ投稿より前）へ入れる。
+- ガードは「つらい文脈 × 危険な言い方」の両方に当たったときだけ、1回だけ書き直させ、残れば定型文にする。
+  例外を投げて呼び出し側の再試行へ回さない。
+- ガードのログ（`[WARN][CARE_GUARD]`）に本文と DID を出さない。
+
+### 投稿を材料に、本人のことを書く経路
+
+総評・記念日・日記のように、返事ではなく本人のことを**書く**経路は、短い版の `careNarrativeRules` を
+プロンプトに入れ、`withNarrativeCareGuard` に通す（#366）。
+
+- 触れない・美談にしない・回復を約束しない、が中身。経路だけの決まりは `own` に1〜3行で渡す。
+- ガードの文脈は**出力の同じ文か隣の文**で見る。長い材料全体を文脈にすると、ほぼ全員が常に
+  「つらい文脈」になる。残ったときは定型文にせず、当たった文だけを除く。
+- 本文に残ると困る話は、書かないよう指示するだけでなく、**渡す前にコードで外す**（総評・お部屋・ラジオ・
+  おやすみ）。外しただけだと、つらい時期を「穏やかだった」と書くので、外したことを1行で伝える（`careOmittedRule`）。
+- 分析と名刺は、本人が公言していても健康情報を書かない（`containsHealthInfo`。2026-12 オーナー決定）。
+- 日記は、つらい日（投稿の言葉か、気分の採点が -3 以下）だけカオス要素を外し、ガードを既存の再試行に乗せる。
+  判定はコードで行い、モデルに申告させない。頻度は `diary_care_day` のログで見る。DID と同じ行に出さないこと。
+- 応援は、つらい話の告白そのものが主題なら拡散しない。つらい題材の**作品**は拡散する。
+- 機能キーごとの要否と理由は `packages/shared-configs/src/config/careClassification.ts`。
+  キーを足したら必ずここにも書く（書かないと型検査で落ちる）。
+- 定型文（`affirmativeword_negative*.json`）に「必ずよくなる」「きっと大丈夫」のような約束を足さない。
+
+### 人の言葉を材料に、botたん自身のことを書く経路
+
+気まぐれポストと状況文は、フォロワーの返信を botたん自身の行動や話題として書く。つらい話を渡すと、
+それが「きょうのわたし」として全員に公開される（#372）。
+
+- 材料は**渡す前にコードで外す**。未読返信は `loadUnreadRepliesForPrompt`（`apps/biorhythm_server/src/unreadReplies.ts`）
+  で読み、`MemoryService.getUnreadReplies` を直に呼ばない。記憶の候補は `selectBotMemoryTopics` が順位づけの前に外す。
+- 判定は広めの `isPainfulMaterial`。この2つの経路だけで使う。ほかの経路で要る語が見つかっても、
+  ここの語を `isPainfulText` へ移さない（日記や総評の文面まで変わる）。
+- プロンプトの決まりは全員向けの `carePublicRules`。`careNarrativeRules` は「静かに一言なら触れてよい」なので使わない。
+- 書き直しは返信と記憶を外して企画からやり直す。必須 URL の補完と投稿履歴の保存は、ガードの後に行う。
+- 企画の中身（返信の言い換え）をログに出さない。出すのは件数だけ。
+
+### レビューとテスト
+
+- 生成経路を足すと `careRouteInventory.test.ts` が落ちる。配慮が要るかを考えて分類すること。
+  既に載っているファイルへ同じ機能キーで関数を足した場合は検出できないので、レビューで見る。
+- 検出パターンを足すときは、当たる例と当たってはいけない例の両方を `careGuard.test.ts` へ足す。
+  例文は合成し、利用者の投稿を写さない。
+- ルールの文面を変えたら、返信は `pnpm care:evaluate`、語る経路と気まぐれポスト・状況文は `pnpm care:evaluate:narratives` で
+  変更前後を比べる（開発機の Ollama。CI では回さない）。
+
+## アクティビティ解析の ON/OFF（#407）
+
+**本人の投稿から日記・感情スコア・年表・ふりかえり・関心テーマを作る経路、その結果を出す経路は、
+`packages/database/src/activityAnalysis.ts` の判定を通すこと**（[docs/activity-analysis.md](docs/activity-analysis.md)）。
+正本は `nagi.activity_analysis_pauses`（止めていた期間）。
+
+- 投稿を材料にするときは `outsideActivityAnalysisPauses` で、止めていた期間の投稿を外す。再開した後も材料にしない。
+- ワーカーの選び出しは `activityAnalysisActiveNow` で、いま止めている人を外す。結果の行は消さない（再開したら戻る）。
+- 表示（称号・関心タグ・おすすめ理由・ふりかえり）は止めているあいだ出さない。
+- Bluesky の日記（`is_diary`）は止めない。面の決め方は `decideDiarySurface` の1か所。
+- 記録を消すのは退会（`deleteAccountData`）のときだけ。途中削除の口を足さない。
+- 非公開データと設定を本人の space へ移した人は、space の停止期間が正本で、表は同期コピー（#421、下の「設定の Spaces 同期」）。
+
+## botたんの自動機能の ON/OFF（#405）
+
+**プレゼントお絵描き・おたすけ（絵文字の候補を含む）・自動リアクション・ラジオ・Space の開催中の印・動画選出を
+新しい経路から動かすときは、`packages/database/src/botFeatureSwitches.ts` の判定を通すこと**
+（[docs/bot-feature-switches.md](docs/bot-feature-switches.md)）。正本は `affirmative_bot.feature_opt_outs`
+（行があれば止めている）。既定は全部 ON。
+
+- 贈り物は「積む前・判定の前・投稿の直前」の3か所で見る。待っている間や描いている間に止めた人にも贈らない。
+  依頼のお絵描きは止めない。
+- 自動リアクションは `reactAfterBotPost` の1か所で見る（ようこそ・ゼンカツ総評後も同じ）。別の入口を足さない。
+- 動画選出は DID 単位で Nagi・Bluesky の両方に効く。候補の SQL は bot-tan-youtuber にある（表名と値を変えるなら両方）。
+- 退会（`deleteAccountData`）では Nagi だけの機能の行を消し、動画選出は残す。
+
+### 設定の Spaces 同期（#421）
+
+非公開データと設定を本人の space へ移した人（`nagi.private_spaces.settings_moved_at` がある人）は、
+`com.suibari.nagi.private.featureSwitch`（1スイッチ1レコード）と `com.suibari.nagi.private.activityAnalysisPause`
+（1期間1レコード）が正本で、`feature_opt_outs`・`activity_analysis_pauses` は同期コピー。bot 側の判定は今までどおり表を見る
+（[docs/atproto-spaces-migration.md](docs/atproto-spaces-migration.md) 2.5）。
+
+- 取り込み（`privateSpace/settings.ts`）は表を丸ごと置き換えない。切り替わったスイッチだけを `services/featureSwitches.ts` の
+  書き込みに通す（名刺を隠す・作り直す、引き継ぎを取り消すなどの後始末を二重にも漏れにもしない）。スイッチの書き込みを足すときもここを通す。
+- 設定を移し終えていない人（`settings_moved_at` が null）の space の設定は読まない。読むと AppView で止めている機能が ON に戻る。
+- 停止期間は重なり・隣り合いをまとめ、100期間を超えたら古い側から1つに束ねる。黙って落とさない（止めていた期間の投稿が材料に戻る）。
+- 移した人からの ON は 409、OFF は受け付けて `pending_feature_offs` に残し、space に新しい記録が入るまで止めた状態を優先する。
+- 名刺の候補・解析結果などサーバーが作るものは space へ移さない。
+
+## 季節イベントの公開前プレビュー
+
+**運営者の公開前プレビューは `apps/nagi_appview/src/services/seasonPreview.ts` の判定を通すこと**
+（[docs/seasonal-preview.md](docs/seasonal-preview.md)）。運営者は `NAGI_SEASON_PREVIEW_DIDS`（未設定なら無効）。
+
+- 新しいイベントは `SEASON_PREVIEW_EVENTS` に公開時刻とプレビューする年を足す。イベントごとの if を各所に書かない。
+- プレビューでは一切書かない（結果・draw の行、シェア、既読、PDS のレコード）。応答は `private, no-store` と `preview: true`。
+- LLM の仮生成はふりかえりの総評・流行語大賞だけで、nagi_bot_server のメモリにだけ置く（`wrappedPreviewCache.ts`）。
+  開くたび・ポーリングのたびに作り直さず、失敗も覚えて `refresh=1` まで書き直さない。生成は本番の関数を共有する。
+- 公開後・運営者以外・ゲストは `preview` を無視し、通常の経路と同じ応答にする。
+- プレビューのデータは本番の読み取り・集計の関数を共有して作る（ふりかえりは `packages/database/src/wrappedMaterial.ts`）。
+
+## 名刺の公開（#406）
+
+**名刺（`nagi.actor_analyses`）を変えるのは、本人が候補を「これにする」で選んだときだけ。**
+自動の分析・作り直しは候補（`nagi.actor_card_candidates`）へ `saveBusinessCardCandidate` で書く
+（`packages/database/src/businessCard.ts`、[docs/business-card.md](docs/business-card.md)）。
+
+- `actor_analyses` へ直に insert / update する経路を足さない。黙って差し替える口（旧 `--silent`）も作らない。
+- `actor_analyses` を読んで外へ出す経路（プロフィール・ホバー・ひとこと・人物検索の埋め込みなど）は
+  `publishedBusinessCard()` を条件に入れる。非表示にした名刺・止めている人の名刺を出さないため。
+- 名刺の ON/OFF は `setBusinessCardEnabled` を通す（`setBotFeatureEnabled` を直に呼ぶと、今の名刺が隠れない）。
+- 候補の通知（`cardCandidate`）に Push を付けない。通知設定は名刺（`analysis`）に従う。
 
 ## 定期ワーカーの回し方
 
@@ -257,9 +380,108 @@ bot の返信が52分表示されなかった。イベントの `time_us` は配
 接続先を切り替え、PDS 直読みの短周期巡回（degraded）へ移る。bot の書き込みが即時反映の
 経路を通らないと、この検知も効かなくなる。
 
+切り替えの判定は `ingest/jetstreamStall.ts`。届かないまま全候補を一巡したら切り替え間隔を
+倍々に伸ばし（上限30分）、bot の書き込みが1件でも届いたら元に戻す（#398）。目印はメモリに
+しか無いので、再起動後に bot の書き込みの到着を確かめるまでは、ヘルスの「AppView 配送遅延」を
+unknown にする（degraded には入れない）。
+
+Jetstream のイベント時刻は進んでいる（commit・`#identity`・`#account` の全イベントの time_us の
+最大＝カーソルが、最後に進んでから300秒以内で、遅れている目印の取り込み依頼より後）のに
+bot の書き込みだけが届かないときは、`stallScope: "bot-only"` としてハートビートを送り続け、
+ヘルスでは indexer ではなく「上流（Jetstream）不調」と出す。
+2026-12-22〜23 は PDS → relay は正常で、Jetstream が botたんの repo の分だけを出していなかった。
+イベント時刻ごと止まっているとき（`all`）は従来どおり失敗として書く。
+
+この判定を Nagi の流量（他の利用者の commit）に頼らないこと（#402）。`#identity` / `#account` は
+wantedCollections に関係なくネットワーク全体の分が届くので、Nagi で誰も書かない夜間でも
+繋がっている限り時刻が進む。他の利用者の commit で見ていたころは、早朝に `all` へ倒れて
+上流の不調を indexer の障害として出していた（2026-12-23）。新しい受信経路を足すときも、
+受け取ったイベントは種類を問わず `botWriteWatch.observe` へ渡すこと。
+
 返信ジョブ（`nagi_bot_reply_jobs`）は nagi_bot_server の Jetstream と AppView の取り込みの
 両方が積む。積むかどうかの判定は `decideNagiReplyJob`（bot-runtime）の1か所に置き、
 片方だけ条件を変えないこと。
+
+## 絵文字の解説レコード（botたんの PDS）
+
+**`com.suibari.nagi.emojiExplanation` を PDS へ書くのは、indexer の調整ワーカー
+（`apps/nagi_appview/src/ingest/emojiExplanationPublisher.ts`）だけ。** 生成・承認・取り下げ・判定などの経路は
+DB を変えるだけにし、PDS を直に触らない（#384、`docs/emoji-explanation-records.md`）。
+
+- 解説を外へ出す条件は、API が `publishableExplanation`（`services/emojiExplanations.ts`、公開の列に当てる）、
+  レコードが `wantedExplanation`（`services/emojiExplanationRecords.ts`、「公開したい解説」の列に当てる。#385）。
+  中身は同じ条件なので、変えるときは両方そろえること。
+- 生成・承認の結果は `explanationWriteSet`、取り下げ・作り直しは `hiddenExplanationSet`（`services/emojiExplanationSource.ts`）で書く。
+  公開の列（`explanation_short_*` など）を直に書いてよいのは、ここと取り込み（`ingest/emojiExplanationIngest.ts`）だけ
+  （`test/emojiExplanationWrites.test.ts` が固定）。正本が `pds`（`NAGI_EMOJI_EXPLANATION_SOURCE`）のときは、
+  公開の列は取り込みだけが書く。書いた時刻は、書き込んだ時刻ではなく解説を書いた時刻（レコードの createdAt）。
+  取り下げは `markExplanationWithdrawn` を同じトランザクションで呼ぶ。
+- `NAGI_EMOJI_EXPLANATION_SOURCE=pds` への切り替えは、段階1の全件突き合わせの一致をオーナーが確かめてから行う。エージェントは切り替えない。
+- 段階1を戻すときの写しの削除（`emoji:explanation-records:purge --apply`）を、エージェントが本番で実行しないこと。
+
+## Nagi AppView の停止と起動
+
+**AppView の停止にかかる時間は、そのまま API の到達不能時間になる。** 停止処理で何かを
+「終わるまで」待たないこと。
+
+2026-12-07 のデプロイでは、停止に34秒かかった。照合（reconcile）が処理中のリポジトリを
+終えるまで待っていたため（PDS を読みながら1件に数秒〜数十秒）。
+
+- 停止は `SHUTDOWN_GRACE_MS`（3秒）まで待ち、`SHUTDOWN_DEADLINE_MS`（8秒）で必ず抜ける
+  （`src/index.ts`）。systemd の `TimeoutStopSec` は15秒（`scripts/systemd/nagi-appview.service`）。
+- 照合は `AbortSignal` でレコード1件の切れ目に切り上げる。冪等なので、残りは次の巡回が拾う。
+  新しい長い処理を足すときも、待たずに捨てて次の起動でやり直せる形にする。
+- 待ち受けは DB がつながった時点で始める。Jetstream・Push・worker の起動はその後。
+  `listen` の前に時間のかかる初期化を足さないこと。
+- デプロイ（`scripts/deploy.sh`）は、変更のあったワークスペースとそれに依存するアプリだけを
+  再起動する。テスト・文書・`scripts/` だけの変更では再起動しない。
+
+## デプロイ（deploy.sh）
+
+`scripts/deploy.sh` は main への push を受けた呼び出し側が実行する。TTY も stdin も無い前提で動く（#347）。
+本番の呼び出し側（raspberrypi の `/opt/github-webhook/`）は bot-tan-core のほかのリポジトリも振り分ける
+ホスト側の仕組みで、**リポジトリ外の本番インフラであり、このリポジトリの成果物ではない**。webhook の
+スクリプトは汎用例としても置かない（2026-12-20 オーナー決定。直列キュー・全体タイムアウト・署名検証は #351）。
+
+### 呼び出し側に求めること（呼び出し契約）
+
+- **同時に複数実行しない。** 実行は1本ずつにする。
+- **実行中に新しい push が来たら取りこぼさない。** 完了後に最新の main でもう一度実行するか、待っている分を
+  最新の1回へ集約する。deploy.sh は成功 SHA からの差分を見るので、集約しても途中のコミットの変更は漏れない。
+- **stdin を閉じ、対話入力を待たせない。** deploy.sh 自身も `exec </dev/null` と `GIT_TERMINAL_PROMPT=0` を設定する。
+- **全体タイムアウトを設ける。** 超えたら deploy.sh のプロセスグループへ SIGTERM を送る。deploy.sh は SIGTERM を
+  受けると、その時点の段階名つきでタイムアウトを通知して終わる（終了コード 143）。
+- **GitHub Webhook で起動するなら署名（`X-Hub-Signature-256`）を検証する。** 署名なしでは、URL を知る第三者が
+  デプロイやサービスの再起動を発火できる。
+- 終了コードは 0 が成功、それ以外は失敗か一部失敗。通知は deploy.sh が送るので、呼び出し側が送る必要はない。
+
+### deploy.sh を変えるとき
+
+- **入力を待つ処理を足さない。** `drizzle:push` は120秒（`DRIZZLE_PUSH_TIMEOUT_SEC`）で子プロセスごと止める。
+  drizzle-kit の確認プロンプトに `--force`（自動承認）で答えないこと（オーナー決定）。プロンプト自体を
+  出さない回避策は `prepareDrizzlePush.mjs`。
+- **差分の基準は最後に成功した SHA**（`.git/bot-tan-deploy/last-success-sha`）で、pull の前後ではない。
+  失敗後の再実行は、成功 SHA からの差分で push・再起動をやり直す。状態ファイルが無い・壊れている・
+  その SHA が main の祖先でないときは、全部やる。
+- 差分で決まる処理を足したら、失敗したときに成功 SHA を進めないこと（進めると再実行の差分から消える）。
+  差分に関係なく毎回走る処理（お知らせのレコード、検索 gateway のイメージ確認）は進めてよい。
+- 段階を足したら `STAGE` を更新する。失敗通知に「どこで落ちたか」として出る。
+- 通知は `scripts/deploy-notify.sh` を `notify` 経由で呼ぶ。通知の失敗でデプロイの結果を変えない。
+  `OPS_DISCORD_WEBHOOK_URL` は秘密情報なので、引数・ログ・通知文に出さない（curl へは標準入力で渡す）。
+- 特定の呼び出し元（本番の webhook のサービス名や設定値など）を前提にした処理や文言を入れない。
+
+## Nagi AppView の役割分担（API / indexer）
+
+**AppView は API（`nagi-appview-api-1` / `-2`）と indexer（`nagi-appview-indexer`）に分かれる
+（#274、`docs/nagi-appview-split.md`）。** 役割は `NAGI_APPVIEW_ROLE`（`all` / `api` / `indexer`）。
+
+- API から indexer へ何かを頼むとき、**プロセス内の関数呼び出しやメモリ上の状態に頼らない**。
+  依頼は `nagi.indexer_requests` に積む（`indexerRequests.ts`）。合図だけでよいものは NOTIFY でもよいが、
+  合図が落ちても DB の状態から拾える形にする。HTTP で indexer を呼ばない（再起動中に落ちる）。
+- 同じ DID を API と indexer の両方が触るなら `withDidLock` を通す（advisory lock でプロセスをまたぐ）。
+- プロセスごとのメモリで数える枠は `perApiInstance` で割る。
+- indexer にしか置けないもの（Jetstream、照合、Push、`botWriteWatch`）を API 側で起動しない。
+  Push や照合が2本動くと、通知の二重送信と照合の競合になる。
 
 ## Nagi の利用登録
 
@@ -283,6 +505,26 @@ PDS のレコードは誰でも直接書ける。2026-12-01 には Nagi を使�
 - botたん（`NAGI_BOT_DID`）は登録の判定を受けない。
 - 導入時の既存利用者の移行は `prepareDrizzlePush.mjs` が表を作るときに一度だけ行う。
   毎回移すと、退会した人や profile を直接書いただけの人まで登録し直してしまう。
+
+## アカウントの削除・停止・凍結（#330）
+
+**アカウントの状態は、いま DID ドキュメントが指している PDS の `com.atproto.sync.getRepoStatus` で
+確かめてから反映する**（`apps/nagi_appview/src/ingest/accountStatus.ts`）。Jetstream の `#account` は
+きっかけに使うだけで、イベントの中身を信じない。PDS を移した人の旧 PDS は deactivated や deleted を
+出すし、リレー（Bluesky）だけの凍結は Nagi では隠さない（2026-12-18 オーナー決定）。
+
+- deleted（または did:plc の tombstone）：退会と同じ `deleteAccountData` で即座に消す。猶予は置かない。
+  エラー名の無い 404・5xx・未知の状態は unknown として何もしない。削除の根拠を広げないこと。
+- deactivated / takendown / suspended：`nagi.actors.status` に入れて表示を止める。行は消さない。
+- botたん（`NAGI_BOT_DID`）は対象外。
+- 定期の確認（`actorResolveWorker`）での削除は `NAGI_ACCOUNT_SWEEP_DELETE=true` のときだけ。
+  導入前から消えていたアカウントは、棚卸し（`account-status:audit`、既定は表示だけ）の一覧を
+  オーナーが確認してから消す。本番 DB で `--apply` をエージェントが勝手に実行しないこと。
+
+投稿を一覧で返す新しい経路を足すときは `activeAuthorVisibility()`（`queries/postVisibility.ts`）を
+条件に入れること。スレッドの中は `hydratePostViews` が `unavailableReason: "account-inactive"` の印にする。
+会話の代表選出（`latestThreadActivity`）の兄弟にも同じ条件を入れてあり、外すと停止した人が最後に
+返信したスレッドがタイムラインから丸ごと消える。
 
 ## Nagi のリアクション通知
 
@@ -325,15 +567,58 @@ SSH トンネルで入る。開発機（.220）では user サービス `pi-post
 `127.0.0.1:15432` に常駐し、.220 で動く別プロジェクト（NowPlayingAt など）はそこへつなぐ。
 `docker-compose.yml` の公開先を `0.0.0.0` に戻さないこと。
 
-本番機のバックアップは `scripts/backup/`（restic → Google Drive）。手順と鍵の置き場所は
+本番機のバックアップは `scripts/backup/`（restic → NAS が正本、Google Drive が副）。手順と鍵の置き場所は
 `scripts/backup/README.md`。本番機へは `sudo scripts/backup/install.sh` で配置する。
+
+## Nagi PDS（Tranquil）の更新と開放
+
+手順は `scripts/nagi-pds/README.md`。PDS を止めると botたんの書き込みも止まる。
+
+- **復元した Nagi PDS の DB を、外へつながる環境で起動しないこと。** 本番の署名鍵が入っていて、v0.10.0 以降は
+  起動しただけで本物の plc.directory に botたんの鍵を書き込む。試すときは `scripts/nagi-pds/rehearsal/run.py` を使う。
+- Tranquil を上げる前に、PLC を書き換える変更と DB の移行が無いかを毎回確かめ、PLC を書き換えるなら
+  更新前にオーナーの了承を取る。
+- 新規登録の開放と招待制への切り替えは `scripts/nagi-pds/registration.sh` で行う。
 
 ## 曲リンクの使い分け
 
 - 気まぐれ定期ポストは YouTube リンク（`MoodSongResolver` の既定経路）。
-- Bluesky DJ と Nagi ラジオは Last.fm の曲ページとジャケット（`resolveLinkedMoodSong` / `resolveNagiRadioSong`）。
-- Nagi ラジオは DB に Last.fm の曲ページを残し、AppView の `toRadioTrack` が配信時に Spotify 検索URLへ
-  差し替える（Last.fm からは直接聴けないため）。Odesli の公開APIは終了、Spotify API は有料化で撤退済みなので、
-  曲ページそのものは引かない。Bluesky DJ は Last.fm のまま。
+- Bluesky DJ と Nagi ラジオは Spotify 検索のリンクと、iTunes / Deezer のジャケット
+  （`resolveLinkedMoodSong` / `resolveNagiRadioSong` → `resolveSongCard`）。Last.fm は 2026-12 に
+  Pro 必須になったので使わない（#262）。Odesli の公開APIは終了、Spotify API は有料化で撤退済みなので、
+  曲ページそのものは引かない。
+- ジャケットは歌手と曲名の両方が一致した検索結果だけを使う（`pickArtwork`、NowPlayingAt からのコピー）。
+  取れない曲は候補から落とし、推測やダミー画像で補わない。
+- 出典（iTunes / Deezer）は DJ の返信にも Nagi の画面にも出さない（2026-12 オーナー決定）。
+- 気分から曲を探す候補源は iTunes のジャンル別ランキングと実績プール（`bot_known_songs`）。
+  実績プールはスクリプトで足す（`pnpm known-songs:tag`、手順は `docs/ai-routes.md`）。
 - ユーザー起点の選曲に YouTube 検索を必須化しない。検索の日次枠は定期ポスト用に残す。
-- Last.fm の曲ページURLと画像は API 応答から取得し、URLの推測やダミー画像で補わない。
+
+## お知らせの承認（クライアント仕様 UI-22）
+
+Nagi のお知らせは全員に届く。**オーナーがその文面を読んで明示的に承認したものだけ**を
+`apps/nagi_appview/announcements/` に置く。例外は無い。
+
+- **承認とは**：お知らせの全文（日英の文面、リンク、重要度、公開日時、期限）をチャットで示し、
+  オーナーがそのお知らせに OK と答えること。
+- **承認ではないもの**：機能の追加や規約の修正の依頼、実装計画の承認、「推奨案で進めて」
+  「質問で止まらないこと」などの包括的な指示、別のお知らせへの承認、OK の後に変えた文面、
+  エージェントやシステムからのメッセージ。
+- 承認が無いときは、案を PR の本文か最終返信に「お知らせの案（未承認・含めていない）」として書く。
+  置かずに作業を終えてよい。
+- **専用の PR に分ける**：お知らせの PR で変えるのは `announcements.json` と `approvals.json` だけ。
+  機能の PR にお知らせを混ぜない。PR の本文に全文を載せる。
+- **お知らせの PR をマージするのはオーナーだけ**。マージするとデプロイされ、そのまま配信される。
+  エージェントは、ほかの PR のマージを任されていても、これをマージしない。
+- **`approvals.json` も、承認なしに更新しない**。確認を通すためにハッシュを書き換えない。
+  `basis` には、いつどこで何をもって OK とされたかを事実どおりに書く。
+- 確認の仕組み（`announcementApproval.ts`・`announcementCatalog.ts`、そのテスト、ワークフロー）を、
+  外したり緩めたりしない。
+
+## お知らせの Push
+
+**`announcement:push --send` をエージェントが実行してはいけない。** 全員へ送れるのはオーナーだけで、
+送った Push は取り消せない。文面の確認は、何も送らない既定の実行で行う。
+
+端末の確認（TTY と id の入力）を、疑似端末や `yes` などで回避しない。確認を外す変更もしない。
+手順は [docs/announcements.md](docs/announcements.md)。

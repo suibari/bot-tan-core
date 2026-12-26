@@ -1,0 +1,31 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getProfileApps",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "プロフィールに出す「使っているアプリ」の中身を返す。公開レコードだけを読み、直近90日に使っていないアプリと、本人が表示しない設定にしているアプリは返さない。",
+      "parameters": {
+        "type": "params",
+        "required": ["actor"],
+        "properties": {
+          "actor": { "type": "string" }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["apps"],
+          "properties": {
+            "apps": {
+              "type": "array",
+              "items": { "type": "unknown" },
+              "description": "最後に使った順。要素は ProfileAppView で、名前・リンク・アイコン・見た目の名前と、アプリの種類に依らない部品で表した中身を持つ。"
+            }
+          }
+        }
+      }
+    }
+  }
+}

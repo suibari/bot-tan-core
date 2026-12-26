@@ -4,13 +4,16 @@ import {
   botMemoryContentHash,
   db,
   isNagiRegistered,
-  nagiActorAnalyses,
+  loadReplyFreq,
+  BUSINESS_CARD_FIRST_NAGI_POSTS,
+  hasBusinessCardOrCandidate,
   nagiAnalysisJobs,
   nagiBotReplyJobs,
   nagiCardGets,
   nagiChannels,
   nagiDiaries,
   nagiEmojis,
+  nagiEmojiExplanationHistory,
   nagiIngestState,
   nagiModerationDecisions,
   nagiNews,
@@ -24,6 +27,7 @@ import {
   nagiTranslations,
   nagiZenkatsuCards,
   nagiZenkatsuSubmissions,
+  nagiRecentlyActive,
   recordNagiReplyToBot,
 } from "@bsky-affirmative-bot/database";
 import { decideNagiReplyJob } from "@bsky-affirmative-bot/bot-runtime";
@@ -41,6 +45,11 @@ import {
   removeZenkatsuSubmission,
 } from "../queries/zenkatsu.js";
 import { indexCardGet, removeCardGet } from "../queries/cardNews.js";
+import {
+  indexEmojiComment,
+  removeCommentsOnEmojis,
+  removeEmojiComment,
+} from "../queries/emojiComments.js";
 import { indexRadioShare, removeRadioShare } from "../queries/radioShares.js";
 import { indexOmikujiRecord, removeOmikujiRecord } from "../queries/omikuji.js";
 import { indexEmoji, resolveEmoji, type EmojiRow } from "../services/emoji.js";
@@ -50,7 +59,11 @@ import {
   getThemeDef,
   resolveCardDef,
 } from "@bsky-affirmative-bot/shared-configs";
-import { cardSubjectPushBody, postPushBody } from "../services/pushPayload.js";
+import {
+  cardSubjectPushBody,
+  postPushBody,
+  type PushText,
+} from "../services/pushPayload.js";
 import {
   mentionNotificationRecipients,
   shouldNotifyReply,
@@ -60,12 +73,17 @@ import {
   shouldStartEnglishPrewarm,
   startEnglishPrewarm,
 } from "../services/translation.js";
-import { requestArticleClientRebuild } from "../services/clientRebuildScheduler.js";
+import { requestArticleClientRebuild } from "../services/articleRebuild.js";
 import { reconciledIndexedAt } from "./reconcileOrder.js";
 import { shouldEnqueueBotReply } from "./botReplyJob.js";
 import { trilinesCommit } from "./trilinesCommit.js";
 import { shouldAcceptSemanticRecord } from "./semanticRecord.js";
 import { validateRecord } from "./validateRecord.js";
+import {
+  indexEmojiExplanationRecord,
+  removeEmojiExplanationRecord,
+  type EmojiExplanationRecord,
+} from "./emojiExplanationIngest.js";
 import { hasPostContentChange } from "./postEditContent.js";
 import {
   hideGatedReplies,
@@ -87,7 +105,7 @@ import {
  * 自動分析（名刺）を撃つ Nagi 投稿数の節目。10 → 100 → 200 → 300 → …。
  * 10 は初回登録時の Bluesky 分析が成立しなかった人の受け皿で、分析が無いときだけ撃つ。
  */
-const FIRST_NAGI_ANALYSIS_POSTS = 10;
+const FIRST_NAGI_ANALYSIS_POSTS = BUSINESS_CARD_FIRST_NAGI_POSTS;
 const NAGI_ANALYSIS_POSTS_INTERVAL = 100;
 
 /** 日記など、投稿以外のプッシュ本文用に長い本文を詰める。 */
@@ -243,10 +261,18 @@ export async function applyMutation(
       NAGI.cardGet,
       NAGI.radio,
       NAGI.omikuji,
+      NAGI.emojiExplanationComment,
+      NAGI.emojiExplanation,
     ].includes(collection)
   )
     return { cursorAdvanced: false };
   const did = evt.did;
+  // 絵文字の解説は botたんのリポジトリのものだけ。ほかの人が同じ collection を書いても捨てる（#385）。
+  if (
+    collection === NAGI.emojiExplanation &&
+    (did !== config.botDid || appviewOnly || spaceRecordUri !== undefined)
+  )
+    return { cursorAdvanced: false };
   if (spaceRecordUri !== undefined && (collection !== NAGI.reaction || appviewOnly || trackJetstream))
     return { cursorAdvanced: false };
   // 日記を書けるのは botたんだけ。他人が他人の日記を捏造できないようにする。
@@ -487,8 +513,20 @@ export async function applyMutation(
         await removeOmikujiRecord(tx, uri);
       if (collection === NAGI.profile)
         await tx.delete(nagiProfiles).where(eq(nagiProfiles.did, did));
-      if (collection === BLUEMOJI_ITEM)
+      if (collection === NAGI.emojiExplanationComment)
+        await removeEmojiComment(tx, uri);
+      if (collection === BLUEMOJI_ITEM) {
+        // 絵文字へのコメントの行も消す（docs/emoji-explanation-records.md 7.2節）。
+        await removeCommentsOnEmojis(tx, [uri]);
         await tx.delete(nagiEmojis).where(eq(nagiEmojis.uri, uri));
+        // 解説の公開の履歴も消す（同じ URI で作り直された絵文字に前の解説が付かないように）。
+        // botたんの PDS のレコードの印（emoji_explanation_records）は残し、調整ワーカーがレコードを消してから外す。
+        await tx
+          .delete(nagiEmojiExplanationHistory)
+          .where(eq(nagiEmojiExplanationHistory.emojiUri, uri));
+      }
+      if (collection === NAGI.emojiExplanation)
+        await removeEmojiExplanationRecord(tx, uri);
     } else if (validateRecord(collection, commit.record, isArticle)) {
       const value: any = commit.record;
       const createdAt = new Date(value.createdAt);
@@ -656,13 +694,9 @@ export async function applyMutation(
           // 10件は「初回登録時の Bluesky 分析が成立しなかった人」の受け皿。Bluesky に投稿が
           // 無い Nagi 専用ユーザーや、bot がブロックされていて読めない人は初回がスキップされ、
           // 従来は100件まで名刺が出なかった。既に分析があるなら不要なので、そのときは撃たない。
+          // 選ばれるのを待っている候補があるときも撃たない（#406）。
           if (!shouldQueue && count === FIRST_NAGI_ANALYSIS_POSTS) {
-            const existingAnalysis = await tx
-              .select({ did: nagiActorAnalyses.did })
-              .from(nagiActorAnalyses)
-              .where(eq(nagiActorAnalyses.did, did))
-              .limit(1);
-            shouldQueue = !existingAnalysis[0];
+            shouldQueue = !(await hasBusinessCardOrCandidate(did, tx));
           }
           if (shouldQueue) {
             await tx
@@ -686,13 +720,19 @@ export async function applyMutation(
             kossori: value.kossori === true,
           })
         ) {
+          const freq = await loadReplyFreq(did, tx);
           const decision = decideNagiReplyJob(
             value,
             did,
             config.botDid,
             // 登録の無い DID の作成・更新は applyMutation の入口で捨てている。
             true,
+            { sourceUri: uri, freq },
           );
+          // 見送った投稿の絵文字リアクションと贈り物は、nagi_bot_server の Jetstream 側が回す
+          // （判定は URI で決まるので、こちらで外れた投稿はあちらでも外れる。#293）。
+          if (!decision.enqueue && decision.reason === "freq")
+            console.log(`[INFO][NAGI][${did}] Ignored post, REASON: freq (user_freq: ${freq})`);
           if (decision.enqueue) {
             const inserted = await tx
               .insert(nagiBotReplyJobs)
@@ -812,6 +852,19 @@ export async function applyMutation(
           console.info(
             `[INFO] zenkatsu record rejected (${result.reason}): ${uri}`,
           );
+      }
+      if (collection === NAGI.emojiExplanationComment) {
+        // 登録の無い人のものは関数の入口で捨ててある（決定8）。件数の制限は付けない。
+        // 表示するかは visibleEmojiComment が決める（判定・解説の有無・長さ・運営の措置）。
+        await indexEmojiComment(tx, {
+          uri,
+          cid: commit.cid,
+          did,
+          record: value,
+          moderationVersion,
+        });
+        // コメントが付いたことは当面だれにも通知しない（決定9）。足すときはここ1か所で、
+        // 既存の通知（nagi.notifications）と同じく insert して pushJobs へ積む。
       }
       if (collection === NAGI.cardGet) {
         // 「引いた」という申告を card_draws と突き合わせる。一致しなければ索引しない
@@ -1053,15 +1106,23 @@ export async function applyMutation(
             });
         }
       }
+      if (collection === NAGI.emojiExplanation)
+        await indexEmojiExplanationRecord(tx, {
+          uri,
+          cid: commit.cid,
+          record: value as EmojiExplanationRecord,
+        });
       if (collection === BLUEMOJI_ITEM) {
-        // インデックスするのは Nagi ユーザーの絵文字のみ。それ以外はリアクション等で
-        // 参照された時点でオンデマンドに取り込む（services/emoji.ts）。参照によって
-        // 取り込み済みの外部絵文字は、PDS照合や update で最新値へ追従させる。
-        const [profile, existingEmoji] = await Promise.all([
+        // 新しく取り込むのは、直近 NAGI_ACTIVITY_WINDOW 以内に投稿かリアクションをした
+        // Nagi ユーザーの絵文字だけ（#426）。登録しただけの人が Bluemoji を足しても一覧を
+        // 埋めないようにする。それ以外はリアクション等で参照された時点でオンデマンドに
+        // 取り込む（services/emoji.ts）。取り込み済みの絵文字は、活動の有無にかかわらず
+        // PDS照合や update で最新値へ追従させる（既に取り込んだ分は消さない）。
+        const [activeProfile, existingEmoji] = await Promise.all([
           tx
             .select({ did: nagiProfiles.did })
             .from(nagiProfiles)
-            .where(eq(nagiProfiles.did, did))
+            .where(and(eq(nagiProfiles.did, did), nagiRecentlyActive(nagiProfiles.did)))
             .limit(1),
           tx
             .select({ uri: nagiEmojis.uri, cid: nagiEmojis.cid })
@@ -1069,7 +1130,7 @@ export async function applyMutation(
             .where(eq(nagiEmojis.uri, uri))
             .limit(1),
         ]);
-        if (profile[0] || existingEmoji[0])
+        if (activeProfile[0] || existingEmoji[0])
           await indexEmoji(tx, { uri, cid: commit.cid, did, record: value });
         if (existingEmoji[0] && existingEmoji[0].cid !== commit.cid)
           operatorEdited = { kind: "emoji", uri };
@@ -1103,12 +1164,8 @@ export async function applyMutation(
         // 初回登録（プロフィール新規作成）時のみ、Bluesky 投稿を対象に自動分析をキューする。
         // 既に分析済みなら再登録でも再実行しない（job id と分析行の両方で冪等）。
         if (!existingProfile[0] && did !== config.botDid) {
-          const existingAnalysis = await tx
-            .select({ did: nagiActorAnalyses.did })
-            .from(nagiActorAnalyses)
-            .where(eq(nagiActorAnalyses.did, did))
-            .limit(1);
-          if (!existingAnalysis[0]) {
+          // 名刺の候補があるときも撃たない（#406）。名刺を止めている人はワーカーが飛ばす。
+          if (!(await hasBusinessCardOrCandidate(did, tx))) {
             await tx
               .insert(nagiAnalysisJobs)
               .values({ id: `${did}#first`, did, source: "bluesky" })
@@ -1293,7 +1350,7 @@ export async function applyMutation(
 async function resolveReactionSubject(
   tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   subjectUri: string,
-): Promise<{ did: string; uri: string; contentText: string } | undefined> {
+): Promise<{ did: string; uri: string; contentText: PushText } | undefined> {
   const collection = subjectUri.split("/")[3];
 
   if (collection === NAGI.zenkatsu) {
@@ -1327,10 +1384,10 @@ async function resolveReactionSubject(
       uri: row.uri,
       contentText: cardSubjectPushBody({
         kind: "zenkatsu",
-        ...(theme ? { themeJa: theme.textJa } : {}),
+        ...(theme ? { theme: { ja: theme.textJa, en: theme.textEn } } : {}),
         cardNames: cards.flatMap((c) => {
           const def = resolveCardDef(c.cardVolume, c.cardNumber);
-          return def ? [def.nameJa] : [];
+          return def ? [{ ja: def.nameJa, en: def.nameEn }] : [];
         }),
       }),
     };
@@ -1350,7 +1407,7 @@ async function resolveReactionSubject(
       uri: row.uri,
       contentText: cardSubjectPushBody({
         kind: "cardGet",
-        cardNameJa: def.nameJa,
+        cardName: { ja: def.nameJa, en: def.nameEn },
       }),
     };
   }

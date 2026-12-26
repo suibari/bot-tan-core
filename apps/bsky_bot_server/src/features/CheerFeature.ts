@@ -62,7 +62,7 @@ export class CheerFeature implements BotFeature {
         const judge = await judgeCheerSubject(userinfo);
         if (!judge.result) {
             console.log(`[INFO][${userinfo.follower.did}] judged as inappropriate post!`);
-            console.log(`[INFO] judge>>> ${judge.comment}`);
+            // 断った理由（judge.comment）は出さない。つらい話を断ったときは、本人の体調や病気がそこに書かれる。
             return undefined;
         }
 

@@ -15,7 +15,7 @@ const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig, PgTable } = await import("drizzle-orm/pg-core");
 const { is } = await import("drizzle-orm");
-const { getReactionSenders } = await import("../src/queries/reports.js");
+const { createReport, getReactionSenders } = await import("../src/queries/reports.js");
 
 const skip = testUrl ? false : "NAGI_REPORT_TEST_DATABASE_URL が未設定";
 const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
@@ -37,7 +37,7 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.posts, nagi.reactions, nagi.mutes`;
+  await client`truncate nagi.posts, nagi.reactions, nagi.mutes, nagi.operator_actions`;
 });
 after(() => client.end());
 
@@ -75,4 +75,18 @@ test("所有者以外には NotFound を返す", { skip }, async () => {
   await seedPost();
   await react("did:plc:u0", "🎉", 0);
   await assert.rejects(getReactionSenders("did:plc:other", post), { status: 404 });
+});
+
+test("運営が非表示にした送り手は通報候補に出さない", { skip }, async () => {
+  await seedPost();
+  await react("did:plc:u0", "🎉", 0);
+  await react("did:plc:u1", "🎉", 1);
+  await client`insert into nagi.operator_actions (target_type, target_key, action, actor, created_at)
+    values ('reaction', ${`did:plc:u0 ${post}`}, 'hide', 'moderator fixture', now())`;
+  const { senders } = await getReactionSenders(me, post);
+  assert.deepEqual(senders.map((sender) => sender.actor.did), ["did:plc:u1"]);
+  await assert.rejects(
+    createReport(me, { subject: { uri: post, reactor: "did:plc:u0" }, reason: "spam" }),
+    { status: 404 },
+  );
 });

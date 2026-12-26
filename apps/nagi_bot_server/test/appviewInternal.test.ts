@@ -97,3 +97,46 @@ test("最初の気持ちの通知は did だけを通知口へ渡す", async () 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("AppView の indexer が再起動中で接続を断られたら、間を置いてやり直す", async () => {
+  process.env.NAGI_APPVIEW_INTERNAL_PORT = "3205";
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    if (calls === 1)
+      throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    assert.equal(
+      await ensureNagiBotRecordIndexed({ uri: "at://did:plc:bot/x/y", cid: "c" }),
+      true,
+    );
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("HTTP のエラー応答はやり直さない", async () => {
+  process.env.NAGI_APPVIEW_INTERNAL_PORT = "3205";
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  let calls = 0;
+  globalThis.fetch = (async () => {
+    calls++;
+    return new Response("boom", { status: 500 });
+  }) as typeof fetch;
+  console.warn = () => {};
+  try {
+    assert.equal(
+      await ensureNagiBotRecordIndexed({ uri: "at://did:plc:bot/x/y", cid: "c" }),
+      false,
+    );
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  }
+});

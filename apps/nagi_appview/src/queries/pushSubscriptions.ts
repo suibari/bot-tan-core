@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { db, nagiPushSubscriptions } from "@bsky-affirmative-bot/database";
 import { and, eq, isNull, ne, or } from "drizzle-orm";
+import {
+  normalizePushLocale,
+  type PushLocale,
+} from "../services/pushPayload.js";
 
 export interface PushSubscriptionInput {
   endpoint: string;
@@ -26,8 +30,11 @@ export async function upsertSubscription(
   did: string,
   sub: PushSubscriptionInput,
   installation?: PushInstallationInput,
+  /** 送らない旧クライアントでは undefined。保存済みの言語を変えない。 */
+  locale?: PushLocale,
 ) {
   const now = new Date();
+  const localeSet = locale ? { locale } : {};
   return db.transaction(async (tx) => {
     if (installation) {
       const [existingInstallation] = await tx
@@ -36,7 +43,8 @@ export async function upsertSubscription(
         .where(
           eq(nagiPushSubscriptions.installationId, installation.installationId),
         )
-        .limit(1);
+        .limit(1)
+        .for("update");
 
       if (existingInstallation) {
         if (existingInstallation.recipientDid !== did) {
@@ -68,15 +76,16 @@ export async function upsertSubscription(
             p256dh: sub.keys.p256dh,
             auth: sub.keys.auth,
             capabilityHash: hashPushCapability(installation.capability),
+            ...localeSet,
             updatedAt: now,
             lastConfirmedAt: now,
             invalidatedAt: null,
             invalidationReason: null,
           })
           .where(
-            eq(
-              nagiPushSubscriptions.installationId,
-              installation.installationId,
+            and(
+              eq(nagiPushSubscriptions.installationId, installation.installationId),
+              eq(nagiPushSubscriptions.recipientDid, did),
             ),
           );
         return { registered: true as const };
@@ -94,6 +103,7 @@ export async function upsertSubscription(
         capabilityHash: installation
           ? hashPushCapability(installation.capability)
           : undefined,
+        ...localeSet,
         updatedAt: now,
         lastConfirmedAt: now,
       })
@@ -109,6 +119,7 @@ export async function upsertSubscription(
           capabilityHash: installation
             ? hashPushCapability(installation.capability)
             : undefined,
+          ...localeSet,
           updatedAt: now,
           lastConfirmedAt: now,
           invalidatedAt: null,
@@ -140,7 +151,8 @@ export async function refreshSubscription(
           isNull(nagiPushSubscriptions.invalidatedAt),
         ),
       )
-      .limit(1);
+      .limit(1)
+      .for("update");
     if (!current)
       return {
         registered: false as const,
@@ -148,13 +160,29 @@ export async function refreshSubscription(
       };
 
     if (current.endpoint !== sub.endpoint) {
-      // 移り先に同じ受取人の旧行があれば畳む。別アカウントの行は同じ端末の別購読なので残す。
+      // capability で操作できるのはこの installation。移り先に旧クライアントの行が
+      // あれば畳めるが、別の installation がある場合は本人認証で再登録してもらう。
+      const [destination] = await tx
+        .select({ installationId: nagiPushSubscriptions.installationId })
+        .from(nagiPushSubscriptions)
+        .where(
+          and(
+            eq(nagiPushSubscriptions.endpoint, sub.endpoint),
+            eq(nagiPushSubscriptions.recipientDid, current.recipientDid),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      if (destination?.installationId)
+        return { registered: false as const, reason: "endpoint_conflict" as const };
+
       await tx
         .delete(nagiPushSubscriptions)
         .where(
           and(
             eq(nagiPushSubscriptions.endpoint, sub.endpoint),
             eq(nagiPushSubscriptions.recipientDid, current.recipientDid),
+            isNull(nagiPushSubscriptions.installationId),
           ),
         );
     }
@@ -171,6 +199,7 @@ export async function refreshSubscription(
       .where(
         and(
           eq(nagiPushSubscriptions.installationId, installation.installationId),
+          eq(nagiPushSubscriptions.recipientDid, current.recipientDid),
           eq(nagiPushSubscriptions.capabilityHash, capabilityHash),
           isNull(nagiPushSubscriptions.invalidatedAt),
         ),
@@ -266,6 +295,7 @@ export async function listSubscriptions(did: string) {
       endpoint: nagiPushSubscriptions.endpoint,
       p256dh: nagiPushSubscriptions.p256dh,
       auth: nagiPushSubscriptions.auth,
+      locale: nagiPushSubscriptions.locale,
     })
     .from(nagiPushSubscriptions)
     .where(
@@ -273,5 +303,24 @@ export async function listSubscriptions(did: string) {
         eq(nagiPushSubscriptions.recipientDid, did),
         isNull(nagiPushSubscriptions.invalidatedAt),
       ),
+    )
+    .then((rows) =>
+      rows.map((row) => ({ ...row, locale: normalizePushLocale(row.locale) })),
     );
+}
+
+/** 有効な購読のすべて。全員へ送るお知らせの Push だけが使う。 */
+export async function listAllSubscriptions() {
+  const rows = await db
+    .select({
+      recipientDid: nagiPushSubscriptions.recipientDid,
+      endpoint: nagiPushSubscriptions.endpoint,
+      p256dh: nagiPushSubscriptions.p256dh,
+      auth: nagiPushSubscriptions.auth,
+      locale: nagiPushSubscriptions.locale,
+    })
+    .from(nagiPushSubscriptions)
+    .where(isNull(nagiPushSubscriptions.invalidatedAt))
+    .orderBy(nagiPushSubscriptions.endpoint, nagiPushSubscriptions.recipientDid);
+  return rows.map((row) => ({ ...row, locale: normalizePushLocale(row.locale) }));
 }

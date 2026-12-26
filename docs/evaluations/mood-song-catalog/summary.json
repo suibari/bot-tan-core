@@ -1,0 +1,35 @@
+{
+  "generatedAt": "2026-12-06T12:32:23.747Z",
+  "cases": 20,
+  "songsChosen": 20,
+  "knownSongs": 1220,
+  "knownSongsWithMood": 1118,
+  "jacketRate": 0.9420289855072463,
+  "jacketChecked": 69,
+  "chosenWesternRateJa": 0,
+  "candidateWesternRateJa": 0.015873015873015872,
+  "apiTotals": {
+    "itunes search.artist_songs": {
+      "ok": 1,
+      "error": 0
+    },
+    "itunes chart.top_songs": {
+      "ok": 5,
+      "error": 0
+    },
+    "animethemes search": {
+      "ok": 0,
+      "error": 1
+    },
+    "itunes search.song": {
+      "ok": 50,
+      "error": 0
+    },
+    "deezer search.track": {
+      "ok": 46,
+      "error": 0
+    }
+  },
+  "apiCallsPerCase": 5.15,
+  "medianElapsedMs": 10194
+}

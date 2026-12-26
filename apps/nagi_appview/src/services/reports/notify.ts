@@ -1,5 +1,6 @@
 import { config } from "../../config.js";
 import { operatorActionsFor } from "../../queries/reportActions.js";
+import { nagiRecordUrl } from "../nagiLinks.js";
 
 /**
  * ユーザーからの通報・フィードバックを運営の Discord へ送る。
@@ -28,10 +29,11 @@ const REASON_LABEL: Record<ReportReason, string> = {
 
 /**
  * 措置のボタンが対象を読み戻すための情報（API-19・API-20）。discord_bot が embed のフッターに書く。
- * t: 対象の種類、u: 投稿または絵文字の URI、r: リアクションの送り手、a: 絵文字の作者（候補から外す対象）。
+ * t: 対象の種類、u: 投稿・絵文字・えもじずかんのコメントの URI、r: リアクションの送り手、
+ * a: 絵文字の作者（候補から外す対象）。
  */
 export type ReportActionSubject = {
-  t: "post" | "reaction" | "emoji";
+  t: "post" | "reaction" | "emoji" | "emoji_comment";
   u: string;
   r?: string;
   a?: string[];
@@ -41,8 +43,11 @@ export type ReportNotice = {
   reporterDid: string;
   reason: ReportReason;
   comment: string;
-  /** space / spaceMember は Nagi Space の Space とその参加者。emoji は絵文字そのもの。 */
-  subjectType: "post" | "reaction" | "emoji" | "space" | "spaceMember";
+  /**
+   * space / spaceMember は Nagi Space の Space とその参加者。emoji は絵文字そのもの。
+   * emojiComment はえもじずかんのコメント（contextText・contextUri にコメント先の絵文字）。
+   */
+  subjectType: "post" | "reaction" | "emoji" | "emojiComment" | "space" | "spaceMember";
   subjectUri: string;
   /** 対象の作者（リアクションならリアクションした人）。 */
   authorDid: string;
@@ -55,6 +60,24 @@ export type ReportNotice = {
   emojiAuthorDids?: string[];
   /** 措置のボタンの対象。無ければボタンを付けない（Space など）。 */
   action?: ReportActionSubject;
+  /** 作者・通報者のハンドル。AppView が知らなければ無い（DID だけを出す）。 */
+  authorHandle?: string;
+  reporterHandle?: string;
+  /** リアクションのときだけ、リアクションが付いた投稿の URI。 */
+  contextUri?: string;
+  /** 投稿が返信なら、直接の返信先。 */
+  parent?: ReportRelatedPost;
+  /** スレッドのルート。返信先と同じなら付けない。 */
+  root?: ReportRelatedPost;
+};
+
+/** 通報対象の投稿の元ポスト（返信先・スレッドのルート）。 */
+export type ReportRelatedPost = {
+  uri: string;
+  authorHandle?: string;
+  /** 削除済み、または AppView に取り込まれていないときは無い。 */
+  text?: string;
+  missing?: boolean;
 };
 
 const truncate = (value: string, max: number): string =>
@@ -63,6 +86,71 @@ const truncate = (value: string, max: number): string =>
 /** 本文中の @everyone などで運営チャンネルを鳴らさないよう、コードブロックに入れる。 */
 const quote = (value: string, max: number) =>
   `\`\`\`\n${truncate(value.replaceAll("```", "ˋˋˋ") || "(本文なし)", max)}\n\`\`\``;
+
+/** Discord の上限。フィールドの値は1024字、embed 全体（タイトル・フィールド・フッター）は6000字。 */
+const FIELD_VALUE_MAX = 1024;
+/** discord_bot がフッターに措置の対象（最大で URI と DID 4つ）を書くので、そのぶんを残す。 */
+const EMBED_BUDGET = 5400;
+/** 切り詰めても残す本文の長さ。 */
+const QUOTE_MIN = 80;
+
+type Field = { name: string; value: string; inline: boolean };
+/** 切り詰められる本文。prefix（URL など）は残し、本文のコードブロックだけを縮める。 */
+type DraftField = Field & { body?: { text: string; max: number; prefix: string } };
+
+const field = (name: string, value: string, inline = false): DraftField => ({ name, value, inline });
+
+const quoted = (name: string, text: string, max: number, prefix = ""): DraftField => ({
+  name,
+  value: `${prefix}${quote(text, max)}`,
+  inline: false,
+  body: { text, max, prefix },
+});
+
+/** `@handle (did)`。ハンドルが分からなければ DID だけ。 */
+const who = (did: string, handle?: string) =>
+  handle && handle !== did ? `@${handle} (${did})` : did;
+
+const didOfUri = (uri: string) => /^at:\/\/(did:[^/]+)\//.exec(uri)?.[1];
+
+function relatedField(name: string, post: ReportRelatedPost): DraftField {
+  const url = nagiRecordUrl(post.uri);
+  const author = didOfUri(post.uri);
+  const prefix = [
+    `${url ?? post.uri}${post.missing ? " (削除済み/未取り込み)" : ""}`,
+    ...(url ? [post.uri] : []),
+    ...(author ? [`作者: ${who(author, post.authorHandle)}`] : []),
+  ].join("\n") + "\n";
+  return post.missing || post.text === undefined
+    ? field(name, prefix.trimEnd())
+    : quoted(name, post.text, 300, prefix);
+}
+
+/** 1024字と embed 全体の予算に収める。長い本文から順に縮め、それでも溢れたら値ごと切る。 */
+export function fitFields(title: string, drafts: DraftField[], budget = EMBED_BUDGET): Field[] {
+  const fields = drafts.map((draft) => ({ ...draft }));
+  const size = () =>
+    title.length + fields.reduce((sum, f) => sum + f.name.length + Math.min(f.value.length, FIELD_VALUE_MAX), 0);
+  for (const f of fields) {
+    while (f.body && f.value.length > FIELD_VALUE_MAX && f.body.max > QUOTE_MIN) {
+      f.body.max = Math.max(QUOTE_MIN, f.body.max - (f.value.length - FIELD_VALUE_MAX));
+      f.value = `${f.body.prefix}${quote(f.body.text, f.body.max)}`;
+    }
+  }
+  for (let over = size() - budget; over > 0; over = size() - budget) {
+    const longest = fields
+      .filter((f) => f.body && f.body.max > QUOTE_MIN && f.body.text.length > QUOTE_MIN)
+      .sort((a, b) => b.value.length - a.value.length)[0];
+    if (!longest?.body) break;
+    longest.body.max = Math.max(QUOTE_MIN, Math.min(longest.body.max, longest.body.text.length) - over);
+    longest.value = `${longest.body.prefix}${quote(longest.body.text, longest.body.max)}`;
+  }
+  return fields.map(({ name, value, inline }) => ({
+    name,
+    value: truncate(value, FIELD_VALUE_MAX),
+    inline,
+  }));
+}
 
 export function buildReportPayload(notice: ReportNotice) {
   const target =
@@ -74,48 +162,63 @@ export function buildReportPayload(notice: ReportNotice) {
         ? "リアクション"
         : notice.subjectType === "emoji"
           ? "カスタム絵文字"
-          : notice.subjectType === "space"
-            ? "Nagi Space の Space"
-            : "Nagi Space の参加者";
+          : notice.subjectType === "emojiComment"
+            ? "えもじずかんのコメント"
+            : notice.subjectType === "space"
+              ? "Nagi Space の Space"
+              : "Nagi Space の参加者";
   const isSpace = notice.subjectType === "space" || notice.subjectType === "spaceMember";
-  const fields = [
-    { name: "理由", value: REASON_LABEL[notice.reason], inline: true },
-    { name: "対象", value: target, inline: true },
-    { name: isSpace ? (notice.subjectType === "space" ? "ホスト" : "参加者") : "作者", value: notice.authorDid, inline: false },
-    { name: "通報者", value: notice.reporterDid, inline: false },
-    { name: isSpace ? "URL" : "URI", value: notice.subjectUri, inline: false },
-    {
-      name: isSpace ? "Space のタイトル" : notice.subjectType === "post" ? "本文" : "絵文字",
-      value: quote(notice.content, 900),
-      inline: false,
-    },
+  const subjectUrl = notice.subjectType === "post" ? nagiRecordUrl(notice.subjectUri) : undefined;
+  const contextUrl = notice.contextUri ? nagiRecordUrl(notice.contextUri) : undefined;
+  const title = `${target}への${REASON_LABEL[notice.reason]}`;
+  const drafts: DraftField[] = [
+    field("理由", REASON_LABEL[notice.reason], true),
+    field("対象", target, true),
+    field(
+      isSpace ? (notice.subjectType === "space" ? "ホスト" : "参加者") : "作者",
+      who(notice.authorDid, notice.authorHandle),
+    ),
+    field("通報者", who(notice.reporterDid, notice.reporterHandle)),
+    field(
+      isSpace ? "URL" : "URI",
+      subjectUrl ? `${subjectUrl}\n${notice.subjectUri}` : notice.subjectUri,
+    ),
+    quoted(
+      isSpace
+        ? "Space のタイトル"
+        : notice.subjectType === "post" || notice.subjectType === "emojiComment"
+          ? "本文"
+          : "絵文字",
+      notice.content,
+      900,
+    ),
+    ...(notice.parent ? [relatedField("元ポスト（返信先）", notice.parent)] : []),
+    ...(notice.root ? [relatedField("スレッドのルート", notice.root)] : []),
     ...(notice.contextText !== undefined
       ? [
-          {
-            name: isSpace ? "Space" : "リアクション先の投稿",
-            value: quote(notice.contextText, 600),
-            inline: false,
-          },
+          quoted(
+            isSpace
+              ? "Space"
+              : notice.subjectType === "emojiComment"
+                ? "コメント先の絵文字"
+                : "リアクション先の投稿",
+            notice.contextText,
+            600,
+            notice.contextUri ? `${contextUrl ?? notice.contextUri}\n` : "",
+          ),
         ]
       : []),
     ...(notice.emojiAuthorDids?.length
-      ? [
-          {
-            name: "絵文字の作者",
-            value: notice.emojiAuthorDids.join("\n").slice(0, 1000),
-            inline: false,
-          },
-        ]
+      ? [field("絵文字の作者", notice.emojiAuthorDids.join("\n"))]
       : []),
-    ...(notice.comment
-      ? [{ name: "コメント", value: quote(notice.comment, 1000), inline: false }]
-      : []),
+    ...(notice.comment ? [quoted("コメント", notice.comment, 1000)] : []),
   ];
+  const url = subjectUrl ?? contextUrl;
   return {
     content: notice.reason === "botResponse"
       ? "💬 ユーザーからのフィードバック"
       : "🚩 ユーザーからの通報",
-    embeds: [{ title: `${target}への${REASON_LABEL[notice.reason]}`, fields }],
+    embeds: [{ title, ...(url ? { url } : {}), fields: fitFields(title, drafts) }],
     allowed_mentions: { parse: [] },
   };
 }

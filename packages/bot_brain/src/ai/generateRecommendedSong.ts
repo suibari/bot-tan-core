@@ -1,5 +1,7 @@
 import { UserInfoGemini } from "@bsky-affirmative-bot/shared-configs";
 import { extractJSON, generateSingleResponseJSON } from "./util.js";
+import { withNarrativeCareGuard } from "./careGuard.js";
+import { careNarrativeRules } from "./careRules.js";
 import type { MemorySongCandidate } from "./memorySong.js";
 
 type GeminiRecommendation = [
@@ -14,11 +16,11 @@ export async function generateRecommendedSong(
   userinfo: UserInfoGemini,
   groundedSong?: Pick<MemorySongCandidate, "title" | "artist">,
 ) {
-  const prompt = PROMPT_DJ(userinfo, groundedSong);
-
-  try {
-    return await generateSingleResponseJSON<{ title: string; artist: string; comment: string }>(
-      prompt,
+  const japanese = userinfo.langStr === "日本語";
+  type Recommendation = { title: string; artist: string; comment: string };
+  const write = (correction?: string) =>
+    generateSingleResponseJSON<Recommendation>(
+      PROMPT_DJ(userinfo, groundedSong, correction),
       userinfo,
       (text) => {
         const result = extractJSON(text) as GeminiRecommendation;
@@ -35,6 +37,17 @@ export async function generateRecommendedSong(
       },
       "BSKY_RECOMMENDED_SONG"
     );
+
+  try {
+    return await withNarrativeCareGuard<Recommendation>({
+      route: "recommended_song",
+      japanese,
+      generate: write,
+      mapText: (song, fn) => ({
+        ...song,
+        comment: fn(song.comment) || (japanese ? "この曲を選んだよ。ゆっくり聴いてね。" : "I picked this song for you. Take it easy and enjoy."),
+      }),
+    });
   } catch (e) {
     console.error("[ERROR] Failed to generate recommended song after retries:", e);
     return groundedSong
@@ -55,9 +68,13 @@ export async function generateRecommendedSong(
 const PROMPT_DJ = (
   userinfo: UserInfoGemini,
   groundedSong?: Pick<MemorySongCandidate, "title" | "artist">,
+  correction?: string,
 ) => {
   const requestPost = userinfo.posts?.[0];
-  const pastPosts = (userinfo.posts && userinfo.posts.length > 1) ? userinfo.posts?.slice(1) : undefined;
+  const japanese = userinfo.langStr === "日本語";
+  const care = `${careNarrativeRules(japanese)}${correction ? `\n\n${correction}` : ""}`;
+  // 書き直しでは過去の投稿を外す。リクエストそのものは、選曲に要るので残す。
+  const pastPosts = (!correction && userinfo.posts && userinfo.posts.length > 1) ? userinfo.posts?.slice(1) : undefined;
   const groundedRuleJa = groundedSong
     ? `\n* 選曲は検証済みの「${groundedSong.title}」/ ${groundedSong.artist} に固定し、titleとartistを一字も変えないでください。`
     : "";
@@ -83,8 +100,10 @@ const PROMPT_DJ = (
 * 実在しない曲は挙げてはいけません
 * titleに曲名、artistにアーティスト名を、正確に出力してください
 * commentには選曲に関するあなたのコメントを出力してください
-* 選曲の際には過去のユーザのポストも参考にしてください: ${pastPosts}
+* 選曲の際には過去のユーザのポストも参考にしてください: ${pastPosts ?? "（なし）"}
 ${groundedRuleJa}
+
+${care}
 -----この下がユーザからのリクエストです-----
 ユーザ名: ${userinfo.follower.displayName}
 リクエスト: ${requestPost}
@@ -105,9 +124,11 @@ Please output in the following JSON format.
 # Rules
 If the user mentions any anime or game references, please choose a song related to those.
 Do not suggest any songs that do not actually exist.
-When choosing songs, please refer to past user posts: ${pastPosts}
+When choosing songs, please refer to past user posts: ${pastPosts ?? "(none)"}
 The output should be in ${userinfo.langStr}.
 ${groundedRuleEn}
+
+${care}
 -----Below is the user's request-----  
 Username: ${userinfo.follower.displayName}  
 Request: ${requestPost}

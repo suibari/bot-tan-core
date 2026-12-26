@@ -76,15 +76,29 @@ test("ignores updates and deletes", () => {
   );
 });
 
-test("Bluesky payloads get a unique tag per event and open the Bluesky tab", () => {
+test("Bluesky payloads get a unique tag per event and recipient and open the Bluesky tab", () => {
   const payload = buildBlueskyPushPayload({
     type: "blueskyLike",
     recordUri: "at://did:plc:a/app.bsky.feed.like/1",
+    recipientDid: ME,
     actorName: "Aさん",
     body: "わたしの投稿",
   });
   assert.equal(payload.title, "AさんさんがBlueskyでいいねしました");
-  assert.equal(payload.tag, "blueskyLike-at://did:plc:a/app.bsky.feed.like/1");
+  assert.equal(payload.tag, `blueskyLike-${ME}-at://did:plc:a/app.bsky.feed.like/1`);
   assert.equal(payload.url, "/notifications?tab=bluesky");
   assert.equal(payload.body, "わたしの投稿");
+});
+
+test("a mention of two accounts yields two notification tags on a shared device", () => {
+  const recipients = [ME, "did:plc:second"];
+  const targets = blueskyPushTargets(
+    event("app.bsky.feed.post", {
+      facets: recipients.map((did) => ({ features: [{ $type: "app.bsky.richtext.facet#mention", did }] })),
+    }),
+    (did) => recipients.includes(did),
+  );
+  assert.deepEqual(targets.map((target) => target.recipientDid), recipients);
+  const tags = targets.map((target) => buildBlueskyPushPayload({ ...target, actorName: "A", body: "hello" }).tag);
+  assert.equal(new Set(tags).size, 2);
 });

@@ -1,6 +1,12 @@
 import { db, nagiActors } from "@bsky-affirmative-bot/database";
 import { sql } from "drizzle-orm";
+import { config } from "../config.js";
 import { idResolver } from "../util/idResolver.js";
+import {
+  applyAccountState,
+  checkAccountStatus,
+  type AccountState,
+} from "./accountStatus.js";
 
 // 一度に解決する did 数（各 did で DID ドキュメント取得の network 呼びが発生するので控えめに）。
 const BATCH_SIZE = 8;
@@ -16,6 +22,8 @@ const RETRY_COOLDOWN_MS = 10 * 60_000;
 let running = false;
 /** 直近で解決に失敗した did → 失敗時刻。永続化不要（失敗は次回起動で再挑戦してよい）。 */
 const failedAt = new Map<string, number>();
+/** 削除済みと分かったが、定期の削除が無効なので残している did。警告を1回にするため。 */
+const deferredDeletions = new Set<string>();
 
 /**
  * DID ドキュメントから handle（alsoKnownAs）と PDS エンドポイントを解決する。
@@ -80,6 +88,27 @@ export function startActorResolveWorker() {
 
     let resolved = 0;
     for (const { did } of targets) {
+      // アカウントの状態も同じ周期で確かめ直す（#330）。Jetstream の #account を取りこぼした分と、
+      // 取り込みを入れる前に消えていたアカウントをここで拾う。botたんは対象外。
+      const state: AccountState | undefined =
+        did === config.botDid ? undefined : await checkAccountStatus(did);
+      if (state?.kind === "deleted") {
+        if (config.accountSweepDelete) {
+          await applyAccountState(did, state);
+          failedAt.delete(did);
+          resolved++;
+          continue;
+        }
+        // 消すのは棚卸しの了承後（NAGI_ACCOUNT_SWEEP_DELETE）。それまでは知らせるだけにして、
+        // 下の通常の解決へ進む（行を書き換えない）。
+        if (!deferredDeletions.has(did)) {
+          deferredDeletions.add(did);
+          console.warn("[WARN][ACCOUNT_STATUS] Deleted account found; sweep is disabled", {
+            did,
+            reason: state.reason,
+          });
+        }
+      }
       const actor = await resolveActor(did);
       if (!actor) {
         // 解決失敗。クールダウンを置いて再挑戦する（先頭に居座らせない）。
@@ -102,6 +131,8 @@ export function startActorResolveWorker() {
             resolvedAt: new Date(),
           },
         });
+      // 停止・凍結・復帰を status に写す。確かめられなかったとき（unknown）は今の状態を変えない。
+      if (state && state.kind !== "deleted") await applyAccountState(did, state);
       resolved++;
     }
     return resolved;

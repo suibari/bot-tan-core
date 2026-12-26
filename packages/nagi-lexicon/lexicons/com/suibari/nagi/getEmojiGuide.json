@@ -1,0 +1,73 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getEmojiGuide",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Return custom emojis that currently pass moderation for the emoji guide: recently registered emojis (newest first, emojis with an explanation preferred) and often-used emojis (chosen by how many people used them as reactions recently, returned in random order). No usage counts or rankings are returned. An emoji appears in at most one list.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "recentLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "default": 6
+          },
+          "popularLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120,
+            "default": 30
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["recent", "popular"],
+          "properties": {
+            "recent": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#item"
+              }
+            },
+            "popular": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#item"
+              }
+            }
+          }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": ["emoji"],
+      "properties": {
+        "emoji": {
+          "type": "unknown"
+        },
+        "explanation": {
+          "type": "object",
+          "required": ["short", "long"],
+          "properties": {
+            "short": {
+              "type": "ref",
+              "ref": "com.suibari.nagi.getEmojiExplanations#shortText"
+            },
+            "long": {
+              "type": "ref",
+              "ref": "com.suibari.nagi.getEmojiExplanations#longText"
+            }
+          }
+        }
+      }
+    }
+  }
+}

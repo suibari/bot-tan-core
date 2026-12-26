@@ -17,6 +17,40 @@
               "maximum": 100,
               "description": "botたんからの返信確率（0〜100%）。Bluesky側のfreq設定と共用。"
             },
+            "replyLength": {
+              "type": "string",
+              "knownValues": ["short", "normal", "long"],
+              "description": "Nagiの通常の投稿・返信へのbotたんの返事の長さ。未設定はnormal。"
+            },
+            "featureSwitches": {
+              "type": "object",
+              "required": ["activityAnalysis", "drawingGift", "postAssist", "autoReaction", "radio", "spacesBadge", "videoSelection", "businessCard"],
+              "properties": {
+                "activityAnalysis": { "type": "boolean" },
+                "drawingGift": { "type": "boolean" },
+                "postAssist": { "type": "boolean" },
+                "autoReaction": { "type": "boolean" },
+                "radio": { "type": "boolean" },
+                "spacesBadge": { "type": "boolean" },
+                "videoSelection": { "type": "boolean" },
+                "businessCard": { "type": "boolean" }
+              },
+              "description": "botたんの機能の ON/OFF（すべてのキーを返す）。activityAnalysis はアクティビティ解析（日記・感情グラフ・自分年表・ふりかえり・関心テーマ）。drawingGift はプレゼントお絵描き、postAssist はおたすけ（絵文字の候補を含む）、autoReaction は最初の1件のリアクション、radio はラジオ、spacesBadge は Space の開催中の印、videoSelection は夜の動画の紹介候補（Bluesky の投稿にも効く）、businessCard は名刺（止めると候補を作らず、今の名刺も出さない。再開しても前の名刺は戻らない）。旧 AppView は返さない（すべて ON として扱う）。"
+            },
+            "businessCardCandidate": {
+              "type": "ref",
+              "ref": "com.suibari.nagi.getPreferences#businessCardCandidate",
+              "description": "まだ選んでいない名刺の候補（最新の1件だけ）。名刺を止めているとき・候補が無いときは付かない。"
+            },
+            "showProfileApps": {
+              "type": "boolean",
+              "description": "プロフィールに使っているアプリを出すか。未設定は true。"
+            },
+            "profileAppChoices": {
+              "type": "array",
+              "items": { "type": "unknown" },
+              "description": "アプリごとの表示の設定（ProfileAppChoice）。直近90日に使っているものと、既定から変えたもの。本人にだけ返す。"
+            },
             "preferredName": {
               "type": "string",
               "maxLength": 120,
@@ -32,6 +66,11 @@
               "type": "ref",
               "ref": "#adventRead",
               "description": "今年のアドベントカレンダーの既読と、開封演出を見終えた自分のカードの日。"
+            },
+            "announcementsClosed": {
+              "type": "array",
+              "items": { "type": "string", "maxLength": 64 },
+              "description": "閉じたお知らせの id。"
             },
             "readPositions": {
               "type": "array",
@@ -219,7 +258,7 @@
     },
     "notificationPreferences": {
       "type": "object",
-      "description": "通知の種別ごとの設定。Bluesky の app.bsky.notification.defs#preferences に倣う。省略したカテゴリは list / push とも true。botInteraction は botたんからの返信・メンション・リアクション（その3種別では人からのものと分けて扱う）。seasonal は季節の特別なお知らせ（アドベントカレンダーなど期間限定の催し）。bluesky で始まるカテゴリは Bluesky の通知の Push で、省略時は list / push とも false。list は使わない。",
+      "description": "通知の種別ごとの設定。Bluesky の app.bsky.notification.defs#preferences に倣う。省略したカテゴリは list / push とも true。botInteraction は botたんからの返信・メンション・リアクション（その3種別では人からのものと分けて扱う）。seasonal は季節の特別なお知らせ（アドベントカレンダーなど期間限定の催し）。announcement は Nagiからのお知らせの Push で、list は使わない。bluesky で始まるカテゴリは Bluesky の通知の Push で、省略時は list / push とも false。list は使わない。",
       "properties": {
         "reply": { "type": "ref", "ref": "#notificationPreference" },
         "mention": { "type": "ref", "ref": "#notificationPreference" },
@@ -231,12 +270,33 @@
         "mood": { "type": "ref", "ref": "#notificationPreference" },
         "gift": { "type": "ref", "ref": "#notificationPreference" },
         "seasonal": { "type": "ref", "ref": "#notificationPreference" },
+        "announcement": { "type": "ref", "ref": "#notificationPreference" },
         "blueskyReply": { "type": "ref", "ref": "#notificationPreference" },
         "blueskyMention": { "type": "ref", "ref": "#notificationPreference" },
         "blueskyQuote": { "type": "ref", "ref": "#notificationPreference" },
         "blueskyLike": { "type": "ref", "ref": "#notificationPreference" },
         "blueskyRepost": { "type": "ref", "ref": "#notificationPreference" },
         "blueskyFollow": { "type": "ref", "ref": "#notificationPreference" }
+      }
+    },
+    "businessCardCandidate": {
+      "type": "object",
+      "description": "名刺の候補。選ぶまでプロフィールには出ない。日英の両方を返し、表示する言語はクライアントが選ぶ。",
+      "required": ["id", "createdAt", "ja", "en"],
+      "properties": {
+        "id": { "type": "string", "minLength": 36, "maxLength": 36, "description": "UUID（8-4-4-4-12 の16進）。" },
+        "createdAt": { "type": "string", "format": "datetime" },
+        "ja": { "type": "ref", "ref": "#businessCardCandidateText" },
+        "en": { "type": "ref", "ref": "#businessCardCandidateText" }
+      }
+    },
+    "businessCardCandidateText": {
+      "type": "object",
+      "required": ["comment", "tags"],
+      "properties": {
+        "comment": { "type": "string", "description": "botたんのひとこと（プロフィールの吹き出し）。" },
+        "tagline": { "type": "string", "description": "名刺の短い紹介文。無ければ comment から詰める。" },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "名刺のハッシュタグ（# は含まない）。" }
       }
     },
     "notificationPreference": {

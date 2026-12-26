@@ -14,6 +14,7 @@
  */
 import {
   db,
+  isBotFeatureEnabled,
   nagiBotAutoReactions,
   nagiEmojis,
   notOperatorHiddenEmoji,
@@ -404,6 +405,30 @@ async function isMutedByAuthor(authorDid: string) {
   return Boolean(row);
 }
 
+export type AuthorSkipDeps = {
+  /** 本人が自動リアクションを止めていないか（#405）。 */
+  autoReactionEnabled(did: string): Promise<boolean>;
+  isMutedByAuthor(did: string): Promise<boolean>;
+};
+
+const defaultAuthorSkipDeps: AuthorSkipDeps = {
+  autoReactionEnabled: (did) => isBotFeatureEnabled(did, "autoReaction"),
+  isMutedByAuthor,
+};
+
+/**
+ * 題材の持ち主の側で付けない理由。設定で止めている（turned_off）・botたんをミュートしている（muted）。
+ * ようこそ・返信前・ゼンカツ総評後のどれもここを通るので、設定 OFF ならようこその絵文字も付けない。
+ */
+export async function authorSkipReason(
+  did: string,
+  deps: AuthorSkipDeps = defaultAuthorSkipDeps,
+): Promise<string | undefined> {
+  if (!(await deps.autoReactionEnabled(did))) return "turned_off";
+  if (await deps.isMutedByAuthor(did)) return "muted";
+  return undefined;
+}
+
 /** 同じ人へ直近に付けた絵文字（表示上の値）。 */
 export const RECENT_EMOJI_WINDOW = 5;
 
@@ -492,12 +517,7 @@ export async function reactAfterBotPost(
       await new Promise((resolve) => setTimeout(resolve, READY_POLL_MS));
       subject = await loadSubject(kind, subjectUri, subjectOptions);
     }
-    const skipReason =
-      "skip" in subject
-        ? subject.skip
-        : (await isMutedByAuthor(subject.did))
-          ? "muted"
-          : undefined;
+    const skipReason = "skip" in subject ? subject.skip : await authorSkipReason(subject.did);
     // 対象外は台帳に積まない。判定は呼ばれたこの1回きりで、あとから見直すことも無い。
     if ("skip" in subject || skipReason) {
       log("skipped", { subjectUri, reason: skipReason });

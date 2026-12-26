@@ -525,6 +525,42 @@ export function normalizeScenePlan(parsed: unknown): ImageScenePlan {
   return plan;
 }
 
+/**
+ * 平日の二度寝（#297）の場面。本文は自宅の寝起きや夢の中を書いていることがあり、そのまま描くと
+ * 「制服でベッドにいる絵」になる。**姿勢・場所・小物はここで教室に差し替え**、本文からは表情と、
+ * 同級生のことみちゃんだけを残す（ラテちゃんとモルフォは学校に来ない）。
+ * SDXL のネガティブには sleeping があるので、寝ている姿は姿勢のタグで書く。
+ */
+export function schoolNapScene(plan: ImageScenePlan, status: string | undefined): ImageScenePlan {
+  const asleep = status === "Sleep";
+  return {
+    ...plan,
+    pose: asleep ? ["sitting", "leaning forward", "head on desk", "folded arms"] : ["sitting", "rubbing eyes"],
+    expression: asleep ? ["peaceful"] : plan.expression,
+    action: asleep ? ["resting"] : ["waking up", "yawning"],
+    setting: ["indoors", "classroom", "day"],
+    objects: ["school desk", "school chair"],
+    companions: plan.companions.filter((name) => name === "kotomi-chan"),
+    framing: "upper-body",
+    outdoor: false,
+    characters: [],
+    botTan: true,
+    cues: { place: "school", swimming: false, bathing: false, stated: "" },
+    ...(plan.prose
+      ? {
+          prose: {
+            sentence: asleep
+              ? "Bot-tan is napping at her classroom desk with her eyes closed, slumped forward with her cheek on her folded arms."
+              : "Bot-tan has just woken up from a nap at her classroom desk, sitting up and rubbing one eye with her hand.",
+            props: ["In front of her is a wooden school desk."],
+            background: "A bright classroom with rows of desks and large windows in the background.",
+            text: "",
+          },
+        }
+      : {}),
+  };
+}
+
 /** 英文の小物の上限。多いと場面の文より小物が主役になる。 */
 const MAX_PROSE_PROPS = 3;
 
@@ -897,7 +933,12 @@ function mossCharacter(character: ResolvedCharacter): string {
   return `${name}${series}${looks}`;
 }
 
-export type BuiltMossPrompt = BuiltImagePrompt & { engine: "moss"; checkpoint: string };
+export type BuiltMossPrompt = BuiltImagePrompt & {
+  engine: "moss";
+  checkpoint: string;
+  /** 絵に書かせた言葉。描けた絵の文字の検査（inspectImage.ts の inspectImageText）が照合に使う。 */
+  words?: string;
+};
 
 /**
  * シーン計画を MOSS-Image 用の自然文プロンプトにする。
@@ -999,6 +1040,7 @@ export function buildMossImagePrompt(
     loras: spec.loras,
     engine: "moss",
     checkpoint: spec.checkpoint,
+    ...(words ? { words } : {}),
   };
 }
 

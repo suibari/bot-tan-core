@@ -5,7 +5,7 @@
     "main": {
       "type": "permission-set",
       "title": "Nagi",
-      "detail": "Nagi の投稿・リアクション・ニュース・プロフィール・設定・Bluemoji 作成記録・ゼンカツ！の提出・botたんラジオの公開・初凪のおみくじの読み書きと、Nagi AppView へのアクセス。",
+      "detail": "Nagi の投稿・リアクション・ニュース・プロフィール・設定・Bluemoji 作成記録・ゼンカツ！の提出・botたんラジオの公開・初凪のおみくじ・えもじずかんのコメントの読み書きと、Nagi AppView へのアクセス。",
       "permissions": [
         {
           "type": "permission",
@@ -21,7 +21,8 @@
             "com.suibari.nagi.zenkatsu",
             "com.suibari.nagi.cardGet",
             "com.suibari.nagi.radio",
-            "com.suibari.nagi.omikuji"
+            "com.suibari.nagi.omikuji",
+            "com.suibari.nagi.emojiExplanationComment"
           ]
         },
         {
@@ -40,6 +41,7 @@
             "com.suibari.nagi.deleteDraft",
             "com.suibari.nagi.getThread",
             "com.suibari.nagi.getProfile",
+            "com.suibari.nagi.getProfiles",
             "com.suibari.nagi.getNotifications",
             "com.suibari.nagi.getUnreadCount",
             "com.suibari.nagi.updateSeen",
@@ -53,6 +55,8 @@
             "com.suibari.nagi.searchEmojis",
             "com.suibari.nagi.getEmoji",
             "com.suibari.nagi.getPositiveNews",
+            "com.suibari.nagi.getNewsByDay",
+            "com.suibari.nagi.getAnnouncementReactions",
             "com.suibari.nagi.getNewsQuotes",
             "com.suibari.nagi.getNewsSubmissionPreview",
             "com.suibari.nagi.requestNewsReview",
@@ -75,6 +79,7 @@
             "com.suibari.nagi.getCardBoard",
             "com.suibari.nagi.donateCards",
             "com.suibari.nagi.takeBoardCard",
+            "com.suibari.nagi.putCardWant",
             "com.suibari.nagi.createEmojiGeneration",
             "com.suibari.nagi.getEmojiGenerations",
             "com.suibari.nagi.createSsoTicket",
@@ -82,6 +87,10 @@
             "com.suibari.nagi.putPreferences",
             "com.suibari.nagi.getDiaries",
             "com.suibari.nagi.setPostMood",
+            "com.suibari.nagi.getBlueskyMoodImport",
+            "com.suibari.nagi.startBlueskyMoodImport",
+            "com.suibari.nagi.cancelBlueskyMoodImport",
+            "com.suibari.nagi.deleteBlueskyMoodImport",
             "com.suibari.nagi.getRadioTrack",
             "com.suibari.nagi.getRadioHistory",
             "com.suibari.nagi.markRadioSeen",
@@ -89,6 +98,9 @@
             "com.suibari.nagi.createKossoriPost",
             "com.suibari.nagi.deleteKossoriPost",
             "com.suibari.nagi.createReport",
+            "com.suibari.nagi.reportEmojiExplanation",
+            "com.suibari.nagi.getEmojiComments",
+            "com.suibari.nagi.suggestEmojis",
             "com.suibari.nagi.getReactionSenders",
             "com.suibari.nagi.generatePostAssist",
             "com.suibari.nagi.generateTrilinesAssist",

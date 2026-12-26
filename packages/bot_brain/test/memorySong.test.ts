@@ -13,15 +13,15 @@ import {
   resolveMoodSong,
   songKey,
 } from "../src/ai/memorySong.js";
-import { lastFmTrackKey } from "../src/ai/lastFmMoodSong.js";
+import { songIdentityKey } from "../src/ai/songIdentity.js";
 
-test("DBへ渡す曲キーはNULを含まず、Last.fm候補のキーと一致する", () => {
+test("DBへ渡す曲キーはNULを含まず、カタログ候補のキーと一致する", () => {
   for (const [song, expected] of [
     [{ title: "Higher & Higher", artist: "Jackie Wilson" }, "higherhigher:jackiewilson"],
     [{ title: "ワンルーム・ディスコ", artist: "Perfume" }, "ワンルームディスコ:perfume"],
   ] as const) {
     assert.equal(songKey(song), expected);
-    assert.equal(lastFmTrackKey(song), songKey(song));
+    assert.equal(songIdentityKey(song), songKey(song));
     assert.equal(songKey(song).includes("\0"), false);
   }
 });
@@ -74,7 +74,6 @@ test("記憶検索は web_research に限定し、気分をクエリへ含める
 test("YouTubeで曲名と作者を確認できた候補まで順に進む", async () => {
   const searched: string[] = [];
   const result = await resolveMoodSong("気分", "日本語", SCHEDULED_POST_SONG_SCOPE, {
-    resolveLastFm: async () => null,
     getRecentSelections: async (scope) => {
       assert.deepEqual(scope, SCHEDULED_POST_SONG_SCOPE);
       return [];
@@ -105,42 +104,11 @@ test("選曲候補を記憶から探すときは全投稿の要約を検索へ�
   let queried = "";
   await resolveMoodSong("先頭の投稿だけでは分からない文脈", "日本語", SCHEDULED_POST_SONG_SCOPE, {
     memoryQueryText: "投稿期間の全件から作った要約",
-    resolveLastFm: async () => null,
     getRecentSelections: async () => [],
     findCandidates: async (query) => { queried = query; return []; },
     screenMemory: async (_post, _lang, candidates) => candidates,
   });
   assert.equal(queried, "投稿期間の全件から作った要約");
-});
-
-test("Last.fm経路が成功すればbot memoryフォールバックを呼ばない", async () => {
-  let memorySearched = false;
-  const result = await resolveMoodSong("晴れた日の散歩", "日本語", djSongSelectionScope("did:plc:alice"), {
-    getRecentSelections: async () => [],
-    resolveLastFm: async (_post, _lang, options) => {
-      assert.deepEqual([...options.excludedSongKeys ?? []], []);
-      return {
-        title: "Mr. Blue Sky",
-        artist: "Electric Light Orchestra",
-        comment: "明るい空気に合いそう！",
-        tags: ["happy"],
-        lastFmUrl: "https://www.last.fm/music/Electric+Light+Orchestra/_/Mr.+Blue+Sky",
-        screenedOutCount: 1,
-        videoId: "blue-sky",
-        url: "https://www.youtube.com/watch?v=blue-sky",
-        videoTitle: "Mr. Blue Sky",
-        channelTitle: "ELO",
-      };
-    },
-    findCandidates: async () => {
-      memorySearched = true;
-      return [];
-    },
-  });
-  assert.equal(memorySearched, false);
-  assert.equal(result?.videoId, "blue-sky");
-  assert.equal(result?.lastFmUrl, "https://www.last.fm/music/Electric+Light+Orchestra/_/Mr.+Blue+Sky");
-  assert.equal(result?.songKey, songKey({ title: "Mr. Blue Sky", artist: "Electric Light Orchestra" }));
 });
 
 test("直近の同一曲を除外し、YouTube検索は3候補までに制限する", async () => {
@@ -151,7 +119,6 @@ test("直近の同一曲を除外し、YouTube検索は3候補までに制限す
     artist: `artist-${title}`,
   }));
   const result = await resolveMoodSong("気分", "日本語", djSongSelectionScope("did:plc:alice"), {
-    resolveLastFm: async () => null,
     getRecentSelections: async (scope) => {
       assert.deepEqual(scope, { purpose: "dj", subjectDid: "did:plc:alice" });
       return [{
@@ -180,7 +147,6 @@ test("直近の同一曲を除外し、YouTube検索は3候補までに制限す
 
 test("同じ曲の別動画もsongKeyで、同じ動画の別表記もvideoIdで除外する", async () => {
   const result = await resolveMoodSong("気分", "日本語", SCHEDULED_POST_SONG_SCOPE, {
-    resolveLastFm: async () => null,
     getRecentSelections: async () => [{
       videoId: "used-video",
       songKey: songKey({ title: "SUN", artist: "星野源" }),
@@ -269,12 +235,10 @@ test("予約競合時は別候補を再選し、予約できた曲だけを返�
 });
 
 
-test("定期ポストはLast.fm候補を呼ばず、記憶の候補をYouTubeで確認する", async () => {
-  let lastFmCalls = 0;
+test("定期ポストは記憶の候補をYouTubeで確認する", async () => {
   const searched: string[] = [];
   const result = await resolveMoodSong("晴れた日", "日本語", SCHEDULED_POST_SONG_SCOPE, {
     getRecentSelections: async () => [],
-    resolveLastFm: async () => { lastFmCalls++; return null; },
     findCandidates: async () => [{ documentId: 1, title: "Song", artist: "Artist" }],
     screenMemory: async (_post, _lang, candidates) => candidates,
     searchYoutube: async (title) => {
@@ -283,21 +247,16 @@ test("定期ポストはLast.fm候補を呼ばず、記憶の候補をYouTubeで
         videoTitle: title, channelTitle: "Official" };
     },
   });
-  assert.equal(lastFmCalls, 0);
   assert.deepEqual(searched, ["Song"]);
   assert.equal(result?.url, "https://www.youtube.com/watch?v=verified");
-  assert.equal(result?.lastFmUrl, undefined);
 });
 
-test("定期ポストの記憶候補が空でもLast.fmへ迂回しない", async () => {
-  let lastFmCalls = 0;
+test("定期ポストの記憶候補が空なら曲を付けない", async () => {
   const result = await resolveMoodSong("晴れた日", "日本語", SCHEDULED_POST_SONG_SCOPE, {
     getRecentSelections: async () => [],
-    resolveLastFm: async () => { lastFmCalls++; return null; },
     findCandidates: async () => [],
     screenMemory: async (_post, _lang, candidates) => candidates,
     searchYoutube: async () => { assert.fail("候補なしでYouTube検索しない"); },
   });
-  assert.equal(lastFmCalls, 0);
   assert.equal(result, null);
 });

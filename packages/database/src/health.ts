@@ -19,9 +19,17 @@ export type HealthService =
   | 'bsky-bot'
   | 'nagi-bot'
   | 'nagi-appview'
+  /** #274 で分離した後の AppView。取り込み・worker の1本と、API の2本。 */
+  | 'nagi-appview-indexer'
+  | 'nagi-appview-api-1'
+  | 'nagi-appview-api-2'
   | 'local-llm'
   | 'ollama-placement'
-  | 'gemini';
+  | 'gemini'
+  /** Misskey 版 botたん（apps/fedi_bot_server）のプロセス自体。自前の部品。 */
+  | 'fedi-bot'
+  /** fedi-bot から接続先 Misskey サーバーへのストリーミング接続。上流の部品。 */
+  | 'misskey-stream';
 
 export type HealthState =
   /** 鮮度内にハートビートがあり、直近の失敗もない。 */

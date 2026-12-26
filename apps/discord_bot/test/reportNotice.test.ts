@@ -62,6 +62,23 @@ test('buttons and targets follow the subject type', () => {
   assert.deepEqual(reportTarget(emoji, 'hide'), { targetType: 'emoji', targetKey: EMOJI, action: 'hide' });
 });
 
+test('an emoji comment gets only the comment hide button', () => {
+  const COMMENT = 'at://did:plc:writer/com.suibari.nagi.emojiExplanationComment/3kcomment';
+  const comment = { t: 'emoji_comment' as const, u: COMMENT };
+  assert.deepEqual(parseReportSubject(reportFooter(comment)), comment);
+  assert.deepEqual(
+    reportButtons(comment).map((b) => [b.customId, b.label]),
+    [['rep:hide', 'コメントを全体非表示']],
+  );
+  assert.deepEqual(reportTarget(comment, 'hide'), {
+    targetType: 'emoji_comment',
+    targetKey: COMMENT,
+    action: 'hide',
+  });
+  assert.equal(reportTarget(comment, 'blur'), null);
+  assert.equal(reportTarget(comment, 'exclude', 0), null);
+});
+
 test('the author of an emoji moderation notice comes from the URI', () => {
   assert.equal(emojiAuthorOfUri(EMOJI), 'did:plc:maker');
   assert.equal(emojiAuthorOfUri(POST), null);

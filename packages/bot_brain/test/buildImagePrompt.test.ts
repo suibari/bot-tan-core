@@ -501,6 +501,11 @@ test("MOSS: 依頼文が頼んだ言葉は、依頼のときだけ書かせる",
     writing: "requested",
   });
   assert.match(missing!.prompt, /The words "おはよう" are clearly written in the picture\./);
+
+  // 書かせた言葉は、描けた絵の文字の検査へ渡すために返す（#327）。書かせない絵には付けない。
+  assert.equal(requested.words, "おはよう");
+  assert.equal(missing!.words, "おはよう");
+  assert.equal("words" in unasked, false);
 });
 
 test("MOSS: 呼び出し側が決めた言葉は、その文で書かせる", () => {
@@ -516,6 +521,7 @@ test("MOSS: 呼び出し側が決めた言葉は、その文で書かせる", ()
   assert.doesNotMatch(built.negativePrompt, /writing/);
   // 書かせる絵でも、はしゃぐ場面の叫び文字・吹き出しは抑える。
   assert.match(built.negativePrompt, /speech bubble, onomatopoeia/);
+  assert.equal(built.words, "すいばりさんへ");
 });
 
 test("MOSS: 宛名以外の題名や言葉は、一重引用符やかぎ括弧でも落とす", () => {

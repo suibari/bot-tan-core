@@ -50,3 +50,11 @@ test("未読枠は既読位置より新しい最新枠だけを返す", () => {
   assert.equal(unreadRadioSlot("2026-09-24-14", "2026-09-24-20"), undefined);
   assert.equal(unreadRadioSlot("2026-09-24-14", undefined), "2026-09-24-14");
 });
+
+test("Spotify検索のURLで保存した新しい放送はそのまま返す", () => {
+  const songUrl = spotifySearchUrl("Artist", "Song");
+  const thumbnailUrl = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/cover.jpg/600x600bb.jpg";
+  const track = toRadioTrack({ ...row, songUrl, thumbnailUrl });
+  assert.equal(track?.songUrl, songUrl);
+  assert.equal(track?.thumbnailUrl, thumbnailUrl);
+});

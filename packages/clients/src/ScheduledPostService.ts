@@ -10,6 +10,8 @@ export type ScheduledPostNetwork = "bsky" | "nagi" | "fedi";
 /**
  * おやすみポストで紹介する夜の動画（bot-tan-youtuber が 18:00 に Bluesky へ投稿したもの）。
  * Bluesky サーバは動画ポストを RP し、Nagi サーバは同じ blob を参照して投稿に埋め込む。
+ * Fediverse サーバは PDS から mp4 を取ってきて Misskey のドライブへ上げ直す。
+ * どこも動画のポストの URI と CID だけを受け取る（mp4 そのものは載せない）。
  */
 export interface ScheduledPostNightVideo {
   uri: string;
@@ -64,6 +66,8 @@ export interface ScheduledPostRequest {
   langs?: string[];
   translations?: ScheduledPostTranslation[];
   image?: ScheduledPostImage;
+  /** おやすみの Bluesky だけが使う。ScheduledPostContent.spriteImage を参照。 */
+  spriteImage?: ScheduledPostImage;
   nightVideo?: ScheduledPostNightVideo;
   quote?: ScheduledPostQuote;
   external?: ScheduledPostExternal;
@@ -71,10 +75,32 @@ export interface ScheduledPostRequest {
 
 /**
  * 投稿に添える画像。**ターゲットごとに付けるかどうかを変えられる**のが要点で、
- * botたんの1日1枚の絵は Nagi と Leaflet には出すが Bluesky には出さない、という
- * 使い分けをここで表現している。
+ * 種類ごとの使い分けをここで表現している（#338）:
  *
- * データは base64。1日1回・1MB弱なので JSON に載せて構わない。
+ * | 種類 | 画像 | Bluesky | Fediverse | Nagi |
+ * |---|---|---|---|---|
+ * | おはよう・気まぐれ | いまのbotたんのドット絵を空に載せた1枚絵 | 付ける | 付ける | 付けない（「いまのbotたん」カードで見える） |
+ * | 気まぐれ | 場面絵（AI 生成、suibariLoRA。毎回描く、#345） | 付けない | 付けない | 付ける（ニュースの引用と同居） |
+ * | おはよう | 場面絵 | — | — | 付けない |
+ * | おやすみ | その日の出来事の絵（AI 生成） | 投稿には付けない（Leaflet の日記の表紙だけ） | 付けない | 付ける |
+ * | おやすみ | いまのbotたんの1枚絵（寝姿） | 付ける（`spriteImage` で渡す、#353） | 付ける（夜の動画の前） | 付けない |
+ * | ひとりごと | ひとコマの絵 | — | — | 付ける |
+ *
+ * **AI 生成絵は Nagi に閉じる**（2026-12-20 オーナー決定）。おやすみのその日の絵も気まぐれの場面絵も、
+ * Bluesky・Fediverse の投稿には出さない。
+ *
+ * 気まぐれの場面絵（#345、2026-12-20 オーナー決定）:
+ * - 「Nagi はカードで見えているので付けない」はドット絵の話で、AI の場面絵には当てはまらないとして取り消した。
+ * - ドット絵を先に描き上げてから（または150秒で打ち切ってから）場面絵を始める。サイドカーは同時実行1で、
+ *   場面絵を先に始めるとドット絵が待ちに間に合わなくなるため。
+ * - 絵待ちはドット絵待ちと場面絵を通して合計300秒（全ターゲットの投稿がその間止まる）。超えたら場面絵なしで出す。
+ * - 描き直しは最大1回（ほかは既定2回）。MOSS は1枚約1分かかり、2回描き直すと300秒に収まらない。
+ * - 気まぐれは1日1回程度なので毎回描く。描画枠は通常枠で、上限なら描かない（枠なし・時間切れ・検査不合格は絵なし）。
+ *
+ * Bluesky サーバはおやすみの `image`（その日の絵）を受け取っても投稿に付けない（Leaflet のためだけに渡している）。
+ * おやすみの Bluesky 投稿に付けるのは、別フィールドの `spriteImage`（いまのbotたん）だけ（#353）。
+ *
+ * データは base64。1回1MB弱までなので JSON に載せて構わない。
  */
 export interface ScheduledPostImage {
   /** base64。mimeType のとおりに符号化済み。 */
@@ -89,12 +115,24 @@ export interface ScheduledPostContent {
   text: string;
   langs?: string[];
   translations?: ScheduledPostTranslation[];
+  /** 付けるかどうかは ScheduledPostImage の表のとおり。 */
   image?: ScheduledPostImage;
-  /** Bluesky は RP、Nagi は動画ポストの blob を埋め込む（絵があれば #gallery で併用）。 */
+  /**
+   * おやすみの Bluesky だけが使う。投稿に付けるいまのbotたんの1枚絵（寝姿）。
+   * おやすみの `image` はその日の絵（Leaflet の日記の表紙用）なので、混ざらないよう別に持つ（#353）。
+   */
+  spriteImage?: ScheduledPostImage;
+  /**
+   * おやすみだけ。Bluesky は RP、Nagi は動画ポストの blob を埋め込む（絵があれば #gallery で併用）、
+   * Fediverse は mp4 を上げ直して添付する。
+   */
   nightVideo?: ScheduledPostNightVideo;
   /** Nagi だけが使う。 */
   quote?: ScheduledPostQuote;
-  /** Bluesky だけが使う。 */
+  /**
+   * Bluesky だけが使う。image と一緒なら、1本目に絵、その返信の2本目にカードを出す
+   * （Bluesky の投稿は画像とリンクカードを同時に持てないため）。
+   */
   external?: ScheduledPostExternal;
   /** Bluesky だけが使う。 */
   footer?: string;
@@ -134,7 +172,7 @@ const isScheduledPostNetwork = (target: string): target is ScheduledPostNetwork 
 const MAX_TRANSPORT_ATTEMPTS = 3;
 
 /**
- * 950 KB の画像を base64 化した予約投稿を受け取れる上限。
+ * 950 KB の画像を base64 化した予約投稿を受け取れる上限（Bluesky・Nagi の受け口）。
  *
  * Express の既定値は 100 KB なので、画像生成に成功したおやすみ投稿だけが
  * ハンドラー到達前に 413 になる。画像本体は最大約 1.27 MB になるため、本文・対訳・

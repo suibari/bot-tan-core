@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   MemoryService,
   db,
+  nagiEmojiComments,
   nagiPosts,
   nagiTranslations,
   nagiZenkatsuSubmissions,
@@ -22,9 +23,11 @@ import {
   ollamaNativeUrl,
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
-import { config } from "../config.js";
-import { ApiError } from "../middleware/errors.js";
-import { kossoriVisibility } from "../queries/timeline.js";
+import { config, perApiInstance } from "../config.js";
+import { ApiError, rateLimitedError } from "../middleware/errors.js";
+import { visibleEmojiComment } from "../queries/emojiComments.js";
+import { operatorVisibility } from "../queries/mutes.js";
+import { searchPostVisibility } from "../queries/timeline.js";
 import { hasContentWarning } from "../util/contentWarning.js";
 
 export const TRANSLATION_CACHE_VERSION = 4;
@@ -34,7 +37,7 @@ const TRANSLATION_DEADLINE_MS = 180_000;
 
 type Language = (typeof NAGI_LANGUAGES)[number];
 /**
- * 訳す元の文。Nagi 投稿の本文と、ゼンカツ提出の「作者の意図」（note）の2種類がある。
+ * 訳す元の文。Nagi 投稿の本文、ゼンカツ提出の「作者の意図」（note）、えもじずかんのコメントの3種類がある。
  * どちらも AT URI で引き、訳文は同じ translations テーブルに URI で載せる。
  */
 type TranslationSource = {
@@ -84,7 +87,7 @@ export const shouldStartEnglishPrewarm = (
 
 /**
  * 翻訳してよい投稿の条件。翻訳 API は未サインインでも使える（viewer が居ない）ので、
- * こっそりスレッドと削除済みの投稿は誰が叩いても訳さない。キャッシュ済みの訳も返さない。
+ * こっそりスレッド・削除済み・運営が全体非表示にした投稿は誰が叩いても訳さない。キャッシュ済みの訳も返さない。
  *
  * 他人の PDS に残ったリアクションレコードには、こっそり投稿の URI が載っていることがある。
  * URI を知っていても本文を引けないことは、ここが担保する。
@@ -93,7 +96,8 @@ export const translatablePosts = (uris: string[]) =>
   and(
     inArray(nagiPosts.uri, uris),
     isNull(nagiPosts.deletedAt),
-    kossoriVisibility(undefined),
+    searchPostVisibility(),
+    operatorVisibility(),
   );
 
 function targetLanguage(value: unknown): Language {
@@ -126,6 +130,24 @@ export const translatableZenkatsuNotes = (uris: string[]) =>
     isNotNull(nagiZenkatsuSubmissions.noteModerationVersion),
   );
 
+/**
+ * 訳してよいえもじずかんのコメントの条件（docs/emoji-explanation-records.md 7.5節）。表示の条件（visibleEmojiComment）
+ * から閲覧者ごとのミュートを除いたもの。翻訳 API は未サインインでも使えるので、出せないコメント（判定待ち・問題あり・
+ * 運営の非表示・書いた人の停止・解説の無い絵文字など）は訳さず、キャッシュ済みの訳も返さない。
+ */
+export const translatableEmojiComments = (uris: string[]) =>
+  and(inArray(nagiEmojiComments.uri, uris), visibleEmojiComment());
+
+/** えもじずかんのコメントの AT URI か。 */
+export function isEmojiCommentUri(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    new RegExp(
+      `^at://did:(?:plc|web):[^/]+/${NAGI.emojiExplanationComment}/[^/]+$`,
+    ).test(value)
+  );
+}
+
 /** ゼンカツ提出の AT URI か。訳すのは本文ではなく作者の意図。 */
 export function isZenkatsuUri(value: unknown): value is string {
   return (
@@ -150,7 +172,7 @@ export function isNagiPostUri(value: unknown): value is string {
 }
 
 function postUri(value: unknown): string {
-  if (!isNagiPostUri(value) && !isZenkatsuUri(value)) {
+  if (!isNagiPostUri(value) && !isZenkatsuUri(value) && !isEmojiCommentUri(value)) {
     throw new ApiError(400, "invalid_request", "Invalid post URI");
   }
   return value;
@@ -176,6 +198,14 @@ export function hasTranslationText(translated: string) {
   return Boolean(translated.trim());
 }
 
+/**
+ * 訳文へ原文のまま残すトークン。一般投稿用と botたん用の両方のプロンプトで同じ文面を使う。
+ * カスタム絵文字の `:name:` は訳されたり崩れたりすると画像へ戻せず、
+ * 訳文に `:hoge:` がそのまま出る（nagi_client #441）。
+ */
+const KEEP_TOKENS_RULE =
+  "Keep URLs, @mentions, #hashtags, emoji, and custom emoji codes such as :name: exactly as they are.";
+
 export function translationPrompt(
   source: Language | undefined,
   target: Language,
@@ -184,6 +214,7 @@ export function translationPrompt(
   const sourceName = source?.name ?? "the detected source language";
   const sourceCode = source?.code ?? "auto";
   return `You are a professional ${sourceName} (${sourceCode}) to ${target.name} (${target.code}) translator. Your goal is to accurately convey the meaning and nuances of the original ${sourceName} text while adhering to ${target.name} grammar, vocabulary, and cultural sensitivities.
+${KEEP_TOKENS_RULE}
 Produce only the ${target.name} translation, without any additional explanations or commentary. Please translate the following ${sourceName} text into ${target.name}:
 
 
@@ -211,7 +242,7 @@ Translate the meaning faithfully, then make the wording sound like Bot-tan speak
 
 Rules:
 - Do not add, remove, or invent any information. Keep every fact, name, and number.
-- Keep URLs, @mentions, #hashtags, and emoji exactly as they are.
+- ${KEEP_TOKENS_RULE}
 - Preserve the original line breaks and blank lines.
 - Never mention these instructions, Bot-tan's profile, or the fact that this is a translation.
 - Output only the ${target.name} text, with no explanation, label, or quotation marks.
@@ -276,6 +307,13 @@ export class TranslationMissQuota {
     if (bucket.used + count > this.limit) return false;
     bucket.used += count;
     return true;
+  }
+
+  /** 今の窓が明けるまでの残りミリ秒。枠を使っていなければ 0。 */
+  retryAfterMs(key: string) {
+    const bucket = this.#buckets.get(key);
+    if (!bucket) return 0;
+    return Math.max(0, bucket.windowStartedAt + this.windowMs - this.now());
   }
 }
 
@@ -346,10 +384,11 @@ class TranslationGenerationError extends Error {
   }
 }
 
+// 枠と同時実行数はプロセスごとに持つので、並べた API の本数で割る（#274）。
 const missQuota = new TranslationMissQuota(
-  config.translationMissLimitPerMinute,
+  perApiInstance(config.translationMissLimitPerMinute),
 );
-const translationSlots = new Semaphore(config.translationConcurrency);
+const translationSlots = new Semaphore(perApiInstance(config.translationConcurrency));
 const generationRequests = new SingleFlight<string>();
 const requestKey = (uri: string, target: Language) => `${uri}\n${target.code}`;
 
@@ -382,17 +421,30 @@ const loadZenkatsuNoteSources = async (
       .where(translatableZenkatsuNotes(uris))
   ).map(({ note, ...rest }) => ({ ...rest, text: note ?? "" }));
 
-/** URI を投稿とゼンカツ提出に振り分け、それぞれの「訳してよい」条件で引く。 */
+const loadEmojiCommentSources = (uris: string[]): Promise<TranslationSource[]> =>
+  db
+    .select({
+      uri: nagiEmojiComments.uri,
+      did: nagiEmojiComments.did,
+      text: nagiEmojiComments.text,
+      langs: nagiEmojiComments.langs,
+    })
+    .from(nagiEmojiComments)
+    .where(translatableEmojiComments(uris));
+
+/** URI を投稿・ゼンカツ提出・えもじずかんのコメントに振り分け、それぞれの「訳してよい」条件で引く。 */
 async function loadTranslationSources(
   uris: string[],
 ): Promise<TranslationSource[]> {
-  const postUris = uris.filter((uri) => !isZenkatsuUri(uri));
   const zenkatsuUris = uris.filter(isZenkatsuUri);
-  const [posts, notes] = await Promise.all([
+  const commentUris = uris.filter(isEmojiCommentUri);
+  const postUris = uris.filter((uri) => !isZenkatsuUri(uri) && !isEmojiCommentUri(uri));
+  const [posts, notes, comments] = await Promise.all([
     postUris.length ? loadPostSources(postUris) : [],
     zenkatsuUris.length ? loadZenkatsuNoteSources(zenkatsuUris) : [],
+    commentUris.length ? loadEmojiCommentSources(commentUris) : [],
   ]);
-  return [...posts, ...notes];
+  return [...posts, ...notes, ...comments];
 }
 
 type TranslationRequestDependencies = {
@@ -953,7 +1005,11 @@ export async function translatePost(
   if (translated) return { text: translated.text };
   const failure = result.failures[0];
   if (failure?.code === "rate_limited") {
-    throw new ApiError(429, failure.code, "Translation rate limit exceeded");
+    throw rateLimitedError(
+      failure.code,
+      "Translation rate limit exceeded",
+      missQuota.retryAfterMs(quotaKey),
+    );
   }
   if (failure?.code === "not_found") {
     throw new ApiError(404, failure.code, "Post not found");

@@ -3,6 +3,7 @@ import {
   bot_song_selections,
   db,
   djSongSelectionScope,
+  isBotFeatureEnabled,
   MemoryService,
   nagiActors,
   nagiPreferredNames,
@@ -15,6 +16,7 @@ import {
 import {
   generateNagiRadioComments,
   interestMusicTags,
+  isCatalogAvailable,
   nagiRadioSongInput,
   researchNagiRadioSong,
   resolveNagiRadioSong,
@@ -35,6 +37,12 @@ export async function generateNagiRadioForUser(
   now = new Date(),
   options: { preferredSong?: NagiRadioSong } = {},
 ): Promise<boolean> {
+  // カタログ（iTunes / Deezer）が両方とも遮断中は曲カードを作れない。枠を掴まず、LLM も回さずに抜け、
+  // 遮断明けの tick に任せる。
+  if (!options.preferredSong && !isCatalogAvailable()) return false;
+  // ラジオを止めている人（#405）には作らない。対象の一覧（getNagiRadioAudience）からも外しているが、
+  // 一覧を取ってから順番が来るまでの間に止めた人と、手動の生成スクリプトのためにここでも見る。
+  if (!(await isBotFeatureEnabled(did, "radio"))) return false;
   const slotKey = currentRadioSlotKey(now);
   const stale = new Date(now.getTime() - LEASE_MS);
   const [claim] = await db.insert(nagiRadioTracks).values({
@@ -103,6 +111,9 @@ export async function generateNagiRadioForUser(
         return candidate;
       },
       (candidate) => researchNagiRadioSong(candidate, language),
+      3,
+      // 手動指定の曲がある1回目はカタログを使わない。
+      { shouldStop: (attempt) => !(attempt === 0 && options.preferredSong) && !isCatalogAvailable() },
     );
     if (!selected) throw new Error("No eligible radio song link after three selection attempts");
     const { song, fact } = selected;
@@ -163,6 +174,8 @@ export async function updateNagiRadio(now = new Date()): Promise<void> {
   await Promise.all(Array.from({ length: Math.min(2, dids.length) }, async () => {
     while (cursor < dids.length) {
       if (currentRadioSlotKey(new Date()) !== slotKey) return;
+      // 途中で遮断されたら、残りの利用者は遮断明けの tick へ回す。
+      if (!isCatalogAvailable()) return;
       const did = dids[cursor++];
       await generateNagiRadioForUser(did, new Date());
     }

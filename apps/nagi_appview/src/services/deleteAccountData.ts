@@ -7,11 +7,22 @@ import {
   botReplies,
   followers,
   nagiActors,
+  nagiActorApps,
+  nagiAdventCards,
+  nagiAdventJobs,
+  nagiAdventOrnaments,
+  nagiAdventReadStates,
+  nagiAdventRejections,
   nagiBookmarkFolders,
   nagiBookmarkPreferences,
   nagiBookmarks,
+  nagiBlueskyMoodImports,
+  nagiBlueskyPostMoods,
   nagiBotAutoReactions,
   nagiActorAnalyses,
+  nagiActorCardCandidates,
+  nagiActivityAnalysisPauses,
+  deleteNagiBotFeatureSwitches,
   nagiAnalysisJobs,
   nagiCardCommentJobs,
   nagiCardDraws,
@@ -20,9 +31,11 @@ import {
   nagiOmikujiDraws,
   nagiWrappedResults,
   nagiSeasonalReadStates,
+  nagiAnnouncementClosures,
   nagiGuestCardDraws,
   nagiCardInstances,
   nagiCardBoardStock,
+  nagiCardWants,
   nagiZennyBalances,
   nagiZennyLedger,
   RECEIVED_FROM_ANONYMOUS,
@@ -37,6 +50,7 @@ import {
   nagiRadioReadStates,
   nagiRadioTracks,
   nagiBotReplyJobs,
+  nagiEmojiComments,
   nagiEmojis,
   nagiEmojiFavorites,
   nagiFeedTabs,
@@ -53,6 +67,8 @@ import {
   nagiMutes,
   nagiNotifications,
   nagiReactionNoticeLedger,
+  nagiEmojiExplanationReports,
+  nagiEmojiExplanationHistory,
   nagiEmojiGenerations,
   nagiNews,
   nagiNewsApprovals,
@@ -71,7 +87,7 @@ import {
   nagiTranslations,
 } from "@bsky-affirmative-bot/database";
 import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, eq, inArray, like, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, like, lte, or, sql } from "drizzle-orm";
 import { withDidLock, withPrivateSpaceLock } from "../ingest/didLock.js";
 import { forgetSpaceSession } from "../privateSpace/sessions.js";
 
@@ -203,6 +219,10 @@ async function purgeAccountData(did: string) {
       .delete(nagiPostScores)
       .where(like(nagiPostScores.postUri, postUri));
     await tx.delete(nagiPostMoods).where(eq(nagiPostMoods.did, did));
+    // Bluesky 過去投稿から作った感情グラフ（nagi_client#365）。ジョブ行を先に消し、
+    // 取得中のワーカーが「queued → scoring」に進めないようにしてから結果を消す。
+    await tx.delete(nagiBlueskyMoodImports).where(eq(nagiBlueskyMoodImports.did, did));
+    await tx.delete(nagiBlueskyPostMoods).where(eq(nagiBlueskyPostMoods.did, did));
     await tx
       .delete(nagiBotReplyJobs)
       .where(like(nagiBotReplyJobs.sourceUri, postUri));
@@ -247,7 +267,44 @@ async function purgeAccountData(did: string) {
     await tx.delete(nagiReactions).where(eq(nagiReactions.did, did));
     // 本人所有 Bluemoji の複製は消すが、それを使った他ユーザーのリアクションは
     // そのユーザーのデータなので残す。表示時は emoji のフォールバック文字列を使う。
+    // えもじずかんのコメント（docs/emoji-explanation-records.md 7.1・7.2節）。本人が書いたものと、
+    // 本人の絵文字（下で消す）へのもの。訳も一緒に消す。運営の非表示の記録は投稿の措置
+    // （operator_actions）と同じく残す。PDS に残ったレコードを登録し直した後に取り込み直しても、
+    // 非表示が外れないようにするため。
+    const emojiCommentUris = (
+      await tx
+        .select({ uri: nagiEmojiComments.uri })
+        .from(nagiEmojiComments)
+        .where(
+          or(
+            eq(nagiEmojiComments.did, did),
+            like(nagiEmojiComments.subjectUri, `at://${did}/%`),
+          ),
+        )
+    ).map((row) => row.uri);
+    if (emojiCommentUris.length > 0) {
+      await tx
+        .delete(nagiTranslations)
+        .where(inArray(nagiTranslations.postUri, emojiCommentUris));
+      await tx
+        .delete(nagiEmojiComments)
+        .where(inArray(nagiEmojiComments.uri, emojiCommentUris));
+    }
     await tx.delete(nagiEmojis).where(eq(nagiEmojis.did, did));
+    // 本人が送った絵文字の解説の報告と、本人の絵文字の解説への報告（nagi_client #480）。
+    await tx
+      .delete(nagiEmojiExplanationReports)
+      .where(
+        or(
+          eq(nagiEmojiExplanationReports.reporterDid, did),
+          like(nagiEmojiExplanationReports.emojiUri, `at://${did}/%`),
+        ),
+      );
+    // 本人の絵文字の解説の公開の履歴（bot-tan-core #384）。botたんの PDS のレコードの印
+    // （emoji_explanation_records）は消さない。調整ワーカーがレコードを消してから外す。
+    await tx
+      .delete(nagiEmojiExplanationHistory)
+      .where(like(nagiEmojiExplanationHistory.emojiUri, `at://${did}/%`));
     await tx.delete(nagiEmojiGenerations).where(eq(nagiEmojiGenerations.did, did));
     await tx.delete(nagiDiaries).where(eq(nagiDiaries.subjectDid, did));
     await tx.delete(nagiRadioReadStates).where(eq(nagiRadioReadStates.subjectDid, did));
@@ -270,6 +327,8 @@ async function purgeAccountData(did: string) {
     await tx.delete(nagiPosts).where(eq(nagiPosts.did, did));
     await tx.delete(nagiAnalysisJobs).where(eq(nagiAnalysisJobs.did, did));
     await tx.delete(nagiActorAnalyses).where(eq(nagiActorAnalyses.did, did));
+    // 名刺の候補（#406）。候補の通知は通知の行と一緒に消える。
+    await tx.delete(nagiActorCardCandidates).where(eq(nagiActorCardCandidates.did, did));
     // CH の行を消しても、他人の投稿の可視性は変わらない。公開範囲は投稿行の
     // kossori が持っていて CH 行を参照しないため（queries/timeline.ts）。
     await tx.delete(nagiChannels).where(eq(nagiChannels.did, did));
@@ -335,6 +394,10 @@ async function purgeAccountData(did: string) {
     await tx.delete(nagiOmikujiDraws).where(eq(nagiOmikujiDraws.did, did));
     await tx.delete(nagiWrappedResults).where(eq(nagiWrappedResults.did, did));
     await tx.delete(nagiSeasonalReadStates).where(eq(nagiSeasonalReadStates.did, did));
+    await tx
+      .delete(nagiAnnouncementClosures)
+      .where(eq(nagiAnnouncementClosures.did, did));
+    await purgeAdventCards(tx, did, postUri);
 
     await tx.delete(nagiCardDraws).where(eq(nagiCardDraws.did, did));
     await tx
@@ -374,6 +437,7 @@ async function purgeAccountData(did: string) {
       .update(nagiZennyLedger)
       .set({ counterpartyDid: RECEIVED_FROM_ANONYMOUS })
       .where(eq(nagiZennyLedger.counterpartyDid, did));
+    await tx.delete(nagiCardWants).where(eq(nagiCardWants.did, did));
     await tx.delete(nagiZennyLedger).where(eq(nagiZennyLedger.did, did));
     await tx.delete(nagiZennyBalances).where(eq(nagiZennyBalances.did, did));
 
@@ -403,6 +467,12 @@ async function purgeAccountData(did: string) {
     await tx
       .delete(nagiDiaryDaySchedules)
       .where(eq(nagiDiaryDaySchedules.did, did));
+    // アクティビティ解析を止めていた期間（#407）。記録と同じく退会のときだけ消す。
+    await tx
+      .delete(nagiActivityAnalysisPauses)
+      .where(eq(nagiActivityAnalysisPauses.did, did));
+    // botたんの自動機能を止めた記録（#405）。動画選出は Bluesky にも効くので残す。
+    await deleteNagiBotFeatureSwitches(did, tx);
     await tx
       .delete(nagiModerationPreferences)
       .where(eq(nagiModerationPreferences.did, did));
@@ -414,6 +484,7 @@ async function purgeAccountData(did: string) {
       .where(eq(nagiBookmarkPreferences.did, did));
     // 呼んでほしい名前。本人が申告した情報なので必ず消す。
     await tx.delete(nagiPreferredNames).where(eq(nagiPreferredNames.did, did));
+    await tx.delete(nagiActorApps).where(eq(nagiActorApps.did, did));
 
     // 重複排除ログ。id は `${did}:${time_us}:...` なので前方一致で引ける。
     await tx
@@ -427,4 +498,51 @@ async function purgeAccountData(did: string) {
   });
 
   return { success: true as const };
+}
+
+/**
+ * アドカレ（SEASON-16）。公開済みのカードは行を残して本人の列を消す。行を消すとその日が
+ * 「準備中」に見え、選出ワーカーの「選出済み」の判定も崩れるため。公開前のカードは消して
+ * その日のジョブを戻し、選び直させる。
+ */
+export async function purgeAdventCards(
+  tx: Tx | typeof db,
+  did: string,
+  postUriPattern: string,
+  now = new Date(),
+) {
+  await tx
+    .update(nagiAdventCards)
+    .set({
+      did: null,
+      postUri: null,
+      postCid: null,
+      titleJa: null,
+      titleEn: null,
+      commentJa: null,
+      commentEn: null,
+      displayName: null,
+      handle: null,
+      avatarCid: null,
+      withdrawnAt: now,
+    })
+    .where(and(eq(nagiAdventCards.did, did), lte(nagiAdventCards.publishAt, now)));
+  const unpublished = and(eq(nagiAdventCards.did, did), gt(nagiAdventCards.publishAt, now));
+  const pending = await tx
+    .select({ year: nagiAdventCards.year, day: nagiAdventCards.day })
+    .from(nagiAdventCards)
+    .where(unpublished);
+  await tx.delete(nagiAdventCards).where(unpublished);
+  for (const { year, day } of pending) {
+    await tx
+      .update(nagiAdventJobs)
+      .set({ state: "pending", leaseExpiresAt: null, nextAttemptAt: now, updatedAt: now })
+      .where(and(eq(nagiAdventJobs.year, year), eq(nagiAdventJobs.day, day)));
+  }
+  await tx
+    .delete(nagiAdventRejections)
+    .where(like(nagiAdventRejections.postUri, postUriPattern));
+  await tx.delete(nagiAdventReadStates).where(eq(nagiAdventReadStates.did, did));
+  // みんなの飾りとプレゼントカードの URL も消す（SEASON-16）。
+  await tx.delete(nagiAdventOrnaments).where(eq(nagiAdventOrnaments.did, did));
 }

@@ -25,6 +25,7 @@ export function isQuotablePostUri(uri: string | null | undefined): boolean {
 export function trilinesView(
   uri: string,
   record: any,
+  liked?: boolean,
 ): Pick<PostView, "trilines"> {
   if (uri.split("/")[3] !== TRILINES.diary) return {};
   const lines = record?.trilines?.lines;
@@ -43,6 +44,8 @@ export function trilinesView(
             ]
           : [],
       ),
+      // ♡が無い・照会できなかったときは付けない（クライアントはラベルを出さないだけ）。
+      ...(liked ? { liked: true } : {}),
     },
   };
 }

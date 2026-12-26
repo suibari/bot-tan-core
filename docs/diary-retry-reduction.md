@@ -21,6 +21,7 @@ Ollamaだけ段落の印方式を既定に変更した。本番への反映は�
 | `diary_ai operation=body` | 外側1試行の検証結果と全応答の使用量合計 |
 | `diary_validation` | 抜粋の長さ、空白除去/NFCでの一致等の診断値（採否は変えない） |
 | `diary_run` | 1実行の呼び出し数・応答数・外側試行数・生成完了の成否 |
+| `diary_care_day` | つらい日の判定（`basis=post` 投稿の言葉 / `mood` 気分の採点 / `none`）と、ガードに当たった回数。DID と本文は出さない |
 | `diary_published` | 日記の投稿/保存の完了（生成完了とは別） |
 
 生成イベントには `run_id` / `surface` / `subject` / 対象`date`を付ける。

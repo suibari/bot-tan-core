@@ -141,3 +141,14 @@ test("ordinary posts are not treated as kossori", () => {
     false,
   );
 });
+
+test("えもじずかんのコメントは本文だけを判定に送る", () => {
+  assert.ok(MODERATED_COLLECTIONS.includes(NAGI.emojiExplanationComment));
+  const input = moderationSubject(
+    NAGI.emojiExplanationComment,
+    { subject: "at://did:plc:maker/blue.moji.collection.item/neko", text: "かわいい" },
+    DID,
+  )!;
+  assert.deepEqual(input.texts, ["かわいい"]);
+  assert.equal(input.imageUrls.length, 0);
+});

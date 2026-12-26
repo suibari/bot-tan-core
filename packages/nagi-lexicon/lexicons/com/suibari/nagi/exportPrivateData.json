@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "AppView が持つ本人の非公開データを、space にそのまま書けるレコードの形で返す。移行中のときだけ使える。",
+      "description": "AppView が持つ本人の非公開データを、space にそのまま書けるレコードの形で返す。移行中のときだけ使える。scope が settings のときは、保存先が space で設定をまだ移していない人の、botたんの自動機能の設定だけを返す。",
       "output": {
         "encoding": "application/json",
         "schema": {
@@ -30,7 +30,20 @@
         {
           "name": "NotMigrating"
         }
-      ]
+      ],
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "knownValues": [
+              "all",
+              "settings"
+            ],
+            "description": "省略は all。"
+          }
+        }
+      }
     },
     "record": {
       "type": "object",

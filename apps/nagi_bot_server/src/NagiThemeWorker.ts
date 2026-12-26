@@ -22,11 +22,14 @@
  * LLM の当たり外れとスケジューリングは切り離しておくこと。
  */
 import {
+  activityAnalysisActiveNow,
   db,
   nagiActorInterestGenres,
   nagiActorInterestKeywords,
   nagiActors,
   nagiNewsReasons,
+  nagiRecentlyActive,
+  outsideActivityAnalysisPauses,
 } from "@bsky-affirmative-bot/database";
 import {
   extractActorInterests,
@@ -58,32 +61,53 @@ const MIN_PROBE_POSTS = 5;
 const MIN_HASHTAG_POSTS = 2;
 const MAX_HASHTAG_THEMES = 8;
 const LOG_PREFIX = "[nagi-theme]";
+/**
+ * テーマ抽出とニュース突合の対象を、直近に活動した人に絞る（#408）。
+ *
+ * 離脱した人まで毎日テーマ抽出・6時間ごとに突合を受け続けていたので、直近の活動で絞る。
+ * 期間外になっても既存のテーマ・ジャンル・理由は消さない（表示は残る）。戻ってきて投稿か
+ * リアクションをすれば、TTL 切れとしてまた対象になる。
+ * 期間と数え方は nagiRecentlyActive（packages/database）が持ち、アプリ判定の巡回（#411）と共通。
+ */
+const recentlyActive = nagiRecentlyActive(sql`a.did`);
+
+/**
+ * 関心テーマの材料にしてよい投稿（#407）。アクティビティ解析を止めていた期間の投稿は、
+ * 再開した後も材料にしない。alias は raw SQL 側の posts の別名。
+ */
+const analyzablePost = (alias: string) =>
+  outsideActivityAnalysisPauses(sql.raw(`${alias}.did`), sql.raw(`${alias}.record_created_at`));
 
 /**
  * テーマが未抽出、または TTL 切れのユーザー。
+ * アクティビティ解析を止めている人（#407）は選ばない。
  *
  * 2つの条件が要る。動的枠自体が出ない人（埋め込み投稿が少ない）は対象にしても意味が無く、
  * 素材が足りない人（返信・こっそり・短文ばかり）は呼んでも必ず0件になるため。
  * 後者は refreshThemes / extractActorInterests と同じ数え方にしておくこと。
+ * 加えて、直近に活動していない人は対象にしない（recentlyActive）。
  */
-async function actorsNeedingThemes(limit: number): Promise<string[]> {
+export async function actorsNeedingThemes(limit: number): Promise<string[]> {
   const rows = await db.execute<{ did: string }>(sql`
     select a.did
       from nagi.actors a
      where a.status = 'active'
+       and ${activityAnalysisActiveNow(sql.raw("a.did"))}
        and (a.themes_checked_at is null
             or a.themes_checked_at < now() - interval '${sql.raw(String(THEME_TTL_HOURS))} hours')
+       and ${recentlyActive}
        and (select count(*) from (
               select 1 from nagi.posts
                where did = a.did and deleted_at is null and embedding is not null
                limit ${MIN_PROBE_POSTS}) p) >= ${MIN_PROBE_POSTS}
        and (select count(*) from (
-              select 1 from nagi.posts
-               where did = a.did
-                 and deleted_at is null
-                 and not kossori
-                 and reply_parent_uri is null
-                 and length(text) >= ${MIN_THEME_SOURCE_TEXT_LENGTH}
+              select 1 from nagi.posts src
+               where src.did = a.did
+                 and src.deleted_at is null
+                 and not src.kossori
+                 and src.reply_parent_uri is null
+                 and length(src.text) >= ${MIN_THEME_SOURCE_TEXT_LENGTH}
+                 and ${analyzablePost("src")}
                limit ${MIN_THEME_SOURCE_POSTS}) s) >= ${MIN_THEME_SOURCE_POSTS}
      order by a.themes_checked_at asc nulls first
      limit ${limit}
@@ -103,6 +127,7 @@ async function refreshHashtagThemes(did: string): Promise<void> {
         select tag, count(*)::int as n
           from nagi.posts p, unnest(p.tags) as tag
          where p.did = ${did} and p.deleted_at is null and not p.kossori
+           and ${analyzablePost("p")}
          group by tag having count(*) >= ${MIN_HASHTAG_POSTS}
       ) counted
      order by n desc, tag asc
@@ -123,12 +148,13 @@ export async function refreshThemes(
   extract: typeof extractActorInterests = extractActorInterests,
 ): Promise<{ themes: number; genresChanged: boolean }> {
   const posts = await db.execute<{ text: string }>(sql`
-    select text from nagi.posts
-     where did = ${did}
-       and deleted_at is null
-       and not kossori
-       and reply_parent_uri is null
-     order by indexed_at desc
+    select p.text from nagi.posts p
+     where p.did = ${did}
+       and p.deleted_at is null
+       and not p.kossori
+       and p.reply_parent_uri is null
+       and ${analyzablePost("p")}
+     order by p.indexed_at desc
      limit ${THEME_SOURCE_POSTS}
   `);
   const interests = await extract(posts.map((row) => row.text));
@@ -199,14 +225,19 @@ export async function refreshThemes(
   };
 }
 
-/** 突合が古い／未実施のユーザー。関心ジャンルを1つ以上持っている人だけが対象。 */
+/**
+ * 突合が古い／未実施のユーザー。関心ジャンルを1つ以上持っていて、直近に活動した人だけが対象。
+ * アクティビティ解析を止めている人（#407）は選ばない。
+ */
 export async function actorsNeedingReasons(limit: number): Promise<string[]> {
   const rows = await db.execute<{ did: string }>(sql`
     select a.did
       from nagi.actors a
      where a.status = 'active'
+       and ${activityAnalysisActiveNow(sql.raw("a.did"))}
        and (a.news_reasons_checked_at is null
             or a.news_reasons_checked_at < now() - interval '${sql.raw(String(REASON_TTL_HOURS))} hours')
+       and ${recentlyActive}
        and exists (select 1 from nagi.actor_interest_genres g where g.did = a.did)
      order by a.news_reasons_attempted_at asc nulls first, a.did asc
      limit ${limit}

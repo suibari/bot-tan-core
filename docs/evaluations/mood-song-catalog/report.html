@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>選曲の評価（iTunes / Deezer / 実績プール）</title>
+<style>
+  :root { --bg: #fff; --fg: #1d1d1f; --muted: #6b6b70; --line: #e3e3e8; --accent: #2a6df4; --warn: #b4442c; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #151517; --fg: #ececf0; --muted: #9a9aa2; --line: #2d2d33; --accent: #7aa7ff; --warn: #ff8a6b; } }
+  body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--fg); font: 14px/1.6 system-ui, -apple-system, "Hiragino Sans", sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 20px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .stat b { display: block; font-size: 22px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 1100px; }
+  th, td { border-top: 1px solid var(--line); padding: 10px 8px; vertical-align: top; text-align: left; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .song { display: flex; gap: 10px; align-items: flex-start; }
+  .song img { width: 96px; height: 96px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+  .title { font-weight: 700; }
+  a { color: var(--accent); }
+  .miss { color: var(--warn); }
+  .comment { margin: 8px 0 0; padding: 6px 8px; border-left: 3px solid var(--line); color: var(--muted); }
+  .kind { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 12px; border: 1px solid var(--line); }
+  .cands { margin: 0; padding-left: 18px; }
+  .cands li { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+  .cands img, .noimg { width: 32px; height: 32px; flex: none; border-radius: 3px; object-fit: cover; }
+  .noimg { display: inline-flex; align-items: center; justify-content: center; font-size: 9px; color: var(--warn); border: 1px dashed var(--warn); }
+  .nocard { opacity: .7; }
+  em { color: var(--warn); font-style: normal; }
+  small { color: var(--muted); }
+  table.api { min-width: 0; width: auto; }
+</style>
+</head>
+<body>
+<h1>選曲の評価：iTunes / Deezer / 実績プール</h1>
+<p class="lead">2026-12-06T12:32:23.747Z 生成。本番と同じ外部サービスで 20 件を選曲（投稿はしていない）。
+実績プール 1220 曲（ムードのタグ付き 1118 曲）。</p>
+<div class="stats">
+  <div class="stat"><b>20/20</b><span>曲を選べた件数</span></div>
+  <div class="stat"><b>94%</b><span>候補のジャケット取得率（上位8件まで、69 曲）</span></div>
+  <div class="stat"><b>0%</b><span>日本語の依頼で、選ばれた曲が洋楽（日本の曲の根拠なし）だった率</span></div>
+  <div class="stat"><b>2%</b><span>日本語の依頼で、候補に洋楽が混ざった率</span></div>
+  <div class="stat"><b>5.2</b><span>1件あたりの外部API呼び出し（iTunes・Deezer・AnimeThemes）</span></div>
+  <div class="stat"><b>10.2s</b><span>1件の所要時間（中央値、LLM込み）</span></div>
+</div>
+<h2>API 呼び出し数（合計）</h2>
+<table class="api"><tr><th>サービス 操作</th><th>成功</th><th>失敗</th></tr>
+<tr><td>itunes search.artist_songs</td><td>1</td><td>0</td></tr><tr><td>itunes chart.top_songs</td><td>5</td><td>0</td></tr><tr><td>animethemes search</td><td>0</td><td>1</td></tr><tr><td>itunes search.song</td><td>50</td><td>0</td></tr><tr><td>deezer search.track</td><td>46</td><td>0</td></tr>
+</table>
+<p><small>「洋楽」は、名義・曲名に日本語の文字が無く、ストアのジャンルも J-Pop・アニメでなく、実績プールでも日本語の曲・歌手でない曲。
+ローマ字名義の邦楽（例: Perfume を Deezer から引いた場合）も洋楽に数えうるので、目視で確かめてほしい。</small></p>
+<h2>結果</h2>
+<div class="wrap">
+<table>
+  <tr><th>種別・確かめたいこと</th><th>入力</th><th>選ばれた曲</th><th>選ばれた理由・解析</th><th>安全確認を通った候補（上位8件）</th><th>API・時間</th></tr>
+  
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-artist</small><br>歌手の指定</td>
+    <td>DJお願い！Perfumeの曲で元気出したい</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/4d/6e/36/4d6e3651-20a1-93b9-1f43-3fa5860e64e9/TKCA-73325.jpg/600x600bb.jpg" alt="Perfume - チョコレイト・ディスコ">
+      <div>
+        <div class="title">チョコレイト・ディスコ</div>
+        <div>Perfume</div>
+        <a href="https://open.spotify.com/search/Perfume%20%E3%83%81%E3%83%A7%E3%82%B3%E3%83%AC%E3%82%A4%E3%83%88%E3%83%BB%E3%83%87%E3%82%A3%E3%82%B9%E3%82%B3" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">Perfumeの曲で元気を出したいって、最高にクールな選択だね！リズムに乗って一気にテンション上げちゃおう！✨✨</p></td>
+    <td>依頼・歌手「Perfume」<br><small>tags: energetic, feel good, uplifting<br>genre: j-pop<br>request.artist=Perfume</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/4d/6e/36/4d6e3651-20a1-93b9-1f43-3fa5860e64e9/TKCA-73325.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>チョコレイト・ディスコ</b> / Perfume<br><small>request/artist:Perfume</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/2f/1a/65/2f1a65e6-aa40-2355-3b38-8a290fcf5c09/18UMGIM43338.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>無限未来</b> / Perfume<br><small>request/artist:Perfume</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/4d/6e/36/4d6e3651-20a1-93b9-1f43-3fa5860e64e9/TKCA-73325.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>ポリリズム</b> / Perfume<br><small>request/artist:Perfume</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/08/ff/2b/08ff2b33-d2ee-266e-7c04-c36657939006/TKCA-73655.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>レーザービーム</b> / Perfume<br><small>request/artist:Perfume</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/b9/95/f1/b995f109-5c31-f9cd-a862-e17fece44c23/TKCA-73735.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>レーザービーム (Album-mix)</b> / Perfume<br><small>request/artist:Perfume</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/1d/15/7d/1d157de4-f401-a806-04da-4ab5bec8909f/25UMGIM87420.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>巡ループ</b> / Perfume<br><small>request/artist:Perfume</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/b9/95/f1/b995f109-5c31-f9cd-a862-e17fece44c23/TKCA-73735.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>ねぇ</b> / Perfume<br><small>request/artist:Perfume</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/9a/5a/02/9a5a02fa-5394-acf8-3300-ffd27670f4ff/19UM1IM01169.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>再生</b> / Perfume<br><small>request/artist:Perfume</small></span>
+  </li></ol></td>
+    <td><small>itunes search.artist_songs: 1<br>itunes chart.top_songs: 1<br>13.6s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-anime</small><br>アニメ作品の指定</td>
+    <td>DJ、ぼっち・ざ・ろっく！の曲が聴きたいな</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/5b/d3/ea/5bd3ea64-95f4-3fe2-4489-81c21e6ad58a/4534530141101.jpg/600x600bb.jpg" alt="結束バンド - ギターと孤独と蒼い惑星">
+      <div>
+        <div class="title">ギターと孤独と蒼い惑星</div>
+        <div>結束バンド</div>
+        <a href="https://open.spotify.com/search/%E7%B5%90%E6%9D%9F%E3%83%90%E3%83%B3%E3%83%89%20%E3%82%AE%E3%82%BF%E3%83%BC%E3%81%A8%E5%AD%A4%E7%8B%AC%E3%81%A8%E8%92%BC%E3%81%84%E6%83%91%E6%98%9F" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">ぼっちちゃんのあの切なくても熱い世界観にぴったりな曲だね！ギターの音が響くたびに、孤独を抱えながらも進もうとする強さを感じて、わたしも胸が熱くなっちゃうよ。💙</p></td>
+    <td>依頼・アニメ「ぼっち・ざ・ろっく！」<br><small>tags: energetic, fun<br>genre: anime<br>request.anime=ぼっち・ざ・ろっく！</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/5b/d3/ea/5bd3ea64-95f4-3fe2-4489-81c21e6ad58a/4534530141101.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>ギターと孤独と蒼い惑星</b> / 結束バンド<br><small>request/anime:ぼっち・ざ・ろっく！</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/9a/4b/de/9a4bdeae-1c70-4538-c3cd-89121e234f2f/4534530141811.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>星座になれたら</b> / 結束バンド<br><small>request/anime:ぼっち・ざ・ろっく！</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/10/38/b1/1038b1be-83d4-c006-b612-e6156498da35/4534530140661.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>青春コンプレックス</b> / 結束バンド<br><small>request/anime:ぼっち・ざ・ろっく！</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/c3/3d/62/c33d626c-877e-a397-3b9c-96de7980aa06/4534530141125.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>なにが悪い</b> / 結束バンド<br><small>request/anime:ぼっち・ざ・ろっく！</small></span>
+  </li></ol></td>
+    <td><small>animethemes search: 0 (+1 err)<br>itunes search.song: 1<br>itunes chart.top_songs: 1<br>10.7s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-topic</small><br>題材の指定</td>
+    <td>DJお願い、渋谷をモチーフにした曲が聴きたい</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/33/60/e1/3360e132-b35f-5412-0b54-342306364185/jacket_SRXX01873B00Z_550.jpg/600x600bb.jpg" alt="欅坂46 - 渋谷川">
+      <div>
+        <div class="title">渋谷川</div>
+        <div>欅坂46</div>
+        <a href="https://open.spotify.com/search/%E6%AC%85%E5%9D%8246%20%E6%B8%8B%E8%B0%B7%E5%B7%9D" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">渋谷っていうキーワードで曲を探してみたよ！この曲の雰囲気、今の気分に合うかな？✨</p></td>
+    <td>依頼・題材「渋谷」<br><small>tags: chill, night, mellow<br>genre: city pop<br>request.topic=渋谷</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/33/60/e1/3360e132-b35f-5412-0b54-342306364185/jacket_SRXX01873B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>渋谷川</b> / 欅坂46<br><small>request/topic:渋谷</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/ae/25/2b/ae252b5f-15d5-d95d-4a48-21b8d78e1087/jacket_ESXX00681B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>渋谷で5時 (Romantic Single Version) カラオケ For Female</b> / 鈴木雅之 &amp; 菊池桃子<br><small>request/topic:渋谷</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/df/34/18/df341886-dc12-9273-ca84-ed6049338f31/PA00120533_0_168244_jacket.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>渋谷</b> / アトラスサウンドチーム &amp; ATLUS GAME MUSIC<br><small>request/topic:渋谷</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 1<br>6.2s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-rain</small><br>情景語（曲名検索）</td>
+    <td>DJお願い、雨音を聞きながら穏やかに過ごしてるよ</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/0a/d1/6a/0ad16a72-e0cd-beee-7a23-c1497f283954/3176591.jpg/600x600bb.jpg" alt="想空(ソラ) - 雨音">
+      <div>
+        <div class="title">雨音</div>
+        <div>想空(ソラ)</div>
+        <a href="https://open.spotify.com/search/%E6%83%B3%E7%A9%BA(%E3%82%BD%E3%83%A9)%20%E9%9B%A8%E9%9F%B3" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">雨の音に耳を傾けながら、のんびりした時間を過ごしてるんだね。その穏やかな空気感に、わたしも癒やされるよ。♪</p></td>
+    <td>ムード枠・ムード「calm / rainy day / relaxing」<br><small>tags: calm, rainy day, relaxing<br>genre: j-pop<br>titleQuery: 雨音</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/0a/d1/6a/0ad16a72-e0cd-beee-7a23-c1497f283954/3176591.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>雨音</b> / 想空(ソラ)<br><small>fallback/mood:calm / rainy day / relaxing</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/d2/06/c2/d206c257-020c-c69f-a90c-e99a3f291a0b/cover.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>雨音</b> / ココロオークション<br><small>fallback/mood:calm / rainy day / relaxing</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/8a/1c/ca/8a1cca97-6171-ad5b-7b8b-e1efc9e40071/198704415517_Cover.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>雨音</b> / 燐舞曲<br><small>fallback/mood:calm / rainy day / relaxing</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/74/e1/51/74e151ae-f33c-277e-e219-0aece4815781/4562166397883.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>雨音</b> / 武藤彩未<br><small>fallback/mood:calm / rainy day / relaxing</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/af/d8/88/afd88820-baa5-fc14-5347-c6385e4b4efc/jacket_SEXX00681B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>君の銀の庭</b> / Kalafina<br><small>fallback/mood:calm / rainy day / relaxing</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/2a/ec/b8/2aecb8bc-eb92-97b8-350c-fdf0bd13832f/4562412120548_Cover.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>キャンプ場のテーマ～高ボッチ、イーストウッド～</b> / 立山秋航<br><small>fallback/mood:calm / rainy day / relaxing</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 3<br>deezer search.track: 2<br>9.3s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-tired</small><br>気分だけ（疲れ）</td>
+    <td>DJ〜、仕事終わってくたくた…癒される曲ちょうだい</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Features/fb/ec/11/dj.uwnqctxs.jpg/600x600bb.jpg" alt="タニザワトモフミ - きみにとどけ">
+      <div>
+        <div class="title">きみにとどけ</div>
+        <div>タニザワトモフミ</div>
+        <a href="https://open.spotify.com/search/%E3%82%BF%E3%83%8B%E3%82%B6%E3%83%AF%E3%83%88%E3%83%A2%E3%83%95%E3%83%9F%20%E3%81%8D%E3%81%BF%E3%81%AB%E3%81%A8%E3%81%A9%E3%81%91" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">お仕事お疲れ様！！今日一日頑張ったあなたに、心をそっと包み込んでくれるような優しい曲を選んだよ。ゆっくり休んでね！✨</p></td>
+    <td>ムード枠・ムード「relaxing / mellow / calm」<br><small>tags: relaxing, mellow, calm<br>genre: j-pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Features/fb/ec/11/dj.uwnqctxs.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>きみにとどけ</b> / タニザワトモフミ<br><small>fallback/mood:relaxing / mellow / calm</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/55/3f/f1/553ff15f-c6f5-9a37-cec0-5b7f5b0137e6/jacket_ANXX00880B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>ナイショの話</b> / ClariS<br><small>fallback/mood:relaxing / mellow / calm</small></span>
+  </li>
+  <li class="">
+    <img src="https://cdn-images.dzcdn.net/images/cover/621bb00fb39a1802d585d324137ad74e/1000x1000-000000-80-0-0.jpg" alt="" loading="lazy">
+    <span><b>me me she</b> / RADWIMPS<br><small>fallback/mood:relaxing / mellow / calm</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 3<br>deezer search.track: 3<br>10.2s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-morning</small><br>気分だけ（朝・前向き）</td>
+    <td>おはよう！今日から新しい職場、DJで背中押して！</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/26/e1/47/26e147d9-3f35-203f-ef83-9d8cf0a62b8b/jacket_ESCL03528B00Z_550.jpg/600x600bb.jpg" alt="いきものがかり - ブルーバード">
+      <div>
+        <div class="title">ブルーバード</div>
+        <div>いきものがかり</div>
+        <a href="https://open.spotify.com/search/%E3%81%84%E3%81%8D%E3%82%82%E3%81%AE%E3%81%8C%E3%81%8B%E3%82%8A%20%E3%83%96%E3%83%AB%E3%83%BC%E3%83%90%E3%83%BC%E3%83%89" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">新しい門出にぴったりの、空に向かって羽ばたくような前向きな曲だね！</p></td>
+    <td>ムード枠・ムード「morning / uplifting / cheerful」<br><small>tags: morning, uplifting, cheerful<br>genre: j-pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/26/e1/47/26e147d9-3f35-203f-ef83-9d8cf0a62b8b/jacket_ESCL03528B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>ブルーバード</b> / いきものがかり<br><small>fallback/mood:morning / uplifting / cheerful</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 1<br>deezer search.track: 1<br>5.6s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-night</small><br>気分だけ（夜・しっとり）</td>
+    <td>DJお願い。夜の散歩中、ちょっとセンチメンタルな気分</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music128/v4/89/69/9a/89699a2c-ded4-653f-62f7-2440ad742eee/00602567242116.rgb.jpg/600x600bb.jpg" alt="宇多田ヒカル - Flavor Of Life">
+      <div>
+        <div class="title">Flavor Of Life</div>
+        <div>宇多田ヒカル</div>
+        <a href="https://open.spotify.com/search/%E5%AE%87%E5%A4%9A%E7%94%B0%E3%83%92%E3%82%AB%E3%83%AB%20Flavor%20Of%20Life" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">夜の散歩、いいよね。静かな空気の中で、この曲の落ち着いた雰囲気がすごくよく似合うと思うよ。センチメンタルな気持ちにそっと寄り添ってくれるような、素敵な選曲だね。</p></td>
+    <td>ムード枠・ムード「melancholic / night / mellow」<br><small>tags: melancholic, night, mellow<br>genre: j-pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music128/v4/89/69/9a/89699a2c-ded4-653f-62f7-2440ad742eee/00602567242116.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Flavor Of Life</b> / 宇多田ヒカル<br><small>fallback/mood:melancholic / night / mellow</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music128/v4/61/64/f8/6164f8f5-79e0-c20d-6788-a4eb6fd4fbc2/00602567242048.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>SAKURAドロップス</b> / 宇多田ヒカル<br><small>fallback/mood:melancholic / night / mellow</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 2<br>deezer search.track: 2<br>7.0s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-vocaloid</small><br>ジャンル（iTunes に無い vocaloid）</td>
+    <td>DJ、ボカロ曲でテンション上げたい！</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/ab/62/73/ab62738c-48bb-8d63-11f4-7278e56b4ba6/VEATP-34875.jpg/600x600bb.jpg" alt="GUMI - Catch You Catch Me">
+      <div>
+        <div class="title">Catch You Catch Me</div>
+        <div>GUMI</div>
+        <a href="https://open.spotify.com/search/GUMI%20Catch%20You%20Catch%20Me" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">ボカロ曲って本当にパワフルで最高だよね！GUMIちゃんの歌声でテンション爆上げしちゃおう！</p></td>
+    <td>ムード枠・ムード「energetic / feel good / dance」<br><small>tags: energetic, feel good, dance<br>genre: vocaloid</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/ab/62/73/ab62738c-48bb-8d63-11f4-7278e56b4ba6/VEATP-34875.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Catch You Catch Me</b> / Gumi<br><small>fallback/mood:energetic / feel good / dance</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/2c/05/5d/2c055dd5-d368-6762-4ad8-5b1fce635f5d/886443168640.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Steal My Sunshine</b> / Len<br><small>fallback/mood:energetic / feel good / dance</small></span>
+  </li></ol></td>
+    <td><small>deezer search.track: 2<br>itunes search.song: 2<br>7.1s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-history</small><br>直近の投稿から（依頼は曖昧）</td>
+    <td>DJお願い、最近の投稿に合う曲を選んで<br><small>直近: 夏休みの旅行で海に行ってきた！ / ドライブしながら歌いまくった / 日焼けしすぎてひりひりする</small></td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/92/24/51/922451bf-0857-3fc3-d5fe-ac3107fcc076/jacket_KSCL00918B00Z_550.jpg/600x600bb.jpg" alt="FLOW - GO!!!">
+      <div>
+        <div class="title">GO!!!</div>
+        <div>FLOW</div>
+        <a href="https://open.spotify.com/search/FLOW%20GO!!!" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">海でのドライブ、最高に気持ちよさそうだね！太陽の下で全力で歌って、ちょっと日焼けしちゃうくらいのアツい夏を満喫したのが伝わってくるよ。そんなパワフルな思い出にぴったりの、元気をくれる曲を選んだよ！✨</p></td>
+    <td>ムード枠・ムード「summer / road trip / uplifting」<br><small>tags: summer, road trip, uplifting<br>genre: j-pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/92/24/51/922451bf-0857-3fc3-d5fe-ac3107fcc076/jacket_KSCL00918B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>GO!!!</b> / Flow<br><small>fallback/mood:summer / road trip / uplifting</small></span>
+  </li>
+  <li class="nocard">
+    <span class="noimg">no art</span>
+    <span><b>Jiyuu no Tsubasa</b> / Linked Horizon<br><small>fallback/mood:summer / road trip / uplifting</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/28/b1/3d/28b13da6-e8d7-e32b-5232-a9c237ac83a9/jacket_DFCL01790B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>IN MY WORLD</b> / ROOKiEZ is PUNK&#39;D<br><small>fallback/mood:summer / road trip / uplifting</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music/e4/79/d6/mzi.myqvqnwh.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>ごめんね、SUMMER</b> / SKE48<br><small>fallback/mood:summer / road trip / uplifting</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 5<br>deezer search.track: 5<br>16.4s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind dj">DJ</span><br><small>dj-english</small><br>英語の依頼</td>
+    <td>DJ please! Need something chill for a lazy Sunday afternoon</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/3b/1a/c5/3b1ac592-9c7b-a968-a064-af79f0e9d68c/mzi.sigmlzuh.jpg/600x600bb.jpg" alt="Ween - Ocean Man">
+      <div>
+        <div class="title">Ocean Man</div>
+        <div>Ween</div>
+        <a href="https://open.spotify.com/search/Ween%20Ocean%20Man" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div><p class="comment">This song has such a dreamy, floating vibe that feels perfect for a lazy afternoon. It&#39;s like drifting on a calm ocean, which totally fits your chill Sunday mood! 🌊✨</p></td>
+    <td>ムード枠・ムード「chill / relaxing / mellow」<br><small>tags: chill, relaxing, mellow<br>genre: —</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/3b/1a/c5/3b1ac592-9c7b-a968-a064-af79f0e9d68c/mzi.sigmlzuh.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Ocean Man</b> / Ween<br><small>fallback/mood:chill / relaxing / mellow · <em>日本の曲の根拠なし</em></small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/48/e8/08/48e80811-68ba-c701-059a-fff1a09485ec/634904100957.png/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Once Around the Block</b> / Badly Drawn Boy<br><small>fallback/mood:chill / relaxing / mellow · <em>日本の曲の根拠なし</em></small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/8d/79/15/8d7915da-cfaf-3acd-89fe-0f0d48cb3253/29134.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>All the Pretty Girls</b> / fun.<br><small>fallback/mood:chill / relaxing / mellow · <em>日本の曲の根拠なし</em></small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/44/06/fd/4406fdc0-aab5-e300-82ba-3e5fe81a68a7/00602537868858.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Sitting, Waiting, Wishing</b> / Jack Johnson<br><small>fallback/mood:chill / relaxing / mellow · <em>日本の曲の根拠なし</em></small></span>
+  </li></ol></td>
+    <td><small>itunes chart.top_songs: 1<br>deezer search.track: 4<br>itunes search.song: 4<br>15.1s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-calm</small><br>ムード: 穏やか（calm）</td>
+    <td>今週は在宅でゆっくり。紅茶を淹れて本を読む時間が増えた。</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music7/v4/32/a7/8c/32a78c37-ac33-09e2-231a-3fc3b50e83d5/ANTCD-15457.jpg/600x600bb.jpg" alt="Every Little Thing - Time goes by">
+      <div>
+        <div class="title">Time goes by</div>
+        <div>Every Little Thing</div>
+        <a href="https://open.spotify.com/search/Every%20Little%20Thing%20Time%20goes%20by" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「calm / relaxing / mellow」<br><small>tags: calm, relaxing, mellow<br>genre: j-pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music7/v4/32/a7/8c/32a78c37-ac33-09e2-231a-3fc3b50e83d5/ANTCD-15457.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Time goes by</b> / Every Little Thing<br><small>fallback/mood:calm / relaxing / mellow</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/84/07/2a/84072a78-5614-d54c-8b74-7371d8a7bc66/NOPA-3480.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Sleepy Head</b> / The Pillows<br><small>fallback/mood:calm / relaxing / mellow</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/d8/46/b8/d846b87c-7ce0-b9a8-f270-db9a9a922b7d/00602498912072.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>One more time, One more chance</b> / 山崎まさよし<br><small>fallback/mood:calm / relaxing / mellow</small></span>
+  </li>
+  <li class="">
+    <img src="https://cdn-images.dzcdn.net/images/cover/f9d88699cfb653bf9ea762819f68941f/1000x1000-000000-80-0-0.jpg" alt="" loading="lazy">
+    <span><b>disillusion</b> / タイナカサチ<br><small>fallback/mood:calm / relaxing / mellow</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 4<br>deezer search.track: 4<br>13.1s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-energetic</small><br>ムード: 元気（energetic）</td>
+    <td>ジムに通い始めて3週間。走るのが楽しくなってきた！</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/76/09/13/7609135e-3455-5ed7-f636-3bbe67052386/jacket_ESCL04816B00Z_550.jpg/600x600bb.jpg" alt="SCANDAL - HARUKAZE">
+      <div>
+        <div class="title">HARUKAZE</div>
+        <div>SCANDAL</div>
+        <a href="https://open.spotify.com/search/SCANDAL%20HARUKAZE" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「energetic / feel good / uplifting」<br><small>tags: energetic, feel good, uplifting<br>genre: j-pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/76/09/13/7609135e-3455-5ed7-f636-3bbe67052386/jacket_ESCL04816B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Harukaze</b> / Scandal<br><small>fallback/mood:energetic / feel good / uplifting</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/e0/9c/0f/e09c0faa-aa89-a5a5-5c20-e158385c7841/VICL-65862.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>ファイト!</b> / 竹原ピストル<br><small>fallback/mood:energetic / feel good / uplifting</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/a3/88/1c/a3881c45-f6b9-5129-1f3c-9a2426be2645/197190434026.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>JUST COMMUNICATION</b> / TWO-MIX<br><small>fallback/mood:energetic / feel good / uplifting</small></span>
+  </li></ol></td>
+    <td><small>deezer search.track: 4<br>itunes search.song: 4<br>13.1s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-melancholic</small><br>ムード: 切ない（melancholic）</td>
+    <td>引っ越しで友達と離れることになった。寂しいけど新生活も楽しみ。</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/d5/d2/6d/d5d26d86-26db-367e-5f6a-ace2e0a9e9ff/00028945075099.rgb.jpg/600x600bb.jpg" alt="GReeeeN - 愛唄">
+      <div>
+        <div class="title">愛唄</div>
+        <div>GReeeeN</div>
+        <a href="https://open.spotify.com/search/GReeeeN%20%E6%84%9B%E5%94%84" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「emotional / nostalgic / hopeful」<br><small>tags: emotional, nostalgic, hopeful<br>genre: j-pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/d5/d2/6d/d5d26d86-26db-367e-5f6a-ace2e0a9e9ff/00028945075099.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>愛唄</b> / GReeeeN<br><small>fallback/mood:emotional / nostalgic / hopeful</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/8b/9d/a5/8b9da5bb-1307-d91e-c1e9-19637f899b8f/00602567242123.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Beautiful World</b> / 宇多田ヒカル<br><small>fallback/mood:emotional / nostalgic / hopeful</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/37/0a/df/370adfc1-d9b3-4242-b37f-d76002959ae3/jacket_MHXX01731B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>memories</b> / 大槻真希<br><small>fallback/mood:emotional / nostalgic / hopeful</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 3<br>deezer search.track: 3<br>10.0s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-winter</small><br>季節: 冬</td>
+    <td>初雪が降った。こたつでみかん食べながら窓の外を眺めてる。</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music/70/05/f1/mzi.zfmxbblb.jpg/600x600bb.jpg" alt="サガユウキ - 初雪">
+      <div>
+        <div class="title">初雪</div>
+        <div>サガユウキ</div>
+        <a href="https://open.spotify.com/search/%E3%82%B5%E3%82%AC%E3%83%A6%E3%82%A6%E3%82%AD%20%E5%88%9D%E9%9B%AA" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「winter / relaxing / mellow」<br><small>tags: winter, relaxing, mellow<br>genre: j-pop<br>titleQuery: 初雪</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music/70/05/f1/mzi.zfmxbblb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>初雪</b> / サガユウキ<br><small>fallback/mood:winter / relaxing / mellow</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/18/31/d3/1831d3f5-3821-717f-be6e-1b3e6223d652/cover.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>初雪</b> / あさみ ちゆき<br><small>fallback/mood:winter / relaxing / mellow</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/18/e0/7d/18e07d0e-3400-ad4c-8220-e43332450710/22UMGIM67255.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>初雪</b> / 夜道 雪<br><small>fallback/mood:winter / relaxing / mellow</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/7f/80/32/7f803204-77b2-0efe-e2a2-ee4ac519b57f/COCA-18348.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>初雪</b> / 大石まどか<br><small>fallback/mood:winter / relaxing / mellow</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music128/v4/68/95/aa/6895aabb-9f05-6c1a-26b2-5b674ec089c4/COCP-40167.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>初雪</b> / 松山千春<br><small>fallback/mood:winter / relaxing / mellow</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/e7/85/38/e785383e-1c40-12af-bbb0-8f6c4158f469/NOPA-5760.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>渋谷アクアリウム</b> / Jelee<br><small>fallback/mood:winter / relaxing / mellow</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 2<br>deezer search.track: 1<br>5.8s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-study</small><br>作業・勉強（study/focus）</td>
+    <td>資格試験まであと1か月。毎日図書館で集中して勉強してる。</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music4/v4/38/28/47/38284733-a4f7-0727-348d-a963cb77091b/00094637696651.jpg/600x600bb.jpg" alt="押尾コータロー - カノン">
+      <div>
+        <div class="title">カノン</div>
+        <div>押尾コータロー</div>
+        <a href="https://open.spotify.com/search/%E6%8A%BC%E5%B0%BE%E3%82%B3%E3%83%BC%E3%82%BF%E3%83%AD%E3%83%BC%20%E3%82%AB%E3%83%8E%E3%83%B3" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「focus / study / calm」<br><small>tags: focus, study, calm<br>genre: j-pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music4/v4/38/28/47/38284733-a4f7-0727-348d-a963cb77091b/00094637696651.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>カノン</b> / 押尾コータロー<br><small>fallback/mood:focus / study / calm</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/f8/e2/f8/f8e2f89b-86ae-8a66-cbf6-ae3b2113dae2/KICS-758.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Beautiful Morning With You</b> / The Pillows<br><small>fallback/mood:focus / study / calm</small></span>
+  </li>
+  <li class="nocard">
+    <span class="noimg">no art</span>
+    <span><b>探偵物語</b> / Hiroko Yakushimaru<br><small>fallback/mood:focus / study / calm</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/47/b5/dd/47b5dd35-633c-abad-fd07-6cf956b8ac08/Opus_cover_0710.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Merry Christmas Mr. Lawrence</b> / 坂本龍一<br><small>fallback/mood:focus / study / calm</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 5<br>deezer search.track: 5<br>16.4s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-anime-interest</small><br>関心ジャンル: アニメ</td>
+    <td>今日は休みで一日ゆっくりしてた。<br><small>関心: anime</small></td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/24/76/29/24762904-117f-098f-79f7-f9d5f451fec9/4550758739203_cover.jpg/600x600bb.jpg" alt="島民 - 島のうた">
+      <div>
+        <div class="title">島のうた</div>
+        <div>島民</div>
+        <a href="https://open.spotify.com/search/%E5%B3%B6%E6%B0%91%20%E5%B3%B6%E3%81%AE%E3%81%86%E3%81%9F" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「relaxing / calm / mellow」<br><small>tags: relaxing, calm, mellow<br>genre: j-pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/24/76/29/24762904-117f-098f-79f7-f9d5f451fec9/4550758739203_cover.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>島のうた</b> / 島民<br><small>fallback/mood:relaxing / calm / mellow</small></span>
+  </li></ol></td>
+    <td><small><br>3.4s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-idol-interest</small><br>関心ジャンル: アイドル（iTunes に無い）</td>
+    <td>推しのライブまであと3日！準備万端！<br><small>関心: idol</small></td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/87/cd/41/87cd4148-d107-ff46-93e1-4b3965a3ffdb/jacket_DFCL01653B00Z_550.jpg/600x600bb.jpg" alt="AKB48 - BINGO!">
+      <div>
+        <div class="title">BINGO!</div>
+        <div>AKB48</div>
+        <a href="https://open.spotify.com/search/AKB48%20BINGO!" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「energetic / happy / uplifting」<br><small>tags: energetic, happy, uplifting<br>genre: idol</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/87/cd/41/87cd4148-d107-ff46-93e1-4b3965a3ffdb/jacket_DFCL01653B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>BINGO!</b> / AKB48<br><small>fallback/mood:energetic / happy / uplifting</small></span>
+  </li>
+  <li class="nocard">
+    <span class="noimg">no art</span>
+    <span><b>PONPONPON</b> / Kyary Pamyu Pamyu<br><small>fallback/mood:energetic / happy / uplifting</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/71/a6/91/71a691bc-b5a6-7903-4b13-608611c2f2b3/4580789670411.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>かわいいだけじゃだめですか？</b> / CUTIE STREET<br><small>fallback/mood:energetic / happy / uplifting</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 4<br>deezer search.track: 4<br>12.9s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-rock</small><br>ジャンル: バンド・ロック</td>
+    <td>久しぶりにライブハウスでバンドを観た。轟音最高だった。</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/7b/30/aa/7b30aa0a-0b3f-bb03-4dce-70840e227444/jacket_KSCL02520B00Z_550.jpg/600x600bb.jpg" alt="KANA-BOON - シルエット">
+      <div>
+        <div class="title">シルエット</div>
+        <div>KANA-BOON</div>
+        <a href="https://open.spotify.com/search/KANA-BOON%20%E3%82%B7%E3%83%AB%E3%82%A8%E3%83%83%E3%83%88" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「energetic / night」<br><small>tags: energetic, night<br>genre: j-rock</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/7b/30/aa/7b30aa0a-0b3f-bb03-4dce-70840e227444/jacket_KSCL02520B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>シルエット</b> / KANA-BOON<br><small>fallback/mood:energetic / night</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/3e/d3/ee/3ed3ee76-c0b9-e8c7-0567-993b039525a0/jacket_KSXX00602B00Z_550.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>ホログラム</b> / NICO Touches the Walls<br><small>fallback/mood:energetic / night</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/3a/0a/ca/3a0aca57-45c1-7aca-1be1-9755d549ffb9/EPM-10001.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Walking with you</b> / Novelbright<br><small>fallback/mood:energetic / night · <em>日本の曲の根拠なし</em></small></span>
+  </li></ol></td>
+    <td><small>itunes chart.top_songs: 1<br>deezer search.track: 1<br>itunes search.song: 1<br>5.7s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-citypop</small><br>ジャンル: シティポップ（iTunes に無い）</td>
+    <td>夜の首都高をドライブ。街の灯りがきれいだった。</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/46/c8/31/46c831ce-85cc-855e-a12c-09fb7ca78b4c/artwork.jpg/600x600bb.jpg" alt="Japanese City Pop - Nagoya Castle(名古屋城の夜)">
+      <div>
+        <div class="title">Nagoya Castle(名古屋城の夜)</div>
+        <div>Japanese City Pop</div>
+        <a href="https://open.spotify.com/search/Japanese%20City%20Pop%20Nagoya%20Castle(%E5%90%8D%E5%8F%A4%E5%B1%8B%E5%9F%8E%E3%81%AE%E5%A4%9C)" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「night / chill / road trip」<br><small>tags: night, chill, road trip<br>genre: city pop</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/46/c8/31/46c831ce-85cc-855e-a12c-09fb7ca78b4c/artwork.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Nagoya Castle（名古屋城の夜）</b> / JAPANESE CITY POP<br><small>fallback/mood:night / chill / road trip</small></span>
+  </li>
+  <li class="nocard">
+    <span class="noimg">no art</span>
+    <span><b>I&#39;m In Love</b> / Tomoko Aran<br><small>fallback/mood:night / chill / road trip</small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music/e5/60/99/mzi.lwekvhvf.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Star Guitar</b> / Shinichi Osawa<br><small>fallback/mood:night / chill / road trip</small></span>
+  </li></ol></td>
+    <td><small>itunes search.song: 4<br>deezer search.track: 4<br>12.7s</small></td>
+  </tr>
+  <tr>
+    <td><span class="kind radio">ラジオ</span><br><small>radio-english</small><br>英語の利用者</td>
+    <td>Spent the whole weekend hiking in the mountains. Fresh air and sunshine!</td>
+    <td>
+    <div class="song">
+      <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/be/e1/48/bee148d6-d16c-d8f7-0173-d6cf6d684aa1/08PNDIM00678.rgb.jpg/600x600bb.jpg" alt="Taylor Swift - Our Song">
+      <div>
+        <div class="title">Our Song</div>
+        <div>Taylor Swift</div>
+        <a href="https://open.spotify.com/search/Taylor%20Swift%20Our%20Song" target="_blank" rel="noopener">Spotifyで検索</a>
+      </div>
+    </div></td>
+    <td>ムード枠・ムード「uplifting / sunny / peaceful」<br><small>tags: uplifting, sunny, peaceful<br>genre: folk</small></td>
+    <td><ol class="cands">
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/be/e1/48/bee148d6-d16c-d8f7-0173-d6cf6d684aa1/08PNDIM00678.rgb.jpg/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Our Song</b> / Taylor Swift<br><small>fallback/mood:uplifting / sunny / peaceful · <em>日本の曲の根拠なし</em></small></span>
+  </li>
+  <li class="">
+    <img src="https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/0b/a9/d7/0ba9d7c7-2e68-dc9b-cde4-d142e8ce86b1/067003806756.png/600x600bb.jpg" alt="" loading="lazy">
+    <span><b>Bloom (Bonus Track)</b> / The Paper Kites<br><small>fallback/mood:uplifting / sunny / peaceful · <em>日本の曲の根拠なし</em></small></span>
+  </li></ol></td>
+    <td><small>itunes chart.top_songs: 1<br>deezer search.track: 1<br>itunes search.song: 1<br>6.3s</small></td>
+  </tr>
+</table>
+</div>
+</body>
+</html>

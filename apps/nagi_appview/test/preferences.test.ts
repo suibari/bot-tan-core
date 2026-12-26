@@ -10,6 +10,7 @@ const {
   parseFeedTabs,
   parseLanguagePreferences,
   parseModerationPreferences,
+  parseReplyLength,
   parseTagFavorites,
   upgradeLegacyFeedTabs,
 } = await import("../src/queries/preferences.js");
@@ -177,4 +178,12 @@ test("お気に入りタグは配列・文字列・上限・長さ・空白を�
     ["two words"],
   ])
     assert.throws(() => parseTagFavorites(invalid));
+});
+
+test("返事の長さは short / normal / long だけを受理し、送らなければ変更しない", () => {
+  for (const value of ["short", "normal", "long"]) assert.equal(parseReplyLength(value), value);
+  assert.equal(parseReplyLength(undefined), undefined);
+  for (const invalid of ["", "medium", null, 1, ["short"]]) {
+    assert.throws(() => parseReplyLength(invalid), /replyLength/);
+  }
 });

@@ -3,10 +3,13 @@ import { UserInfoGemini, GeminiScore, resolveAiRoute } from '@bsky-affirmative-b
 import { isLiveResearchEnabled, runLiveResearch } from './liveResearch.js';
 import { generateSingleResponseWithScore, memoryAgeLabel } from './util.js';
 import { assertSourcedUrls, createUrlAllowance } from './urlGuard.js';
+import { withCareGuard } from './careGuard.js';
+import { careTopicRules } from './careRules.js';
 import { selectReplyNetaDirective, type ReplyNetaDirective } from './chaosDirectives.js';
 import { scorePostMood, type PostMood } from './scorePostMood.js';
 import { careTierForValence, selectCareAngle, type CareAngle, type CareTier } from './careAngles.js';
 import type { GeminiRequestOptions } from './util.js';
+import { replyLengthStyle } from './replyLength.js';
 import {
   getWhatDay,
   TONE_RULES_JA,
@@ -152,19 +155,26 @@ export async function generateAffirmativeWord(userinfo: UserInfoGemini, requestO
 
   // 指示とユーザ投稿は**分けて渡す**。1本の文字列にすると、grounding の調査ブロックと
   // botContext（行動履歴）が今回のポストの後ろへ積まれ、投稿がプロンプトの奥に沈む。
-  const result = await generateSingleResponseWithScore(
-    {
-      instructions: await buildAffirmativeInstructions(userinfo, { neta, careAngle }),
-      userPost: buildAffirmativeUserPost(userinfo),
-    },
+  const instructions = await buildAffirmativeInstructions(userinfo, { neta, careAngle });
+  const userPost = buildAffirmativeUserPost(userinfo);
+  const result = await withCareGuard({
+    route: 'affirmative',
     userinfo,
-    requestOptions,
-    { maxTextLength: AFFIRMATIVE_REPLY_RUNAWAY_LIMIT },
-  );
-
-  // 投稿・共有リンク・引用など、渡した材料に無い URL はモデルの創作。
-  // 投げれば Bluesky は replyAI の再試行→定型文、Nagi はジョブの再試行に乗る。
-  assertSourcedUrls(result?.comment ?? '', createUrlAllowance({ materials: [userinfo] }), 'affirmative reply');
+    generate: async (correction) => {
+      const generated = await generateSingleResponseWithScore(
+        { instructions: correction ? `${instructions}\n${correction}\n` : instructions, userPost },
+        userinfo,
+        requestOptions,
+        { maxTextLength: AFFIRMATIVE_REPLY_RUNAWAY_LIMIT },
+      );
+      // 投稿・共有リンク・引用など、渡した材料に無い URL はモデルの創作。
+      // 投げれば Bluesky は replyAI の再試行→定型文、Nagi はジョブの再試行に乗る。
+      assertSourcedUrls(generated?.comment ?? '', createUrlAllowance({ materials: [userinfo] }), 'affirmative reply');
+      return generated;
+    },
+    getText: (generated) => generated?.comment,
+    replaceText: (generated, comment) => ({ ...generated, comment }),
+  });
 
   if (process.env.NODE_ENV === 'development') {
     console.log(`[DEBUG][${userinfo.follower.did}] Score: ${result.score}`);
@@ -264,48 +274,6 @@ The user wrote a diary of ${lines.length} good things from today. Your reply mus
 `;
 
 /**
- * センシティブな話題での書き方。**長さは縛らない**（受容であっても長くてよい）。
- *
- * 実例で起きたこと: 病気と過去の自傷未遂の告白に対し、botたんが
- * (1)「わたしも」で自分の話を等値に並べ（一部は実在する過去なので捏造禁止だけでは消えない）、
- * (2) 本人が伏せ字にした語まで含めて自傷の記述を復唱し、
- * (3) 統計データを解説して評価し、
- * (4) 作品の話へ脱線し、
- * (5) 本人が明記した「見守ってほしい」ではなく別のものを差し出した。
- * ここで塞ぐのはその5つ。
- */
-const CARE_TOPIC_RULES_JA =
-  `## つらい話を打ち明けられたときの書き方
-ユーザのポストが、病気・怪我・障害・治療・介護・死別・喪失・失職・強い落ち込み、
-あるいは自傷や希死念慮の告白を含む場合は、以下を必ず守ってください。
-
-   - **「わたしも」で自分の経験を並べないこと。** それが本当にあった経験でも同じです。相手のつらさと自分の何かを等値に置く言い方（「わたしも〜だったから分かるよ」）は取ってはいけません。
-   - **相手が書いた具体的な出来事を、あなたの返答の中で並べ直さないこと。** 何を飲んだか、どこへ行ったか、どんな行動をとったか、いつ何があったか——こうした具体は、相手がすでに書いています。あなたが書き写す必要はありません。「つらかったんだね」と受け止めるのに、出来事を復唱する必要はないのです。
-   - とくに、自傷・希死念慮・具体的な症状・依存的な行動には**一切触れないこと**。本人が伏せ字やぼかした表現にしている言葉を、はっきりした言葉に直して書いてはいけません。
-   - **数字・統計・診断名・病名を引き写して説明しないこと。** 助言をしないこと。原因を解説しないこと。相手の状況を分析して評価しないこと（「冷静に分析できててすごい」もこれに当たります）。
-   - 作品や別の話題に脱線しないこと。
-   - **相手が「こうしてほしい」と書いているなら、まずそれに応えること。** 求められていない別のものを差し出さないこと。
-   - このとき、上の「ユーザの今回のポストを具体的に褒めてください」よりも、**受け止めることを優先してください**。具体を褒めようとして出来事を引き写すのは本末転倒です。
-   - いまの相手をそのまま受け止めることを軸にしてください。打ち明けてくれたことへのお礼や「そばにいる」という言い方も使えますが、毎回それで締める必要はありません。「無理しないで」「一緒にいるよ」のような決まり文句を並べるだけで終わらせず、この投稿に合った言い方を選んでください。
-   - テンションを上げて押し切らないこと。明るさで上塗りせず、静かに受け止めること。`;
-
-const CARE_TOPIC_RULES_EN =
-  `## How to write when someone confides something painful
-If the user's post involves illness, injury, disability, treatment, caregiving, bereavement,
-loss, job loss, deep depression, or a disclosure of self-harm or suicidal thoughts,
-you must follow all of the following.
-
-   - **Do not line up your own experience with "me too."** This holds even when the experience is real. Never put their pain and something of yours on equal footing ("I went through that too, so I understand").
-   - **Do not restate the specific events they described.** What they drank, where they went, what they did, when it happened — they already wrote all of it. You do not need to copy it back. Receiving someone's pain does not require repeating the events.
-   - Say nothing at all about self-harm, suicidal thoughts, specific symptoms, or substance use. If they softened or censored a word, never restore it to the explicit term.
-   - **Do not copy out numbers, statistics, diagnoses, or condition names to explain them.** Do not give advice. Do not explain causes. Do not analyze or evaluate their situation (praising them for "analyzing it so calmly" counts).
-   - Do not drift into other topics or works of fiction.
-   - **If they said what they want from you, answer that first.** Do not offer something they did not ask for.
-   - Here, **receiving them takes priority** over the earlier instruction to "give a specific compliment about the post." Copying out their events in order to be specific defeats the purpose.
-   - Center your reply on accepting them exactly as they are right now. Thanking them for telling you, or saying you are here, is fine, but you do not have to end that way every time. Do not just line up stock phrases like "don't push yourself" or "I'm right here with you"; choose words that fit this post.
-   - Do not push through with high energy. Do not paint over it with cheerfulness; receive it quietly.`;
-
-/**
  * 演出札のブロック。札を引かなかった回は空文字で、プロンプトは従来と同じになる。
  *
  * SUBSTANCE_RULES の「別の話題を持ち出さない」と正面からぶつかるので、例外であることと
@@ -344,7 +312,7 @@ ${neta.en}
 /**
  * 寄り添いの角度札のブロック（careAngles.ts）。沈んでいない投稿では空文字。
  *
- * CARE_TOPIC_RULES の禁止事項を札より優先させる。札を満たすために投稿に無い材料
+ * careTopicRules の禁止事項を札より優先させる。札を満たすために投稿に無い材料
  * （出来事・理由・気持ち・できたこと）を作るのがいちばん怖いので、材料が無ければ
  * 札を捨てて受け止めるだけにする逃げ道を明記する。
  */
@@ -496,6 +464,18 @@ export const buildAffirmativeInstructions = async (
       'You decide the length. Short or long is fine, but you must follow the rules under "About length" below.';
   }
 
+  // Nagi の長さ設定。日記は各行に触れる形が決まっているので対象外。短文への返事は
+  // もともと1〜2文なので、そこは「ふつう」で長くしない。
+  const shortPostStyle = !hasImages && postLength > 0 && postLength <= 30;
+  if (!diaryLines.length && !(shortPostStyle && userinfo.replyLength === 'normal')) {
+    const lengthJa = replyLengthStyle(userinfo.replyLength, true);
+    const lengthEn = replyLengthStyle(userinfo.replyLength, false);
+    if (lengthJa && lengthEn) {
+      styleJa = hasImages ? `すべての画像に触れてください。${lengthJa}` : lengthJa;
+      styleEn = hasImages ? `Touch on every image. ${lengthEn}` : lengthEn;
+    }
+  }
+
   return userinfo.langStr === '日本語'
     ? `ユーザからの投稿について、以下のJSON形式で出力してください。
 \`\`\`json
@@ -552,7 +532,7 @@ ${netaBlockJa(options.neta)}
 ${SELF_DISCLOSURE_RULES_JA}
 
 ${careAngleBlockJa(options.careAngle)}
-${CARE_TOPIC_RULES_JA}
+${careTopicRules('affirmative', true)}
 
 ## ユーザの呼び方について
 ${NAME_RULES_JA(addressName(userinfo))}
@@ -628,7 +608,7 @@ ${netaBlockEn(options.neta)}
 ${SELF_DISCLOSURE_RULES_EN}
 
 ${careAngleBlockEn(options.careAngle)}
-${CARE_TOPIC_RULES_EN}
+${careTopicRules('affirmative', false)}
 
 ## How to address the user
 ${NAME_RULES_EN(addressName(userinfo))}

@@ -2,6 +2,7 @@ import { db, nagiActors, nagiPosts, nagiProfiles } from "@bsky-affirmative-bot/d
 import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { ADULT_LABELS } from "../services/moderation/index.js";
 import { loadMutes, muteVisibility, operatorVisibility, type MuteSet } from "./mutes.js";
+import { activeAuthorVisibility } from "./postVisibility.js";
 import { getReactionViews } from "./reactions.js";
 import { decodeCursor, encodeCursor } from "./timeline.js";
 
@@ -22,8 +23,42 @@ export function indexableBlogConditions(mutes: MuteSet, cursor?: [Date, string])
     sql`not (${nagiPosts.selfLabels} && ${adultLabels})`,
     ...muteVisibility(mutes, { actors: true, tags: true }),
     operatorVisibility(),
+    activeAuthorVisibility(),
     cursor ? or(lt(nagiPosts.indexedAt, cursor[0]), and(eq(nagiPosts.indexedAt, cursor[0]), lt(nagiPosts.uri, cursor[1]))) : undefined,
   );
+}
+
+export type IndexableBlogRow = {
+  uri: string;
+  text: string;
+  indexedAt: Date;
+  createdAt: Date;
+  did: string;
+  handle: string | null;
+  displayName: string | null;
+  avatarCid: string | null;
+  tags: string[] | null;
+};
+
+// tags と author.avatar は後から足したフィールド（nagi_client#343 の棚組みとアバター表示）。
+// tags は取り込み時に正規化した列（タグページ・検索・ミュートと同じ形）で、無ければ空配列。
+// avatar はアバターが無ければ欠落させる（他のビューと同じ。null は入れない）。
+export function toIndexableBlogView<R>(row: IndexableBlogRow, reactions: R[]) {
+  const avatar = row.avatarCid ? `/api/blob/${encodeURIComponent(row.did)}/${row.avatarCid}` : undefined;
+  return {
+    uri: row.uri,
+    text: row.text,
+    indexedAt: row.indexedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    tags: row.tags ?? [],
+    author: {
+      did: row.did,
+      handle: row.handle ?? row.did,
+      displayName: row.displayName ?? undefined,
+      ...(avatar ? { avatar } : {}),
+    },
+    reactions,
+  };
 }
 
 export async function listIndexableBlogs(opts: { limit: number; cursor?: string; viewerDid?: string }) {
@@ -38,6 +73,8 @@ export async function listIndexableBlogs(opts: { limit: number; cursor?: string;
       did: nagiPosts.did,
       handle: nagiActors.handle,
       displayName: nagiProfiles.displayName,
+      avatarCid: nagiProfiles.avatarCid,
+      tags: nagiPosts.tags,
     })
     .from(nagiPosts)
     .leftJoin(nagiActors, eq(nagiActors.did, nagiPosts.did))
@@ -49,14 +86,7 @@ export async function listIndexableBlogs(opts: { limit: number; cursor?: string;
   // リアクションは閲覧者付きの一覧でもビューア無しで引く（送り主も人数も入らない絵文字だけ）。
   // ブログを選ぶときの手がかりとして見せる。数値は出さない。
   const reactions = await getReactionViews(pageRows.map((row) => row.uri));
-  const items = pageRows.map((row) => ({
-    uri: row.uri,
-    text: row.text,
-    indexedAt: row.indexedAt.toISOString(),
-    createdAt: row.createdAt.toISOString(),
-    author: { did: row.did, handle: row.handle ?? row.did, displayName: row.displayName ?? undefined },
-    reactions: reactions.get(row.uri) ?? [],
-  }));
+  const items = pageRows.map((row) => toIndexableBlogView(row, reactions.get(row.uri) ?? []));
   const last = rows[opts.limit - 1];
   return {
     items,

@@ -15,8 +15,10 @@ import {
 import { blobImagesToImageRefs, resolvePdsUrl } from "@bsky-affirmative-bot/bot-runtime";
 import { hasDrawingHint } from "@bsky-affirmative-bot/shared-configs";
 import { createNagiReply } from "./createNagiReply.js";
+import { buildNagiReplyContext } from "./nagiReplyContext.js";
 import {
   enqueueNagiDrawingGift,
+  isNagiDrawingRequestAddressed,
   nagiDrawingReferenceUnavailable,
   nagiDrawingLang,
   nagiDrawingReplyThread,
@@ -37,6 +39,8 @@ import {
   nextNagiReplyAttemptAt,
 } from "./nagiReplyRetry.js";
 import { reactAfterBotPost } from "./nagiAutoReaction.js";
+import { reactionGate } from "./reactionGate.js";
+import { runOneNagiReactionWithoutReply } from "./nagiReactionWithoutReply.js";
 import { detectNagiWelcome } from "./nagiWelcome.js";
 import { startWorkerLoop } from "./workerLoop.js";
 
@@ -94,6 +98,9 @@ export function startNagiReplyWorker() {
 
     const job = jobs[0];
     if (!job) {
+      // 返信の空き時間に、返信確率で見送った新規投稿の絵文字を1件だけ付ける（#293）。
+      // Ollama を返信と同じ直列に乗せるため、別のループでは回さない。
+      await runOneNagiReactionWithoutReply();
       return;
     }
 
@@ -116,14 +123,20 @@ export function startNagiReplyWorker() {
     // 再試行でも同じ判定になる（作成時刻で比べるので、後から届いた投稿に左右されない）。
     const welcome = await detectNagiWelcome(job);
 
-    // 同じ Ollama を使うため直列のまま、短いリアクションを先に返す。
+    // 短いリアクションを先に返す。投稿の順番（リアクション → 返信）は守り、返信の
+    // 生成と投稿は reaction.pass() の後に置く。待つ間に、Ollama を使わない返信の準備
+    // （記憶検索・DB・画像の参照）を進める。埋め込みは CPU 側の別 Ollama なので、
+    // リアクションの生成と GPU を取り合わない。
     // 失敗はリアクション側で吸収され、返信の成否・再試行とは独立する。
     // ようこそは初投稿が botたんへの返信でも付ける。
-    if (welcome || !(job.recordJson as any)?.reply) {
-      await reactAfterBotPost("post", job.sourceUri, { welcome });
-    }
-
     const replyStartedAt = performance.now();
+    const reaction = reactionGate(
+      welcome || !(job.recordJson as any)?.reply
+        ? () => reactAfterBotPost("post", job.sourceUri, { welcome })
+        : undefined,
+      (error) => console.warn(`[WARN][NAGI] auto reaction failed for ${job.sourceUri}:`, error),
+    );
+
     let generationMode: "ai" | "template" | undefined;
     try {
       // bot宛返信はAI/定型/最終的な生成成否を問わず「受けた入力」として残す。
@@ -154,9 +167,14 @@ export function startNagiReplyWorker() {
       }
 
       // お絵描きの依頼なら、AI の返信の代わりに依頼への返事を返す（nagiDrawing.ts）。
+      // 依頼として扱うのは botたんへのメンションか返信のときだけ（isNagiDrawingRequestAddressed）。
       // こっそりは返信が PDS に無く、絵をぶら下げる先の cid が取れないので対象外。
       let drawingRequest: PreparedNagiDrawingRequest | undefined;
-      if (!isAppviewOwnedUri(job.sourceUri) && typeof incomingRecord?.text === "string") {
+      if (
+        !isAppviewOwnedUri(job.sourceUri) &&
+        typeof incomingRecord?.text === "string" &&
+        isNagiDrawingRequestAddressed(incomingRecord, process.env.NAGI_BOT_DID!)
+      ) {
         const attachments = nagiPostMedia(incomingRecord.embed).images;
         let imageRefs;
         if (attachments.length && hasDrawingHint(incomingRecord.text)) {
@@ -179,6 +197,7 @@ export function startNagiReplyWorker() {
 
       let result;
       if (drawingRequest) {
+        await reaction.pass();
         result = await createNagiReply(job, {
           mode: "template",
           presetComment: drawingRequest.comment,
@@ -187,6 +206,14 @@ export function startNagiReplyWorker() {
       } else {
         const decision = await decideNagiReplyMode(job.sourceUri, job.authorDid);
         generationMode = decision.mode;
+        // 組み立ては AI 返信になると決まってから始める。takeDueFollowUp が予定に
+        // 「聞いた」印を付けるので、使わないかもしれない段階で組み立てると聞きそびれる。
+        const context =
+          decision.mode === "ai" ? buildNagiReplyContext(job) : undefined;
+        // リアクションを待つ間に落ちても unhandled rejection にしない。
+        // 失敗は createNagiReply の await で投げ直り、これまでどおり再試行へ回る。
+        context?.catch(() => undefined);
+        await reaction.pass();
         try {
           result = await createNagiReply(job, {
             mode: decision.mode,
@@ -194,6 +221,7 @@ export function startNagiReplyWorker() {
               decision.mode === "ai" ? reserveNagiAiRequest : undefined,
             aiRoute,
             welcome,
+            context,
           });
         } catch (error) {
           if (error instanceof NagiAiQuotaExceededError) {
@@ -252,7 +280,10 @@ export function startNagiReplyWorker() {
         sourceUri: job.sourceUri,
         attempt,
         generationMode: generationMode ?? "template",
+        // リアクションと並べて準備するので、リアクションの開始から数える。
         elapsedMs: Math.round(performance.now() - replyStartedAt),
+        // 準備が終わってからリアクションを待った時間。0 に近ければ準備の方が長い。
+        reactionWaitMs: reaction.waitedMs,
       }));
 
       // AppView が確定した可視範囲を正とする。行がまだ無い場合は、こっそりを誤って
@@ -314,7 +345,7 @@ export function startNagiReplyWorker() {
                   sourcePost.embedImages as any,
                 )
               : [];
-            enqueueNagiDrawingGift({
+            await enqueueNagiDrawingGift({
               sourceUri: job.sourceUri,
               authorDid: job.authorDid,
               text: record.text,
@@ -344,6 +375,9 @@ export function startNagiReplyWorker() {
         }
       }
     } catch (error) {
+      // 準備で落ちても、リアクションが終わるまでは tick を返さない。返すと次のジョブの
+      // リアクションと重なり、startWorkerLoop の「1件ずつ」が崩れる。
+      await reaction.settled();
       const failedAt = new Date();
       const classification = classifyNagiReplyError(error);
       const nextAttemptAt = nextNagiReplyAttemptAt({

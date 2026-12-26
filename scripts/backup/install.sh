@@ -20,7 +20,18 @@ fi
 # shellcheck source=/dev/null
 source /etc/raspi-backup/env
 export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE
-restic cat config >/dev/null 2>&1 || restic init
+# 正本が無ければ作る。副がすでにあれば、チャンク分割の設定を副に揃える
+# （restic copy で副にあるデータとの重複排除を効かせるため）。
+if ! restic cat config >/dev/null 2>&1; then
+  if [ -n "${RESTIC_SECONDARY_REPOSITORY:-}" ] &&
+    restic -r "$RESTIC_SECONDARY_REPOSITORY" cat config >/dev/null 2>&1; then
+    restic init --from-repo "$RESTIC_SECONDARY_REPOSITORY" \
+      --from-password-file "$RESTIC_PASSWORD_FILE" --copy-chunker-params
+  else
+    restic init
+  fi
+fi
+install -d -m 700 /var/lib/raspi-backup
 
 systemctl daemon-reload
 systemctl enable --now raspi-backup.timer

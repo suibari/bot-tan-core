@@ -32,8 +32,15 @@ export const NAGI = {
   deleteDraft: "com.suibari.nagi.deleteDraft",
   getThread: "com.suibari.nagi.getThread",
   getProfile: "com.suibari.nagi.getProfile",
+  /**
+   * DID の一覧から Nagi の利用者だけを返す（フォロー取り込みの候補照合）。
+   * 判定の正本は nagi.registrations。上限は app.bsky.actor.getProfiles の25件ではなく100件。
+   */
+  getProfiles: "com.suibari.nagi.getProfiles",
   /** com.suibari.nagi.profile の website を安全なリンクカードとして返す公開ビュー。 */
   getProfileWebsite: "com.suibari.nagi.getProfileWebsite",
+  /** プロフィールに出す「使っているアプリ」のウィジェットの中身。閲覧者に依らない公開ビュー。 */
+  getProfileApps: "com.suibari.nagi.getProfileApps",
   searchActors: "com.suibari.nagi.searchActors",
   /** 投稿欄の #タグ 入力候補。認証不要の公開クエリ。 */
   searchTags: "com.suibari.nagi.searchTags",
@@ -70,15 +77,45 @@ export const NAGI = {
   getEmoji: "com.suibari.nagi.getEmoji",
   /** 渡した絵文字のうち運営が全体非表示にしたもの（作者単位を含む、API-21）。認証不要。 */
   getOperatorHiddenEmojis: "com.suibari.nagi.getOperatorHiddenEmojis",
+  /** 渡した絵文字の解説（botたんのひとこと、日英）。判定が allow の絵文字だけ。認証不要。 */
+  getEmojiExplanations: "com.suibari.nagi.getEmojiExplanations",
+  /** えもじずかん。最近登録された絵文字と、よく使われている絵文字（無作為の順）。回数・順位は返さない。認証不要。 */
+  getEmojiGuide: "com.suibari.nagi.getEmojiGuide",
+  /**
+   * えもじずかんのコメント（#386）。絵文字の URI で引き、古い順に返す。解説が作り直された時点に
+   * 「解説が更新されました」の区切りを挟む。今公開している解説が無い絵文字では何も返さない。件数は返さない。
+   * 認証は任意（認証するとミュートした人のコメントを除く）。
+   */
+  getEmojiComments: "com.suibari.nagi.getEmojiComments",
+  /** 区切りから開く前の解説（#386）。運営が取り下げた版は本文を返さない。認証不要。 */
+  getEmojiExplanationHistory: "com.suibari.nagi.getEmojiExplanationHistory",
+  /**
+   * えもじずかんの「くわしく」1枚分（#381）。絵文字・作者・解説・似た絵文字（5個まで）を1回で返す。
+   * 距離・順位・回数は返さない。似た絵文字に作者は付けない。認証不要。
+   */
+  getEmojiCard: "com.suibari.nagi.getEmojiCard",
+  /** 絵文字の解説を報告する。解説は消さず、運営の確認の一覧に載せる。1人1絵文字1件。要認証。 */
+  reportEmojiExplanation: "com.suibari.nagi.reportEmojiExplanation",
+  /**
+   * 文章（書きかけ）か投稿・ブログの URI から、意味の合うカスタム絵文字の候補を返す（#380）。
+   * 本文を受け取るので GET の URL に載せず procedure にし、要認証・no-store・DID ごとの枠を付ける。
+   */
+  suggestEmojis: "com.suibari.nagi.suggestEmojis",
   getDiaries: "com.suibari.nagi.getDiaries",
   /** 感情グラフの点（自分の投稿の気分）を本人が直す。valence を省くと LLM の値に戻す。 */
   setPostMood: "com.suibari.nagi.setPostMood",
+  /** Bluesky の過去投稿から感情グラフの初期表示を作る（オプトイン、nagi_client#365）。 */
+  startBlueskyMoodImport: "com.suibari.nagi.startBlueskyMoodImport",
+  getBlueskyMoodImport: "com.suibari.nagi.getBlueskyMoodImport",
+  cancelBlueskyMoodImport: "com.suibari.nagi.cancelBlueskyMoodImport",
+  deleteBlueskyMoodImport: "com.suibari.nagi.deleteBlueskyMoodImport",
   /** 本人だけが読める現在のbotたんラジオ。 */
   getRadioTrack: "com.suibari.nagi.getRadioTrack",
   getRadioHistory: "com.suibari.nagi.getRadioHistory",
   markRadioSeen: "com.suibari.nagi.markRadioSeen",
   /** アドベントカレンダー（12/1〜25）。公開済みのカードだけを返す。未認証でも読める。 */
   getAdventCalendar: "com.suibari.nagi.getAdventCalendar",
+  getAdventPresent: "com.suibari.nagi.getAdventPresent",
   /** 自分年表。日記と同じく本人だけが読む（他人には件数も日付も返さない）。 */
   getChronicle: "com.suibari.nagi.getChronicle",
   getPositiveNews: "com.suibari.nagi.getPositiveNews",
@@ -88,6 +125,7 @@ export const NAGI = {
    * 検索の埋め込み依存にも縛られない読み出し口。
    */
   getNewsItem: "com.suibari.nagi.getNewsItem",
+  getNewsByDay: "com.suibari.nagi.getNewsByDay",
   /**
    * 索引してよいニュースの列挙。クライアントのビルドが prerender の entries() と
    * sitemap.xml を作るために使う。botたん所有・成人向けラベル除外・期間無制限。
@@ -148,6 +186,8 @@ export const NAGI = {
   getCardBoard: "com.suibari.nagi.getCardBoard",
   donateCards: "com.suibari.nagi.donateCards",
   takeBoardCard: "com.suibari.nagi.takeBoardCard",
+  /** ほしい宣言の付け外し。未所持のカードにだけ付き、手に入れたら消える。 */
+  putCardWant: "com.suibari.nagi.putCardWant",
   /**
    * 絵文字の生成（docs/emoji-generation.md）。GPU 機の imggen で候補を描き、AppView の DB に
    * 下書きとして1日置く。登録は本人がいつものカスタム絵文字の登録で行う。要認証。
@@ -161,6 +201,11 @@ export const NAGI = {
    */
   zenkatsu: "com.suibari.nagi.zenkatsu",
   /**
+   * えもじずかんのコメント（docs/emoji-explanation-records.md 7節）。**書いた人の repo** に置く。
+   * subject は絵文字の URI で、解説の版には結び付けない。文字数は countEmojiCommentGraphemes で数える。
+   */
+  emojiExplanationComment: "com.suibari.nagi.emojiExplanationComment",
+  /**
    * botたんラジオの1回を公開する宣言。**ユーザー自身の repo** に置く（rkey = slotKey）。
    * 曲とDJコメントは持たず、AppView が本人の radio_tracks から引く。他人の回は引けないので
    * 偽装できない。ポストはこれを引用し、レコードを消せば引用カードも出なくなる。
@@ -173,6 +218,21 @@ export const NAGI = {
    * リアクションの subject が実在の PDS レコードを要るから。本人の repo なら通知の宛先も本人。
    */
   cardGet: "com.suibari.nagi.cardGet",
+  /**
+   * お知らせの印。本文は持たない（getAnnouncements で返す）。botたんの repo に置くのは、
+   * リアクションの subject が実在の PDS レコードを要るから。
+   */
+  announcement: "com.suibari.nagi.announcement",
+  /**
+   * botたんの絵文字の解説（日英）。botたんの repo に絵文字ごとに1つ置く写し（段階1、bot-tan-core #384）。
+   * 正本は AppView の nagi.emojis で、書くのは indexer の調整ワーカーだけ。rkey は emojiExplanationRkey。
+   * 段階1では取り込まない（NAGI_INGEST_COLLECTIONS に入れない）。
+   */
+  emojiExplanation: "com.suibari.nagi.emojiExplanation",
+  /** 運営からのお知らせ。 */
+  getAnnouncements: "com.suibari.nagi.getAnnouncements",
+  /** お知らせに付いたリアクション。 */
+  getAnnouncementReactions: "com.suibari.nagi.getAnnouncementReactions",
   /** 全肯定カードのニュース（R以上のドローと、ゼンカツのハイライト）。 */
   getCardNews: "com.suibari.nagi.getCardNews",
   /** マイデッキ。自分が成立させたコンボと、受け取ったトロフィー。要認証。 */
@@ -294,6 +354,7 @@ export const NAGI_COLLECTIONS = [
   NAGI.bluemoji,
   NAGI.radio,
   NAGI.omikuji,
+  NAGI.emojiExplanationComment,
   BLUEMOJI_ITEM,
 ] as const;
 export const STANDARD_SITE_DOCUMENT = "site.standard.document";
@@ -331,6 +392,9 @@ export const NAGI_INGEST_COLLECTIONS = [
   NAGI.cardGet,
   NAGI.radio,
   NAGI.omikuji,
+  NAGI.emojiExplanationComment,
+  // botたんの絵文字の解説（#385）。取り込むのは botたんのリポジトリのものだけ（applyMutation）。
+  NAGI.emojiExplanation,
 ] as const;
 /**
  * 利用登録で記録する、利用規約・プライバシーポリシーの版。nagi_client の
@@ -494,6 +558,10 @@ export const NAGI_PRIVATE = {
   tagFavorites: "com.suibari.nagi.private.tagFavorites",
   feedTabs: "com.suibari.nagi.private.feedTabs",
   reaction: "com.suibari.nagi.private.reaction",
+  /** botたんの自動機能の ON/OFF（#405・#406）。1スイッチ1レコード、rkey はスイッチの名前（#421）。 */
+  featureSwitch: "com.suibari.nagi.private.featureSwitch",
+  /** アクティビティ解析を止めていた期間（#407）。1期間1レコード（#421）。 */
+  activityAnalysisPause: "com.suibari.nagi.private.activityAnalysisPause",
 } as const;
 export type NagiPrivateCollection = (typeof NAGI_PRIVATE)[keyof typeof NAGI_PRIVATE];
 export const NAGI_PRIVATE_COLLECTIONS = Object.values(NAGI_PRIVATE) as NagiPrivateCollection[];

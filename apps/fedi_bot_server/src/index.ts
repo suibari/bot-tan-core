@@ -21,6 +21,8 @@ import {
   MemoryService,
   releaseFediScheduledReply,
   releaseFediTimedSlot,
+  reportHealthFailure,
+  reportHeartbeat,
   setFediReplyFrequency,
   upsertFediFollower,
 } from "@bsky-affirmative-bot/database";
@@ -43,7 +45,12 @@ import {
   type TimedColumn,
 } from "./imageFeatures.js";
 import { handleNote, REPLY_INTERVAL_MS } from "./noteHandler.js";
-import { publishFediScheduledPost, type ScheduledPostWire } from "./scheduledPost.js";
+import {
+  FEDI_SCHEDULED_BODY_LIMIT,
+  publishFediScheduledPost,
+  scheduledPostDeps,
+  type ScheduledPostWire,
+} from "./scheduledPost.js";
 import { FediAutoReaction, FediEmojiPool } from "./autoReaction.js";
 import { ReactionEmojiDescriber } from "./reactionEmoji.js";
 import { handleScheduledReaction } from "./scheduledReaction.js";
@@ -66,6 +73,9 @@ async function fetchEmojiImage(url: string) {
   if (buffer.length > MAX_EMOJI_IMAGE_BYTES) return undefined;
   return { buffer, mimeType };
 }
+
+/** fedi-bot のハートビート間隔。鮮度判定（DEFAULT_FRESH_MS = 90秒）はこの3倍を見る */
+const HEARTBEAT_INTERVAL_MS = 30_000;
 
 /** 定型文リプライは2分以上待たされたら捨てる（遅れて届くと不自然） */
 const MAX_REPLY_WAIT_MS = 2 * 60 * 1000;
@@ -97,7 +107,7 @@ async function main() {
   console.log(`[INFO][FEDI] loaded ${followers.count} followers`);
 
   // 返信は home。パブリックを返信で埋めない（misskey.io 規約、docs/fedi-bot.md）
-  // ダイレクトへの返事だけは、本人に届くダイレクトで返す（replyVisibilityFor）
+  // フォロワー限定にも home。ダイレクトへの返事だけは、本人に届くダイレクトで返す（replyVisibilityFor）
   const createReply = (target: MisskeyNote, text: string) =>
     api.createNote({ text, replyId: target.id, ...replyVisibilityFor(target) });
 
@@ -263,8 +273,24 @@ async function main() {
     onReconnect: () => {
       void backfill().catch((error) => console.error("[ERROR][FEDI][STREAM] backfill failed:", error));
     },
+    // 接続先 Misskey サーバーとの接続（上流）。fedi-bot 自身の死活とは別の部品にする
+    onHealth: (event) => {
+      const report = event.ok
+        ? reportHeartbeat("misskey-stream", event.detail)
+        : reportHealthFailure("misskey-stream", event.error);
+      report.catch((error) => console.error("[ERROR][FEDI] Failed to report stream health:", error));
+    },
   });
   stream.start();
+
+  // このプロセス自体の死活（自前）。bot-tan.com のステータスボードの fedibot タイルが読む。
+  // 書き込みは reportHeartbeat 側で60秒に1回へ間引かれる（bsky-bot / nagi-bot と同じ）
+  startWorkerLoop({
+    name: "FEDI_HEARTBEAT",
+    intervalMs: HEARTBEAT_INTERVAL_MS,
+    tick: () => reportHeartbeat("fedi-bot"),
+    immediate: true,
+  }).unref();
 
   if (autoReactionEnabled) {
     startWorkerLoop({
@@ -284,16 +310,13 @@ async function main() {
 
   // biorhythm_server からの定期ポスト。サービス間の口なので loopback だけで待つ
   const app = express();
-  app.post("/posts/scheduled", express.json({ limit: "256kb" }), async (req: { body?: unknown }, res: JsonResponse) => {
+  // 本文と、おはよう・気まぐれの1枚絵（base64）を受ける。夜の動画は URI と CID だけ受けて、こちらで取ってくる
+  app.post("/posts/scheduled", express.json({ limit: FEDI_SCHEDULED_BODY_LIMIT }), async (req: { body?: unknown }, res: JsonResponse) => {
     try {
-      const outcome = await publishFediScheduledPost((req.body ?? {}) as ScheduledPostWire, {
-        createPublicNote: async (text) =>
-          (
-            await queue.enqueueAndWait("scheduled post", () =>
-              api.createNote({ text, visibility: "public" }),
-            )
-          )?.createdNote.id,
-      });
+      const outcome = await publishFediScheduledPost(
+        (req.body ?? {}) as ScheduledPostWire,
+        scheduledPostDeps({ api, queue, botDid: process.env.NAGI_BOT_DID || process.env.BSKY_DID }),
+      );
       res.status(outcome.status).json(outcome.body);
     } catch (error) {
       console.error("[ERROR][FEDI][SCHEDULED] failed:", error);

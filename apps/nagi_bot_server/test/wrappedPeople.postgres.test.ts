@@ -14,7 +14,9 @@ process.env.NAGI_BOT_DID = "did:plc:bot";
 const database = await import("@bsky-affirmative-bot/database");
 const { client } = database;
 const { getTableConfig } = await import("drizzle-orm/pg-core");
-const { loadWrappedMaterial, buildWrappedStats } = await import("../src/NagiWrappedFeature.js");
+const { loadWrappedMaterial, buildWrappedStats, buildStoredReviewInput } = await import(
+  "../src/NagiWrappedFeature.js"
+);
 
 const skip = testUrl ? false : "NAGI_WRAPPED_TEST_DATABASE_URL が未設定";
 const quote = (id: string) => '"' + id.replaceAll('"', '""') + '"';
@@ -24,6 +26,7 @@ const tables = [
   database.nagiReactions,
   database.nagiDiaryDayPreferences,
   database.nagiProfiles,
+  database.nagiActivityAnalysisPauses,
 ];
 
 before(async () => {
@@ -42,7 +45,8 @@ before(async () => {
 });
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.posts, nagi.post_moods, nagi.reactions, nagi.diary_day_preferences, nagi.profiles`;
+  await client`truncate nagi.posts, nagi.post_moods, nagi.reactions, nagi.diary_day_preferences, nagi.profiles,
+    nagi.activity_analysis_pauses`;
 });
 after(() => client.end());
 
@@ -101,4 +105,50 @@ test("リアクション・返信・引用を数え、こっそりと期間外�
     { did: "did:plc:bot", count: 1 },
     { did: "did:plc:carol", count: 1 },
   ]);
+});
+
+test("流行語大賞の材料の投稿を総評の材料と一緒に固定し、総評の言葉は頻度のまま（SEASON-25）", () => {
+  const at = (day: number) => new Date(`2026-06-${String(day).padStart(2, "0")}T20:00:00+09:00`);
+  const material = {
+    displayName: "テスト",
+    japanese: true,
+    timeZone: "Asia/Tokyo",
+    posts: [
+      ...[1, 2, 3, 4, 5].map((d) => ({ uri: `p${d}`, text: "散歩たのしかった", createdAt: at(d), valence: 3 })),
+      ...[6, 7, 8, 9, 10, 11].map((d) => ({ uri: `q${d}`, text: "残業つらい会議", createdAt: at(d), valence: -3 })),
+    ],
+    reactions: [],
+    interactions: [],
+  };
+  const stats = buildWrappedStats(material, 2026, "did:plc:me");
+  const input = buildStoredReviewInput(material, stats, 2026);
+  // 気分がプラスの投稿だけを材料にする。
+  // 代表ポストへリンクするため、材料の投稿は uri を持つ（LLM には読ませない）。
+  assert.deepEqual(input.buzzword, {
+    japanese: true,
+    posts: [1, 2, 3, 4, 5].map((d) => ({ text: "散歩たのしかった", month: 6, uri: `p${d}` })),
+  });
+  // 総評の材料の「よく使った言葉」は従来どおり頻度の上位（会議も入る）。
+  assert.equal(input.words.includes("会議"), true);
+});
+
+// アクティビティ解析（#407）。止めていた期間の投稿・リアクションは、再開した後もふりかえりに数えない。
+test("止めていた期間の投稿・リアクション・関わりは、ふりかえりの材料にしない", { skip }, async () => {
+  const me = "did:plc:me";
+  const bob = await post("did:plc:bob");
+  await post(me, { at: "2026-08-01T00:00:00Z" });
+  await database.setActivityAnalysisEnabled(me, false, new Date("2026-09-01T00:00:00Z"));
+  await post(me, { at: "2026-09-10T00:00:00Z" });
+  await post(me, { root: bob, parent: bob, at: "2026-09-11T00:00:00Z" });
+  await react(me, bob, "2026-09-12T00:00:00Z");
+  await database.setActivityAnalysisEnabled(me, true, new Date("2026-10-01T00:00:00Z"));
+  await post(me, { at: "2026-10-10T00:00:00Z" });
+
+  const material = await loadWrappedMaterial(me, 2026);
+  assert.deepEqual(
+    material.posts.map((p) => p.createdAt.toISOString().slice(0, 10)),
+    ["2026-08-01", "2026-10-10"],
+  );
+  assert.equal(material.reactions.length, 0);
+  assert.equal(material.interactions.length, 0);
 });

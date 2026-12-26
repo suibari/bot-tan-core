@@ -1,5 +1,6 @@
-import { db, nagiOperatorActions } from "@bsky-affirmative-bot/database";
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { db, nagiOperatorActions, nagiReactions } from "@bsky-affirmative-bot/database";
+import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
 
 /**
@@ -9,9 +10,11 @@ import { ApiError } from "../middleware/errors.js";
  * - 運営の全体措置（API-19・API-20）: Discord の通報通知から運営が取る。BAN は持たない。
  * 作者単位の措置（emoji_author）は、その作者の絵文字すべての全体非表示として扱う。
  * 導入前の記録は action が "exclude" のまま残っていることがあるので、action は見ない。
+ * えもじずかんのコメント（emoji_comment）は hide だけ。ほかの全体措置と同じく
+ * operator_actions に target_type = 'emoji_comment' で記録する（#386）。
  */
 
-export type OperatorTargetType = "post" | "reaction" | "emoji" | "emoji_author";
+export type OperatorTargetType = "post" | "reaction" | "emoji" | "emoji_author" | "emoji_comment";
 export type OperatorAction = "blur" | "hide" | "exclude";
 
 /** 運営の全体ぼかしを PostView に載せるときのラベル。クライアントは理由を「運営の判断」として出す。 */
@@ -20,6 +23,14 @@ export const OPERATOR_BLUR_LABEL = "operator";
 /** リアクションの措置の鍵。その人がその投稿に付けたリアクション（付け直しを含む）。 */
 export const reactionKey = (reactorDid: string, subjectUri: string) =>
   `${reactorDid} ${subjectUri}`;
+
+/** 通報の照合・送り手一覧には、運営が本人以外から隠した反応を出さない。 */
+export const reportableReaction = sql`not exists (
+  select 1 from nagi.operator_actions as operator_action
+  where operator_action.target_type = 'reaction'
+    and operator_action.action = 'hide'
+    and operator_action.target_key = ${nagiReactions.did} || ' ' || ${nagiReactions.subjectUri}
+)`;
 
 /** 指定した鍵のうち、運営の措置があるものと、その措置。 */
 export async function operatorActionsFor(
@@ -73,6 +84,7 @@ const ALLOWED: Record<OperatorTargetType, OperatorAction[]> = {
   emoji: ["hide"],
   // "exclude" は作者単位の措置を全体非表示にする前の Discord ボタンが送る。"hide" として記録する。
   emoji_author: ["hide", "exclude"],
+  emoji_comment: ["hide"],
 };
 
 export type OperatorActionInput = {
@@ -85,18 +97,22 @@ export type OperatorActionInput = {
 export function parseOperatorActionInput(body: unknown): OperatorActionInput {
   const value = (body ?? {}) as Record<string, unknown>;
   const { targetType, targetKey, action, actor } = value;
-  if (typeof targetType !== "string" || !(targetType in ALLOWED))
+  if (typeof targetType !== "string" || !Object.hasOwn(ALLOWED, targetType))
     throw new ApiError(400, "invalid_request", "targetType is invalid");
   const type = targetType as OperatorTargetType;
   if (typeof action !== "string" || !ALLOWED[type].includes(action as OperatorAction))
     throw new ApiError(400, "invalid_request", "action is invalid for the target");
   if (typeof targetKey !== "string" || !targetKey || targetKey.length > 4096)
     throw new ApiError(400, "invalid_request", "targetKey is required");
+  if (type === "emoji_comment" && !EMOJI_COMMENT_URI.test(targetKey))
+    throw new ApiError(400, "invalid_request", "targetKey must be an emoji comment URI");
   if (typeof actor !== "string" || !actor)
     throw new ApiError(400, "invalid_request", "actor is required");
   const normalized = type === "emoji_author" ? "hide" : (action as OperatorAction);
   return { targetType: type, targetKey, action: normalized, actor };
 }
+
+const EMOJI_COMMENT_URI = new RegExp(`^at://did:[^/]+/${NAGI.emojiExplanationComment}/[^/]+$`);
 
 /** 措置を記録する。同じ対象への措置は新しいもので置き換える（ぼかし→非表示など）。 */
 export async function recordOperatorAction(input: OperatorActionInput) {

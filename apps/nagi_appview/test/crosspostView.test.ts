@@ -8,13 +8,19 @@ const ref = (rkey: string, owner = did) => ({
   cid: `bafy${rkey}`,
 });
 
-test("自分のクロスポストの参照は作者本人にだけ返す", () => {
+test("クロスポストしたことは全員に、参照は作者本人にだけ返す", () => {
   const record = { crosspost: { root: ref("a"), tail: ref("b") } };
   assert.deepEqual(crosspostView(did, record, did), {
+    crossposted: true,
     crosspost: { root: ref("a"), tail: ref("b"), threadRoot: ref("a") },
   });
-  assert.deepEqual(crosspostView(did, record, "did:plc:other"), {});
-  assert.deepEqual(crosspostView(did, record, undefined), {});
+  assert.deepEqual(crosspostView(did, record, "did:plc:other"), { crossposted: true });
+  assert.deepEqual(crosspostView(did, record, undefined), { crossposted: true });
+});
+
+test("参照を持たない投稿はクロスポストしたと返さない", () => {
+  assert.deepEqual(crosspostView(did, {}, "did:plc:other"), {});
+  assert.deepEqual(crosspostView(did, undefined, did), {});
 });
 
 test("Bluesky 上のスレッドの先頭が記録されていればそれを使う", () => {
@@ -29,6 +35,8 @@ test("他人の repo や Bluesky 投稿以外を指す参照は無視する", ()
     { root: ref("a") },
     { root: { uri: ref("a").uri }, tail: ref("a") },
     "broken",
-  ])
+  ]) {
     assert.deepEqual(crosspostView(did, { crosspost }, did), {});
+    assert.deepEqual(crosspostView(did, { crosspost }, "did:plc:other"), {});
+  }
 });

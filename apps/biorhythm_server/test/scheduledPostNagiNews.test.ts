@@ -47,4 +47,7 @@ test("おやすみ：夜の動画の紹介元を、短い表示名と説明文�
   }), { displayName: "ねこまる🐾ゆるふわ", caption: "ねこまるさんの投稿を紹介したよ。" });
   assert.equal(nightVideoPickedPost({ source_display_name: null, caption: "説明" }), undefined);
   assert.equal(nightVideoPickedPost(null), undefined);
+  // つらい話の投稿は、名前を出して全員に紹介しない（#366）。説明文・テロップのどちらで分かっても外す。
+  for (const video of [{ caption: "あおいさんの『母が亡くなって一年』という投稿を紹介したよ。" }, { caption: "説明", hook: "しんどい夜の話" }])
+    assert.equal(nightVideoPickedPost({ source_display_name: "あおい", ...video }), undefined);
 });

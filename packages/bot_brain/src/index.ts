@@ -7,5 +7,6 @@ export * from './api/searxng/index.js';
 export * from './api/spotify/index.js';
 export * from './api/weather/index.js';
 export * from './api/youtube/index.js';
-export * from './api/lastfm/index.js';
+export * from './api/catalog/index.js';
+export { moodSongApiCallCounts, resetMoodSongApiCallCounts } from './api/moodSongRequest.js';
 export * from './api/animethemes/index.js';

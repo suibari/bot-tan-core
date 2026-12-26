@@ -8,7 +8,16 @@ export interface MisskeyStreamHandlers {
   onReaction?: (notification: MisskeyReactionNotification) => void;
   /** 2回目以降の接続が開いたとき。切れていた間の取りこぼしを埋める */
   onReconnect: () => void;
+  /**
+   * 接続の死活（ステータスボードの misskey-stream）。open と pong で ok、error と close で失敗。
+   * こちらから閉じた close（停止時）は失敗にしない。書き込みの間引きは呼び出し側（reportHeartbeat）。
+   */
+  onHealth?: (event: MisskeyStreamHealthEvent) => void;
 }
+
+export type MisskeyStreamHealthEvent =
+  | { ok: true; detail: { event: "open" | "pong" } }
+  | { ok: false; error: Error };
 
 const MAIN_CHANNEL_ID = "main";
 const HOME_CHANNEL_ID = "home";
@@ -62,6 +71,7 @@ export class MisskeyStream {
         socket.send(JSON.stringify({ type: "connect", body: { channel, id } }));
       }
       console.log("[INFO][FEDI][STREAM] connected");
+      this.reportHealth({ ok: true, detail: { event: "open" } });
       if (this.connectedOnce) this.handlers.onReconnect();
       this.connectedOnce = true;
 
@@ -78,17 +88,35 @@ export class MisskeyStream {
     });
     socket.on("pong", () => {
       this.alive = true;
+      this.reportHealth({ ok: true, detail: { event: "pong" } });
     });
     socket.on("message", (data) => this.dispatch(data.toString()));
-    socket.on("error", (error) => console.error("[ERROR][FEDI][STREAM]", error.message));
-    socket.on("close", () => {
+    socket.on("error", (error) => {
+      console.error("[ERROR][FEDI][STREAM]", error.message);
+      if (this.closed) return;
+      this.reportHealth({ ok: false, error });
+    });
+    socket.on("close", (code: number) => {
       clearInterval(this.pingTimer);
       if (this.closed) return;
+      this.reportHealth({ ok: false, error: new Error(`Misskey stream closed (code ${code})`) });
       const wait = this.backoffMs;
       this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
       console.warn(`[WARN][FEDI][STREAM] closed; reconnecting in ${wait}ms`);
       setTimeout(() => this.connect(), wait).unref();
     });
+  }
+
+  /** 監視の失敗でストリームを止めない */
+  private reportHealth(event: MisskeyStreamHealthEvent) {
+    try {
+      // lastError は公開の /health に出る。接続 URL の ?i= にトークンが入るので、念のため伏せる。
+      this.handlers.onHealth?.(
+        event.ok ? event : { ok: false, error: new Error(redactToken(event.error.message, this.token)) },
+      );
+    } catch (error) {
+      console.error("[ERROR][FEDI][STREAM] health report failed:", error);
+    }
   }
 
   private dispatch(raw: string) {
@@ -110,6 +138,11 @@ export class MisskeyStream {
       }
     }
   }
+}
+
+/** 文字列からアクセストークンを伏せる。トークンが空なら何もしない */
+export function redactToken(message: string, token: string): string {
+  return token ? message.split(token).join("[redacted]") : message;
 }
 
 /** 直近のノートIDを覚えて、ストリームの重複と再接続時の取り直しを1回にまとめる */

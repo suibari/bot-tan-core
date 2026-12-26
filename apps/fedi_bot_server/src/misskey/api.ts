@@ -66,6 +66,8 @@ export interface UploadFileInput {
   mimeType: string;
   /** 代替テキスト（Misskey の上限は512字） */
   comment?: string;
+  /** 送り終わるまでの上限。既定は60秒（動画は長めに取る）。 */
+  timeoutMs?: number;
 }
 
 /** Misskey のファイルのコメント（代替テキスト）の上限 */
@@ -140,7 +142,7 @@ export class MisskeyApi {
     const response = await this.fetchImpl(new URL("/api/drive/files/create", this.options.origin), {
       method: "POST",
       body: form,
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(input.timeoutMs ?? 60_000),
     });
     if (response.status === 429) {
       throw new MisskeyRateLimitError("drive/files/create", parseRetryAfterMs(response.headers.get("retry-after")));

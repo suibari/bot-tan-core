@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { db, nagiAdventCards, nagiAdventJobs } from "@bsky-affirmative-bot/database";
 import {
   adventDueDays,
@@ -8,6 +8,12 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { runNagiAdvent } from "./NagiAdventFeature.js";
 import { notifyAdventCard } from "./appviewInternal.js";
+import {
+  ADVENT_ORNAMENTS_SYNC_INTERVAL_MS,
+  isAdventOrnamentsSyncWindow,
+  syncAdventOrnaments,
+} from "./nagiAdventOrnaments.js";
+import { isAdventPresentWriteTime, writeAdventPresents } from "./nagiAdventPresents.js";
 import { startWorkerLoop } from "./workerLoop.js";
 
 const LEASE_DURATION_MS = 600_000;
@@ -21,6 +27,7 @@ const MAX_BACKOFF_MS = 30 * 60_000;
 const SEASON_TAIL_MS = 7 * 24 * 60 * 60_000;
 
 let running = false;
+let lastOrnamentsSync = 0;
 
 /**
  * アドベントカレンダーの選出ワーカー。
@@ -37,6 +44,8 @@ export function startNagiAdventWorker() {
     const now = new Date();
     const year = adventYear(now);
     if (now.getTime() > adventPublishAt(year, ADVENT_DAYS).getTime() + SEASON_TAIL_MS) return;
+    await syncOrnaments(year, now);
+    await writePresents(year, now);
     const due = adventDueDays(year, now);
     if (!due.length) return;
 
@@ -113,13 +122,47 @@ async function notifyPublished(year: number, now: Date) {
         eq(nagiAdventCards.year, year),
         lte(nagiAdventCards.publishAt, now),
         isNull(nagiAdventCards.notifiedAt),
+        // 全データ削除で抜け殻にした行は知らせる相手がいない。
+        isNotNull(nagiAdventCards.did),
       ),
     );
   for (const card of cards) {
-    if (!(await notifyAdventCard(card.did, year, card.day))) continue;
+    if (!card.did || !(await notifyAdventCard(card.did, year, card.day))) continue;
     await db
       .update(nagiAdventCards)
       .set({ notifiedAt: new Date() })
       .where(and(eq(nagiAdventCards.year, year), eq(nagiAdventCards.day, card.day)));
+  }
+}
+
+/** みんなの飾りの対象者を、25日の前後だけ5分ごとに足す（nagi_client SEASON-18）。 */
+async function syncOrnaments(year: number, now: Date) {
+  if (!isAdventOrnamentsSyncWindow(year, now)) return;
+  if (now.getTime() - lastOrnamentsSync < ADVENT_ORNAMENTS_SYNC_INTERVAL_MS) return;
+  lastOrnamentsSync = now.getTime();
+  try {
+    const added = await syncAdventOrnaments(year, now);
+    if (added) console.log(`[INFO][NAGI_ADVENT] ornaments +${added} (${year})`);
+  } catch (error) {
+    // 飾りの失敗でカードの選出・通知を止めない。次の回にもう一度足す。
+    console.error(`[ERROR][NAGI_ADVENT] ornaments ${year}:`, error);
+  }
+}
+
+/**
+ * プレゼントカードの文面を、取り込んだ対象者に数人ずつ書く（nagi_client SEASON-24）。
+ * 取り込みの時間帯が過ぎても、書き残しがあれば季節の終わりまで拾う。
+ */
+async function writePresents(year: number, now: Date) {
+  if (!isAdventPresentWriteTime(year, now)) return;
+  try {
+    const { personal, fixed, failed } = await writeAdventPresents(year, { now });
+    if (personal || fixed || failed)
+      console.log(
+        `[INFO][NAGI_ADVENT] presents personal=${personal} fixed=${fixed} retry=${failed} (${year})`,
+      );
+  } catch (error) {
+    // 文面の失敗でカードの選出・通知を止めない。文面が無くてもカードは定型文で出る。
+    console.error(`[ERROR][NAGI_ADVENT] presents ${year}:`, error);
   }
 }

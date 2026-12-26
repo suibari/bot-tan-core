@@ -4,6 +4,7 @@ import {
   reportHealthFailure,
   reportHeartbeat,
 } from "@bsky-affirmative-bot/clients";
+import { isActivityAnalysisPaused } from "@bsky-affirmative-bot/database";
 import { NAGI, STANDARD_SITE_DOCUMENT, TRILINES } from "@bsky-affirmative-bot/nagi-lexicon";
 import { initAgent } from "./agent.js";
 import {
@@ -43,6 +44,7 @@ import { scheduleUserNewsReviews } from "./userNewsReviewWorker.js";
 import { logAiRouteTable } from "@bsky-affirmative-bot/shared-configs";
 import { startGuestAffirmationWorker } from "./GuestAffirmationWorker.js";
 import { startNagiRadioWorker } from "./NagiRadioWorker.js";
+import { WrappedPreviewClosedError, requestWrappedPreview } from "./wrappedPreviewCache.js";
 
 /**
  * 開発環境かどうか。DEV 系のフラグを増やさないための単一の判定。
@@ -176,6 +178,25 @@ async function start() {
     void processOmikujiComment({ did, year }).catch(console.error);
     res.status(202).json({ ok: true });
   });
+  // 運営者のふりかえりの公開前プレビュー（docs/seasonal-preview.md）。運営者の判定は AppView が済ませてから呼ぶ。
+  // 生成は待たずに状態を返す。結果はこのプロセスのメモリにだけ置き、何も書かない（wrappedPreviewCache.ts）。
+  app.post("/wrapped/preview", async (req, res) => {
+    const did = req.body?.did;
+    const year = req.body?.year;
+    if (typeof did !== "string" || !did.startsWith("did:") || !Number.isInteger(year)) {
+      res.status(400).json({ error: "did and year are required" });
+      return;
+    }
+    try {
+      res.status(200).json(await requestWrappedPreview({ did, year, refresh: req.body?.refresh === true }));
+    } catch (error) {
+      if (error instanceof WrappedPreviewClosedError) {
+        res.status(409).json({ error: error.reason });
+        return;
+      }
+      res.status(500).json({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
   app.post("/news", async (req, res) => {
     try {
       const value = req.body;
@@ -220,6 +241,10 @@ async function start() {
       const week = String(req.body?.week ?? "");
       if (!did.startsWith("did:")) {
         res.status(400).json({ error: "did is required" });
+        return;
+      }
+      if (await isActivityAnalysisPaused(did)) {
+        res.status(409).json({ error: "activity analysis is paused" });
         return;
       }
       if (week) {

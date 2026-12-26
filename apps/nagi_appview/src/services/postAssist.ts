@@ -1,6 +1,8 @@
 import {
   MemoryService,
   db,
+  isActivityAnalysisPaused,
+  isBotFeatureEnabled,
   nagiActorInterestKeywords,
   nagiActors,
   nagiDiaries,
@@ -20,8 +22,8 @@ import {
   ollamaTextContextLength,
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
-import { config } from "../config.js";
-import { ApiError } from "../middleware/errors.js";
+import { config, perApiInstance } from "../config.js";
+import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { embedQuery, semDistMax } from "../queries/hybridSearch.js";
 import { loadMutes } from "../queries/mutes.js";
 import { hasTrustedSnapshot } from "../queries/positiveNews.js";
@@ -30,6 +32,8 @@ import {
   type PostAssistHistoryEntry,
   type PostAssistTopicKind,
 } from "./postAssistHistory.js";
+import type { EmojiSuggestion } from "@bsky-affirmative-bot/nagi-lexicon";
+import { suggestAssistEmoji } from "./emojiSuggest.js";
 import { TranslationMissQuota } from "./translation.js";
 
 /**
@@ -215,6 +219,8 @@ const diaryTitle = (row: { titleJa: string | null; titleEn: string | null }, lan
 async function loadPostAssistNews(
   did: string,
   lang: PostAssistLang,
+  /** アクティビティ解析を止めているなら、関心ジャンルの当たり（news_reasons）を使わない。 */
+  useReasons = true,
 ): Promise<PostAssistMaterials["news"]> {
   const since = new Date(Date.now() - NEWS_DAYS * 24 * 60 * 60 * 1000);
   const mutes = await loadMutes(did);
@@ -233,7 +239,11 @@ async function loadPostAssistNews(
     .leftJoin(nagiActors, eq(nagiActors.did, nagiNews.did))
     .leftJoin(
       nagiNewsReasons,
-      and(eq(nagiNewsReasons.newsUri, nagiNews.uri), eq(nagiNewsReasons.did, did)),
+      and(
+        eq(nagiNewsReasons.newsUri, nagiNews.uri),
+        eq(nagiNewsReasons.did, did),
+        useReasons ? undefined : sql`false`,
+      ),
     )
     .where(
       and(
@@ -273,8 +283,12 @@ export async function loadPostAssistMaterials(
     (date): date is string => Boolean(date),
   );
   const draft = input.text.trim();
+  // 日記と関心テーマはアクティビティ解析の結果（#407）。止めているあいだは材料にしない。
+  const analysisPaused = await isActivityAnalysisPaused(did);
   const [anniversaryRows, recentRows, interestRows, news, embedding] = await Promise.all([
-    anniversaryDates.length
+    analysisPaused
+      ? Promise.resolve([])
+      : anniversaryDates.length
       ? db
           .select()
           .from(nagiDiaries)
@@ -285,24 +299,28 @@ export async function loadPostAssistMaterials(
             ),
           )
       : Promise.resolve([]),
-    db
-      .select()
-      .from(nagiDiaries)
-      .where(
-        and(
-          eq(nagiDiaries.subjectDid, did),
-          gte(nagiDiaries.diaryDate, dates.recentFrom),
-          lt(nagiDiaries.diaryDate, input.today),
-        ),
-      )
-      .orderBy(desc(nagiDiaries.diaryDate))
-      .limit(RECENT_DIARY_LIMIT),
-    db
-      .select({ keyword: nagiActorInterestKeywords.keyword })
-      .from(nagiActorInterestKeywords)
-      .where(eq(nagiActorInterestKeywords.did, did)),
+    analysisPaused
+      ? Promise.resolve([])
+      : db
+          .select()
+          .from(nagiDiaries)
+          .where(
+            and(
+              eq(nagiDiaries.subjectDid, did),
+              gte(nagiDiaries.diaryDate, dates.recentFrom),
+              lt(nagiDiaries.diaryDate, input.today),
+            ),
+          )
+          .orderBy(desc(nagiDiaries.diaryDate))
+          .limit(RECENT_DIARY_LIMIT),
+    analysisPaused
+      ? Promise.resolve([])
+      : db
+          .select({ keyword: nagiActorInterestKeywords.keyword })
+          .from(nagiActorInterestKeywords)
+          .where(eq(nagiActorInterestKeywords.did, did)),
     // ニュースは雑談の種の1つにすぎないので、引けなくても声かけは続ける。
-    loadPostAssistNews(did, input.lang).catch(() => []),
+    loadPostAssistNews(did, input.lang, !analysisPaused).catch(() => []),
     // 埋め込みが取れない（Ollama 不通・空の書きかけ）なら、関連投稿なしで続ける。
     draft ? embedQuery(draft).catch(() => null) : Promise.resolve(null),
   ]);
@@ -709,6 +727,10 @@ const defaultReportCall = (outcome: "ok" | "error") => {
   );
 };
 
+/** おたすけを止めている（#405）。 */
+export const postAssistDisabled = () =>
+  new ApiError(409, "post_assist_disabled", "Post assist is turned off");
+
 const upstream = (reason: string) =>
   new ApiError(503, "upstream_unavailable", `Post assist is unavailable (${reason})`);
 
@@ -765,30 +787,54 @@ export async function requestPostAssist(
   return message;
 }
 
-const quota = new TranslationMissQuota(config.postAssistLimitPerMinute);
+// 枠はプロセスごとのメモリで数えるので、並べた API の本数で割る（#274）。
+const quota = new TranslationMissQuota(perApiInstance(config.postAssistLimitPerMinute));
 /** 同じ人の生成は1本ずつ。手止まりのたびに共通 runner を並列で占有させない。 */
 const inFlight = new Set<string>();
 const history = new PostAssistHistory();
 
+export type PostAssistView = { message: string; emojis: EmojiSuggestion[] };
+
 export async function generatePostAssist(
   did: string,
   body: unknown,
-): Promise<{ message: string }> {
+  dependencies: PostAssistRequestDependencies & {
+    suggestEmoji?: typeof suggestAssistEmoji;
+    /** おたすけを止めていないか（#405）。既定は feature_opt_outs を見る。 */
+    featureEnabled?: (did: string) => Promise<boolean>;
+  } = {},
+): Promise<PostAssistView> {
   const input = parsePostAssistInput(body);
-  if (inFlight.has(did) || !quota.take(did, 1))
-    throw new ApiError(429, "rate_limited", "Post assist rate limit exceeded");
+  const enabled = dependencies.featureEnabled ?? ((viewer) => isBotFeatureEnabled(viewer, "postAssist"));
+  // 同時実行は前の1本が終われば空くので、窓の残りではなく短い間隔で返す。
+  if (inFlight.has(did))
+    throw rateLimitedError("rate_limited", "Post assist rate limit exceeded", 1_000);
+  // 設定を読む間も1本ずつに数える。
   inFlight.add(did);
   try {
+    // 止めている人には生成しない（枠も使わない）。新しいクライアントはそもそも送らないので、
+    // ここへ来るのは古いクライアントだけ。古いクライアントは失敗を黙って消すので 409 でよい。
+    if (!(await enabled(did))) throw postAssistDisabled();
+    if (!quota.take(did, 1))
+      throw rateLimitedError("rate_limited", "Post assist rate limit exceeded", quota.retryAfterMs(did));
     const recent = history.get(did);
+    const affirm = postAssistMode(input) === "affirm";
+    // 絵文字の候補は書き進めているときだけ、生成と並べて同じ書きかけから探す（nagi_client #492）。
+    // 見つからない・失敗したときは、ひとことだけを返す。
+    const emoji = affirm
+      ? (dependencies.suggestEmoji ?? suggestAssistEmoji)(did, input.text).catch(() => undefined)
+      : Promise.resolve(undefined);
     // 肯定は今の本文だけを見る。日記やニュースで話題をそらさず、検索も行わない。
-    const topic = postAssistMode(input) === "affirm"
+    const topic = affirm
       ? AFFIRMATION
       : selectPostAssistTopic(input, await loadPostAssistMaterials(did, input), recent);
     const message = await requestPostAssist(
       postAssistPrompt(input, topic, recentPostAssistMessages(input.previous, recent)),
+      dependencies,
     );
     history.record(did, { kind: topic.kind, key: topic.key, message });
-    return { message };
+    const suggestion = await emoji;
+    return { message, emojis: suggestion ? [suggestion] : [] };
   } finally {
     inFlight.delete(did);
   }

@@ -1,0 +1,34 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.startBlueskyMoodImport",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "本人の Bluesky 投稿（直近90日・最大300件、返信・引用を含み、リポストとラベル付きを除く）を気分の採点に回す（オプトイン）。すでに取得待ち・採点中・完了なら何もせず状態を返す。作り直すには先に deleteBlueskyMoodImport を呼ぶ。",
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "ref",
+          "ref": "com.suibari.nagi.getBlueskyMoodImport#status"
+        }
+      },
+      "errors": [
+        {
+          "name": "AuthRequired"
+        },
+        {
+          "name": "NotRegistered",
+          "description": "Nagi の利用登録が無い。"
+        },
+        {
+          "name": "RateLimited",
+          "description": "前回の開始から間もない（retryAfter まで待つ）。"
+        },
+        {
+          "name": "QueueFull",
+          "description": "取り込み待ちが上限に達している。"
+        }
+      ]
+    }
+  }
+}

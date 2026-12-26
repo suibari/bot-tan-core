@@ -18,6 +18,7 @@ import {
   type ReservedMoodSong,
   selectWhimsicalFocus,
   WhimsicalPostGenerator,
+  isPainfulText,
 } from "@bsky-affirmative-bot/bot-brain";
 import retry from "async-retry";
 import {
@@ -47,19 +48,19 @@ import { getRecentNewsArticleIds, recordRecentNewsArticle } from "./whimsicalPos
 import { selectGoodNightLearnedTerms, summarizeQuestionAnswers } from "./scheduledPostContent.js";
 import { buildMorningPostRequest, buildWhimsicalPostRequest, buildGoodNightPostRequest, buildMonologuePostRequest } from "./scheduledPostRequests.js";
 import { monologueImageSource } from "./monologueTriggers.js";
-import { readDailyPlanSummary } from "./dailyPlan.js";
+import type { PendingMoodSprite } from "./moodSpriteWorker.js";
+import { buildScheduledSpriteImage } from "./scheduledSpriteImage.js";
+import { SCHEDULED_IMAGE_MAX_BYTES, todaysOutfitSentence } from "./scheduledImageCommon.js";
+import { buildWhimsicalImages } from "./whimsicalSceneImage.js";
 import { rememberOwnPost } from "./selfPostMemory.js";
+import { loadUnreadRepliesForPrompt } from "./unreadReplies.js";
 import {
   buildBotMemoryTopicQuery,
   retrieveBotMemoryTopics,
 } from "./botMemoryTopics.js";
 
-/**
- * 配信先の blob 上限に対する余裕を見た値。
- * pub.leaflet の coverImage は 1,000,000 バイト上限で、Nagi も同じ桁。
- * ぴったりを狙うと符号化の誤差で弾かれるので少し下げる。
- */
-const IMAGE_MAX_BYTES = 950_000;
+/** 配信先の blob 上限に対する余裕を見た値（scheduledImageCommon.ts）。 */
+const IMAGE_MAX_BYTES = SCHEDULED_IMAGE_MAX_BYTES;
 
 /**
  * 画像の材料に添える「今日あったこと」。
@@ -108,20 +109,6 @@ export function goodNightImageSource(
     sourceText +
     todayActivityLines(botContext, now)
   );
-}
-
-/**
- * 予定表の「今日の服」の文。絵の私服に使う（botOutfit.ts）。今日の予定表でなければ使わない
- * （前日の服を着せない）。読めなくても絵は既定の私服で描けるので、失敗は飲む。
- */
-async function todaysOutfitSentence(now: Date): Promise<string | undefined> {
-  try {
-    const plan = await readDailyPlanSummary();
-    return plan && plan.botDate === botDayRange(now).date ? plan.outfit : undefined;
-  } catch (error) {
-    console.warn("[WARN][IMGGEN] 予定表の服を読めなかった。既定の私服を着せる:", error);
-    return undefined;
-  }
 }
 
 /**
@@ -193,7 +180,7 @@ async function buildGoodNightImage(
 export async function buildMonologueImage(
   textJa: string,
   currentActivity: string,
-  status: string,
+  state: { status: string; schoolNap: boolean },
   now = new Date(),
 ): Promise<ScheduledPostImage | undefined> {
   // 1件ごとに別の枠として数える。日単位のキーにすると、2枚目以降が既存の枠扱いになり
@@ -216,8 +203,8 @@ export async function buildMonologueImage(
   const generated = await generateImage(
     monologueImageSource(textJa, currentActivity),
     IMAGE_MAX_BYTES,
-    // いまの botたんを描くので、服は status と今の時刻で選ぶ（寝坊した朝はパジャマ、など）。
-    { purpose: "picture", outfit: { status, casualOutfit: await todaysOutfitSentence(now), now } },
+    // いまの botたんを描くので、服は status と今の時刻で選ぶ（寝坊した朝はパジャマ、平日の二度寝は制服、など）。
+    { purpose: "picture", outfit: { ...state, casualOutfit: await todaysOutfitSentence(now), now } },
   );
   if (!generated) {
     await releaseDailyDrawing({ surface: "scheduled", sourceUri, day: claim.day }).catch((error) => {
@@ -240,11 +227,14 @@ export async function buildMonologueImage(
  */
 export async function postMonologue(
   input: MonologueInput,
-  options: { withImage: boolean; status: string },
+  options: { withImage: boolean; status: string; schoolNap: boolean },
 ): Promise<{ textJa: string; withImage: boolean } | null> {
   const generated = await retry(() => generateMonologue(input), { retries: 2 });
   const image = options.withImage
-    ? await buildMonologueImage(generated.textJa, input.currentActivity, options.status)
+    ? await buildMonologueImage(generated.textJa, input.currentActivity, {
+        status: options.status,
+        schoolNap: options.schoolNap,
+      })
     : undefined;
   const results = await publish(buildMonologuePostRequest({ generated, image }));
   if (!results.nagi) return null;
@@ -348,10 +338,16 @@ export async function recordScheduledPostMemoryUsage(
   return true;
 }
 
-export async function postMorning(botContext?: BotContext) {
+/**
+ * @param sprite この step で積んだ「いまのbotたん」の絵。描き上がりを待って Bluesky と Fediverse に
+ *   添える（最大150秒、間に合わなければ絵なし。scheduledSpriteImage.ts）。
+ */
+export async function postMorning(botContext?: BotContext, sprite?: PendingMoodSprite) {
   const recentThemes = await loadQuestionThemeHistory();
   const { textJa, textEn, theme } = await generateQuestion(botContext, { recentThemes });
-  const results = await publish(buildMorningPostRequest({ textJa, textEn }));
+  // 本文を作ってから待つ。待つ上限は積んだ時刻から数えるので、生成の時間ぶん待ちが縮む
+  const image = await buildScheduledSpriteImage(sprite);
+  const results = await publish(buildMorningPostRequest({ textJa, textEn }, image));
   if (results.bsky || results.nagi) {
     await rememberOwnPost({ kind: "morning", text: textJa });
     await rememberQuestionTheme(recentThemes, theme);
@@ -365,12 +361,22 @@ export async function postMorning(botContext?: BotContext) {
   }
 }
 
-export async function postWhimsical(currentMood: string, botContext?: BotContext) {
+/**
+ * @param sprite postMorning と同じ（Bluesky と Fediverse のドット絵）。
+ * @param state 服を選ぶ材料。Nagi に毎回添える場面絵（#345、whimsicalSceneImage.ts）に使う。
+ *   省くと場面絵は描かない。
+ */
+export async function postWhimsical(
+  currentMood: string,
+  botContext?: BotContext,
+  sprite?: PendingMoodSprite,
+  state?: { status: string; schoolNap: boolean },
+) {
   const langStr = isJapanesePost ? "日本語" : "English";
   const nagiNews = await pickWhimsicalNagiNews();
   let userReplies: string[] | null = null;
   try {
-    userReplies = await MemoryService.getUnreadReplies();
+    userReplies = await loadUnreadRepliesForPrompt("whimsical");
   } catch (error) {
     console.error("Failed to get unread replies", error);
   }
@@ -456,11 +462,23 @@ export async function postWhimsical(currentMood: string, botContext?: BotContext
   }
   const song = reservedSong?.song ?? null;
 
+  // 本文の後に絵を待つ。ドット絵 → Nagi の場面絵の順で、合計300秒まで（whimsicalSceneImage.ts）。
+  // 絵ができるまで全ターゲットの投稿を待つ。
+  const images: { sprite?: ScheduledPostImage; scene?: ScheduledPostImage } = state
+    ? await buildWhimsicalImages({
+        pendingSprite: sprite,
+        textJa: generated.textJa,
+        currentActivity: currentMood,
+        state,
+      })
+    : { sprite: await buildScheduledSpriteImage(sprite) };
   const request = buildWhimsicalPostRequest({
     generated,
     song,
     isJapanesePost,
     news: generated.usedNagiNews ? nagiNews : null,
+    sprite: images.sprite,
+    nagiImage: images.scene,
   });
   let results: Partial<Record<ScheduledPostNetwork, ScheduledPostResult>>;
   try {
@@ -557,6 +575,11 @@ export function nightVideoPickedPost(
 ): GoodNightPickedPost | undefined {
   const displayName = goodNightPickedName(video?.source_display_name);
   if (!video || !displayName) return undefined;
+  // 誰かのつらい話を、名前を出して全員に紹介しない（#366）。動画の RP・添付は続ける。
+  if (isPainfulText(`${video.caption ?? ""}\n${video.hook ?? ""}`)) {
+    console.info("[INFO][GOOD_NIGHT] Night video post looks painful. Leaving it out of the text.");
+    return undefined;
+  }
   return {
     displayName,
     ...(video.caption?.trim() ? { caption: video.caption.trim() } : {}),
@@ -564,7 +587,7 @@ export function nightVideoPickedPost(
   };
 }
 
-export async function postGoodNight(currentMood: string, botContext?: BotContext) {
+export async function postGoodNight(currentMood: string, botContext?: BotContext, sprite?: PendingMoodSprite) {
   let currentFollowers = 0;
   try {
     const actor = process.env.BSKY_DID;
@@ -637,9 +660,14 @@ export async function postGoodNight(currentMood: string, botContext?: BotContext
     // 絵は1日1枚ここだけで作る。本文が確定してから作るので、絵と文がずれない。
     const image = await buildGoodNightImage(generated.textJa, botContext);
 
+    // Bluesky と Misskey に添えるいまのbotたん（寝姿のドット絵）。その step で積んだ行を待つ（積んでから最大150秒）。
+    // その日の絵を描いているあいだに描き上がっていることが多い。間に合わなければ絵なし（動画と本文）。
+    const spriteImage = await buildScheduledSpriteImage(sprite);
+
     const request = buildGoodNightPostRequest({
       generated,
       image,
+      sprite: spriteImage,
       nightVideo: nightVideo ? { uri: nightVideo.post_uri, cid: nightVideo.post_cid } : null,
     });
     const results = await publish(request);

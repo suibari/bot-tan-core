@@ -7,7 +7,7 @@ import {
   NAGI_INGEST_COLLECTIONS,
   appviewRecordUri,
 } from "@bsky-affirmative-bot/nagi-lexicon";
-import { isAdventDay } from "@bsky-affirmative-bot/shared-configs";
+import { isAdventCardDay } from "@bsky-affirmative-bot/shared-configs";
 import { config } from "../config.js";
 import { applyMutation } from "../ingest/applyMutation.js";
 import { botWriteWatch } from "../ingest/botWriteWatch.js";
@@ -24,8 +24,18 @@ import {
   revertOperatorAction,
 } from "../queries/reportActions.js";
 import { countEmojisByAuthor } from "../services/emoji.js";
+import {
+  applyExplanationAction,
+  parseExplanationActionInput,
+} from "../services/emojiExplanationActions.js";
+import { previousDescription } from "../services/emojiExplanationReview.js";
 import { dispatchPush } from "../services/pushDispatch.js";
+import { createBusinessCardCandidateNotification } from "../services/businessCard.js";
 import { resolveEmojiAliases } from "../services/emoji.js";
+import {
+  EMOJI_SUGGEST_MAX_GRAPHEMES,
+  suggestBotMonologueEmojis,
+} from "../services/emojiSuggest.js";
 import {
   isNagiPostUri,
   normalizeSeedEntries,
@@ -65,6 +75,23 @@ internal.post("/emoji/resolve-aliases", async (req, res, next) => {
       return;
     }
     res.status(200).json({ aliases: await resolveEmojiAliases(aliases) });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/**
+ * botたんのひとりごとに入れるカスタム絵文字の候補（#433）。本文は埋め込みにだけ使い、
+ * 保存もログ出力もしない（失敗時のエラーにも本文を含めない）。
+ */
+internal.post("/emoji/suggest", async (req, res, next) => {
+  try {
+    const text = req.body?.text;
+    if (typeof text !== "string" || !text.trim() || text.length > EMOJI_SUGGEST_MAX_GRAPHEMES) {
+      res.status(400).json({ error: "text must be a non-empty string" });
+      return;
+    }
+    res.status(200).json({ emojis: await suggestBotMonologueEmojis(text) });
   } catch (e) {
     next(e);
   }
@@ -135,6 +162,34 @@ internal.post("/moderation/report-action", async (req, res, next) => {
   }
 });
 
+/**
+ * 絵文字の解説の確認・報告の処理（nagi_client #480）。discord_bot が通知のボタン・入力欄を受けて叩く。
+ * 押した人の権限確認は discord_bot 側（ロール）で済ませてある。作り直しは記録するだけで、
+ * 書き直すのは EmojiExplainWorker。
+ */
+internal.post("/emoji-explanations/action", async (req, res, next) => {
+  try {
+    const input = parseExplanationActionInput(req.body);
+    const status = await applyExplanationAction(input);
+    console.warn(
+      `[emoji-explanations] ${input.action}${input.phrase ? " with phrase" : ""}${input.description ? " with description" : ""}${input.hint ? " with hint" : ""} by ${input.actor}: ${input.uri} -> ${status}`,
+    );
+    res.json({ status });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/** 作り直しの入力欄の初期値にする、運営が前回書いた描写（通知には「あり」とだけ載せる）。 */
+internal.get("/emoji-explanations/description", async (req, res, next) => {
+  try {
+    const description = await previousDescription(String(req.query.uri ?? ""), String(req.query.cid ?? ""));
+    res.json(description ? { description } : {});
+  } catch (e) {
+    next(e);
+  }
+});
+
 /** 作者単位の除外の確認に出す、その人の取り込み済みの絵文字の数（API-20）。 */
 internal.get("/moderation/emoji-author", async (req, res, next) => {
   try {
@@ -149,55 +204,28 @@ internal.get("/moderation/emoji-author", async (req, res, next) => {
   }
 });
 
+// 名刺の更新通知（/notifications/analysis）は #406 で廃止した。名刺は本人が候補を選んだときだけ
+// 変わるので「更新しました」を知らせる場面が無い。過去の analysis 通知の行はそのまま出る。
+
 /**
- * 自動分析（名刺）の更新通知を作る。
+ * 名刺の候補ができたことの通知を作る（#406）。候補の保存は nagi_bot_server が行い、
+ * 前の候補の通知はそのとき消えている。いまの候補と id が合うときだけ作る。
  *
- * 他の通知はすべて Jetstream ingest が作るが、分析結果は PDS レコードではなく AppView の
- * Postgres にしか無いので ingest イベントが発生しない。生成側（nagi_bot_server）から
- * ここを叩いてもらうことで、通知行の挿入と Web Push の送出は AppView が持ち続ける。
+ * Push は送らない（2026-12-23 オーナー決定）。通知欄に出すかは名刺（analysis）の設定に従う。
  */
-internal.post("/notifications/analysis", async (req, res, next) => {
+internal.post("/notifications/card-candidate", async (req, res, next) => {
   try {
     const did = String(req.body?.did ?? "");
-    const updatedAt = String(req.body?.updatedAt ?? "");
+    const candidateId = String(req.body?.candidateId ?? "");
     if (!did.startsWith("did:")) {
       res.status(400).json({ error: "did is required" });
       return;
     }
-    if (!updatedAt || Number.isNaN(Date.parse(updatedAt))) {
-      res.status(400).json({ error: "updatedAt must be an ISO timestamp" });
+    if (!/^[0-9a-f-]{36}$/.test(candidateId)) {
+      res.status(400).json({ error: "candidateId must be a UUID" });
       return;
     }
-
-    // reasonUri に updatedAt を含めることで、(recipientDid, reasonUri) の unique index が
-    // そのまま「同じ分析では通知を増やさない」冪等性になる。分析が再実行されれば
-    // updatedAt が変わるので新しい通知が1件出る。
-    const inserted = await db
-      .insert(nagiNotifications)
-      .values({
-        recipientDid: did,
-        type: "analysis",
-        actorDid: config.botDid,
-        subjectUri: `at://${did}`,
-        reasonUri: `at://${did}/analysis/${updatedAt}`,
-      })
-      .onConflictDoNothing()
-      .returning({ id: nagiNotifications.id });
-
-    if (!inserted.length) {
-      res.status(200).json({ created: false });
-      return;
-    }
-
-    // ingest 側と同じく fire-and-forget。プッシュの失敗で通知そのものを取り消さない。
-    void dispatchPush({
-      recipientDid: did,
-      type: "analysis",
-      actorDid: config.botDid,
-      notificationId: inserted[0].id,
-    });
-
-    res.status(200).json({ created: true, notificationId: inserted[0].id });
+    res.status(200).json(await createBusinessCardCandidateNotification(did, candidateId));
   } catch (e) {
     next(e);
   }
@@ -266,8 +294,8 @@ internal.post("/notifications/advent", async (req, res, next) => {
       res.status(400).json({ error: "did is required" });
       return;
     }
-    if (!Number.isInteger(year) || !isAdventDay(day)) {
-      res.status(400).json({ error: "year and day (1-25) are required" });
+    if (!Number.isInteger(year) || !isAdventCardDay(day)) {
+      res.status(400).json({ error: "year and day (1-24) are required" });
       return;
     }
     const date = `${year}-12-${String(day).padStart(2, "0")}`;

@@ -37,6 +37,16 @@ test("退会で botたんの自動リアクション台帳も本人分を消す"
 
   await deleteAccountData(did);
 
+  // 使っているアプリの判定結果と「表示しない」の設定（PROFILE-13・PROFILE-15）。
+  assert.deepEqual(
+    deletes.find(({ table }) => table === "actor_apps")?.params,
+    [did],
+  );
+  // 閉じたお知らせ（UI-20）。
+  assert.deepEqual(
+    deletes.find(({ table }) => table === "announcement_closures")?.params,
+    [did],
+  );
   const index = deletes.findIndex(({ table }) => table === "bot_auto_reactions");
   assert.ok(index >= 0, "bot_auto_reactions が消されていない");
   assert.match(deletes[index].sql, /"bot_auto_reactions"\."subject_did" = \$1/);
@@ -44,6 +54,56 @@ test("退会で botたんの自動リアクション台帳も本人分を消す"
   assert.ok(
     index < deletes.findIndex(({ table }) => table === "posts"),
     "投稿の行より先に消す",
+  );
+});
+
+test("退会で Bluesky 過去投稿の感情グラフ（ジョブと結果）も消す", async (t) => {
+  const did = "did:plc:leaving";
+  const dialect = new PgDialect();
+  const deletes: Array<{ table: string; sql: string; params: unknown[] }> = [];
+  const tx = {
+    execute: async () => undefined,
+    select: () => {
+      const chain: any = { from: () => chain, where: () => Promise.resolve([]) };
+      return chain;
+    },
+    update: () => ({ set: () => ({ where: async () => undefined }) }),
+    delete: (table: any) => ({
+      where: async (condition: any) => {
+        const { sql, params } = dialect.sqlToQuery(condition);
+        deletes.push({ table: getTableConfig(table).name, sql, params });
+      },
+    }),
+  };
+  t.mock.method(database.db, "transaction", async (fn: any) => fn(tx));
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }));
+
+  await deleteAccountData(did);
+
+  const jobs = deletes.findIndex(({ table }) => table === "bluesky_mood_imports");
+  const moods = deletes.findIndex(({ table }) => table === "bluesky_post_moods");
+  assert.ok(jobs >= 0, "bluesky_mood_imports が消されていない");
+  assert.ok(moods >= 0, "bluesky_post_moods が消されていない");
+  assert.deepEqual(deletes[jobs].params, [did]);
+  assert.deepEqual(deletes[moods].params, [did]);
+  // 取得中のワーカーが scoring へ進めないよう、ジョブ行を先に消す。
+  assert.ok(jobs < moods, "ジョブ行を結果より先に消す");
+  // アクティビティ解析を止めていた期間（#407）も、退会でだけ消す。
+  assert.deepEqual(
+    deletes.find(({ table }) => table === "activity_analysis_pauses")?.params,
+    [did],
+  );
+  // botたんの自動機能を止めた記録（#405）。Nagi だけの機能を消し、動画選出（Bluesky にも効く）は残す。
+  const switches = deletes.find(({ table }) => table === "feature_opt_outs");
+  assert.ok(switches, "feature_opt_outs が消されていない");
+  assert.equal(switches.params[0], did);
+  assert.ok(switches.params.includes("drawingGift"));
+  assert.ok(!switches.params.includes("videoSelection"), "動画選出は退会で消さない");
+  // 名刺（#406）を止めた記録と、選んでいない名刺の候補。
+  assert.ok(switches.params.includes("businessCard"));
+  assert.deepEqual(
+    deletes.find(({ table }) => table === "actor_card_candidates")?.params,
+    [did],
   );
 });
 

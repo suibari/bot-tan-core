@@ -1,6 +1,7 @@
 import {
   db,
   nagiActors,
+  nagiCardDraws,
   nagiCardInstances,
   nagiProfiles,
   nagiTranslations,
@@ -25,6 +26,7 @@ import {
   type ComboDefinition,
   getThemeDef,
   isValidZenkatsuSelection,
+  isZenkatsuTrialActive,
   resolveCardDef,
   pickThemeForDate,
   ZENKATSU_MAX_CARDS,
@@ -52,7 +54,7 @@ import type {
   ZenkatsuThemeView,
   ZenkatsuViewerState,
 } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, min, notInArray, or } from "drizzle-orm";
 import { loadMutes, type MuteSet } from "./mutes.js";
 import { getReactionViews } from "./reactions.js";
 import { zenkatsuPlayInventory } from "./zenkatsuPlayInventory.js";
@@ -258,16 +260,35 @@ async function loadEverPlayed(
   );
 }
 
-/** 今日出せる札。本番は所持・クールダウンを反映し、開発時は図鑑の全札を使える。 */
+/**
+ * 最初にカードを引いた日の日付キー。おためし手札（CARD-11）の1日目。
+ * 記念日カードとおすそわけボードからの受け取りはドローではないので数えない。
+ */
+async function loadFirstDrawDate(
+  did: string,
+  handle: DbLike = db,
+): Promise<string | undefined> {
+  const [row] = await handle
+    .select({ first: min(nagiCardDraws.drawDate) })
+    .from(nagiCardDraws)
+    .where(eq(nagiCardDraws.did, did));
+  return row?.first ?? undefined;
+}
+
+/** 今日出せる札。本番は所持・クールダウン・おためし手札を反映し、開発時は図鑑の全札を使える。 */
 export async function loadPlayable(
   did: string,
   today: string,
 ): Promise<ZenkatsuPlayableCard[]> {
-  const [{ holdings }, plays] = await Promise.all([
+  const [{ holdings }, plays, firstDrawDate] = await Promise.all([
     loadHoldings(did),
     loadRecentPlays(did, today),
+    loadFirstDrawDate(did),
   ]);
-  const inventory = zenkatsuPlayInventory(holdings, plays, config.dev);
+  const inventory = zenkatsuPlayInventory(holdings, plays, {
+    dev: config.dev,
+    trial: isZenkatsuTrialActive(firstDrawDate, today),
+  });
   return zenkatsuAvailability(inventory.holdings, inventory.plays, today);
 }
 
@@ -335,7 +356,7 @@ export function decideZenkatsuSubmission(input: {
     const key = cardKeyOf(ref);
     const holding = holdingByKey.get(key);
     // 所持していない札は出せない。ここがドローとの決定的な違いで、
-    // 「既に持っているもの」だから照合できる。
+    // 「既に持っているもの」だから照合できる。おためし手札（CARD-11）は holdings に入って届く。
     if (!holding) return { ok: false, reason: "not_owned" };
     if ((availabilityByKey.get(key)?.available ?? 0) < 1)
       return { ok: false, reason: "resting" };
@@ -408,21 +429,26 @@ export async function indexZenkatsuSubmission(
   // 出さず、総評は意図抜きで今まで通り作る（総評は判定済みの意図しか読まない）。
   const awaitingModeration = !!note && moderationEnabled();
   const theme = await resolveThemeForDate(record.themeDate, tx);
-  const [{ holdings, labels }, plays, everPlayed] = await Promise.all([
+  const [{ holdings, labels }, plays, everPlayed, firstDrawDate] = await Promise.all([
     loadHoldings(did, tx),
     loadRecentPlays(did, record.themeDate, tx),
     loadEverPlayed(did, tx),
+    loadFirstDrawDate(did, tx),
   ]);
+  const today = cardDrawDate(now);
 
   const decision = decideZenkatsuSubmission({
     rkey: input.rkey,
     record,
-    today: cardDrawDate(now),
+    today,
     theme: {
       attribute: theme.attribute,
       ...(theme.raceJa ? { raceJa: theme.raceJa } : {}),
     },
-    ...zenkatsuPlayInventory(holdings, plays, config.dev),
+    ...zenkatsuPlayInventory(holdings, plays, {
+      dev: config.dev,
+      trial: isZenkatsuTrialActive(firstDrawDate, today),
+    }),
     labels,
     everPlayed,
   });
@@ -598,7 +624,7 @@ const comboViewsOf = (stored: unknown): ZenkatsuSubmissionCombo[] => {
 
 const submissionCardView = (def: CardDefinition): CardView => ({
   ...def,
-  // 提出に載っている札は、出した本人が所持していることを取り込み時に照合済み。
+  // 提出に載っている札は、取り込み時に照合済み（所持か、おためし手札 CARD-11）。表で見せる。
   owned: true,
 });
 

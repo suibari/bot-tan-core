@@ -172,6 +172,8 @@ try {
       SELECT to_regclass('nagi.push_subscriptions')::text AS push_subscriptions
     `;
     if (!table?.push_subscriptions) return "not-created";
+    // 判定から付け替えまで他のスキーマ変更を待たせる。付け替え済みなら通常の読み書きは止めない。
+    await tx`LOCK TABLE "nagi"."push_subscriptions" IN SHARE UPDATE EXCLUSIVE MODE`;
     const primaryKeys = await tx`
       SELECT
         constraint_row.conname,
@@ -197,7 +199,6 @@ try {
     );
     if (compatible) return "already-compatible";
 
-    await tx`LOCK TABLE "nagi"."push_subscriptions" IN ACCESS EXCLUSIVE MODE`;
     for (const key of primaryKeys) {
       await tx`ALTER TABLE "nagi"."push_subscriptions" DROP CONSTRAINT ${tx(key.conname)}`;
     }

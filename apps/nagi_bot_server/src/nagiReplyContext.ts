@@ -455,3 +455,5 @@ export async function buildNagiReplyContext(job: any) {
     },
   };
 }
+
+export type NagiReplyContext = Awaited<ReturnType<typeof buildNagiReplyContext>>;

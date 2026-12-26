@@ -8,6 +8,8 @@ import eventsNight from "@bsky-affirmative-bot/shared-configs/json/event_night.j
 import eventsMidnight from "@bsky-affirmative-bot/shared-configs/json/event_midnight.json" with { type: "json" };
 import { BOT_SCENE_BRIEF_JA } from '@bsky-affirmative-bot/shared-configs';
 import { generateContentWithRetry } from '@bsky-affirmative-bot/bot-brain';
+import { enqueueMoodSpriteSafely } from './moodSpriteWorker.js';
+import { advanceSchoolNap, emptySchoolNapState, normalizeSchoolNapState, type SchoolNapState } from './schoolNap.js';
 import { DailyReport, Stats } from '@bsky-affirmative-bot/shared-configs';
 import EventEmitter from "events";
 import { MemoryService } from "@bsky-affirmative-bot/clients";
@@ -37,6 +39,7 @@ import {
   type DailyPlan,
 } from "./dailyPlan.js";
 import { fetchDisplayName } from "./displayName.js";
+import { loadUnreadRepliesForPrompt } from "./unreadReplies.js";
 import {
   buildRoomEventsSection,
   toRoomEventsForPrompt,
@@ -112,6 +115,8 @@ export interface BotPresence {
   moodEn: string;
   weather: string;
   nextStepTime: string;
+  /** 平日の二度寝で学校にいるか。寝ている間（Sleep）と、そこから起きた直後（WakeUp）が true。 */
+  schoolNap: boolean;
 }
 
 export class BiorhythmManager extends EventEmitter {
@@ -140,6 +145,8 @@ export class BiorhythmManager extends EventEmitter {
   } | null = null;
   private lastGoodNightPostDate?: string;
   private lastGoodMorningPostDate?: string;
+  /** 平日の二度寝の判定（schoolNap.ts）。status と食い違わないよう、必ず status と一緒に保存する。 */
+  private schoolNap: SchoolNapState = emptySchoolNapState();
   /** bottan_live.comments のうち energy へ反映済みの最大 id。null は初回未設定。 */
   private liveCommentEnergyCursor: number | null = null;
   private stepTimer: ReturnType<typeof setTimeout> | null = null;
@@ -178,6 +185,7 @@ export class BiorhythmManager extends EventEmitter {
     }
     this.lastGoodNightPostDate = state.lastGoodNightPostDate;
     this.lastGoodMorningPostDate = state.lastGoodMorningPostDate;
+    this.schoolNap = normalizeSchoolNapState(state.schoolNap);
     if (Number.isSafeInteger(state.liveCommentEnergyCursor) && state.liveCommentEnergyCursor >= 0) {
       this.liveCommentEnergyCursor = state.liveCommentEnergyCursor;
     }
@@ -288,6 +296,7 @@ export class BiorhythmManager extends EventEmitter {
       mood: this.moodPrev,
       mood_en: this.moodPrevEn,
       status: this.status,
+      schoolNap: this.schoolNap,
       liveCommentEnergyCursor: this.liveCommentEnergyCursor,
     });
   }
@@ -330,6 +339,7 @@ export class BiorhythmManager extends EventEmitter {
       moodEn: this.getMoodEn,
       weather: this.getWeather,
       nextStepTime: this.nextStepTime,
+      schoolNap: this.schoolNap.active,
     };
   }
 
@@ -488,8 +498,8 @@ export class BiorhythmManager extends EventEmitter {
     // その日最初の起床まで「おはよう済みの後に起きた」に見えてしまう（monologueTriggers.ts）。
     const morningPostedBeforeStep = !this.canPostGoodMorning(today);
 
-    // 未読のリプライ取得
-    const unreadReply = await MemoryService.getUnreadReplies();
+    // 未読のリプライ取得。状況文は公開され、気まぐれポストにもそのまま載るので、つらい話は除いてある。
+    const unreadReply = await loadUnreadRepliesForPrompt("status");
 
     // お部屋で起きたできごと。誰が来て何をしてくれたかを行動生成に反映する。
     const roomEvents = await MemoryService.getUnreadRoomEvents();
@@ -511,6 +521,13 @@ export class BiorhythmManager extends EventEmitter {
     } else {
       this.status = nextStatus;
     }
+    this.schoolNap = advanceSchoolNap(this.schoolNap, {
+      statusPrev: this.statusPrev,
+      status: this.status,
+      hour,
+      isDayOff: isWeekend,
+      today,
+    });
 
     // 天候は定期更新したキャッシュだけを使う。外部API障害でこのループを止めない。
     const weather = this.getWeather;
@@ -571,6 +588,9 @@ export class BiorhythmManager extends EventEmitter {
 
       // 活動ログをDBに保存
       await MemoryService.addBiorhythmHistory(this.status, status_text, status_text_en, Math.round(this.getEnergy));
+      // Nagi の「いまのbotたん」のドット絵を描き直す（moodSpriteWorker.ts）。積むだけで、描くのはワーカー。
+      // この step でおはよう・気まぐれ・おやすみ（Misskey だけ）を出すなら、この行の描き上がりを待って添える（#338）
+      const pendingSprite = await enqueueMoodSpriteSafely(this.status, status_text, this.schoolNap.active);
 
       // 定期ポストへ渡す記憶。bot-runtime の getBotContext() は TTL 5分キャッシュを持つので
       // ここでは使わない。setOutput() の直後に今の値から組み立てないと、「いまやってること」
@@ -602,7 +622,7 @@ export class BiorhythmManager extends EventEmitter {
       })) {
         console.log(`[INFO][BIORHYTHM] post goodnight!`);
         postedOtherThisStep = true;
-        await postGoodNight(this.getMood, botContext);
+        await postGoodNight(this.getMood, botContext, pendingSprite);
         await this.setGoodNightPostDate(today);
       }
 
@@ -615,7 +635,7 @@ export class BiorhythmManager extends EventEmitter {
       })) {
         console.log(`[INFO][BIORHYTHM] post goodmorning!`);
         postedOtherThisStep = true;
-        await postMorning(botContext);
+        await postMorning(botContext, pendingSprite);
         await this.changeEnergy(-6000);
         await this.setGoodMorningPostDate(today);
       }
@@ -636,7 +656,10 @@ export class BiorhythmManager extends EventEmitter {
         if (probability < this.getEnergy || process.env.NODE_ENV === "development") {
           console.log(`[INFO][BIORHYTHM] post and decrease energy!`);
           postedOtherThisStep = true;
-          await postWhimsical(this.getMood, botContext);
+          await postWhimsical(this.getMood, botContext, pendingSprite, {
+            status: this.status,
+            schoolNap: this.schoolNap.active,
+          });
           await this.changeEnergy(-6000);
         }
       }
@@ -722,7 +745,7 @@ export class BiorhythmManager extends EventEmitter {
         recentMonologues: state.recentTexts,
         emoji: plan.emoji,
       },
-      { withImage, status: this.status },
+      { withImage, status: this.status, schoolNap: this.schoolNap.active },
     );
     if (!posted) return;
     await rememberOwnPost({ kind: "monologue", text: posted.textJa, now });
@@ -792,7 +815,7 @@ export class BiorhythmManager extends EventEmitter {
         input.utilities,
         input.roomEvents,
         Boolean(picked),
-      ) + buildPlannedEventSection(input.plan, picked?.event),
+      ) + buildPlannedEventSection(input.plan, picked?.event, input.hour),
     );
     if (input.plan && picked) {
       // 消化を記録するのは生成に成功した回だけ。失敗した回の予定は次の step に残す。
@@ -920,6 +943,7 @@ ${buildRoomEventsSection(roomEvents)}
         mood: this.moodPrev,
         mood_en: this.moodPrevEn,
         status: this.status,
+        schoolNap: this.schoolNap,
         ...(this.liveCommentEnergyCursor === null
           ? {}
           : { liveCommentEnergyCursor: this.liveCommentEnergyCursor }),
@@ -937,6 +961,7 @@ ${buildRoomEventsSection(roomEvents)}
       mood: this.moodPrev,
       mood_en: this.moodPrevEn,
       status: this.status,
+      schoolNap: this.schoolNap,
       nextStepTime: this.nextStepTime,
       ...(this.liveCommentEnergyCursor === null
         ? {}
@@ -968,6 +993,7 @@ ${buildRoomEventsSection(roomEvents)}
         mood: this.moodPrev,
         mood_en: this.moodPrevEn,
         status: this.status,
+        schoolNap: this.schoolNap,
         ...(this.liveCommentEnergyCursor === null
           ? {}
           : { liveCommentEnergyCursor: this.liveCommentEnergyCursor }),

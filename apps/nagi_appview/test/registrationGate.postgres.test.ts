@@ -165,3 +165,110 @@ test("照合は登録の無い DID の行を PDS を見ずに外す", { skip: !t
   assert.equal(stats.deleted, 1);
   assert.equal(await indexed(postUri(author, "orphan")), false);
 });
+
+test("照合は停止の合図でレコードを反映する前に切り上げる", { skip: !testUrl }, async () => {
+  const author = did("abort");
+  await registerViewer(author, noReconcile);
+  await applyMutation(postEvent(author, "kept"));
+  await client`delete from nagi.registrations where did = ${author}`;
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    reconcileRepo(author, undefined, { signal: controller.signal }),
+    { name: "AbortError" },
+  );
+  // 何も消さずに抜ける。続きは次の巡回が拾う。
+  assert.equal(await indexed(postUri(author, "kept")), true);
+});
+
+// 絵文字（Bluemoji）の取り込みは、直近 NAGI_ACTIVITY_WINDOW 以内に投稿かリアクションをした
+// Nagi ユーザーのものに限る（#426）。取り込み済みの絵文字は活動が無くても追従する。
+const EMOJI = "blue.moji.collection.item";
+const emojiUri = (author: string, rkey: string) => `at://${author}/${EMOJI}/${rkey}`;
+
+const emojiEvent = (author: string, rkey: string, cid = `bafyemoji${run}${++seq}`) => ({
+  did: author,
+  time_us: Date.now() * 1000 + ++seq,
+  commit: {
+    operation: "create" as const,
+    collection: EMOJI,
+    rkey,
+    cid,
+    record: {
+      $type: EMOJI,
+      name: `:${rkey}:`,
+      createdAt: new Date().toISOString(),
+      fallbackText: "◌",
+      formats: {
+        $type: `${EMOJI}#formats_v0`,
+        png_128: {
+          $type: "blob",
+          ref: { $link: "bafyemojiblob" },
+          mimeType: "image/png",
+          size: 100,
+        },
+      },
+    },
+  },
+});
+
+/** 登録とプロフィールがある Nagi ユーザー。活動（投稿・リアクション）はまだ無い。 */
+async function nagiUser(name: string) {
+  const author = did(name);
+  await registerViewer(author, noReconcile);
+  await client`insert into nagi.profiles (did, display_name, created_at)
+    values (${author}, ${name}, now())`;
+  return author;
+}
+
+async function emojiCid(uri: string) {
+  const [row] = await client`select cid from nagi.emojis where uri = ${uri}`;
+  return row?.cid as string | undefined;
+}
+
+test("登録しただけで活動の無い人の絵文字は取り込まない", { skip: !testUrl }, async () => {
+  const author = await nagiUser("emojiidle");
+  await applyMutation(emojiEvent(author, "idle"));
+  assert.equal(await emojiCid(emojiUri(author, "idle")), undefined);
+});
+
+test("直近に投稿した人の絵文字は取り込む", { skip: !testUrl }, async () => {
+  const author = await nagiUser("emojiposter");
+  await applyMutation(postEvent(author, "recent"));
+  await applyMutation(emojiEvent(author, "active"));
+  assert.ok(await emojiCid(emojiUri(author, "active")));
+});
+
+test("直近にリアクションだけした人の絵文字も取り込む", { skip: !testUrl }, async () => {
+  const author = await nagiUser("emojireactor");
+  await client`insert into nagi.reactions (uri, cid, did, subject_uri, emoji, emoji_key, created_at)
+    values (${`at://${author}/com.suibari.nagi.reaction/r${run}`}, 'reactioncid', ${author},
+      ${postUri(BOT, `bot${run}`)}, '👍', '👍', now())`;
+  await applyMutation(emojiEvent(author, "reacted"));
+  assert.ok(await emojiCid(emojiUri(author, "reacted")));
+});
+
+test("活動が1ヶ月より前だけの人の絵文字は取り込まない", { skip: !testUrl }, async () => {
+  const author = await nagiUser("emojistale");
+  await applyMutation(postEvent(author, "old"));
+  await client`update nagi.posts
+    set indexed_at = now() - interval '2 months', record_created_at = now() - interval '2 months'
+    where uri = ${postUri(author, "old")}`;
+  await applyMutation(emojiEvent(author, "stale"));
+  assert.equal(await emojiCid(emojiUri(author, "stale")), undefined);
+});
+
+test("取り込み済みの絵文字は、活動が無くなっても更新に追従する", { skip: !testUrl }, async () => {
+  const author = await nagiUser("emojilapsed");
+  await applyMutation(postEvent(author, "then"));
+  await applyMutation(emojiEvent(author, "kept", `bafyemojikept1${run}`));
+  assert.equal(await emojiCid(emojiUri(author, "kept")), `bafyemojikept1${run}`);
+
+  await client`update nagi.posts
+    set indexed_at = now() - interval '2 months', record_created_at = now() - interval '2 months'
+    where did = ${author}`;
+  const update = emojiEvent(author, "kept", `bafyemojikept2${run}`);
+  await applyMutation({ ...update, commit: { ...update.commit, operation: "update" } });
+  assert.equal(await emojiCid(emojiUri(author, "kept")), `bafyemojikept2${run}`);
+});

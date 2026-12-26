@@ -7,19 +7,27 @@ import {
   nagiReactions,
 } from "@bsky-affirmative-bot/database";
 import { BLUEMOJI_ITEM, NAGI, type ReactionSenderView } from "@bsky-affirmative-bot/nagi-lexicon";
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import { config } from "../config.js";
-import { ApiError } from "../middleware/errors.js";
+import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { config, perApiInstance } from "../config.js";
+import { ApiError, rateLimitedError } from "../middleware/errors.js";
+import { operatorVisibility } from "./mutes.js";
+import { searchPostVisibility } from "./timeline.js";
+import { reportableReaction } from "./reportActions.js";
+import { reportableEmojiComment } from "./emojiComments.js";
 import { emojiView, resolveEmoji } from "../services/emoji.js";
 import {
   REPORT_REASONS,
   sendReport,
   type ReportNotice,
   type ReportReason,
+  type ReportRelatedPost,
 } from "../services/reports/notify.js";
 
-/** 1人あたり1時間に送れる件数。誤操作の連打と、運営チャンネルを埋める嫌がらせの両方を止める。 */
-const RATE_LIMIT = 10;
+/**
+ * 1人あたり1時間に送れる件数。誤操作の連打と、運営チャンネルを埋める嫌がらせの両方を止める。
+ * プロセスごとのメモリで数えるので、並べた API の本数で割る（#274）。
+ */
+const RATE_LIMIT = perApiInstance(10);
 const RATE_WINDOW_MS = 60 * 60_000;
 const COMMENT_MAX = 1000;
 
@@ -45,7 +53,18 @@ export type SpaceReportInput = {
   comment: string;
 };
 
-export type ReportInput = PostReportInput | EmojiReportInput | SpaceReportInput;
+/** えもじずかんのコメントの通報（docs/emoji-explanation-records.md 7.6節）。 */
+export type EmojiCommentReportInput = {
+  emojiComment: string;
+  reason: ReportReason;
+  comment: string;
+};
+
+export type ReportInput =
+  | PostReportInput
+  | EmojiReportInput
+  | EmojiCommentReportInput
+  | SpaceReportInput;
 
 const DID_PATTERN = /^did:[a-z]+:\S+$/;
 const SPACE_TITLE_MAX = 100;
@@ -81,15 +100,25 @@ function parseSpaceSubject(space: unknown): SpaceReportInput["space"] {
 /** 入力の検証。対象は Nagi の投稿、投稿に付いたリアクション、Nagi Space の Space とその参加者。 */
 export function parseReportInput(body: unknown): ReportInput {
   const value = (body ?? {}) as {
-    subject?: { uri?: unknown; reactor?: unknown; space?: unknown; emoji?: unknown };
+    subject?: {
+      uri?: unknown;
+      reactor?: unknown;
+      space?: unknown;
+      emoji?: unknown;
+      emojiComment?: unknown;
+    };
     reason?: unknown;
     comment?: unknown;
   };
-  const kinds = ["uri", "space", "emoji"].filter(
+  const kinds = ["uri", "space", "emoji", "emojiComment"].filter(
     (key) => (value.subject as Record<string, unknown> | undefined)?.[key] !== undefined,
   );
   if (kinds.length > 1)
-    throw new ApiError(400, "invalid_request", "subject must be one of uri, emoji or space");
+    throw new ApiError(
+      400,
+      "invalid_request",
+      "subject must be one of uri, emoji, emojiComment or space",
+    );
   if (value.subject?.space !== undefined) {
     return { space: parseSpaceSubject(value.subject.space), ...parseReasonAndComment(value) };
   }
@@ -103,6 +132,20 @@ export function parseReportInput(body: unknown): ReportInput {
       emoji: emoji as string,
       ...parseReasonAndComment(value),
     };
+  }
+  if (value.subject?.emojiComment !== undefined) {
+    const emojiComment = value.subject.emojiComment;
+    const match =
+      typeof emojiComment === "string"
+        ? /^at:\/\/(did:[^/]+)\/([^/]+)\/([^/]+)$/.exec(emojiComment)
+        : null;
+    if (match?.[2] !== NAGI.emojiExplanationComment)
+      throw new ApiError(
+        400,
+        "invalid_request",
+        "subject.emojiComment must be an emoji comment URI",
+      );
+    return { emojiComment: emojiComment as string, ...parseReasonAndComment(value) };
   }
   const uri = value.subject?.uri;
   if (typeof uri !== "string")
@@ -134,6 +177,13 @@ export function takeReportSlot(did: string, now = Date.now()): boolean {
   return true;
 }
 
+/** 送信枠が1つ空くまでの残りミリ秒。いちばん古い送信が窓から外れる時刻まで。 */
+export function reportRetryAfterMs(did: string, now = Date.now()): number {
+  const sent = (recent.get(did) ?? []).filter((at) => now - at < RATE_WINDOW_MS);
+  if (sent.length < RATE_LIMIT) return 0;
+  return Math.max(0, Math.min(...sent) + RATE_WINDOW_MS - now);
+}
+
 /** テスト用。 */
 export function resetReportRateLimit() {
   recent.clear();
@@ -149,26 +199,17 @@ async function visiblePost(uri: string, viewerDid: string) {
       uri: nagiPosts.uri,
       did: nagiPosts.did,
       text: nagiPosts.text,
+      replyParentUri: nagiPosts.replyParentUri,
       replyRootUri: nagiPosts.replyRootUri,
-      kossori: nagiPosts.kossori,
     })
     .from(nagiPosts)
-    .where(eq(nagiPosts.uri, uri))
+    .where(and(
+      eq(nagiPosts.uri, uri),
+      isNull(nagiPosts.deletedAt),
+      searchPostVisibility(viewerDid),
+      operatorVisibility(viewerDid),
+    ))
     .limit(1);
-  if (!post) return undefined;
-  const rootUri = post.replyRootUri ?? post.uri;
-  const root =
-    rootUri === post.uri
-      ? post
-      : (
-          await db
-            .select({ did: nagiPosts.did, kossori: nagiPosts.kossori })
-            .from(nagiPosts)
-            .where(eq(nagiPosts.uri, rootUri))
-            .limit(1)
-        )[0];
-  if (!root) return undefined;
-  if (root.kossori && root.did !== viewerDid) return undefined;
   return post;
 }
 
@@ -210,6 +251,25 @@ export async function createReport(
       },
     );
   }
+  if ("emojiComment" in input) {
+    // 見えていないコメント（判定待ち・問題あり・運営の非表示・解説の無い絵文字など）は通報できない。
+    // 通報だけでは隠さない（7.6節）。運営が Discord のボタンで非表示にする。
+    const comment = await reportableEmojiComment(input.emojiComment);
+    if (!comment) throw new ApiError(404, "not_found", "Comment not found");
+    return deliver(viewerDid, {
+      reporterDid: viewerDid,
+      reason: input.reason,
+      comment: input.comment,
+      subjectType: "emojiComment",
+      subjectUri: comment.uri,
+      authorDid: comment.did,
+      authorIsBot: comment.did === config.botDid,
+      content: comment.text,
+      contextText: comment.emojiName,
+      contextUri: comment.subjectUri,
+      action: { t: "emoji_comment", u: comment.uri },
+    });
+  }
   const post = await visiblePost(input.uri, viewerDid);
   if (!post) throw new ApiError(404, "not_found", "Post not found");
   let notice: ReportNotice;
@@ -225,6 +285,9 @@ export async function createReport(
       content: post.text,
       action: { t: "post", u: post.uri },
     };
+    const parentUri = post.replyParentUri ?? undefined;
+    const rootUri = post.replyRootUri && post.replyRootUri !== parentUri ? post.replyRootUri : undefined;
+    return deliver(viewerDid, notice, [parentUri, rootUri]);
   } else {
     // 送り手の存在も、投稿の所有者にだけ明かす。照合や送信の前に拒否する。
     if (post.did !== viewerDid)
@@ -237,7 +300,11 @@ export async function createReport(
       })
       .from(nagiReactions)
       .where(
-        and(eq(nagiReactions.subjectUri, post.uri), eq(nagiReactions.did, input.reactorDid)),
+        and(
+          eq(nagiReactions.subjectUri, post.uri),
+          eq(nagiReactions.did, input.reactorDid),
+          reportableReaction,
+        ),
       );
     if (!reactions.length) throw new ApiError(404, "not_found", "Reaction not found");
     // Bluemoji の作者はリアクションした人と別のことがある。候補から外す対象は作者のほう。
@@ -254,6 +321,7 @@ export async function createReport(
       authorIsBot: input.reactorDid === config.botDid,
       content: reactions.map((reaction) => reaction.emoji).join(" "),
       contextText: post.text,
+      contextUri: post.uri,
       ...(emojiAuthorDids.length ? { emojiAuthorDids } : {}),
       action: {
         t: "reaction",
@@ -266,14 +334,81 @@ export async function createReport(
   return deliver(viewerDid, notice);
 }
 
+const RELATED_TEXT_MAX = 300;
+
+/**
+ * 運営が通知から辿れるよう、作者・通報者のハンドルと元ポスト（返信先・ルート）を添える。
+ * 通知は運営チャンネルにしか出ないので、こっそり投稿も通報者からの見え方で伏せない。
+ * 引けなくても通報そのものは送る（DID と URI は元から入っている）。
+ */
+export async function withReportContext(
+  notice: ReportNotice,
+  [parentUri, rootUri]: [string | undefined, string | undefined] = [undefined, undefined],
+): Promise<ReportNotice> {
+  try {
+    const postUris = [parentUri, rootUri].filter((uri): uri is string => !!uri);
+    const posts = postUris.length
+      ? await db
+          .select({ uri: nagiPosts.uri, text: nagiPosts.text, deletedAt: nagiPosts.deletedAt })
+          .from(nagiPosts)
+          .where(inArray(nagiPosts.uri, postUris))
+      : [];
+    const postByUri = new Map(posts.map((post) => [post.uri, post]));
+    const authorOf = (uri: string) => uri.split("/")[2];
+    const dids = [
+      ...new Set([notice.authorDid, notice.reporterDid, ...postUris.map(authorOf)].filter(Boolean)),
+    ];
+    const actors = await db
+      .select({ did: nagiActors.did, handle: nagiActors.handle })
+      .from(nagiActors)
+      .where(inArray(nagiActors.did, dids));
+    const handles = new Map(actors.map((actor) => [actor.did, actor.handle]));
+    const related = (uri: string | undefined): ReportRelatedPost | undefined => {
+      if (!uri) return undefined;
+      const post = postByUri.get(uri);
+      const authorHandle = handles.get(authorOf(uri));
+      return {
+        uri,
+        ...(authorHandle ? { authorHandle } : {}),
+        ...(post && !post.deletedAt
+          ? { text: post.text.slice(0, RELATED_TEXT_MAX + 1) }
+          : { missing: true }),
+      };
+    };
+    const parent = related(parentUri);
+    const root = related(rootUri);
+    const authorHandle = handles.get(notice.authorDid);
+    const reporterHandle = handles.get(notice.reporterDid);
+    return {
+      ...notice,
+      ...(authorHandle ? { authorHandle } : {}),
+      ...(reporterHandle ? { reporterHandle } : {}),
+      ...(parent ? { parent } : {}),
+      ...(root ? { root } : {}),
+    };
+  } catch (error) {
+    console.warn(`[report] could not look up the report context: ${String(error)}`);
+    return {
+      ...notice,
+      ...(parentUri ? { parent: { uri: parentUri } } : {}),
+      ...(rootUri ? { root: { uri: rootUri } } : {}),
+    };
+  }
+}
+
 async function deliver(
   viewerDid: string,
   notice: ReportNotice,
+  related?: [string | undefined, string | undefined],
 ): Promise<Record<string, never>> {
   if (!takeReportSlot(viewerDid))
-    throw new ApiError(429, "rate_limited", "Too many reports. Please try again later.");
+    throw rateLimitedError(
+      "rate_limited",
+      "Too many reports. Please try again later.",
+      reportRetryAfterMs(viewerDid),
+    );
   try {
-    await sendReport(notice);
+    await sendReport(await withReportContext(notice, related));
   } catch (error) {
     console.error("[ERROR][report] failed to deliver report:", error);
     throw new ApiError(502, "upstream_unavailable", "Could not deliver the report");
@@ -309,7 +444,11 @@ export async function getReactionSenders(
     .leftJoin(nagiActors, eq(nagiActors.did, nagiReactions.did))
     .leftJoin(nagiProfiles, eq(nagiProfiles.did, nagiReactions.did))
     .leftJoin(nagiEmojis, eq(nagiEmojis.uri, nagiReactions.emojiUri))
-    .where(and(eq(nagiReactions.subjectUri, post.uri), ne(nagiReactions.did, viewerDid)))
+    .where(and(
+      eq(nagiReactions.subjectUri, post.uri),
+      ne(nagiReactions.did, viewerDid),
+      reportableReaction,
+    ))
     .orderBy(desc(nagiReactions.indexedAt), desc(nagiReactions.uri));
   const byDid = new Map<string, ReactionSenderView>();
   for (const row of rows) {

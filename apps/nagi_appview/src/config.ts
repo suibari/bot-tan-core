@@ -20,6 +20,58 @@ const integer = (name: string, fallback: number, minimum: number, maximum: numbe
   return value;
 };
 
+export type AppviewRole = "all" | "api" | "indexer";
+
+/**
+ * このプロセスが受け持つ役割（#274）。
+ *
+ * - `all`: API と取り込み・worker を1プロセスで動かす。開発と、分離前の本番。
+ * - `api`: 公開 API（:NAGI_PORT）だけ。複数並べて nginx の upstream から振り分ける。
+ * - `indexer`: 取り込み（Jetstream・照合）・各 worker・内部 API。必ず1本だけ動かす。
+ */
+function appviewRole(): AppviewRole {
+  const value = process.env.NAGI_APPVIEW_ROLE || "all";
+  if (value !== "all" && value !== "api" && value !== "indexer")
+    throw new Error("NAGI_APPVIEW_ROLE must be one of all, api, indexer");
+  return value;
+}
+
+/**
+ * 季節イベントの公開前プレビューを見られる運営者の DID（カンマ区切り、docs/seasonal-preview.md）。
+ * 未設定・空ならプレビューは無効（通常の経路と同じ応答）。DID の形でない値は捨てる（安全側）。
+ * DEVELOPER_DID は流用しない。あちらは全プロセス共通で、日記などの開発用の優遇にも効くため、
+ * 「公開前の結果を見せる」範囲をこの変数だけで明示的に決める。
+ */
+function seasonPreviewDids(): string[] {
+  const values = (process.env.NAGI_SEASON_PREVIEW_DIDS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const valid = values.filter((value) => /^did:(plc|web):[^\s]+$/.test(value));
+  if (valid.length !== values.length)
+    console.error("[ERROR][SEASON_PREVIEW] NAGI_SEASON_PREVIEW_DIDS has a value that is not a DID; ignored");
+  return valid;
+}
+
+export type EmojiExplanationSource = "db" | "pds";
+
+/**
+ * 絵文字の解説の正本（#385、docs/emoji-explanation-records.md 5節）。
+ *
+ * - `db`（既定）: 段階1の動き。生成・承認の結果を公開の列にも直に書く。
+ * - `pds`: 段階2。公開の列は botたんの解説レコードを取り込んだときだけ書く。
+ *
+ * 「公開したい解説」の列はどちらでも書くので、行き来してもデータの移し替えは要らない。
+ * API と indexer で同じ値にすること。`pds` へ切り替えるのは、段階1の全件突き合わせが一致したのを
+ * オーナーが確かめてから。
+ */
+function emojiExplanationSource(): EmojiExplanationSource {
+  const value = process.env.NAGI_EMOJI_EXPLANATION_SOURCE?.trim() || "db";
+  if (value !== "db" && value !== "pds")
+    throw new Error("NAGI_EMOJI_EXPLANATION_SOURCE must be one of db, pds");
+  return value;
+}
+
 const url = (name: string, fallback?: string) => {
   const value = required(name, fallback);
   const parsed = new URL(value);
@@ -70,12 +122,23 @@ function moderationConfig() {
     discordWebhookUrl: notificationsAllowed
       ? process.env.NAGI_MODERATION_DISCORD_WEBHOOK_URL || ""
       : "",
+    // 絵文字の解説の通知（確認待ち・報告・作り直し・解説なし）を discord_bot が落ちているときに送る先。
+    // 専用の Webhook が無ければモデレーション通知と同じ Webhook（通報の reports と同じ扱い）。
+    // discord_bot 経由（ボタン付き）の投稿先は discord_bot の DISCORD_EMOJI_EXPLANATION_CHANNEL_ID が決める。
+    explanationDiscordWebhookUrl: notificationsAllowed
+      ? emojiExplanationDiscordWebhookUrl(process.env)
+      : "",
     // 解除ボタン付きで投稿するため discord_bot の内部 HTTP を先に叩く。
     // 繋がらなければ discordWebhookUrl（ボタン無し）へフォールバックする。
     discordBotInternalUrl: notificationsAllowed
       ? `${discordBotInternalUrl()}/moderation/notices`
       : "",
   };
+}
+
+/** 絵文字の解説の通知の Webhook。専用が未設定ならモデレーション用へフォールバックする。 */
+export function emojiExplanationDiscordWebhookUrl(env: Record<string, string | undefined>): string {
+  return env.NAGI_EMOJI_EXPLANATION_DISCORD_WEBHOOK_URL || env.NAGI_MODERATION_DISCORD_WEBHOOK_URL || "";
 }
 
 /** 開発用AppViewが本番通知先へ送らないための既定値。 */
@@ -131,7 +194,21 @@ function passportConfig() {
   };
 }
 
+const role = appviewRole();
+const apiInstances = integer("NAGI_APPVIEW_API_INSTANCES", 1, 1, 16);
+const instanceName = process.env.NAGI_APPVIEW_INSTANCE || "api-1";
+if (role === "api" && instanceName !== "api-1" && instanceName !== "api-2")
+  throw new Error("NAGI_APPVIEW_INSTANCE must be api-1 or api-2 when NAGI_APPVIEW_ROLE=api");
+
 export const config = {
+  role,
+  /**
+   * 並べている API プロセスの数。レート制限はプロセスごとのメモリで数えるので、
+   * 1本あたりの上限をこの数で割り、全体で元の上限に収める（perApiInstance）。
+   */
+  apiInstances,
+  /** role=api のとき、ハートビートとログでプロセスを見分ける名前（api-1 / api-2）。 */
+  instanceName: instanceName as "api-1" | "api-2",
   port: integer("NAGI_PORT", 3002, 1, 65_535),
   // 待ち受けホスト。未設定なら Node 既定（unspecified）。WSL2 等で localhost が ::1(IPv6) に
   // 解決され 127.0.0.1(IPv4) が拒否されるときは NAGI_HOST=127.0.0.1 等で明示する（dev 用）。
@@ -190,9 +267,17 @@ export const config = {
     360,
   ),
   reconcileConcurrency: integer("NAGI_RECONCILE_CONCURRENCY", 2, 1, 8),
+  // 定期の確認（actorResolveWorker）で「削除済み」と裏が取れたアカウントのデータを消すか（#330）。
+  // 既定は off。導入前から消えていたアカウントは、棚卸し（scripts/auditAccountStatus.ts）の一覧を
+  // オーナーが確認してから消す約束なので、デプロイしただけで消し始めないようにしている。
+  // Jetstream の #account で届いた削除は、この設定に関係なく即座に消す。
+  accountSweepDelete: process.env.NAGI_ACCOUNT_SWEEP_DELETE === "true",
+  emojiExplanationSource: emojiExplanationSource(),
   appviewDid: did("NAGI_APPVIEW_DID", "did:web:nagi-api.suibari.com"),
   appviewServiceId: "nagi_appview",
   botDid: did("NAGI_BOT_DID"),
+  // 季節イベントの公開前プレビューを見られる運営者（services/seasonPreview.ts）。空なら無効。
+  seasonPreviewDids: seasonPreviewDids(),
   // 開発補助をまとめて有効にする唯一のスイッチ。フラグを増やさないため、
   // 個別の DEV 系環境変数はできるだけこれに寄せる。
   dev: isDev,
@@ -241,10 +326,19 @@ export const config = {
   // カスタム絵文字一覧は60件単位で画像を取得し、スクロールで続けて読み込む。
   // API全体の小さいIPバケットを流用せず、公開画像配信として独立して調整可能にする。
   emojiAssetRateLimit: integer("NAGI_EMOJI_ASSET_RATE_LIMIT", 1_200, 1, 100_000),
+  // API 全体の枠。1分あたり。ログイン済みは検証した DID ごと、未ログインは IP ごとに数える。
+  // 画面の移動やタブの切り替えを続けただけで当たらないよう、ログイン済みを大きくする（#314）。
+  // 未ログインを分けるのは、登録なしで誰でも叩ける経路までは緩めないため。
+  xrpcRateLimit: integer("NAGI_XRPC_RATE_LIMIT", 120, 1, 100_000),
+  xrpcGuestRateLimit: integer("NAGI_XRPC_GUEST_RATE_LIMIT", 60, 1, 100_000),
   // getEmoji と（意味検索でない）searchEmojis の枠。閲覧者（DID か IP）ごと・1分あたり。
   // クライアントは起動時にお気に入りと使用履歴の絵文字を1件ずつ確かめ直すので、
-  // API 全体の60回/分とは分けて持つ。
+  // API 全体の枠（xrpcRateLimit）とは分けて持つ。
   emojiReadRateLimit: integer("NAGI_EMOJI_READ_RATE_LIMIT", 600, 1, 100_000),
+  // `/xrpc` で検証に失敗した Bearer の枠。IP ごと・1分あたり。超えた IP の Bearer は
+  // 検証せずに 429 にする（偽 JWT の iss を変えて DID 解決を外へ撒かせないため）。
+  // 正当なリクエストは PDS の IP から来るので、期限切れなどの失敗が混ざる余地を残す。
+  authFailureRateLimit: integer("NAGI_AUTH_FAILURE_RATE_LIMIT", 30, 1, 100_000),
   // 開発環境ではレート制限を数えない（middleware/rateLimit.ts）。
   rateLimitEnabled: !isDev,
   affirmationThreshold: integer(
@@ -264,6 +358,9 @@ export const config = {
   // ポストおたすけ。共通 Gemma runner を返信と共有するので、本人1人あたりの回数で絞る。
   postAssistModel: aiModel("OLLAMA_POST_ASSIST"),
   postAssistLimitPerMinute: integer("NAGI_POST_ASSIST_LIMIT_PER_MINUTE", 6, 1, 60),
+  // 文章・ポストからの絵文字の候補（suggestEmojis、#380）。埋め込み1回なので生成より軽いが、
+  // リアクションのパレットを開くたびに呼ばれうるので、本人1人あたりの回数で絞る。
+  emojiSuggestLimitPerMinute: integer("NAGI_EMOJI_SUGGEST_LIMIT_PER_MINUTE", 20, 1, 120),
   // 絵文字の生成（docs/emoji-generation.md）。GPU 機の imggen サイドカーで描く。
   // 未設定なら機能ごと無効（bot の IMAGEGEN_BASE_URL と同じ値を入れる）。
   imagegenUrl: process.env.IMAGEGEN_BASE_URL
@@ -278,6 +375,12 @@ export const config = {
     1,
     1_000,
   ),
+  /**
+   * Bluesky の過去投稿を読む公開 AppView（nagi_client#365）。本人の投稿だけを読むので認証は要らない。
+   */
+  blueskyPublicApiUrl: url("NAGI_BLUESKY_PUBLIC_API_URL", "https://public.api.bsky.app"),
+  /** Bluesky 過去投稿の感情グラフ取り込みで、同時に待たせてよい人数（取得待ち＋採点中）。 */
+  blueskyMoodImportQueueLimit: integer("NAGI_BLUESKY_MOOD_IMPORT_QUEUE_LIMIT", 30, 1, 1_000),
   userNewsDailyLimit: integer("NAGI_USER_NEWS_DAILY_LIMIT", 3, 1, 100),
   // SSO チケット（@suibari/nagi-passport）の発行設定。
   //
@@ -298,3 +401,18 @@ export const config = {
 };
 
 export const appviewAudience = `${config.appviewDid}#${config.appviewServiceId}`;
+
+/**
+ * プロセスごとに数える上限を、並べている API の本数で割る（最低1）。
+ * 振り分けは nginx のラウンドロビンなので、全体ではおおむね元の上限になる。
+ */
+export const perApiInstance = (limit: number, instances = config.apiInstances): number =>
+  Math.max(1, Math.floor(limit / instances));
+
+/** 監視（bot_state の health:*）に書く名前。分離後は監視側もこの名前で読む。 */
+export const appviewHealthService = () =>
+  config.role === "indexer"
+    ? ("nagi-appview-indexer" as const)
+    : config.role === "api"
+      ? (`nagi-appview-${config.instanceName}` as const)
+      : ("nagi-appview" as const);

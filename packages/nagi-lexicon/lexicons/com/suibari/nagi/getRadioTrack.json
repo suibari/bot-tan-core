@@ -71,7 +71,7 @@
         "songUrl": {
           "type": "string",
           "format": "uri",
-          "description": "選曲した曲のページ。Last.fmまたは既存のYouTubeリンク。"
+          "description": "選曲した曲の再生先。Spotify検索（2026-12以前の放送はLast.fmの曲ページを配信時に差し替え）または既存のYouTubeリンク。"
         },
         "thumbnailUrl": {
           "type": "string",

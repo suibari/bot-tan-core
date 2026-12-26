@@ -93,9 +93,19 @@ export function isBotDayOff(now: Date): boolean {
  * 裸にもしない）。本文が服を明記していればそれに合わせる（「制服に着替えている」の
  * WakeUp など）。status はバイオリズムの状態で、分からない呼び出し（お絵描き・おやすみの絵）は
  * 渡さない。おやすみの絵は「その日の場面」を描くので、Sleep を渡すとパジャマになってしまう。
+ *
+ * schoolNap（平日の二度寝。寝起きの WakeUp も含む）は何よりも先に見て制服にする。一度起きて
+ * 着替えた後なので、本文がパジャマと言っても、夢の中で泳いでいても制服（#297、calendar の
+ * outfit.py と同じ順序）。
  */
-export function chooseBotOutfit(args: { cues: SceneCues; status?: string; now: Date }): BotOutfit {
+export function chooseBotOutfit(args: {
+  cues: SceneCues;
+  status?: string;
+  schoolNap?: boolean;
+  now: Date;
+}): BotOutfit {
   const { cues, status, now } = args;
+  if (args.schoolNap) return "uniform";
   if (cues.swimming) return "swimsuit";
   // 服の明記より先に見る。「お風呂に入った」はシーン変換が clothing=pajamas を返すので、
   // 入浴中の場面でもパジャマのまま湯船に入ってしまう。

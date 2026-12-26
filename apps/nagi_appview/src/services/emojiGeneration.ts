@@ -15,6 +15,7 @@ import {
   readHeartbeats,
 } from "@bsky-affirmative-bot/database";
 import { ollamaNativeUrl } from "@bsky-affirmative-bot/shared-configs";
+import { ollamaFullyOnGpu } from "@bsky-affirmative-bot/bot-brain/image-gen-client";
 import { and, asc, count, desc, eq, gt, inArray, lt, ne, sql } from "drizzle-orm";
 import { config } from "../config.js";
 import { ApiError } from "../middleware/errors.js";
@@ -271,18 +272,8 @@ export interface EmojiWorkerDeps {
   now(): number;
 }
 
-/**
- * /api/ps から「全モデルが GPU に載っているか」を判定する。
- * 1つも載っていないときも false。OOM で降ろされた直後で、次のリクエストで読み直される。
- * そこへ ComfyUI を立ち上げると、また一部しか載らない（2026-10-28 の 10:42）。
- */
-export function ollamaFullyOnGpu(ps: unknown): boolean {
-  const models = (ps as { models?: Array<{ size?: unknown; size_vram?: unknown }> })?.models;
-  if (!Array.isArray(models) || models.length === 0) return false;
-  return models.every(
-    (m) => typeof m.size === "number" && typeof m.size_vram === "number" && m.size_vram >= m.size,
-  );
-}
+// 判定は bot-brain に移した（いまのbotたんのワーカーも同じ判定を使う）。テストのために出し直す。
+export { ollamaFullyOnGpu };
 
 /**
  * 1枚描く。cutout の conflict がしきい値を超えたら、もう一方のキー色で1回だけ撮り直す。

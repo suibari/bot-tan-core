@@ -136,12 +136,17 @@ async function deliver(actorDid: string, target: BlueskyPushTarget): Promise<voi
     console.info(`[bluesky-push] skipped by block type=${target.type} recipient=${target.recipientDid}`);
     return;
   }
-  await deliverPush(target.recipientDid, target.type, async () => {
-    const [actor, adult, subject] = await Promise.all([
+  // 購読の言語ごとに呼ばれるので、取得は1回だけにする。
+  let loaded:
+    | Promise<[Awaited<ReturnType<typeof profile>>, boolean, Awaited<ReturnType<typeof subjectPreview>> | undefined]>
+    | undefined;
+  await deliverPush(target.recipientDid, target.type, async (locale) => {
+    loaded ??= Promise.all([
       profile(actorDid),
       viewerIsAdult(target.recipientDid),
       target.subjectUri ? subjectPreview(target.subjectUri) : Promise.resolve(undefined),
     ]);
+    const [actor, adult, subject] = await loaded;
     const preview = target.post ?? subject?.preview;
     // 成人確認できない人には、成人向けのラベルが付いた投稿の本文を入れない（BSKY-02）。
     // 返信などのラベルは投稿の直後にはまだ付いていないことが多いので、セルフラベルと作者のラベルも見る。
@@ -152,8 +157,10 @@ async function deliver(actorDid: string, target: BlueskyPushTarget): Promise<voi
     return buildBlueskyPushPayload({
       type: target.type,
       recordUri: target.recordUri,
+      recipientDid: target.recipientDid,
       actorName: actor.name,
       body: preview && (adult || !adultContent) ? postPushBody(preview) : "",
+      locale,
     });
   });
 }

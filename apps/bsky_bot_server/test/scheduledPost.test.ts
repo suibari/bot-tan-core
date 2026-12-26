@@ -194,3 +194,247 @@ test("Nagi の投稿が無い回は、リンクを付けずに本文と末尾を
   assert.equal(records[0].text, "おはよう！\n\n#全肯定質問コーナー");
   assert.equal(records[0]["com.suibari.nagi.longPost"], undefined);
 });
+
+const sprite = {
+  dataBase64: Buffer.from("png-bytes").toString("base64"),
+  mimeType: "image/png",
+  width: 1200,
+  height: 675,
+  alt: "いまの全肯定botたんのドット絵。起きた",
+};
+const spriteBlob = { ref: "bafysprite", mimeType: "image/png", size: 9 } as any;
+
+for (const kind of ["morning", "whimsical"] as const) {
+  test(`${kind}：いまのbotたんの絵を embed.images で1本目に付ける`, async (t) => {
+    productionEnv(t);
+    const uploads: string[] = [];
+    t.mock.method(agent, "uploadBlob", async (data: Buffer, opts: any) => {
+      uploads.push(`${data.toString()}:${opts.encoding}`);
+      return { data: { blob: spriteBlob } };
+    });
+    const records: any[] = [];
+    t.mock.method(agent, "post", async (record: any) => {
+      records.push(record);
+      return { uri: `at://post-${records.length}`, cid: `cid-${records.length}` };
+    });
+    const result = await publishScheduledPost({ kind, text: "おはよう！", image: sprite });
+    assert.deepEqual(uploads, ["png-bytes:image/png"]);
+    assert.equal(records.length, 1);
+    assert.deepEqual(records[0].embed, {
+      $type: "app.bsky.embed.images",
+      images: [{ image: spriteBlob, alt: sprite.alt, aspectRatio: { width: 1200, height: 675 } }],
+    });
+    assert.deepEqual(result, { uri: "at://post-1", cid: "cid-1" });
+  });
+}
+
+test("おやすみ：絵は Leaflet 用なので投稿に付けず、上げもしない", async (t) => {
+  productionEnv(t);
+  t.mock.method(agent, "uploadBlob", async () => { throw new Error("must not upload"); });
+  const records: any[] = [];
+  t.mock.method(agent, "post", async (record: any) => {
+    records.push(record);
+    return { uri: "at://post", cid: "post-cid" };
+  });
+  await publishScheduledPost({ kind: "good-night", text: "おやすみ！", image: sprite });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].embed, undefined);
+});
+
+const dayImage = {
+  dataBase64: Buffer.from("day-picture").toString("base64"),
+  mimeType: "image/jpeg",
+  width: 1024,
+  height: 1024,
+  alt: "全肯定botたんが描いた今日の絵",
+};
+const sleepSprite = { ...sprite, dataBase64: Buffer.from("sleep-png").toString("base64"), alt: "いまの全肯定botたんのドット絵。すやすや" };
+
+test("おやすみ：いまのbotたん（寝姿）を1本目に付け、その日の絵は上げない（#353）", async (t) => {
+  productionEnv(t);
+  t.mock.method(agent, "repost", async () => ({ uri: "at://repost", cid: "repost-cid" }));
+  const uploads: string[] = [];
+  t.mock.method(agent, "uploadBlob", async (data: Buffer, opts: any) => {
+    uploads.push(`${data.toString()}:${opts.encoding}`);
+    return { data: { blob: spriteBlob } };
+  });
+  const records: any[] = [];
+  t.mock.method(agent, "post", async (record: any) => {
+    records.push(record);
+    return { uri: `at://post-${records.length}`, cid: `cid-${records.length}` };
+  });
+  const result = await publishScheduledPost({
+    kind: "good-night", text: "おやすみ！", image: dayImage, spriteImage: sleepSprite, nightVideo: video,
+  });
+  assert.deepEqual(uploads, ["sleep-png:image/png"]);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].text, "おやすみ！");
+  assert.deepEqual(records[0].embed, {
+    $type: "app.bsky.embed.images",
+    images: [{ image: spriteBlob, alt: sleepSprite.alt, aspectRatio: { width: 1200, height: 675 } }],
+  });
+  assert.deepEqual(result, {
+    uri: "at://post-1", cid: "cid-1",
+    nightVideoRepost: { uri: "at://repost", cid: "repost-cid" },
+  });
+});
+
+test("おやすみ：本文がスレッドに分かれても、寝姿は1本目にだけ付ける", async (t) => {
+  productionEnv(t);
+  t.mock.method(agent, "uploadBlob", async () => ({ data: { blob: spriteBlob } }));
+  const records: any[] = [];
+  t.mock.method(agent, "post", async (record: any) => {
+    records.push(record);
+    return { uri: `at://post-${records.length}`, cid: `cid-${records.length}` };
+  });
+  await publishScheduledPost({ kind: "good-night", text: "おやすみ🌙".repeat(115), spriteImage: sleepSprite });
+  assert.ok(records.length >= 2);
+  assert.equal(records[0].embed.$type, "app.bsky.embed.images");
+  for (const record of records.slice(1)) assert.equal(record.embed, undefined);
+});
+
+test("おやすみ：寝姿が無い日は、その日の絵があっても絵なしで出す", async (t) => {
+  productionEnv(t);
+  t.mock.method(agent, "uploadBlob", async () => { throw new Error("must not upload"); });
+  const records: any[] = [];
+  t.mock.method(agent, "post", async (record: any) => {
+    records.push(record);
+    return { uri: "at://post", cid: "post-cid" };
+  });
+  await publishScheduledPost({ kind: "good-night", text: "おやすみ！", image: dayImage });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].embed, undefined);
+});
+
+test("おやすみ：寝姿を上げられなかった日は絵なしで本文を出す", async (t) => {
+  productionEnv(t);
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(agent, "uploadBlob", async () => { throw new Error("upload down"); });
+  const records: any[] = [];
+  t.mock.method(agent, "post", async (record: any) => {
+    records.push(record);
+    return { uri: "at://post", cid: "post-cid" };
+  });
+  const result = await publishScheduledPost({
+    kind: "good-night", text: "おやすみ！", image: dayImage, spriteImage: sleepSprite,
+  });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].text, "おやすみ！");
+  assert.equal(records[0].embed, undefined);
+  assert.deepEqual(result, { uri: "at://post", cid: "post-cid" });
+});
+
+for (const kind of ["morning", "whimsical"] as const) {
+  test(`${kind}：spriteImage は使わず、従来どおり image を付ける`, async (t) => {
+    productionEnv(t);
+    const uploads: string[] = [];
+    t.mock.method(agent, "uploadBlob", async (data: Buffer) => {
+      uploads.push(data.toString());
+      return { data: { blob: spriteBlob } };
+    });
+    t.mock.method(agent, "post", async () => ({ uri: "at://post", cid: "post-cid" }));
+    await publishScheduledPost({ kind, text: "おはよう！", image: sprite, spriteImage: sleepSprite });
+    assert.deepEqual(uploads, ["png-bytes"]);
+  });
+}
+
+test("気まぐれのニュース回：1本目は絵、2本目は1本目への返信でニュースのカード", async (t) => {
+  productionEnv(t);
+  t.mock.method(agent, "uploadBlob", async () => ({ data: { blob: spriteBlob } }));
+  const records: any[] = [];
+  t.mock.method(agent, "post", async (record: any) => {
+    records.push(record);
+    return { uri: `at://post-${records.length}`, cid: `cid-${records.length}` };
+  });
+  const result = await publishScheduledPost({
+    kind: "whimsical",
+    text: "そういえば、こんなニュースがあったよ！",
+    image: sprite,
+    external: { ...newsCard, thumbUrl: undefined },
+  });
+  assert.equal(records.length, 2);
+  assert.equal(records[0].embed.$type, "app.bsky.embed.images");
+  assert.equal(records[0].reply, undefined);
+  assert.deepEqual(records[1], {
+    $type: "app.bsky.feed.post",
+    text: newsCard.title,
+    createdAt: records[1].createdAt,
+    reply: { root: { uri: "at://post-1", cid: "cid-1" }, parent: { uri: "at://post-1", cid: "cid-1" } },
+    embed: {
+      $type: "app.bsky.embed.external",
+      external: { uri: newsCard.uri, title: newsCard.title, description: newsCard.description },
+    },
+    facets: undefined,
+  });
+  // 定期ポストの照合に使うのは1本目
+  assert.deepEqual(result, { uri: "at://post-1", cid: "cid-1" });
+});
+
+test("ニュース回で本文がスレッドに分かれたら、カードは最後の1本に続ける", async (t) => {
+  productionEnv(t);
+  t.mock.method(agent, "uploadBlob", async () => ({ data: { blob: spriteBlob } }));
+  const records: any[] = [];
+  t.mock.method(agent, "post", async (record: any) => {
+    records.push(record);
+    return { uri: `at://post-${records.length}`, cid: `cid-${records.length}` };
+  });
+  await publishScheduledPost({
+    kind: "whimsical",
+    text: "ながいよ".repeat(100),
+    image: sprite,
+    external: { ...newsCard, thumbUrl: undefined },
+  });
+  const card = records.at(-1);
+  assert.equal(card.embed.$type, "app.bsky.embed.external");
+  assert.deepEqual(card.reply.root, { uri: "at://post-1", cid: "cid-1" });
+  assert.deepEqual(card.reply.parent, { uri: `at://post-${records.length - 1}`, cid: `cid-${records.length - 1}` });
+  assert.equal(records[0].embed.$type, "app.bsky.embed.images");
+});
+
+test("絵を上げられなかった回は、今までどおり1本目にカードを付けた1本で出す", async (t) => {
+  productionEnv(t);
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(agent, "uploadBlob", async () => { throw new Error("upload down"); });
+  const records: any[] = [];
+  t.mock.method(agent, "post", async (record: any) => {
+    records.push(record);
+    return { uri: "at://post", cid: "post-cid" };
+  });
+  await publishScheduledPost({
+    kind: "whimsical",
+    text: "ニュースだよ",
+    image: sprite,
+    external: { ...newsCard, thumbUrl: undefined },
+  });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].embed.$type, "app.bsky.embed.external");
+});
+
+test("カードの返信が失敗しても、1本目は出たので成功として返す", async (t) => {
+  productionEnv(t);
+  t.mock.method(console, "error", () => {});
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(agent, "uploadBlob", async () => ({ data: { blob: spriteBlob } }));
+  t.mock.method(agent, "post", async (record: any) => {
+    if (record.reply) throw new Error("reply down");
+    return { uri: "at://post", cid: "post-cid" };
+  });
+  const result = await publishScheduledPost({
+    kind: "whimsical",
+    text: "ニュースだよ",
+    image: sprite,
+    external: { ...newsCard, thumbUrl: undefined },
+  });
+  assert.deepEqual(result, { uri: "at://post", cid: "post-cid" });
+});
+
+test("画像の形式・大きさが合わなければ上げない", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const upload = async () => { throw new Error("must not upload"); };
+  const { uploadScheduledImage } = await import("../src/ScheduledPostFeature.js");
+  assert.equal(await uploadScheduledImage({ ...sprite, mimeType: "image/svg+xml" }, upload), undefined);
+  assert.equal(
+    await uploadScheduledImage({ ...sprite, dataBase64: Buffer.alloc(1_000_001).toString("base64") }, upload),
+    undefined,
+  );
+});

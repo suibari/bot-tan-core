@@ -1,0 +1,141 @@
+{
+  "announcements": [
+    {
+      "id": "2026-12-emoji-guide",
+      "importance": "normal",
+      "publishedAt": "2026-12-22T00:00:00+09:00",
+      "expiresAt": "2027-01-22T00:00:00+09:00",
+      "title": {
+        "ja": "カスタム絵文字を使いやすくしました",
+        "en": "Custom emoji are now easier to use"
+      },
+      "body": {
+        "ja": "Nagiのすべてのカスタム絵文字に、botたんが説明をつけてくれました。\n絵文字に触れると、意味や使う場面が分かります。今後の絵文字にも自動でつくので、どんどん追加してみてください。\nあわせて、英語や意味での検索精度も大きく改善しました。言葉が思い浮かばなくても、近い意味から絵文字を探せます。\nまた、ポストするとき、「おたすけbotたん」がおすすめの絵文字を提案してくれます。リアクションのときも、絵文字パレットにおすすめが並びます。\nさらに、「えもじずかん」では、絵文字の作者や似た絵文字を見つけたり、コメントを書いたりできます。説明の補足はコメントで、間違いなどは運営にご連絡ください。",
+        "en": "Bot-tan has added explanations to all of Nagi's custom emoji.\nTouch an emoji to see what it means and when to use it. New emoji will get explanations automatically too, so feel free to add lots of them.\nSearch in English and search by meaning have also improved a lot. Even if the exact word does not come to mind, you can find emoji by a nearby meaning.\nWhen you post, “おたすけbotたん” will suggest emoji for you. When you react, recommended emoji will also appear in the emoji palette.\nIn the “Emoji guide”, you can find an emoji's author and similar emoji, and write comments. Please use comments to add to an explanation, and contact the operator if something is wrong."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "えもじずかん",
+            "en": "Emoji guide"
+          },
+          "href": "/emoji?tab=guide"
+        }
+      ]
+    },
+    {
+      "id": "2026-12-terms",
+      "importance": "normal",
+      "publishedAt": "2026-12-18T00:00:00+09:00",
+      "expiresAt": "2027-01-18T00:00:00+09:00",
+      "title": {
+        "ja": "利用規約とプライバシーポリシーを改定しました",
+        "en": "We have revised our Terms of Use and Privacy Policy"
+      },
+      "body": {
+        "ja": "Nagiのサーバー（以下、Nagi PDS）でアカウントを作れるようになりました。これに伴い、利用規約とプライバシーポリシーを改定しました。\n\nこれまで「パスワードもメールアドレスも受け取りません」としていましたが、Nagi PDSに登録した方については、登録とログインのためにメールアドレスなどをサーバーでお預かりします。\nBluesky公式PDSなど、ほかの事業者のアカウントでログインしている方の扱いは、これまでと変わりません。\n\n詳しくは利用規約とプライバシーポリシーをご覧ください。",
+        "en": "You can now create an account on Nagi's server (the Nagi PDS). Along with this, we have revised our Terms of Use and Privacy Policy.\n\nUntil now, we said that we receive neither your password nor your email address. If you sign up on the Nagi PDS, however, that server will store your email address and other information needed for sign-up and login.\nNothing changes for those who log in with an account from another provider, such as the official Bluesky PDS.\n\nPlease see the Terms of Use and Privacy Policy for details."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "利用規約",
+            "en": "Terms of Use"
+          },
+          "href": "/terms"
+        },
+        {
+          "label": {
+            "ja": "プライバシーポリシー",
+            "en": "Privacy Policy"
+          },
+          "href": "/privacy"
+        }
+      ]
+    },
+    {
+      "id": "2026-12-image-check",
+      "importance": "normal",
+      "publishedAt": "2026-12-18T00:00:00+09:00",
+      "expiresAt": "2027-01-01T00:00:00+09:00",
+      "title": {
+        "ja": "botたんの絵のチェックを強化しました",
+        "en": "We have strengthened the checks on Bot-tan’s pictures"
+      },
+      "body": {
+        "ja": "botたんの絵に入る名前や文字が崩れることがありました。\nチェック処理を強化したので、いったん様子見させてください（AI生成なので確実な抑制は難しいです）。\nご報告ありがとうございました。また何かあればお気軽にご報告ください。",
+        "en": "The names and text in Bot-tan’s pictures sometimes came out garbled.\nWe have strengthened the checking process, so please let us see how it goes for a while (since the pictures are AI-generated, reliably preventing this is difficult).\nThank you for the report. If you notice anything else, please feel free to let us know."
+      },
+      "links": []
+    },
+    {
+      "id": "2026-12-zenkatsu-update",
+      "importance": "normal",
+      "publishedAt": "2026-12-18T00:00:00+09:00",
+      "expiresAt": "2027-01-08T00:00:00+09:00",
+      "title": {
+        "ja": "ゼンカツをアップデートしました",
+        "en": "Zenkatsu has been updated"
+      },
+      "body": {
+        "ja": "- カードの見た目が3Dになりました\n- 同じカードを引けば引くほど、見た目が進化するようになりました\n- 同じカードが4枚目になったら、自動でおすそわけ屋さんに並ぶようになりました\n- おすそわけ屋さんで、まだ持っていないカードに「ほしい」を付けてほかの人に伝えられるようになりました",
+        "en": "- Cards now have a 3D look\n- The more copies of the same card you draw, the more its look evolves\n- When you get a fourth copy of the same card, it is now automatically placed in the sharing shop\n- In the sharing shop, you can now mark cards you do not have yet as \"want\" to let other people know"
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "カードページ",
+            "en": "Cards page"
+          },
+          "href": "/cards"
+        }
+      ]
+    },
+    {
+      "id": "2026-12-emoji-size",
+      "importance": "normal",
+      "publishedAt": "2026-12-17T22:15:00+09:00",
+      "expiresAt": "2027-01-08T00:00:00+09:00",
+      "title": {
+        "ja": "絵文字の大きさを、設定で選べるようにしました",
+        "en": "You can now choose the size of emojis when picking them"
+      },
+      "body": {
+        "ja": "設定ページの「外観」から、小・中・大を選べます。\n絵文字を選ぶ画面だけでなく、投稿に付いたリアクションの表示も少し大きくなります。\n大きさはこの端末だけに保存されますので、パソコンとスマートフォンで別々に選べます。",
+        "en": "In Settings, under Appearance, you can choose Small, Medium, or Large.\nReactions already attached to posts also get a little bigger.\nThe size is saved on this device only, so you can choose separately for your computer and phone."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "設定ページの「外観」",
+            "en": "Settings: Appearance"
+          },
+          "href": "/settings/appearance"
+        }
+      ]
+    },
+    {
+      "id": "2026-12-feedback",
+      "importance": "normal",
+      "publishedAt": "2026-12-17T00:00:00+09:00",
+      "expiresAt": "2026-12-31T00:00:00+09:00",
+      "title": {
+        "ja": "Nagiでのこまりごとを募集しています",
+        "en": "Tell us what troubles you about Nagi"
+      },
+      "body": {
+        "ja": "「お知らせ」の仕組みを作りました。今後はアップデート情報や利用規約改定をこちらでお伝えさせてください。\n\n**Nagiで困っていることや使いづらい場面など**があれば、ぜひ意見を聞かせてください。匿名で構いません。\n\nまた今後、見れる人を指定した投稿（リスト投稿機能）を検討しています。あったら使いたいかどうかも聞かせてください。",
+        "en": "We have created an \"announcements\" system. From now on, we will share updates and changes to the terms of use here.\n\nIf there is **anything about Nagi that troubles you or feels hard to use**, please let us know. You can stay anonymous.\n\nWe are also considering posts that only selected people can see (list posts). Please let us know whether you would want to use them."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "めやすあっとで意見を送る",
+            "en": "Share your thoughts on MeyasuAt"
+          },
+          "href": "https://meyasuat.suibari.com/u/suibari.com"
+        }
+      ]
+    }
+  ]
+}

@@ -38,6 +38,44 @@
               "maximum": 100,
               "description": "botたんからの返信確率（0〜100%）。送らなければ変更しない。"
             },
+            "replyLength": {
+              "type": "string",
+              "knownValues": ["short", "normal", "long"],
+              "description": "Nagiの通常の投稿・返信へのbotたんの返事の長さ。送らなければ変更しない。"
+            },
+            "featureSwitches": {
+              "type": "object",
+              "properties": {
+                "activityAnalysis": { "type": "boolean" },
+                "drawingGift": { "type": "boolean" },
+                "postAssist": { "type": "boolean" },
+                "autoReaction": { "type": "boolean" },
+                "radio": { "type": "boolean" },
+                "spacesBadge": { "type": "boolean" },
+                "videoSelection": { "type": "boolean" },
+                "businessCard": { "type": "boolean" }
+              },
+              "description": "botたんの機能の ON/OFF。送ったキーだけを変える。知らないキーは 400。"
+            },
+            "acceptBusinessCardCandidate": {
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36,
+              "description": "名刺の候補を「これにする」。値は UUID（8-4-4-4-12 の16進）で、getPreferences / getNotifications が返した候補の id。いまの候補と違えば（置き換わっていれば）409 CardCandidateReplaced で、何も書かない。"
+            },
+            "showProfileApps": {
+              "type": "boolean",
+              "description": "プロフィールに使っているアプリを出すか。送らなければ変更しない。"
+            },
+            "profileAppChoice": {
+              "type": "object",
+              "required": ["id", "shown"],
+              "properties": {
+                "id": { "type": "string" },
+                "shown": { "type": "boolean" }
+              },
+              "description": "1アプリだけ出す・止める。ほかのアプリの状態は変えない。登録に無い id は 400。"
+            },
             "preferredName": {
               "type": "string",
               "maxLength": 120,
@@ -59,6 +97,12 @@
                 "openedDay": { "type": "integer", "minimum": 1, "maximum": 25 }
               },
               "description": "送った項目だけを進める。既読の日は戻らず、開封済みの日は消えない。"
+            },
+            "announcementsClosed": {
+              "type": "array",
+              "maxLength": 50,
+              "items": { "type": "string", "maxLength": 64 },
+              "description": "閉じたお知らせの id。足すだけで、開いた状態へは戻せない。"
             },
             "readPositions": {
               "type": "array",
@@ -151,6 +195,40 @@
               "maximum": 100,
               "description": "botたんからの返信確率（0〜100%）。"
             },
+            "replyLength": {
+              "type": "string",
+              "knownValues": ["short", "normal", "long"],
+              "description": "Nagiの通常の投稿・返信へのbotたんの返事の長さ。未設定はnormal。"
+            },
+            "featureSwitches": {
+              "type": "object",
+              "required": ["activityAnalysis", "drawingGift", "postAssist", "autoReaction", "radio", "spacesBadge", "videoSelection", "businessCard"],
+              "properties": {
+                "activityAnalysis": { "type": "boolean" },
+                "drawingGift": { "type": "boolean" },
+                "postAssist": { "type": "boolean" },
+                "autoReaction": { "type": "boolean" },
+                "radio": { "type": "boolean" },
+                "spacesBadge": { "type": "boolean" },
+                "videoSelection": { "type": "boolean" },
+                "businessCard": { "type": "boolean" }
+              },
+              "description": "botたんの機能の ON/OFF（すべてのキーを返す）。activityAnalysis はアクティビティ解析（日記・感情グラフ・自分年表・ふりかえり・関心テーマ）。drawingGift はプレゼントお絵描き、postAssist はおたすけ（絵文字の候補を含む）、autoReaction は最初の1件のリアクション、radio はラジオ、spacesBadge は Space の開催中の印、videoSelection は夜の動画の紹介候補（Bluesky の投稿にも効く）、businessCard は名刺（止めると候補を作らず、今の名刺も出さない。再開しても前の名刺は戻らない）。旧 AppView は返さない（すべて ON として扱う）。"
+            },
+            "businessCardCandidate": {
+              "type": "ref",
+              "ref": "com.suibari.nagi.getPreferences#businessCardCandidate",
+              "description": "まだ選んでいない名刺の候補（最新の1件だけ）。名刺を止めているとき・候補が無いときは付かない。"
+            },
+            "showProfileApps": {
+              "type": "boolean",
+              "description": "プロフィールに使っているアプリを出すか。未設定は true。"
+            },
+            "profileAppChoices": {
+              "type": "array",
+              "items": { "type": "unknown" },
+              "description": "アプリごとの表示の設定（ProfileAppChoice）。直近90日に使っているものと、既定から変えたもの。本人にだけ返す。"
+            },
             "preferredName": {
               "type": "string",
               "maxLength": 120,
@@ -163,6 +241,11 @@
               "description": "年ごとの既読ハッシュ。過去の版は蓄積せず、現在の年表内容と一致する版だけを保存する。"
             },
             "adventRead": { "type": "ref", "ref": "com.suibari.nagi.getPreferences#adventRead" },
+            "announcementsClosed": {
+              "type": "array",
+              "items": { "type": "string", "maxLength": 64 },
+              "description": "閉じたお知らせの id。"
+            },
             "readPositions": {
               "type": "array",
               "items": {
@@ -229,7 +312,8 @@
       },
       "errors": [
         { "name": "AuthRequired" },
-        { "name": "InvalidRequest" }
+        { "name": "InvalidRequest" },
+        { "name": "CardCandidateReplaced", "description": "acceptBusinessCardCandidate の候補が、もういまの候補ではない（新しい候補に置き換わった・名刺を止めた）。" }
       ]
     }
   }

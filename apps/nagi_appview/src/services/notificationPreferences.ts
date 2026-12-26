@@ -39,6 +39,12 @@ export const SEASONAL_TYPES = ["advent"] as const satisfies readonly Notificatio
 const isSeasonalType = (type: NotificationType) =>
   (SEASONAL_TYPES as readonly NotificationType[]).includes(type);
 
+/**
+ * 名刺（analysis）の設定に従う種別。名刺の候補（#406）は名刺の通知を切っている人には出さない
+ * （2026-12-23 オーナー決定）。候補は設定画面からも選べる。
+ */
+export const BUSINESS_CARD_TYPES = ["analysis", "cardCandidate"] as const satisfies readonly NotificationType[];
+
 const isCategory = (value: string): value is NotificationPreferenceCategory =>
   (NOTIFICATION_PREFERENCE_CATEGORIES as readonly string[]).includes(value);
 
@@ -60,6 +66,7 @@ export function notificationCategory(
 ): NotificationPreferenceCategory | undefined {
   if (actorDid === botDid && isBotInteractionType(type)) return "botInteraction";
   if (isSeasonalType(type)) return "seasonal";
+  if (type === "cardCandidate") return "analysis";
   return isCategory(type) ? type : undefined;
 }
 
@@ -132,6 +139,8 @@ export function notificationListFilter(
   for (const category of NOTIFICATION_PREFERENCE_CATEGORIES) {
     // Bluesky の通知は Nagi の通知欄に行を持たない。
     if (isBlueskyCategory(category)) continue;
+    // お知らせも行を持たない。種別の enum に無い値なので、条件に入れると問い合わせごと失敗する。
+    if (category === "announcement") continue;
     if (preferenceFor(preferences, category).list) continue;
     if (category === "botInteraction") {
       hidden.push(
@@ -142,6 +151,8 @@ export function notificationListFilter(
       );
     } else if (category === "seasonal") {
       hidden.push(inArray(nagiNotifications.type, [...SEASONAL_TYPES]));
+    } else if (category === "analysis") {
+      hidden.push(inArray(nagiNotifications.type, [...BUSINESS_CARD_TYPES]));
     } else if (isBotInteractionType(category)) {
       // 人からの返信などを切っても、botたんの分は botInteraction の設定に従う。
       hidden.push(

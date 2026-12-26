@@ -239,7 +239,7 @@ test("開発用の全札から未所持のBLTトリオを提出してコンボ�
   const { zenkatsuPlayInventory } = await import("../src/queries/zenkatsuPlayInventory.js");
   const cards = [30, 24, 26].map(id => ({ volume: 1, id }));
   const d = decide({
-    ...zenkatsuPlayInventory([], [], true),
+    ...zenkatsuPlayInventory([], [], { dev: true }),
     record: { themeDate: TODAY, cards, createdAt: "2026-09-19T05:00:00Z" },
   });
   assert.equal(d.ok, true);
@@ -269,4 +269,52 @@ test("レコードの伏せ札は、世界で見つかったコンボにだけ�
   assert.equal(unseen.discovered, false);
   assert.equal(unseen.size, COMBO_DEFS[2].members.length);
   assert.ok(!("hintJa" in unseen) && !("hintEn" in unseen));
+});
+
+test("おためし手札の期間は、持っていない N・R で出せ、コンボ・初登板・賞も同じに決まる", async () => {
+  const { zenkatsuPlayInventory } = await import("../src/queries/zenkatsuPlayInventory.js");
+  const { immediateZenkatsuAwards } = await import("@bsky-affirmative-bot/shared-configs");
+  // 朝の三点セット（N だけのコンボ）を、1枚も持っていない人がおためしで出す。
+  const morning = [1, 2, 3].map((id) => ({ volume: 1, id }));
+  const d = decide({
+    ...zenkatsuPlayInventory([], [], { dev: false, trial: true }),
+    record: { themeDate: TODAY, cards: morning, createdAt: "2026-09-19T05:00:00Z" },
+  });
+  assert.equal(d.ok, true);
+  if (!d.ok) return;
+  assert.ok(d.combos.some((c) => c.nameJa === "朝の三点セット"));
+  assert.ok(d.reading.labels.some((l) => l.startsWith("初登板")));
+  assert.equal(d.reading.highlight, true);
+  assert.ok(
+    immediateZenkatsuAwards({
+      rarities: d.rarities,
+      tailwindCount: d.score.tailwindCount,
+      newComboCount: d.combos.length,
+    }).includes("combo"),
+  );
+});
+
+test("おためし手札でも、SR 以上とお休み中の札は出せない", async () => {
+  const { zenkatsuPlayInventory } = await import("../src/queries/zenkatsuPlayInventory.js");
+  const sr = CARD_DEFS.find((c) => c.volume === 1 && c.rarity === "SR")!;
+  const inventory = zenkatsuPlayInventory([], [], { dev: false, trial: true });
+  const srDecision = decide({
+    ...inventory,
+    record: { themeDate: TODAY, cards: [{ volume: 1, id: sr.id }], createdAt: "2026-09-19T05:00:00Z" },
+  });
+  assert.deepEqual(srDecision, { ok: false, reason: "not_owned" });
+  const resting = decide({
+    ...zenkatsuPlayInventory(
+      [],
+      [{ volume: N1.volume, id: N1.id, themeDate: "2026-09-18" }],
+      { dev: false, trial: true },
+    ),
+  });
+  assert.deepEqual(resting, { ok: false, reason: "resting" });
+});
+
+test("期間が過ぎたら、おためしで出したはずの札は索引しない", async () => {
+  const { zenkatsuPlayInventory } = await import("../src/queries/zenkatsuPlayInventory.js");
+  const d = decide(zenkatsuPlayInventory([], [], { dev: false, trial: false }));
+  assert.deepEqual(d, { ok: false, reason: "not_owned" });
 });

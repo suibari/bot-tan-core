@@ -53,8 +53,13 @@ const moderationConfig = MODERATION_CHANNEL_ID
       appviewOverrideUrl: `${loopbackUrlFromPort('NAGI_APPVIEW_INTERNAL_PORT', 3004)}/internal/moderation/override`,
       appviewReportActionUrl: `${loopbackUrlFromPort('NAGI_APPVIEW_INTERNAL_PORT', 3004)}/internal/moderation/report-action`,
       appviewEmojiAuthorUrl: `${loopbackUrlFromPort('NAGI_APPVIEW_INTERNAL_PORT', 3004)}/internal/moderation/emoji-author`,
+      appviewExplanationActionUrl: `${loopbackUrlFromPort('NAGI_APPVIEW_INTERNAL_PORT', 3004)}/internal/emoji-explanations/action`,
+      appviewExplanationDescriptionUrl: `${loopbackUrlFromPort('NAGI_APPVIEW_INTERNAL_PORT', 3004)}/internal/emoji-explanations/description`,
       // 通報の通知だけ別のチャンネルへ出したいときに設定する。無ければモデレーション通知と同じ。
       reportChannelId: process.env.DISCORD_REPORT_CHANNEL_ID || undefined,
+      // 絵文字の解説の通知（確認待ち・報告・作り直し・解説なし）だけ別のチャンネルへ出したいときに設定する。
+      // 無ければモデレーション通知と同じ。
+      explanationChannelId: process.env.DISCORD_EMOJI_EXPLANATION_CHANNEL_ID || undefined,
     }
   : undefined;
 if (!moderationConfig) {

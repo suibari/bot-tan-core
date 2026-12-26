@@ -1,0 +1,54 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.getProfiles",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "DID の一覧のうち、Nagi に利用登録のある人だけの基本プロフィール（did・handle・表示名・アバター）を返す。登録の無い DID・停止中のアカウントは応答から黙って省く。app.bsky.actor.getProfiles に倣った名前だが、actors は DID だけを受け、上限は本家の25件ではなく100件（Bluesky のフォロー先を Nagi の利用者と照合する用途のため）。",
+      "parameters": {
+        "type": "params",
+        "required": ["actors"],
+        "properties": {
+          "actors": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 100,
+            "items": { "type": "string", "format": "did" },
+            "description": "照合する DID（最大100件）。handle は受け付けない。重複は1件にまとめる。"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["actors"],
+          "properties": {
+            "actors": {
+              "type": "array",
+              "maxLength": 100,
+              "description": "Nagi の利用者だけ。並びは actors で渡した順。",
+              "items": { "type": "ref", "ref": "#profileViewBasic" }
+            }
+          }
+        }
+      }
+    },
+    "profileViewBasic": {
+      "type": "object",
+      "required": ["did", "handle"],
+      "properties": {
+        "did": { "type": "string", "format": "did" },
+        "handle": {
+          "type": "string",
+          "description": "AppView が解決した handle。未解決のあいだは DID をそのまま入れる。"
+        },
+        "displayName": { "type": "string" },
+        "avatar": {
+          "type": "string",
+          "description": "AppView の /api/blob/... への相対パス。"
+        }
+      }
+    }
+  }
+}

@@ -10,11 +10,22 @@ import {
   isAllowedAudience,
   ssoTicketEnabled,
 } from "../services/ssoTicket.js";
-import { getTimeline } from "../queries/timeline.js";
+import {
+  MAX_SINCE_TRAILING,
+  getTimeline,
+  getTimelineSince,
+  parseFeedPosition,
+  type GetTimelineOptions,
+} from "../queries/timeline.js";
 import { searchPostsByText, type SearchMode } from "../queries/search.js";
 import { normalizeTag } from "../queries/tags.js";
 import { getActorProfile, getReactedFeed } from "../queries/profile.js";
-import { resolveActorDid, searchActors } from "../queries/actors.js";
+import {
+  getProfiles,
+  parseProfileActors,
+  resolveActorDid,
+  searchActors,
+} from "../queries/actors.js";
 import { searchTags } from "../queries/tagSuggestions.js";
 import { getThread } from "../queries/thread.js";
 import { listIndexableBlogs } from "../queries/indexableBlogs.js";
@@ -24,21 +35,36 @@ import {
   updateSeen,
 } from "../queries/notifications.js";
 import { getDiaries, setPostMood } from "../queries/diaries.js";
+import {
+  cancelBlueskyMoodImport,
+  deleteBlueskyMoodImport,
+  getBlueskyMoodImport,
+  startBlueskyMoodImport,
+} from "../services/blueskyMoodImport.js";
 import { getRadioHistory, getRadioTrack, markRadioSeen } from "../queries/radio.js";
 import { getChronicle } from "../queries/chronicle.js";
-import { getAdventCalendar, parseAdventYear } from "../queries/advent.js";
+import {
+  getAdventCalendar,
+  getAdventPresent,
+  parseAdventPresentToken,
+  parseAdventYear,
+} from "../queries/advent.js";
 import { getWrapped, parseWrappedYear, putWrappedShare } from "../queries/wrapped.js";
 import {
   drawOmikuji,
   getOmikuji,
-  getOmikujiBoard,
+  getOmikujiBoardForRequest,
   parseOmikujiYear,
   tieOmikuji,
 } from "../queries/omikuji.js";
 import { startOmikujiComment } from "../services/omikujiComment.js";
+import { parsePreviewFlag } from "../services/seasonPreview.js";
 import {
+  getNewsByDay,
   getNewsItemByRkey,
   getPositiveNews,
+  isNewsCategory,
+  parseNewsDay,
   getRecommendedNews,
   getSimilarNews,
   listIndexableNews,
@@ -50,8 +76,10 @@ import {
   refreshSubscription,
   upsertSubscription,
 } from "../queries/pushSubscriptions.js";
+import { normalizePushLocale } from "../services/pushPayload.js";
 import { translatePost, translatePosts } from "../services/translation.js";
 import { generatePostAssist } from "../services/postAssist.js";
+import { suggestEmojis } from "../services/emojiSuggest.js";
 import { generateTrilinesAssist } from "../services/trilinesAssist.js";
 import { ApiError } from "../middleware/errors.js";
 import { deleteAccountData } from "../services/deleteAccountData.js";
@@ -79,6 +107,11 @@ import {
   searchEmojis,
   searchEmojisSemantic,
 } from "../services/emoji.js";
+import {
+  getEmojiExplanations,
+  getEmojiGuide,
+  parseGuideLimits,
+} from "../services/emojiExplanations.js";
 import { resolveLexicon } from "../queries/resolveLexicon.js";
 import { getMutesView, setMute } from "../queries/mutes.js";
 import {
@@ -100,6 +133,11 @@ import {
   putBookmarkFolder,
 } from "../queries/bookmarks.js";
 import { createReport, getReactionSenders } from "../queries/reports.js";
+import { getEmojiComments, getEmojiExplanationHistory } from "../queries/emojiComments.js";
+import { reportEmojiExplanation } from "../services/emojiExplanationReports.js";
+import { getEmojiCard } from "../services/emojiCard.js";
+import { getAnnouncementReactions, parseAnnouncementUris } from "../queries/announcements.js";
+import { announcementViews, approvedAnnouncements } from "../services/announcementCatalog.js";
 import { getMyNagi } from "../queries/myNagi.js";
 import {
   claimAnniversaryCards,
@@ -116,6 +154,7 @@ import { getCardNews } from "../queries/cardNews.js";
 import {
   donateCards,
   getCardBoard,
+  putCardWant,
   takeBoardCard,
 } from "../queries/cardBoard.js";
 import { getNewsQuotes } from "../queries/newsQuotes.js";
@@ -134,6 +173,7 @@ import {
   putDraft,
 } from "../queries/drafts.js";
 import { getProfileWebsiteCard } from "../services/profileWebsite.js";
+import { getProfileApps } from "../services/profileApps.js";
 import { config } from "../config.js";
 import {
   getMyNewsSubmissions,
@@ -145,6 +185,7 @@ import {
   isReconcilableCollection,
 } from "../ingest/reconcileRepo.js";
 import { prioritizeReconcile } from "../ingest/reconcileWorker.js";
+import { requestAppsCheck } from "../ingest/actorAppsWorker.js";
 import { parseRecordUri } from "../ingest/recordUri.js";
 import {
   createGuestAffirmation,
@@ -240,6 +281,38 @@ xrpc.post(`/${NAGI.deleteGuestAffirmation}`, async (req, res, next) => {
  * 検索の 🔍一致 / botたんの気まぐれ の出し分け。未知の値は 400 にせず従来の hybrid に倒す
  * （古いクライアントや手打ちの URL を壊さない）。
  */
+/**
+ * 時系列の一覧を、通常（cursor で新しい順）か、位置（since）から古い順かで引く。
+ * since は「前回の続きへ」で保存位置へ直接移るためのもの（docs/nagi-api.md）。
+ * 除外の条件は両方とも timelineQuery で同じものを使う。
+ */
+async function timelineOrSince(
+  query: Record<string, unknown>,
+  opts: Omit<GetTimelineOptions, "limit" | "cursor">,
+) {
+  const base = { ...opts, limit: limit(query.limit) };
+  if (query.since === undefined) {
+    if (query.trailing !== undefined)
+      throw new ApiError(400, "invalid_request", "trailing requires since");
+    return getTimeline({ ...base, cursor: String(query.cursor ?? "") || undefined });
+  }
+  if (query.cursor !== undefined && query.cursor !== "")
+    throw new ApiError(400, "invalid_request", "since cannot be combined with cursor");
+  const since = parseFeedPosition(query.since);
+  if (!since) throw new ApiError(400, "invalid_request", "since is not a valid position");
+  const trailingRaw = query.trailing ?? "0";
+  const trailing = typeof trailingRaw === "string" && /^\d{1,3}$/.test(trailingRaw)
+    ? Number(trailingRaw)
+    : NaN;
+  if (!(trailing >= 0 && trailing <= MAX_SINCE_TRAILING))
+    throw new ApiError(
+      400,
+      "invalid_request",
+      `trailing must be an integer from 0 to ${MAX_SINCE_TRAILING}`,
+    );
+  return getTimelineSince({ ...base, since, trailing });
+}
+
 const searchMode = (value: unknown): SearchMode => {
   const raw = String(value ?? "");
   return raw === "exact" || raw === "semantic" ? raw : "hybrid";
@@ -303,9 +376,7 @@ xrpc.get(
   requiredServiceAuth(NAGI.getHomeTimeline),
   async (req, res, next) => {
     try {
-      const data = await getTimeline({
-        limit: limit(req.query.limit),
-        cursor: String(req.query.cursor ?? "") || undefined,
+      const data = await timelineOrSince(req.query, {
         viewerDid: req.viewerDid!,
         homeDid: req.viewerDid!,
         group: true,
@@ -349,6 +420,34 @@ xrpc.post(
   },
 );
 
+// 運営からのお知らせ。全員に同じ内容を返し、閉じたかどうかは getPreferences で返す。
+xrpc.get(`/${NAGI.getAnnouncements}`, async (_req, res, next) => {
+  try {
+    res.set("Cache-Control", "public, max-age=60").json({
+      announcements: await announcementViews(approvedAnnouncements(), config.botDid),
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+// お知らせのリアクション。
+xrpc.get(
+  `/${NAGI.getAnnouncementReactions}`,
+  optionalServiceAuth(NAGI.getAnnouncementReactions),
+  async (req, res, next) => {
+    try {
+      const uris = parseAnnouncementUris(req.query.uris);
+      res
+        .set(
+          "Cache-Control",
+          req.viewerDid ? "private, no-store" : "public, max-age=15",
+        )
+        .json(await getAnnouncementReactions(uris, req.viewerDid));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
 // リアクションの通報で選ぶ送り手（所有者だけ）。
 xrpc.get(
   `/${NAGI.getReactionSenders}`,
@@ -358,6 +457,20 @@ xrpc.get(
       res
         .set("Cache-Control", "private, no-store")
         .json(await getReactionSenders(req.viewerDid!, String(req.query.uri ?? "")));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 絵文字の解説の報告（nagi_client #480）。解説は消さず、運営の確認の一覧に載せる。
+xrpc.post(
+  `/${NAGI.reportEmojiExplanation}`,
+  requiredServiceAuth(NAGI.reportEmojiExplanation),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await reportEmojiExplanation(req.viewerDid!, req.body));
     } catch (e) {
       next(e);
     }
@@ -427,9 +540,7 @@ for (const [nsid, affirmation] of [
 ] as const)
   xrpc.get(`/${nsid}`, optionalServiceAuth(nsid), async (req, res, next) => {
     try {
-      const data = await getTimeline({
-        limit: limit(req.query.limit),
-        cursor: String(req.query.cursor ?? "") || undefined,
+      const data = await timelineOrSince(req.query, {
         viewerDid: req.viewerDid,
         affirmation,
         // 会話グループ化はメイン共有TLのみ。全肯定TLは Phase 2 まで従来表示。
@@ -509,7 +620,7 @@ xrpc.get(
       const actorParam = String(req.query.actor ?? "");
       if (!actorParam)
         throw new ApiError(400, "invalid_request", "actor is required");
-      const actor = await resolveActorDid(actorParam);
+      const actor = await resolveActorDid(actorParam, { includeInactive: true });
       const filter = String(req.query.filter ?? "posts");
       if (!["posts", "replies", "media", "reactions"].includes(filter))
         throw new ApiError(400, "invalid_request", "Invalid filter");
@@ -543,6 +654,30 @@ xrpc.get(
           req.viewerDid ? "private, no-store" : "public, max-age=15",
         )
         .json({ profile, feed });
+      // 応答は保存済みの判定で返し、古ければ裏で見直す。続きの読み込みは開いたうちに入れない。
+      if (!cursor)
+        void requestAppsCheck(actor).catch((error) =>
+          console.error("[ERROR][ACTOR_APPS] failed to request a check", error),
+        );
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// フォロー取り込みの候補照合。返すのは公開プロフィールの一部だけで閲覧者に依らないが、
+// getProfile と同じく service auth 付きなら private にする。
+xrpc.get(
+  `/${NAGI.getProfiles}`,
+  optionalServiceAuth(NAGI.getProfiles),
+  async (req, res, next) => {
+    try {
+      const actors = parseProfileActors(req.query.actors);
+      res
+        .set(
+          "Cache-Control",
+          req.viewerDid ? "private, no-store" : "public, max-age=60",
+        )
+        .json(await getProfiles(actors));
     } catch (e) {
       next(e);
     }
@@ -556,6 +691,19 @@ xrpc.get(`/${NAGI.getProfileWebsite}`, async (req, res, next) => {
     const did = await resolveActorDid(actorParam);
     const card = await getProfileWebsiteCard(did);
     res.set("Cache-Control", "public, max-age=60").json({ card });
+  } catch (e) {
+    next(e);
+  }
+});
+xrpc.get(`/${NAGI.getProfileApps}`, async (req, res, next) => {
+  try {
+    const actorParam = String(req.query.actor ?? "");
+    if (!actorParam)
+      throw new ApiError(400, "invalid_request", "actor is required");
+    const did = await resolveActorDid(actorParam);
+    res
+      .set("Cache-Control", "public, max-age=60")
+      .json({ apps: await getProfileApps(did) });
   } catch (e) {
     next(e);
   }
@@ -577,6 +725,9 @@ xrpc.get(
         ? "private, no-store"
         : "public, max-age=15";
       if (q) {
+        // 検索の結果は時系列で並ばないので、位置からは引けない。
+        if (req.query.since !== undefined)
+          throw new ApiError(400, "invalid_request", "since requires tag, not q");
         res.set("Cache-Control", cacheControl).json(
           await searchPostsByText({
             q,
@@ -589,10 +740,8 @@ xrpc.get(
         return;
       }
       res.set("Cache-Control", cacheControl).json(
-        await getTimeline({
+        await timelineOrSince(req.query, {
           tag,
-          limit: limit(req.query.limit),
-          cursor: String(req.query.cursor ?? "") || undefined,
           viewerDid: req.viewerDid,
           searchResults: true,
         }),
@@ -639,6 +788,84 @@ xrpc.get(
       res
         .set("Cache-Control", "public, max-age=60")
         .json(await getEmoji(String(req.query.uri ?? "")));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 解説を含む応答（照会・ずかん・「くわしく」）は、ブラウザに持たせても毎回確かめさせる（nagi_client #480）。
+// 解説は運営の承認・作り直し・取り下げでいつでも変わり、max-age で持たせると、変わった後もホバーだけが
+// 古い解説を出し続けた。Express が付ける ETag で、変わっていなければ 304 で返す。
+const EMOJI_EXPLANATION_CACHE_CONTROL = "no-cache";
+// 絵文字の解説（nagi_client #480）。ホバー・長押しのたびに引くので、まとめて引けるようにする。
+xrpc.get(
+  `/${NAGI.getEmojiExplanations}`,
+  optionalServiceAuth(NAGI.getEmojiExplanations),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", EMOJI_EXPLANATION_CACHE_CONTROL)
+        .json(await getEmojiExplanations(req.query.uris));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// えもじずかんのコメント（#386、docs/emoji-explanation-records.md 7.3節）。認証は任意で、認証した閲覧者には
+// ミュートした人のコメントを除いて返すので、その応答は共有キャッシュに載せない。書いた直後に見えるよう、
+// 未認証の共有キャッシュも短くする。
+xrpc.get(
+  `/${NAGI.getEmojiComments}`,
+  optionalServiceAuth(NAGI.getEmojiComments),
+  async (req, res, next) => {
+    try {
+      const result = await getEmojiComments({
+        uri: req.query.uri,
+        limit: req.query.limit,
+        cursor: req.query.cursor,
+        ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+      });
+      res
+        .set("Cache-Control", req.viewerDid ? "private, no-store" : "public, max-age=30")
+        .json(result);
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 区切りから開く前の解説（#386）。閲覧者に依らないので認証は不要。運営の取り下げが早く効くよう短めにする。
+xrpc.get(`/${NAGI.getEmojiExplanationHistory}`, async (req, res, next) => {
+  try {
+    res
+      .set("Cache-Control", "public, max-age=60")
+      .json(await getEmojiExplanationHistory(req.query.uri, req.query.cid));
+  } catch (e) {
+    next(e);
+  }
+});
+// えもじずかん（nagi_client #481）。新着とよく使われている絵文字。解説を含むので照会と同じく毎回確かめさせる。
+xrpc.get(
+  `/${NAGI.getEmojiGuide}`,
+  optionalServiceAuth(NAGI.getEmojiGuide),
+  async (req, res, next) => {
+    try {
+      const limits = parseGuideLimits(req.query);
+      res.set("Cache-Control", EMOJI_EXPLANATION_CACHE_CONTROL).json(await getEmojiGuide(limits));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// えもじずかんの「くわしく」1枚分（#381）。絵文字・作者・解説・似た絵文字を1回で返す。解説を含むので
+// 照会と同じく毎回確かめさせる。
+xrpc.get(
+  `/${NAGI.getEmojiCard}`,
+  optionalServiceAuth(NAGI.getEmojiCard),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", EMOJI_EXPLANATION_CACHE_CONTROL)
+        .json(await getEmojiCard(req.query.uri));
     } catch (e) {
       next(e);
     }
@@ -709,6 +936,7 @@ xrpc.get(
             limit: limit(req.query.limit),
             cursor: String(req.query.cursor ?? "") || undefined,
             moods: req.query.moods === "true",
+            blueskyMoods: req.query.blueskyMoods === "true",
             viewerDid: req.viewerDid!,
           }),
         );
@@ -726,6 +954,52 @@ xrpc.post(
       res
         .set("Cache-Control", "private, no-store")
         .json(await setPostMood(req.viewerDid!, req.body ?? {}));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// Bluesky の過去投稿から感情グラフの初期表示を作る（オプトイン、nagi_client#365）。
+// どれも認証した本人の分だけを扱い、actor は受け取らない。
+xrpc.get(
+  `/${NAGI.getBlueskyMoodImport}`,
+  requiredServiceAuth(NAGI.getBlueskyMoodImport),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await getBlueskyMoodImport(req.viewerDid!));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.startBlueskyMoodImport}`,
+  requiredServiceAuth(NAGI.startBlueskyMoodImport),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await startBlueskyMoodImport(req.viewerDid!));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.cancelBlueskyMoodImport}`,
+  requiredServiceAuth(NAGI.cancelBlueskyMoodImport),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await cancelBlueskyMoodImport(req.viewerDid!));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.deleteBlueskyMoodImport}`,
+  requiredServiceAuth(NAGI.deleteBlueskyMoodImport),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await deleteBlueskyMoodImport(req.viewerDid!));
     } catch (e) {
       next(e);
     }
@@ -930,6 +1204,39 @@ xrpc.get(
             limit: indexableNewsLimit(req.query.limit),
             cursor: String(req.query.cursor ?? "") || undefined,
             lang,
+          }),
+        );
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 日付（JST の暦日）ごとのニュース。`/news/day/YYYY-MM-DD` とカテゴリ別の遡りに使う。
+xrpc.get(
+  `/${NAGI.getNewsByDay}`,
+  optionalServiceAuth(NAGI.getNewsByDay),
+  async (req, res, next) => {
+    try {
+      const date = parseNewsDay(String(req.query.date ?? ""));
+      if (!date)
+        throw new ApiError(400, "invalid_request", "date must be YYYY-MM-DD");
+      const lang = String(req.query.lang ?? "ja");
+      if (lang !== "ja" && lang !== "en")
+        throw new ApiError(400, "invalid_request", "lang must be ja or en");
+      const rawCategory = String(req.query.category ?? "");
+      if (rawCategory && !isNewsCategory(rawCategory))
+        throw new ApiError(400, "invalid_request", "unknown category");
+      res
+        .set(
+          "Cache-Control",
+          req.viewerDid ? "private, no-store" : "public, max-age=60",
+        )
+        .json(
+          await getNewsByDay({
+            date,
+            lang,
+            category: rawCategory && isNewsCategory(rawCategory) ? rawCategory : undefined,
+            viewerDid: req.viewerDid,
           }),
         );
     } catch (e) {
@@ -1394,8 +1701,8 @@ xrpc.get(
     }
   },
 );
-// アドベントカレンダー。公開済みのカードは誰でも見られる（シェアのリンク先・OGP 画像も
-// ここを読む）ので認証は任意。認証した閲覧者にはミュートした相手のカードを伏せて返すため、
+// アドベントカレンダー。公開済みのカードと 25日の飾り（人とプレゼントの文面、token は除く）は誰でも見られる
+// （シェアのリンク先・OGP 画像もここを読む）ので認証は任意。認証した閲覧者にはミュートした相手のカードを伏せて返すため、
 // その応答は共有キャッシュに載せない。既読は getPreferences の adventRead が持つ。
 xrpc.get(
   `/${NAGI.getAdventCalendar}`,
@@ -1415,6 +1722,16 @@ xrpc.get(
     }
   },
 );
+// アドカレのプレゼントカード（SEASON-20・21）。公開 URL と OGP 画像が読むので認証は取らない。
+// ミュートはクライアントが手元の一覧で伏せる（API-15）。
+xrpc.get(`/${NAGI.getAdventPresent}`, async (req, res, next) => {
+  try {
+    const token = parseAdventPresentToken(req.query.token);
+    res.set("Cache-Control", "public, max-age=300").json(await getAdventPresent(token));
+  } catch (e) {
+    next(e);
+  }
+});
 // ふりかえり（SEASON-04〜07）。本人には回数込み、ほかの人にはシェア中だけ回数を除いて返す。
 // シェアの取り消しをすぐ効かせるため、共有キャッシュには載せない。
 xrpc.get(
@@ -1426,9 +1743,21 @@ xrpc.get(
         throw new ApiError(400, "invalid_request", "actor is required");
       const did = await resolveActorDid(req.query.actor);
       const year = parseWrappedYear(req.query.year);
+      // preview=1 は運営者の公開前プレビュー（services/seasonPreview.ts）。それ以外の人・公開後は無視される。
+      const preview = parsePreviewFlag(req.query.preview);
+      // refresh=1 はプレビューの総評・流行語大賞の作り直し。プレビューとして扱えるときだけ効く。
+      const refresh = preview && parsePreviewFlag(req.query.refresh);
       res
         .set("Cache-Control", "private, no-store")
-        .json(await getWrapped({ did, year, ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}) }));
+        .json(
+          await getWrapped({
+            did,
+            year,
+            ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+            ...(preview ? { preview } : {}),
+            ...(refresh ? { refresh } : {}),
+          }),
+        );
     } catch (e) {
       next(e);
     }
@@ -1455,10 +1784,15 @@ xrpc.get(
   optionalServiceAuth(NAGI.getOmikujiBoard),
   async (req, res, next) => {
     try {
-      const year = parseOmikujiYear(req.query.year);
+      // preview=1 は運営者の公開前プレビュー（services/seasonPreview.ts）。それ以外の人・公開後は無視される。
+      const board = await getOmikujiBoardForRequest({
+        year: req.query.year,
+        preview: parsePreviewFlag(req.query.preview),
+        ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+      });
       res
         .set("Cache-Control", req.viewerDid ? "private, no-store" : "public, max-age=30")
-        .json(await getOmikujiBoard(year, req.viewerDid));
+        .json(board);
     } catch (e) {
       next(e);
     }
@@ -1662,6 +1996,19 @@ xrpc.post(
     }
   },
 );
+xrpc.post(
+  `/${NAGI.putCardWant}`,
+  requiredServiceAuth(NAGI.putCardWant),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await putCardWant(req.viewerDid!, req.body));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
 // 絵文字の生成（docs/emoji-generation.md）。依頼と候補は本人にしか見せない。
 xrpc.post(
   `/${NAGI.createEmojiGeneration}`,
@@ -1748,6 +2095,7 @@ xrpc.post(
         req.viewerDid!,
         sub,
         installation,
+        normalizePushLocale(req.body?.locale),
       );
       if (!result.registered)
         throw new ApiError(
@@ -1790,6 +2138,12 @@ xrpc.post(`/${NAGI.refreshPushSubscription}`, async (req, res, next) => {
       pushSubscriptionInput(req.body),
     );
     if (!result.registered) {
+      if (result.reason === "endpoint_conflict")
+        throw new ApiError(
+          409,
+          result.reason,
+          "Push endpoint belongs to another installation",
+        );
       throw new ApiError(
         401,
         "invalid_capability",
@@ -1849,6 +2203,20 @@ xrpc.post(
       res
         .set("Cache-Control", "private, no-store")
         .json(await generatePostAssist(req.viewerDid!, req.body));
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// 書きかけの本文か投稿の URI を受け取る。本文を扱うので generatePostAssist と同じく要認証・no-store。
+xrpc.post(
+  `/${NAGI.suggestEmojis}`,
+  requiredServiceAuth(NAGI.suggestEmojis),
+  async (req, res, next) => {
+    try {
+      res
+        .set("Cache-Control", "private, no-store")
+        .json(await suggestEmojis(req.viewerDid!, req.body));
     } catch (e) {
       next(e);
     }
@@ -1961,7 +2329,13 @@ xrpc.post(
     try {
       res
         .set("Cache-Control", "private, no-store")
-        .json(await completePrivateSpaceMigration(req.viewerDid!, req.body?.delegationToken));
+        .json(
+          await completePrivateSpaceMigration(
+            req.viewerDid!,
+            req.body?.delegationToken,
+            req.body?.scope ?? "all",
+          ),
+        );
     } catch (e) {
       next(e);
     }
@@ -1991,7 +2365,7 @@ xrpc.get(
     try {
       res
         .set("Cache-Control", "private, no-store")
-        .json(await exportPrivateData(req.viewerDid!));
+        .json(await exportPrivateData(req.viewerDid!, req.query.scope ?? "all"));
     } catch (e) {
       next(e);
     }

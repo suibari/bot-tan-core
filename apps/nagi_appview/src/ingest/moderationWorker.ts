@@ -2,6 +2,7 @@ import {
   db,
   nagiBotReplyJobs,
   nagiChannels,
+  nagiEmojiComments,
   nagiEmojis,
   nagiModerationDecisions,
   nagiNews,
@@ -18,6 +19,11 @@ import { BLUEMOJI_ITEM, NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
 import { EMOJI_REJECTED_LABEL } from "../services/emoji.js";
 import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { config } from "../config.js";
+import {
+  MODERATION_WAKE_CHANNEL,
+  listenIndexer,
+  notifyIndexer,
+} from "../indexerRequests.js";
 import { startZenkatsuComment } from "../services/zenkatsuComment.js";
 import { startEnglishPrewarm } from "../services/translation.js";
 import {
@@ -327,7 +333,42 @@ const sources: Source[] = [
       }));
     },
   },
+  {
+    // えもじずかんのコメント（docs/emoji-explanation-records.md 7.6節）。本文だけを見る。
+    name: "emojiComments",
+    async fetchBatch(limit) {
+      const rows = await db
+        .select({
+          uri: nagiEmojiComments.uri,
+          cid: nagiEmojiComments.cid,
+          did: nagiEmojiComments.did,
+          text: nagiEmojiComments.text,
+        })
+        .from(nagiEmojiComments)
+        .where(isNull(nagiEmojiComments.moderationVersion))
+        .orderBy(desc(nagiEmojiComments.indexedAt))
+        .limit(limit);
+      return rows.map((r) => ({
+        uri: r.uri,
+        cid: r.cid,
+        did: r.did,
+        collection: NAGI.emojiExplanationComment,
+        input: moderationSubject(
+          NAGI.emojiExplanationComment,
+          { text: r.text },
+          r.did,
+        )!,
+      }));
+    },
+  },
 ];
+
+/** テスト用。指定した source の判定待ちを、ワーカーと同じ条件で引く。 */
+export async function fetchPendingModeration(sourceName: string, limit = BATCH_SIZE) {
+  const source = sources.find((candidate) => candidate.name === sourceName);
+  if (!source) throw new Error(`Unknown moderation source: ${sourceName}`);
+  return source.fetchBatch(limit);
+}
 
 /**
  * 意図の判定が済んだ提出に、総評ジョブを入れて即時生成を起こす。
@@ -374,8 +415,8 @@ async function rejectPost(uri: string): Promise<void> {
   });
 }
 
-/** 判定結果を反映する。reject なら投影を落とし、それ以外はラベルを書く。 */
-async function applyDecision(
+/** 判定結果を反映する。reject なら投影を落とし、それ以外はラベルを書く。テストからも呼ぶ。 */
+export async function applyDecision(
   item: Pending,
   decision: ModerationDecision,
   labels: string[],
@@ -465,6 +506,28 @@ async function applyDecision(
           .where(eq(nagiTranslations.postUri, item.uri));
       else startEnglishPrewarm(item.uri);
       await releaseZenkatsuComment(item.uri);
+      return;
+    case NAGI.emojiExplanationComment:
+      // 問題ありは label も reject も出さない（決定7。折りたたみもしない）。却下は印を付けるだけで、
+      // 行も本文も消さない。本文を落とすと、照合で同じレコードを取り込み直すたびに戻ってしまい、
+      // 運営の解除（判定待ちへ戻す）で判定し直す材料も無くなる。出さないことは表示条件が保証する。
+      await db
+        .update(nagiEmojiComments)
+        .set({
+          moderationLabels: reject ? [] : labels,
+          moderationRejected: reject,
+          moderationVersion: MODERATION_RULE_VERSION,
+        })
+        .where(
+          and(
+            eq(nagiEmojiComments.uri, item.uri),
+            eq(nagiEmojiComments.cid, item.cid),
+          ),
+        );
+      if (reject)
+        await db
+          .delete(nagiTranslations)
+          .where(eq(nagiTranslations.postUri, item.uri));
       return;
   }
 }
@@ -782,9 +845,20 @@ async function tick(): Promise<TickResult> {
   };
 }
 
-/** 取り込み直後に判定を始めさせる。ポーリング間隔を待たないための合図。 */
+/**
+ * 取り込み直後に判定を始めさせる。ポーリング間隔を待たないための合図。
+ *
+ * API プロセス（#274）では worker が動いていないので、NOTIFY で indexer に
+ * 伝える。判定待ちは DB の行そのものなので、合図が落ちても次のポーリング（最長5秒）で拾う。
+ */
 export function wakeModerationWorker(): void {
-  wakeUp?.();
+  if (config.role !== "api") {
+    wakeUp?.();
+    return;
+  }
+  notifyIndexer(MODERATION_WAKE_CHANNEL).catch((error) =>
+    console.warn("[WARN][moderationWorker] wake notify failed:", error),
+  );
 }
 
 export function startModerationWorker(): void {
@@ -857,6 +931,11 @@ export function startModerationWorker(): void {
   };
 
   void loop();
+  // API プロセスで取り込んだ分の合図（wakeModerationWorker）。待ち受けに失敗しても
+  // ポーリングで拾うので、起動は止めない。
+  listenIndexer(MODERATION_WAKE_CHANNEL, () => wakeUp?.()).catch((error) =>
+    console.warn("[WARN][moderationWorker] wake listen failed:", error),
+  );
   console.log(
     `[moderationWorker] started (public url: ${config.publicUrl}, rule: ${MODERATION_RULE_VERSION})`,
   );
