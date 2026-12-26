@@ -1,6 +1,29 @@
 {
   "announcements": [
     {
+      "id": "2026-12-home-digest",
+      "importance": "normal",
+      "publishedAt": "2026-12-25T00:00:00+09:00",
+      "expiresAt": "2027-01-08T00:00:00+09:00",
+      "title": {
+        "ja": "おるすばんbotたんの追加",
+        "en": "Bot-tan home summary is here"
+      },
+      "body": {
+        "ja": "ホームを見ていないあいだに流れた投稿の中から、気になりそうなものをbotたんが選んで、まとめてお伝えする「おるすばんbotたん」を始めました。\n\n毎日開かなくても大丈夫です。久しぶりに開いたときに、botたんが教えてくれます。全部の投稿を拾うわけではありませんが、見逃しを減らすための機能です。\n\n通知は初期設定ではオフです。必要な方だけ、下のリンクから準備とあわせてオンにできます。機能自体も設定で止めることができます。",
+        "en": "We have started “Bot-tan home summary”, which picks out posts you might be interested in from those that went by while you were not looking at your home timeline, and tells you about them together.\n\nYou do not need to open Nagi every day. When you open it after a while, Bot-tan will let you know. It does not pick up every post, but it is there to reduce the ones you miss.\n\nNotifications are off by default. Only those who want them can turn them on from the link below, together with the setup. You can also stop the feature itself in the settings."
+      },
+      "links": [
+        {
+          "label": {
+            "ja": "おるすばんbotたんの準備をする",
+            "en": "Set up Bot-tan home summary"
+          },
+          "href": "/?setup=home-digest"
+        }
+      ]
+    },
+    {
       "id": "2026-12-emoji-guide",
       "importance": "normal",
       "publishedAt": "2026-12-22T00:00:00+09:00",
