@@ -27,6 +27,7 @@ import {
   isNull,
   lt,
   lte,
+  mapColumnsInSQLToAlias,
   ne,
   notInArray,
   or,
@@ -83,42 +84,27 @@ export const postSelection = {
   botReplyUri: nagiPostScores.botReplyUri,
 };
 /**
- * ホーム候補の DID 集合を text[] として1回だけ束縛する。
+ * ホームのルート著者の DID 集合を text[] として1回だけ束縛する。
  * 素の配列を埋めるとレコード構成子に展開されて壊れる（mutedActorsParam と同じ理由）。
  */
 const homeActorsParam = (actorDids: string[]) =>
   sql`${sql.param(actorDids)}::text[]`;
 
 /**
- * ホーム候補の可視性条件。スレッド単位の最新活動順に並べるため、リストメンバーの返信も
- * 候補に含める。公開範囲(kossori)はスレッドルートが所有するので、ルート行を
- * 引いて判定する（ルート行では coalesce が自分自身を指すので、ルート・返信を1本で扱える）。
+ * ホームに載せる会話は、本人・botたん・非公開リストのメンバーが立てたスレッド。
+ * 最新活動順には返信者を問わず候補に含める。ルートの著者・削除・こっそりを
+ * スレッドルート行で判定する（ルート投稿の coalesce は自分自身を指す）。
  * こっそりは本人の投稿も含め、プロフィール以外には出さない。
  */
-export function homeTimelineVisibility(
-  _homeDid: string,
-  actorDids: string[],
-): SQL[] {
-  return [
-    inArray(nagiPosts.did, actorDids),
-    sql`exists (
-      select 1 from nagi.posts as thread_root
-      where thread_root.uri = coalesce(${nagiPosts.replyRootUri}, ${nagiPosts.uri})
-        and thread_root.deleted_at is null
-        and thread_root.did = any(${homeActorsParam(actorDids)})
-        and not thread_root.kossori
-    )`,
-  ];
+export function homeTimelineVisibility(actorDids: string[]): SQL {
+  return sql`exists (
+    select 1 from nagi.posts as thread_root
+    where thread_root.uri = coalesce(${nagiPosts.replyRootUri}, ${nagiPosts.uri})
+      and thread_root.deleted_at is null
+      and thread_root.did = any(${homeActorsParam(actorDids)})
+      and not thread_root.kossori
+  )`;
 }
-
-/**
- * 会話グループ化の代表選出 `not exists (... sib ...)` に足す、ホーム専用の条件。
- * ホームの代表は「そのスレッドでリストメンバーが最後に書いた投稿」。兄弟をメンバーに
- * 限らないと、リスト外の人の返信が代表になり、その代表が候補条件（homeTimelineVisibility）
- * で落ちてスレッドごとホームから消える。リスト外の返信は会話バブルとしては表示される。
- */
-export const homeSiblingFilter = (actorDids: string[] | undefined) =>
-  actorDids ? sql` and sib.did = any(${homeActorsParam(actorDids)})` : sql``;
 
 /**
  * プロフィール用のこっそり可視性。本人のプロフィールでのみ viewerDid を渡す。
@@ -824,7 +810,7 @@ export function timelineVisibilityFilters(
     else filters.push(eq(nagiPosts.did, opts.actorDid));
   }
   if (opts.homeDid) {
-    filters.push(...homeTimelineVisibility(opts.homeDid, ctx.homeActors!));
+    filters.push(homeTimelineVisibility(ctx.homeActors!));
   }
   if (opts.tag) filters.push(postHasAnyTag([opts.tag]));
   if (opts.affirmation) {
@@ -846,19 +832,19 @@ export function timelineVisibilityFilters(
   }
   // 運営が全体非表示にした投稿は一覧に出さない（API-19）。作者本人には自分のプロフィールと
   // スレッドで内容を見せる。共有フィードの条件には閲覧者の DID を入れない（こっそりと同じ方針）。
-  filters.push(
-    operatorVisibility(opts.actorDid && opts.actorDid === opts.viewerDid ? opts.viewerDid : undefined),
+  const operatorFilter = operatorVisibility(
+    opts.actorDid && opts.actorDid === opts.viewerDid ? opts.viewerDid : undefined,
   );
+  filters.push(operatorFilter);
   // 停止・凍結中のアカウントの投稿は一覧に出さない（#330）。
   filters.push(activeAuthorVisibility());
   // ミュート（投稿者・スレッドルート著者・タグ）。条件の組み立ては検索と共通。
-  filters.push(
-    ...muteVisibility(ctx.mutes, {
-      actors: ctx.muteActors,
-      tags: ctx.muteTags,
-      exceptTag: opts.tag,
-    }),
-  );
+  const muteFilters = muteVisibility(ctx.mutes, {
+    actors: ctx.muteActors,
+    tags: ctx.muteTags,
+    exceptTag: opts.tag,
+  });
+  filters.push(...muteFilters);
   // group/共有TLでは bot返信を代表候補から外し、会話バブルとして元投稿にまとめる。
   // group でないプロフィール返信タブでは bot本人の返信も検索対象なので残す。
   if (opts.group || !opts.actorDid)
@@ -879,15 +865,18 @@ export function timelineVisibilityFilters(
   }
   // 会話グループ化: 同スレッドに自分より後の共有可視投稿(=非削除・非bot返信)が無い投稿=代表
   // だけを残す。これで1スレッド1回・最新活動順になる。cursor/orderBy はそのまま代表に効く。
-  // kossori判定は上の case 式が担うので、ここでは重複して書かない。
-  // ミュート著者の投稿は代表になれないので sib からも除く（1つ前へフォールバックさせる）。
-  if (opts.group)
-    filters.push(
-      latestThreadActivity(ctx.mutes, ctx.muteActors, ctx.homeActors),
-    );
+  // ホームのメンバー判定とこっそり判定はスレッドルートに対する条件なので、代表選出では繰り返さない。
   // 未成年には成人向け・判定待ちを SQL 段階で落とす。hydrate 側でも落とすが、
   // ページングの件数がずれないようにここで先に外す。
-  filters.push(...adultContentVisibility(ctx.isAdult));
+  const adultFilters = adultContentVisibility(ctx.isAdult);
+  if (opts.group) {
+    // ホームでは、一覧に出せない返信が最新でも、表示できる1つ前の投稿を代表にする。
+    const homeActivityVisibility = opts.homeDid
+      ? and(operatorFilter, ...muteFilters, ...adultFilters)
+      : undefined;
+    filters.push(latestThreadActivity(ctx.mutes, ctx.muteActors, homeActivityVisibility));
+  }
+  filters.push(...adultFilters);
   return filters;
 }
 
@@ -1168,18 +1157,18 @@ export function dailyBestPerAuthor(_viewerDid: string | undefined, isAdult: bool
 export function latestThreadActivity(
   mutes: MuteSet,
   muteActors: boolean,
-  homeActors?: string[],
+  homeActivityVisibility?: SQL,
 ): SQL {
-  const sibMuteFilter = sibNotMuted(mutes, muteActors);
-  const homeSibling = homeSiblingFilter(homeActors);
+  const siblingVisibility = homeActivityVisibility
+    ? sql` and ${mapColumnsInSQLToAlias(homeActivityVisibility, "sib")}`
+    : sibNotMuted(mutes, muteActors);
   return sql`
       not exists (
         select 1 from nagi.posts as sib
         where coalesce(sib.reply_root_uri, sib.uri)
             = coalesce(${nagiPosts.replyRootUri}, ${nagiPosts.uri})
           and sib.deleted_at is null
-          and (sib.did <> ${config.botDid} or sib.reply_parent_uri is null)${sibMuteFilter}
-          ${homeSibling}
+          and (sib.did <> ${config.botDid} or sib.reply_parent_uri is null)${siblingVisibility}
           and ${activeAuthorVisibility(sql`sib.did`)}
           and (
             sib.indexed_at > ${nagiPosts.indexedAt}

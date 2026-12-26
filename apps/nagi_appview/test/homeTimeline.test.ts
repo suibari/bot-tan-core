@@ -8,7 +8,6 @@ const { db, nagiPosts } = await import("@bsky-affirmative-bot/database");
 const { and } = await import("drizzle-orm");
 const {
   homeRootVisibility,
-  homeSiblingFilter,
   homeTimelineVisibility,
   profileThreadMatch,
 } = await import("../src/queries/timeline.js");
@@ -25,32 +24,16 @@ const render = (conditions: Parameters<typeof and>) => {
 };
 
 test("home visibility keeps replies as candidates and judges scope on the thread root", () => {
-  const { text, params } = render(
-    homeTimelineVisibility("did:plc:self", ACTORS),
-  );
-  // 返信もホームの候補にする（スレッド単位の最新活動順にするため）。
-  assert.ok(!text.includes('"reply_parent_uri" is null'));
-  // 公開範囲はスレッドルート行で判定する。
+  const { text, params } = render([homeTimelineVisibility(ACTORS)]);
+  // メンバー判定・削除・こっそりはルート行で判定し、返信者は問わない。
   assert.ok(text.includes("exists ( select 1 from nagi.posts as thread_root"));
-  assert.ok(
-    text.includes("and not thread_root.kossori"),
-    text,
-  );
-  // 候補の著者はリストメンバーに限る。
-  assert.ok(text.includes('"did" in ('));
-  for (const did of ACTORS)
-    assert.ok(params.includes(did), `missing bound actor ${did}`);
+  assert.ok(text.includes("and thread_root.deleted_at is null"));
+  assert.ok(text.includes("and thread_root.did = any($1::text[])"));
+  assert.ok(text.includes("and not thread_root.kossori"));
+  assert.ok(!text.includes('"reply_parent_uri" is null'));
+  assert.ok(!text.includes('"did" in ('));
   // DID 集合は text[] として1回だけ束縛する（レコード構成子に展開させない）。
-  assert.ok(params.some((param) => Array.isArray(param)));
-});
-
-test("home representative is the list member's latest post in the thread", () => {
-  // 兄弟をメンバーに限らないと、リスト外の人の返信が代表になり、その代表が候補条件で
-  // 落ちてスレッドごとホームから消える。共有TL（homeDid なし）では足さない。
-  const { text, params } = render([homeSiblingFilter(ACTORS)]);
-  assert.ok(text.includes("sib.did = any($"));
-  assert.ok(params.some((param) => Array.isArray(param)));
-  assert.equal(render([homeSiblingFilter(undefined)]).text.includes("sib.did"), false);
+  assert.deepEqual(params, [ACTORS]);
 });
 
 test("my Nagi list section stays root-only", () => {

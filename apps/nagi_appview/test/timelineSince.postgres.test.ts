@@ -37,7 +37,11 @@ const minute = (n: number) =>
 const token = (indexedAt: string, uri: string) =>
   Buffer.from(JSON.stringify([indexedAt, uri])).toString("base64url");
 
-type Item = { uri: string; indexedAt: string; conversation?: { threadRootUri: string } };
+type Item = {
+  uri: string;
+  indexedAt: string;
+  conversation?: { threadRootUri: string; bubbles: { post: { uri: string } }[] };
+};
 const uris = (items: Item[]) => items.map((item) => item.uri);
 
 before(async () => {
@@ -64,14 +68,14 @@ before(async () => {
     did: string,
     key: string,
     at: string,
-    extra: { root?: string; kossori?: boolean; tags?: string[] } = {},
+    extra: { root?: string; kossori?: boolean; tags?: string[]; labels?: string[] } = {},
   ) =>
     client`insert into nagi.posts
       (uri, cid, rkey, did, text, record_created_at, indexed_at, moderation_labels, self_labels,
        moderation_version, kossori, appview_only, edited, quote_valid, record_json,
        reply_root_uri, reply_parent_uri, tags)
       values (${postUri(did, key)}, 'cid', ${key}, ${did}, ${key}, ${at}::timestamptz, ${at}::timestamptz,
-        '{}', '{}', 'legacy', ${extra.kossori ?? false}, false, false, false, '{}',
+        ${extra.labels ?? []}, '{}', 'legacy', ${extra.kossori ?? false}, false, false, false, '{}',
         ${extra.root ?? null}, ${extra.root ?? null}, ${extra.tags ?? []})`;
 
   for (const [did, handle] of [
@@ -105,8 +109,16 @@ before(async () => {
   }
   // a05 のスレッドに35分の返信がある。会話カードの代表（位置）は返信の時刻になる。
   await post(ALICE, "r05", minute(35.5), { root: postUri(ALICE, "a05") });
-  // botたんの返信は代表にならない。
-  await post(BOT, "b10", minute(36.5), { root: postUri(ALICE, "a10") });
+  // リスト外の返信と、参加してもホームに載らないスレッドを作る。
+  await post(STRANGER, "r06", minute(41), { root: postUri(ALICE, "a06") });
+  await post(ALICE, "rs0", minute(42), { root: postUri(STRANGER, "s0") });
+  // botたんとミュートした人の返信は、新しくても代表にならない。
+  await post(BOT, "b10", minute(43), { root: postUri(ALICE, "a10") });
+  await post(MUTED, "m10", minute(44), { root: postUri(ALICE, "a10") });
+  await post(STRANGER, "adult", minute(43), { root: postUri(ALICE, "a11"), labels: ["sexual"] });
+  await post(STRANGER, "hidden", minute(44), { root: postUri(ALICE, "a12") });
+  await client`insert into nagi.operator_actions (target_type, target_key, action, actor)
+    values ('post', ${postUri(STRANGER, "hidden")}, 'hide', 'test')`;
 });
 after(() => client.end());
 
@@ -159,7 +171,8 @@ for (const [name, opts] of Object.entries(FEEDS)) {
     assert.ok(!authors.has(QUIET));
     assert.ok(!uris(full).some((uri) => uri.includes("/k")));
     if ("viewerDid" in opts) assert.ok(!authors.has(MUTED));
-    if ("homeDid" in opts) assert.ok(!authors.has(STRANGER));
+    if ("homeDid" in opts)
+      assert.ok(full.every((item) => item.conversation?.threadRootUri.split("/")[2] === ALICE));
     for (let index = 0; index < full.length; index++) {
       const anchor = full[index];
       const page = await getTimelineSince({
@@ -234,6 +247,35 @@ test("会話カードは代表（最新の人の投稿）の位置で並び、�
   const roots = (page.items as Item[]).map((item) => item.conversation?.threadRootUri);
   assert.equal(roots.filter((root) => root === postUri(ALICE, "a05")).length, 1);
   assert.ok(!uris(page.items as Item[]).includes(postUri(BOT, "b10")));
+});
+
+test("ホームはリスト外の返信でメンバーの会話を先頭に出す", { skip }, async () => {
+  const page = await getTimeline({ ...FEEDS.home, limit: 2 });
+  assert.deepEqual(uris(page.items), [postUri(STRANGER, "r06"), postUri(ALICE, "a39")]);
+  assert.equal(page.items[0]?.conversation?.threadRootUri, postUri(ALICE, "a06"));
+  assert.equal(page.items[0]?.indexedAt, minute(41));
+});
+
+test("ホームはメンバーが返信してもリスト外のルートを出さない", { skip }, async () => {
+  const full = await fullFeed({ ...FEEDS.home, limit: 7 });
+  assert.ok(!full.some((item) => item.conversation?.threadRootUri === postUri(STRANGER, "s0")));
+});
+
+test("ホームではbot返信もミュート著者の返信も会話を浮上させない", { skip }, async () => {
+  const full = await fullFeed({ ...FEEDS.home, limit: 7 });
+  const root = postUri(ALICE, "a10");
+  const card = full.find((item) => item.conversation?.threadRootUri === root);
+  assert.equal(card?.uri, root);
+  assert.equal(card.indexedAt, minute(10));
+  assert.deepEqual(card.conversation?.bubbles.map(({ post }) => post.uri), [postUri(BOT, "b10")]);
+});
+
+test("ホームは未成年に表示できない返信や運営非表示の返信を代表にしない", { skip }, async () => {
+  const full = await fullFeed({ ...FEEDS.home, limit: 7 });
+  for (const key of ["a11", "a12"]) {
+    const root = postUri(ALICE, key);
+    assert.equal(full.find((item) => item.conversation?.threadRootUri === root)?.uri, root);
+  }
 });
 
 test("位置はミリ秒で比べ、同じミリ秒の行は uri で前後を決める", { skip }, async () => {
