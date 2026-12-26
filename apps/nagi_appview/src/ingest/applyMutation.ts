@@ -882,7 +882,7 @@ export async function applyMutation(
           );
       }
       if (collection === NAGI.omikuji) {
-        // AppView が割り当てた年と結び目に一致する控えだけを索引する。内容は控えから読まない。
+        // AppView が割り当てた年と結び目に一致する控えだけを索引する。紙の写し（#439）は読まない。
         const result = await indexOmikujiRecord(tx, {
           uri,
           cid: commit.cid,

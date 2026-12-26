@@ -301,6 +301,14 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 - 公開後・運営者以外・ゲストは `preview` を無視し、通常の経路と同じ応答にする。
 - プレビューのデータは本番の読み取り・集計の関数を共有して作る（ふりかえりは `packages/database/src/wrappedMaterial.ts`）。
 
+## 初凪のおみくじの紙（#439）
+
+**本人の repo の `com.suibari.nagi.omikuji` に載る紙の写し（title / items / comment*）を、表示にも照合にも使わない。**
+正本は AppView の `omikuji_draws`（[docs/hatsunagi-omikuji-records.md](docs/hatsunagi-omikuji-records.md)）。
+
+- `validateRecord` で写しの形を理由に false を返さない。照合が削除として流し、本人が紐から落ちて結び直せなくなる。
+- 結んでいない紙を公開レコードに置く経路を足さない。
+
 ## 名刺の公開（#406）
 
 **名刺（`nagi.actor_analyses`）を変えるのは、本人が候補を「これにする」で選んだときだけ。**

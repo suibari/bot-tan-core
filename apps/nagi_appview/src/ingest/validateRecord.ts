@@ -18,6 +18,7 @@ import {
   type NagiZenkatsu,
   type NagiCardGet,
   type NagiRadio,
+  type NagiOmikuji,
   type NagiEmojiExplanationComment,
 } from "@bsky-affirmative-bot/nagi-lexicon";
 import { isValidZenkatsuSelection } from "@bsky-affirmative-bot/shared-configs";
@@ -348,6 +349,7 @@ export function validateRecord(
   | NagiZenkatsu
   | NagiCardGet
   | NagiRadio
+  | NagiOmikuji
   | NagiEmojiExplanationComment {
   if (collection === STANDARD_DOCUMENT) {
     const post = standardDocumentPost(value);
@@ -514,6 +516,9 @@ export function validateRecord(
     );
   if (collection === NAGI.omikuji)
     // 形だけ。引いたか・結び目が合うかは AppView が omikuji_draws を見て行う。
+    // 紙の写し（title / items / comment*、#439）は**わざと見ない**。表示も照合も AppView の値で行い、
+    // 写しは読まないので、型が壊れていても困るのは本人の控えだけ。ここで false にすると、
+    // 照合（reconcileRepo）がレコードを「無い」ものとして削除に流し、結び目が外れて結び直せなくなる。
     return (
       Number.isInteger(value.year) &&
       value.year >= 2027 &&

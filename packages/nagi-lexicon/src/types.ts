@@ -2053,6 +2053,22 @@ export type OmikujiPaperView = {
   /** writing: botたんが解説を書いている / failed: 書けなかった（タイトルと項目だけ出す）。 */
   commentStatus: "writing" | "ready" | "failed";
 };
+/**
+ * 本人の repo の com.suibari.nagi.omikuji（#439）。照合に使うのは year と slot だけ。
+ * 紙のフィールドは結んだ紙の写しで optional。表示・照合の正本は AppView の omikuji_draws で、
+ * ここの値は読まない（書き換えても盤面は変わらない）。結んでいない紙はこのレコードに置かない。
+ */
+export type NagiOmikujiRecordItem = { key: string; labelJa: string; labelEn: string; commentJa?: string; commentEn?: string };
+export type NagiOmikuji = {
+  $type?: "com.suibari.nagi.omikuji";
+  year: number;
+  slot: number;
+  title?: string;
+  items?: NagiOmikujiRecordItem[];
+  commentJa?: string;
+  commentEn?: string;
+  createdAt: string;
+};
 export type OmikujiView = OmikujiPaperView & {
   actor: ActorView;
   slot: number;

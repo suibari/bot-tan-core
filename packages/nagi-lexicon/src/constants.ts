@@ -281,7 +281,8 @@ export const NAGI = {
   putWrappedShare: "com.suibari.nagi.putWrappedShare",
   /**
    * 初凪のおみくじ。内容は AppView が引いたときに決めて固定し、本人の repo の
-   * com.suibari.nagi.omikuji は「結んだ」という控え（cardGet と同じく権威ではない）。
+   * com.suibari.nagi.omikuji は「結んだ」記録と紙の写し（#439）。写しは表示に使わない
+   * （cardGet と同じく権威ではない。照合は年と結び目だけ）。
    */
   omikuji: "com.suibari.nagi.omikuji",
   getOmikujiBoard: "com.suibari.nagi.getOmikujiBoard",

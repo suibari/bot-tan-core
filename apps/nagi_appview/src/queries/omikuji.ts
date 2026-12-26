@@ -312,7 +312,12 @@ export async function tieOmikuji(did: string, slot: number, now = new Date()): P
 
 /**
  * 本人の repo の控えを取り込む。AppView が割り当てた年と場所に一致するものだけを索引する
- * （cardGet と同じく権威ではない。内容は控えから読まない）。
+ * （cardGet と同じく権威ではない）。
+ *
+ * レコードには紙の写し（title / items / comment*、#439）が載るが、ここでは年と結び目しか読まない。
+ * 写しが AppView の紙と食い違っても（本人が書き換えた・解説がまだ無い）弾かず、盤面と紙は
+ * omikuji_draws のまま。解説を後から足す更新（同じ rkey の putRecord）は uri が同じなので、
+ * cid が変わるだけで結び目はそのまま。
  */
 export async function indexOmikujiRecord(
   tx: DbLike,
