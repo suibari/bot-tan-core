@@ -110,15 +110,28 @@ before(async () => {
   // a05 のスレッドに35分の返信がある。会話カードの代表（位置）は返信の時刻になる。
   await post(ALICE, "r05", minute(35.5), { root: postUri(ALICE, "a05") });
   // リスト外の返信と、参加してもホームに載らないスレッドを作る。
-  await post(STRANGER, "r06", minute(41), { root: postUri(ALICE, "a06") });
+  const activeRoot = postUri(ALICE, "a06");
+  await post(STRANGER, "early06", minute(22), { root: activeRoot });
+  await post(ALICE, "add06", minute(23), { root: activeRoot });
+  await post(STRANGER, "later06", minute(24), { root: activeRoot });
+  await post(STRANGER, "r06", minute(41), { root: activeRoot });
   await post(ALICE, "rs0", minute(42), { root: postUri(STRANGER, "s0") });
   // botたんとミュートした人の返信は、新しくても代表にならない。
   await post(BOT, "b10", minute(43), { root: postUri(ALICE, "a10") });
+  await client`insert into nagi.bot_reply_jobs (source_uri, source_cid, author_did, record_json, state, reply_uri)
+    values (${postUri(ALICE, "a10")}, 'cid', ${ALICE}, '{}', 'posted', ${postUri(BOT, "b10")})`;
   await post(MUTED, "m10", minute(44), { root: postUri(ALICE, "a10") });
   await post(STRANGER, "adult", minute(43), { root: postUri(ALICE, "a11"), labels: ["sexual"] });
   await post(STRANGER, "hidden", minute(44), { root: postUri(ALICE, "a12") });
+  await post(QUIET, "inactive", minute(45), { root: postUri(ALICE, "a12") });
+  await post(STRANGER, "deleted", minute(46), { root: postUri(ALICE, "a12") });
+  await client`update nagi.posts set deleted_at = now() where uri = ${postUri(STRANGER, "deleted")}`;
+  const hiddenRoot = postUri(ALICE, "hidden-root");
+  await post(ALICE, "hidden-root", minute(-2));
+  await post(STRANGER, "hidden-root-reply", minute(47), { root: hiddenRoot });
   await client`insert into nagi.operator_actions (target_type, target_key, action, actor)
-    values ('post', ${postUri(STRANGER, "hidden")}, 'hide', 'test')`;
+    values ('post', ${postUri(STRANGER, "hidden")}, 'hide', 'test'),
+      ('post', ${hiddenRoot}, 'hide', 'test')`;
 });
 after(() => client.end());
 
@@ -256,25 +269,67 @@ test("ホームはリスト外の返信でメンバーの会話を先頭に出�
   assert.equal(page.items[0]?.indexedAt, minute(41));
 });
 
+test("ホームは通常取得・since とも全返信、グローバルは末尾3件を返す", { skip }, async () => {
+  const expected = [
+    postUri(STRANGER, "early06"),
+    postUri(ALICE, "add06"),
+    postUri(STRANGER, "later06"),
+    postUri(STRANGER, "r06"),
+  ];
+  const page = await getTimeline({ ...FEEDS.home, limit: 1 });
+  const newer = await getTimelineSince({
+    ...FEEDS.home,
+    limit: 1,
+    trailing: 0,
+    since: [new Date(minute(39)), postUri(ALICE, "a39")],
+  });
+  for (const result of [page, newer]) {
+    const conversation = result.items[0]?.conversation;
+    assert.ok(conversation);
+    assert.deepEqual(conversation.bubbles.map(({ post }) => post.uri), expected);
+    assert.equal(conversation.hiddenCount, 0);
+    assert.equal(conversation.totalCount, 5);
+  }
+  const global = await getTimeline({ ...FEEDS.global, limit: 100 });
+  const preview = global.items.find(({ uri }) => uri === postUri(STRANGER, "r06"))?.conversation;
+  assert.ok(preview);
+  assert.deepEqual(preview.bubbles.map(({ post }) => post.uri), expected.slice(1));
+  assert.equal(preview.hiddenCount, 1);
+  assert.equal(preview.totalCount, 5);
+});
+
 test("ホームはメンバーが返信してもリスト外のルートを出さない", { skip }, async () => {
   const full = await fullFeed({ ...FEEDS.home, limit: 7 });
   assert.ok(!full.some((item) => item.conversation?.threadRootUri === postUri(STRANGER, "s0")));
 });
 
-test("ホームではbot返信もミュート著者の返信も会話を浮上させない", { skip }, async () => {
-  const full = await fullFeed({ ...FEEDS.home, limit: 7 });
+test("ホームはルートが運営非表示なら可視返信でページの枠を消費しない", { skip }, async () => {
+  const { items } = await getTimeline({ ...FEEDS.home, limit: 1 });
+  assert.deepEqual(uris(items), [postUri(STRANGER, "r06")]);
+});
+
+test("ホームはミュート著者の返信を除外し、bot返信はバブルに1件だけ出す", { skip }, async () => {
+  const { items } = await getTimeline({ ...FEEDS.home, limit: 100 });
   const root = postUri(ALICE, "a10");
-  const card = full.find((item) => item.conversation?.threadRootUri === root);
+  const card = items.find((item) => item.conversation?.threadRootUri === root);
   assert.equal(card?.uri, root);
   assert.equal(card.indexedAt, minute(10));
   assert.deepEqual(card.conversation?.bubbles.map(({ post }) => post.uri), [postUri(BOT, "b10")]);
+  assert.equal(card.conversation?.totalCount, 2);
+  assert.equal(card.conversation?.hiddenCount, 0);
+  assert.equal(card.conversation?.awaitingBotReply, undefined);
+  assert.equal(card.botReply, undefined);
 });
 
-test("ホームは未成年に表示できない返信や運営非表示の返信を代表にしない", { skip }, async () => {
-  const full = await fullFeed({ ...FEEDS.home, limit: 7 });
+test("ホームは未成年に出せない・運営非表示・停止・削除の返信を表示しない", { skip }, async () => {
+  const { items } = await getTimeline({ ...FEEDS.home, limit: 100 });
   for (const key of ["a11", "a12"]) {
     const root = postUri(ALICE, key);
-    assert.equal(full.find((item) => item.conversation?.threadRootUri === root)?.uri, root);
+    const card = items.find((item) => item.conversation?.threadRootUri === root);
+    assert.equal(card?.uri, root);
+    assert.deepEqual(card.conversation?.bubbles, []);
+    assert.equal(card.conversation?.hiddenCount, 0);
+    assert.equal(card.conversation?.totalCount, 1);
   }
 });
 
