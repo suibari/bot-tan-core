@@ -614,12 +614,13 @@ export function profileThreadMatch(
  * 指定スレッド(ルートURI)群に属する非削除投稿を全部引く。bot返信も含む（バブルにするため）。
  * ミュート著者の投稿はここで落とすので、バブルからその発言だけが抜け、totalCount/hiddenCount も
  * 自動的に整合する。ルートがミュートならルート行自体が引けず、呼び出し側でスレッドごと落ちる。
- * 全件表示では運営非表示と停止中の著者も外す。タグミュートの適用は代表選出時のまま。
+ * ホームとおすすめでは、運営非表示・停止中の著者・年齢制限もバブル選出前に判定する。
+ * タグミュートの適用は代表選出時のまま。
  */
 async function fetchThreadRows(
   threadKeys: string[],
   mutes: MuteSet,
-  full: boolean,
+  visibilityFilters: SQL[],
 ): Promise<PostRow[]> {
   if (!threadKeys.length) return [];
   return db
@@ -634,7 +635,7 @@ async function fetchThreadRows(
         ...(mutes.actors.length
           ? [notInArray(nagiPosts.did, mutes.actors)]
           : []),
-        ...(full ? [operatorVisibility(), activeAuthorVisibility()] : []),
+        ...visibilityFilters,
         or(
           inArray(nagiPosts.replyRootUri, threadKeys),
           inArray(nagiPosts.uri, threadKeys),
@@ -643,20 +644,21 @@ async function fetchThreadRows(
     );
 }
 /**
- * 選ばれたスレッドを、ルートと枝順のバブル（bot返信を含む）に組み立てる。
- * ホーム・おすすめは可視バブル全件、それ以外は末尾3件を返す。
+ * 選ばれたスレッドを、ルートと枝順の末尾3バブル（bot返信を含む）に組み立てる。
  * botたん返信がまだ indexed されていない代表には awaitingBotReply を載せる。
  */
 export async function buildConversationItems(
   reps: PostRow[],
   viewerDid?: string,
   mutes: MuteSet = EMPTY_MUTES,
-  mode: "preview" | "full" = "preview",
+  sharedVisibility?: { isAdult: boolean },
 ): Promise<FeedItem[]> {
   if (!reps.length) return [];
-  const full = mode === "full";
+  const visibilityFilters = sharedVisibility
+    ? [operatorVisibility(), activeAuthorVisibility(), ...adultContentVisibility(sharedVisibility.isAdult)]
+    : [];
   const threadKeys = [...new Set(reps.map((r) => threadKeyOf(r.post)))];
-  const threadRows = await fetchThreadRows(threadKeys, mutes, full);
+  const threadRows = await fetchThreadRows(threadKeys, mutes, visibilityFilters);
   // スレッドキーごとに投稿を集める（createdAt昇順・uriタイブレークで安定ソート）。
   const byThread = new Map<string, PostRow[]>();
   for (const row of threadRows) {
@@ -697,7 +699,7 @@ export async function buildConversationItems(
     const root = list.find((r) => r.post.uri === key);
     // ルート削除済み/ルート著者ミュートのスレッドはここで落ちる（＝会話ごと非表示）。
     // どちらも getTimeline の filters で SQL 段階から除外済みなので、ここは安全網。
-    if (!root || (full && root.post.kossori)) continue;
+    if (!root || (sharedVisibility && root.post.kossori)) continue;
     // スレッド画面と同じ枝ごとの並びを使う。時系列のままだと、
     // 別の枝への返信が直前のバブルへの返信に見える。
     const nonRoot = orderThreadReplies(
@@ -709,7 +711,7 @@ export async function buildConversationItems(
         time: r.post.recordCreatedAt.getTime(),
       }),
     );
-    const bubbles = full ? nonRoot : nonRoot.slice(-3);
+    const bubbles = nonRoot.slice(-3);
     plan.set(key, {
       bubbleUris: bubbles.map((r) => r.post.uri),
       bubbleDepths: bubbles.map((r) => depthFrom(key, r.post.uri)),
@@ -717,9 +719,12 @@ export async function buildConversationItems(
     });
     for (const r of [root, ...bubbles]) displayRows.set(r.post.uri, r);
   }
-  // 全件モードの代表は取得し直した表示対象に含まれる。
-  if (!full) {
-    for (const rep of reps) displayRows.set(rep.post.uri, rep);
+  // indexedAt で選んだ代表が枝順で末尾3件に入らない場合も、フィードの位置に必要。
+  for (const rep of reps) {
+    const row = sharedVisibility
+      ? byThread.get(threadKeyOf(rep.post))?.find((r) => r.post.uri === rep.post.uri)
+      : rep;
+    if (row) displayRows.set(row.post.uri, row);
   }
   const views = await hydratePostViews(
     [...displayRows.values()],
@@ -734,14 +739,13 @@ export async function buildConversationItems(
     const p = plan.get(key);
     const root = viewByUri.get(key);
     const repView = viewByUri.get(rep.post.uri);
-    if (!p || !root || (full && (!repView || repView.deleted || root.deleted)))
+    if (!p || !root || (sharedVisibility && (!repView || repView.deleted || root.deleted)))
       return [];
     const bubbles = p.bubbleUris.flatMap((uri, i) => {
       const post = viewByUri.get(uri);
-      return post && !(full && post.deleted) ? [{ post, depth: p.bubbleDepths[i] }] : [];
+      return post && !(sharedVisibility && post.deleted) ? [{ post, depth: p.bubbleDepths[i] }] : [];
     });
-    const totalCount = full ? 1 + bubbles.length : p.total;
-    const hiddenCount = Math.max(0, totalCount - 1 - bubbles.length);
+    const hiddenCount = Math.max(0, p.total - 1 - bubbles.length);
     // botたん返信が既にスレッド投稿として存在するなら待機表示は出さない。
     const job = jobByUri.get(rep.post.uri);
     const replyUri = job?.replyUri ?? rep.botReplyUri ?? undefined;
@@ -760,7 +764,7 @@ export async function buildConversationItems(
       root,
       bubbles,
       hiddenCount,
-      totalCount,
+      totalCount: p.total,
       ...(awaitingBotReply ? { awaitingBotReply } : {}),
     };
     return [{ ...(repView ?? root), conversation }];
@@ -959,11 +963,12 @@ async function timelineQuery(opts: Omit<GetTimelineOptions, "limit" | "cursor">)
     actors: muteActors ? mutes.actors : [],
     tags: muteTags ? mutes.tags : [],
   };
+  const isAdult = await viewerIsAdult(opts.viewerDid);
   const filters = timelineVisibilityFilters(opts, {
     mutes,
     muteActors,
     muteTags,
-    isAdult: await viewerIsAdult(opts.viewerDid),
+    isAdult,
     homeActors,
   });
   const select = (where: any[], order: SQL[], limit: number) =>
@@ -986,7 +991,7 @@ async function timelineQuery(opts: Omit<GetTimelineOptions, "limit" | "cursor">)
             page,
             opts.viewerDid,
             appliedMutes,
-            opts.homeDid ? "full" : "preview",
+            opts.homeDid ? { isAdult } : undefined,
           )
         : opts.searchResults
           ? buildSearchFeedItems(page, opts.viewerDid, appliedMutes)

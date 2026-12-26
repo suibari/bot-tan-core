@@ -605,7 +605,7 @@ export type ConversationView = {
   threadRootUri: string;
   /** スレッドの起点。常に先頭に表示する。 */
   root: PostView;
-  /** 深さ付きの返信。ホームとおすすめは表示可能な全件、プレビューは末尾3件。 */
+  /** 枝順の末尾3件の返信（bot返信を含む・深さ付き）。 */
   bubbles: ConversationBubble[];
   /** ルートと最新群の間に畳まれた件数。0 なら区切りを出さない。 */
   hiddenCount: number;

@@ -111,20 +111,20 @@ test("未サインインでは、本人とbotたん以外の5人以上が反応�
   assert.deepEqual(await uris(), [later, five]);
 });
 
-test("おすすめは選ばれたルートの返信と追記を全件返し、bot返信は1回だけ含む", { skip }, async () => {
+test("おすすめは他人の返信と著者の追記を含む末尾3バブルを返し、bot返信は1回だけ含む", { skip }, async () => {
   const root = await post(A, { day: 10 });
-  const first = await post(BOT, { day: 10, minute: 1, reply: root });
-  const reply = await post(B, { day: 10, minute: 2, reply: root });
-  const followup = await post(A, { day: 10, minute: 3, reply: root, parent: reply });
-  const later = await post(C, { day: 10, minute: 4, reply: root });
-  const muted = await post(D, { day: 10, minute: 5, reply: root });
+  await post(C, { day: 10, minute: 1, reply: root });
+  const botReply = await post(BOT, { day: 10, minute: 2, reply: root });
+  const reply = await post(B, { day: 10, minute: 3, reply: root });
+  const followup = await post(A, { day: 10, minute: 4, reply: root, parent: reply });
+  await post(D, { day: 10, minute: 5, reply: root });
   const hidden = await post(VIEWER, { day: 10, minute: 6, reply: root });
   await fans(root, 5);
   await client`insert into nagi.bot_reply_jobs (source_uri, source_cid, author_did, record_json, state, reply_uri)
-    values (${root}, 'cid', ${A}, '{}', 'posted', ${first})`;
+    values (${root}, 'cid', ${A}, '{}', 'posted', ${botReply})`;
   await client`insert into nagi.mutes (muter_did, subject_type, subject)
     values (${VIEWER}, 'actor', ${D}), (${VIEWER}, 'tag', 'sky')`;
-  await client`update nagi.posts set tags = '{sky}' where uri = ${later}`;
+  await client`update nagi.posts set tags = '{sky}' where uri = ${followup}`;
   await client`insert into nagi.operator_actions (target_type, target_key, action, actor)
     values ('post', ${hidden}, 'hide', 'test')`;
   const { items } = await getRecommended({ limit: 10, viewerDid: VIEWER });
@@ -132,10 +132,9 @@ test("おすすめは選ばれたルートの返信と追記を全件返し、bo
   const [item] = items;
   assert.equal(item.conversation?.root.uri, root);
   assert.deepEqual(item.conversation?.bubbles.map(({ post, depth }) => [post.uri, depth]), [
-    [first, 1], [reply, 1], [followup, 2], [later, 1],
+    [botReply, 1], [reply, 1], [followup, 2],
   ]);
-  assert.ok(!item.conversation?.bubbles.some(({ post }) => post.uri === muted));
-  assert.equal(item.conversation?.hiddenCount, 0);
+  assert.equal(item.conversation?.hiddenCount, 1);
   assert.equal(item.conversation?.totalCount, 5);
   assert.equal(item.conversation?.awaitingBotReply, undefined);
   assert.equal(item.botReply, undefined);

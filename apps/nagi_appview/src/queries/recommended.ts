@@ -248,7 +248,7 @@ export async function getRecommended(opts: {
     tags: muteTags ? mutes.tags : [],
   };
   const [items, botActor] = await Promise.all([
-    buildConversationItems(page, opts.viewerDid, appliedMutes, "full"),
+    buildConversationItems(page, opts.viewerDid, appliedMutes, { isAdult }),
     getBotActor(),
   ]);
   const last = page.at(-1)?.post;

@@ -269,9 +269,8 @@ test("ホームはリスト外の返信でメンバーの会話を先頭に出�
   assert.equal(page.items[0]?.indexedAt, minute(41));
 });
 
-test("ホームは通常取得・since とも全返信、グローバルは末尾3件を返す", { skip }, async () => {
+test("ホームの通常取得・since とグローバルはいずれも末尾3バブルを返す", { skip }, async () => {
   const expected = [
-    postUri(STRANGER, "early06"),
     postUri(ALICE, "add06"),
     postUri(STRANGER, "later06"),
     postUri(STRANGER, "r06"),
@@ -283,19 +282,14 @@ test("ホームは通常取得・since とも全返信、グローバルは末�
     trailing: 0,
     since: [new Date(minute(39)), postUri(ALICE, "a39")],
   });
-  for (const result of [page, newer]) {
-    const conversation = result.items[0]?.conversation;
+  const global = await getTimeline({ ...FEEDS.global, limit: 100 });
+  for (const result of [page, newer, global]) {
+    const conversation = result.items.find(({ uri }) => uri === postUri(STRANGER, "r06"))?.conversation;
     assert.ok(conversation);
     assert.deepEqual(conversation.bubbles.map(({ post }) => post.uri), expected);
-    assert.equal(conversation.hiddenCount, 0);
+    assert.equal(conversation.hiddenCount, 1);
     assert.equal(conversation.totalCount, 5);
   }
-  const global = await getTimeline({ ...FEEDS.global, limit: 100 });
-  const preview = global.items.find(({ uri }) => uri === postUri(STRANGER, "r06"))?.conversation;
-  assert.ok(preview);
-  assert.deepEqual(preview.bubbles.map(({ post }) => post.uri), expected.slice(1));
-  assert.equal(preview.hiddenCount, 1);
-  assert.equal(preview.totalCount, 5);
 });
 
 test("ホームはメンバーが返信してもリスト外のルートを出さない", { skip }, async () => {
@@ -308,7 +302,7 @@ test("ホームはルートが運営非表示なら可視返信でページの�
   assert.deepEqual(uris(items), [postUri(STRANGER, "r06")]);
 });
 
-test("ホームはミュート著者の返信を除外し、bot返信はバブルに1件だけ出す", { skip }, async () => {
+test("ホームはミュート著者の返信で浮上せず、bot返信はバブルに1件だけ出す", { skip }, async () => {
   const { items } = await getTimeline({ ...FEEDS.home, limit: 100 });
   const root = postUri(ALICE, "a10");
   const card = items.find((item) => item.conversation?.threadRootUri === root);
