@@ -27,6 +27,7 @@ import {
   isNull,
   lt,
   lte,
+  mapColumnsInSQLToAlias,
   ne,
   notInArray,
   or,
@@ -83,42 +84,34 @@ export const postSelection = {
   botReplyUri: nagiPostScores.botReplyUri,
 };
 /**
- * ホーム候補の DID 集合を text[] として1回だけ束縛する。
+ * ホームのルート著者の DID 集合を text[] として1回だけ束縛する。
  * 素の配列を埋めるとレコード構成子に展開されて壊れる（mutedActorsParam と同じ理由）。
  */
 const homeActorsParam = (actorDids: string[]) =>
   sql`${sql.param(actorDids)}::text[]`;
 
 /**
- * ホーム候補の可視性条件。スレッド単位の最新活動順に並べるため、リストメンバーの返信も
- * 候補に含める。公開範囲(kossori)はスレッドルートが所有するので、ルート行を
- * 引いて判定する（ルート行では coalesce が自分自身を指すので、ルート・返信を1本で扱える）。
+ * ホームに載せる会話は、本人・botたん・非公開リストのメンバーが立てたスレッド。
+ * 最新活動順には返信者を問わず候補に含める。ルートの著者・削除・こっそりを
+ * スレッドルート行で判定する（ルート投稿の coalesce は自分自身を指す）。
  * こっそりは本人の投稿も含め、プロフィール以外には出さない。
  */
 export function homeTimelineVisibility(
-  _homeDid: string,
   actorDids: string[],
-): SQL[] {
-  return [
-    inArray(nagiPosts.did, actorDids),
-    sql`exists (
-      select 1 from nagi.posts as thread_root
-      where thread_root.uri = coalesce(${nagiPosts.replyRootUri}, ${nagiPosts.uri})
-        and thread_root.deleted_at is null
-        and thread_root.did = any(${homeActorsParam(actorDids)})
-        and not thread_root.kossori
-    )`,
-  ];
+  rootFilters: SQL[] = [],
+): SQL {
+  const visibility = rootFilters.map(
+    (filter) => sql`and ${mapColumnsInSQLToAlias(filter, "thread_root")}`,
+  );
+  return sql`exists (
+    select 1 from nagi.posts as thread_root
+    where thread_root.uri = coalesce(${nagiPosts.replyRootUri}, ${nagiPosts.uri})
+      and thread_root.deleted_at is null
+      and thread_root.did = any(${homeActorsParam(actorDids)})
+      and not thread_root.kossori
+      ${sql.join(visibility, sql` `)}
+  )`;
 }
-
-/**
- * 会話グループ化の代表選出 `not exists (... sib ...)` に足す、ホーム専用の条件。
- * ホームの代表は「そのスレッドでリストメンバーが最後に書いた投稿」。兄弟をメンバーに
- * 限らないと、リスト外の人の返信が代表になり、その代表が候補条件（homeTimelineVisibility）
- * で落ちてスレッドごとホームから消える。リスト外の返信は会話バブルとしては表示される。
- */
-export const homeSiblingFilter = (actorDids: string[] | undefined) =>
-  actorDids ? sql` and sib.did = any(${homeActorsParam(actorDids)})` : sql``;
 
 /**
  * プロフィール用のこっそり可視性。本人のプロフィールでのみ viewerDid を渡す。
@@ -621,10 +614,13 @@ export function profileThreadMatch(
  * 指定スレッド(ルートURI)群に属する非削除投稿を全部引く。bot返信も含む（バブルにするため）。
  * ミュート著者の投稿はここで落とすので、バブルからその発言だけが抜け、totalCount/hiddenCount も
  * 自動的に整合する。ルートがミュートならルート行自体が引けず、呼び出し側でスレッドごと落ちる。
+ * ホームとおすすめでは、運営非表示・停止中の著者・年齢制限もバブル選出前に判定する。
+ * タグミュートの適用は代表選出時のまま。
  */
 async function fetchThreadRows(
   threadKeys: string[],
   mutes: MuteSet,
+  visibilityFilters: SQL[],
 ): Promise<PostRow[]> {
   if (!threadKeys.length) return [];
   return db
@@ -639,6 +635,7 @@ async function fetchThreadRows(
         ...(mutes.actors.length
           ? [notInArray(nagiPosts.did, mutes.actors)]
           : []),
+        ...visibilityFilters,
         or(
           inArray(nagiPosts.replyRootUri, threadKeys),
           inArray(nagiPosts.uri, threadKeys),
@@ -647,18 +644,21 @@ async function fetchThreadRows(
     );
 }
 /**
- * 代表投稿(各スレッドの最新の共有可視投稿)群を、会話グループ FeedItem に組み立てる。
- * ルート + 末尾3バブル(bot返信含む・枝ごとの並び。orderThreadReplies)に畳み、hiddenCount/totalCount を付ける。
+ * 選ばれたスレッドを、ルートと枝順の末尾3バブル（bot返信を含む）に組み立てる。
  * botたん返信がまだ indexed されていない代表には awaitingBotReply を載せる。
  */
 export async function buildConversationItems(
   reps: PostRow[],
   viewerDid?: string,
   mutes: MuteSet = EMPTY_MUTES,
+  sharedVisibility?: { isAdult: boolean },
 ): Promise<FeedItem[]> {
   if (!reps.length) return [];
+  const visibilityFilters = sharedVisibility
+    ? [operatorVisibility(), activeAuthorVisibility(), ...adultContentVisibility(sharedVisibility.isAdult)]
+    : [];
   const threadKeys = [...new Set(reps.map((r) => threadKeyOf(r.post)))];
-  const threadRows = await fetchThreadRows(threadKeys, mutes);
+  const threadRows = await fetchThreadRows(threadKeys, mutes, visibilityFilters);
   // スレッドキーごとに投稿を集める（createdAt昇順・uriタイブレークで安定ソート）。
   const byThread = new Map<string, PostRow[]>();
   for (const row of threadRows) {
@@ -688,19 +688,19 @@ export async function buildConversationItems(
     }
     return d;
   };
-  // 表示対象(root + 最新3バブル + 代表)だけをまとめて1回でハイドレート。
+  // 表示対象をまとめて1回でハイドレート。
   const displayRows = new Map<string, PostRow>();
   const plan = new Map<
     string,
-    { rootUri: string; bubbleUris: string[]; bubbleDepths: number[]; total: number }
+    { bubbleUris: string[]; bubbleDepths: number[]; total: number }
   >();
   for (const key of threadKeys) {
     const list = (byThread.get(key) ?? []).slice().sort(cmp);
     const root = list.find((r) => r.post.uri === key);
     // ルート削除済み/ルート著者ミュートのスレッドはここで落ちる（＝会話ごと非表示）。
     // どちらも getTimeline の filters で SQL 段階から除外済みなので、ここは安全網。
-    if (!root) continue;
-    // スレッド画面と同じ枝ごとの並びで末尾3件を取る。時系列のままだと、
+    if (!root || (sharedVisibility && root.post.kossori)) continue;
+    // スレッド画面と同じ枝ごとの並びを使う。時系列のままだと、
     // 別の枝への返信が直前のバブルへの返信に見える。
     const nonRoot = orderThreadReplies(
       key,
@@ -713,14 +713,19 @@ export async function buildConversationItems(
     );
     const bubbles = nonRoot.slice(-3);
     plan.set(key, {
-      rootUri: key,
       bubbleUris: bubbles.map((r) => r.post.uri),
       bubbleDepths: bubbles.map((r) => depthFrom(key, r.post.uri)),
       total: list.length,
     });
     for (const r of [root, ...bubbles]) displayRows.set(r.post.uri, r);
   }
-  for (const rep of reps) displayRows.set(rep.post.uri, rep);
+  // indexedAt で選んだ代表が枝順で末尾3件に入らない場合も、フィードの位置に必要。
+  for (const rep of reps) {
+    const row = sharedVisibility
+      ? byThread.get(threadKeyOf(rep.post))?.find((r) => r.post.uri === rep.post.uri)
+      : rep;
+    if (row) displayRows.set(row.post.uri, row);
+  }
   const views = await hydratePostViews(
     [...displayRows.values()],
     viewerDid,
@@ -733,20 +738,19 @@ export async function buildConversationItems(
     const key = threadKeyOf(rep.post);
     const p = plan.get(key);
     const root = viewByUri.get(key);
-    if (!p || !root) return []; // ルート未解決なら共有TLに出さない（安全側）。
+    const repView = viewByUri.get(rep.post.uri);
+    if (!p || !root || (sharedVisibility && (!repView || repView.deleted || root.deleted)))
+      return [];
     const bubbles = p.bubbleUris.flatMap((uri, i) => {
       const post = viewByUri.get(uri);
-      return post ? [{ post, depth: p.bubbleDepths[i] }] : [];
+      return post && !(sharedVisibility && post.deleted) ? [{ post, depth: p.bubbleDepths[i] }] : [];
     });
     const hiddenCount = Math.max(0, p.total - 1 - bubbles.length);
     // botたん返信が既にスレッド投稿として存在するなら待機表示は出さない。
-    const threadUris = new Set(
-      (byThread.get(key) ?? []).map((r) => r.post.uri),
-    );
     const job = jobByUri.get(rep.post.uri);
     const replyUri = job?.replyUri ?? rep.botReplyUri ?? undefined;
     const awaitingBotReply =
-      replyUri && threadUris.has(replyUri)
+      replyUri && byThread.get(key)?.some((r) => r.post.uri === replyUri)
         ? undefined
         : job?.state === "failed"
           ? ("failed" as const)
@@ -763,8 +767,7 @@ export async function buildConversationItems(
       totalCount: p.total,
       ...(awaitingBotReply ? { awaitingBotReply } : {}),
     };
-    const repView = (viewByUri.get(rep.post.uri) ?? root) as FeedItem;
-    return [{ ...repView, conversation }];
+    return [{ ...(repView ?? root), conversation }];
   });
 }
 
@@ -823,9 +826,6 @@ export function timelineVisibilityFilters(
       filters.push(profileThreadMatch(opts.actorDid, opts.filter));
     else filters.push(eq(nagiPosts.did, opts.actorDid));
   }
-  if (opts.homeDid) {
-    filters.push(...homeTimelineVisibility(opts.homeDid, ctx.homeActors!));
-  }
   if (opts.tag) filters.push(postHasAnyTag([opts.tag]));
   if (opts.affirmation) {
     // スコアの閾値では絞らない。「その日いちばんスコアの高い1件」を選ぶ方式にしたので、
@@ -846,19 +846,20 @@ export function timelineVisibilityFilters(
   }
   // 運営が全体非表示にした投稿は一覧に出さない（API-19）。作者本人には自分のプロフィールと
   // スレッドで内容を見せる。共有フィードの条件には閲覧者の DID を入れない（こっそりと同じ方針）。
-  filters.push(
-    operatorVisibility(opts.actorDid && opts.actorDid === opts.viewerDid ? opts.viewerDid : undefined),
+  const operatorFilter = operatorVisibility(
+    opts.actorDid && opts.actorDid === opts.viewerDid ? opts.viewerDid : undefined,
   );
+  filters.push(operatorFilter);
   // 停止・凍結中のアカウントの投稿は一覧に出さない（#330）。
-  filters.push(activeAuthorVisibility());
+  const activeAuthorFilter = activeAuthorVisibility();
+  filters.push(activeAuthorFilter);
   // ミュート（投稿者・スレッドルート著者・タグ）。条件の組み立ては検索と共通。
-  filters.push(
-    ...muteVisibility(ctx.mutes, {
-      actors: ctx.muteActors,
-      tags: ctx.muteTags,
-      exceptTag: opts.tag,
-    }),
-  );
+  const muteFilters = muteVisibility(ctx.mutes, {
+    actors: ctx.muteActors,
+    tags: ctx.muteTags,
+    exceptTag: opts.tag,
+  });
+  filters.push(...muteFilters);
   // group/共有TLでは bot返信を代表候補から外し、会話バブルとして元投稿にまとめる。
   // group でないプロフィール返信タブでは bot本人の返信も検索対象なので残す。
   if (opts.group || !opts.actorDid)
@@ -879,15 +880,27 @@ export function timelineVisibilityFilters(
   }
   // 会話グループ化: 同スレッドに自分より後の共有可視投稿(=非削除・非bot返信)が無い投稿=代表
   // だけを残す。これで1スレッド1回・最新活動順になる。cursor/orderBy はそのまま代表に効く。
-  // kossori判定は上の case 式が担うので、ここでは重複して書かない。
-  // ミュート著者の投稿は代表になれないので sib からも除く（1つ前へフォールバックさせる）。
-  if (opts.group)
-    filters.push(
-      latestThreadActivity(ctx.mutes, ctx.muteActors, ctx.homeActors),
-    );
+  // ホームのメンバー判定とこっそり判定はスレッドルートに対する条件なので、代表選出では繰り返さない。
   // 未成年には成人向け・判定待ちを SQL 段階で落とす。hydrate 側でも落とすが、
   // ページングの件数がずれないようにここで先に外す。
-  filters.push(...adultContentVisibility(ctx.isAdult));
+  const adultFilters = adultContentVisibility(ctx.isAdult);
+  if (opts.homeDid) {
+    filters.push(
+      homeTimelineVisibility(ctx.homeActors!, [
+        operatorFilter,
+        activeAuthorFilter,
+        ...adultFilters,
+      ]),
+    );
+  }
+  if (opts.group) {
+    // ホームでは、一覧に出せない返信が最新でも、表示できる1つ前の投稿を代表にする。
+    const homeActivityVisibility = opts.homeDid
+      ? and(operatorFilter, ...muteFilters, ...adultFilters)
+      : undefined;
+    filters.push(latestThreadActivity(ctx.mutes, ctx.muteActors, homeActivityVisibility));
+  }
+  filters.push(...adultFilters);
   return filters;
 }
 
@@ -919,8 +932,8 @@ export type GetTimelineOptions = {
   /** 検索結果: 順位は維持し、ルート一致だけを会話表示へ広げる。 */
   searchResults?: boolean;
   /**
-   * 本人向けホーム。指定時は本人・botたん・本人の非公開リストの投稿（返信を含む）を候補にし、
-   * スレッド単位の最新活動順に並べる。こっそりは本人の投稿も除外する。
+   * 本人向けホーム。本人・botたん・本人の非公開リストのメンバーが立てた公開スレッドを、
+   * 返信者を問わず最新活動順に並べる。
    */
   homeDid?: string;
   /** 呼び出し側が既に引いている場合に渡す。省略時は viewerDid から自分で引く。 */
@@ -950,11 +963,12 @@ async function timelineQuery(opts: Omit<GetTimelineOptions, "limit" | "cursor">)
     actors: muteActors ? mutes.actors : [],
     tags: muteTags ? mutes.tags : [],
   };
+  const isAdult = await viewerIsAdult(opts.viewerDid);
   const filters = timelineVisibilityFilters(opts, {
     mutes,
     muteActors,
     muteTags,
-    isAdult: await viewerIsAdult(opts.viewerDid),
+    isAdult,
     homeActors,
   });
   const select = (where: any[], order: SQL[], limit: number) =>
@@ -973,7 +987,12 @@ async function timelineQuery(opts: Omit<GetTimelineOptions, "limit" | "cursor">)
     return {
       page,
       items: opts.group
-        ? buildConversationItems(page, opts.viewerDid, appliedMutes)
+        ? buildConversationItems(
+            page,
+            opts.viewerDid,
+            appliedMutes,
+            opts.homeDid ? { isAdult } : undefined,
+          )
         : opts.searchResults
           ? buildSearchFeedItems(page, opts.viewerDid, appliedMutes)
           : buildFeedItems(
@@ -1168,18 +1187,18 @@ export function dailyBestPerAuthor(_viewerDid: string | undefined, isAdult: bool
 export function latestThreadActivity(
   mutes: MuteSet,
   muteActors: boolean,
-  homeActors?: string[],
+  homeActivityVisibility?: SQL,
 ): SQL {
-  const sibMuteFilter = sibNotMuted(mutes, muteActors);
-  const homeSibling = homeSiblingFilter(homeActors);
+  const siblingVisibility = homeActivityVisibility
+    ? sql` and ${mapColumnsInSQLToAlias(homeActivityVisibility, "sib")}`
+    : sibNotMuted(mutes, muteActors);
   return sql`
       not exists (
         select 1 from nagi.posts as sib
         where coalesce(sib.reply_root_uri, sib.uri)
             = coalesce(${nagiPosts.replyRootUri}, ${nagiPosts.uri})
           and sib.deleted_at is null
-          and (sib.did <> ${config.botDid} or sib.reply_parent_uri is null)${sibMuteFilter}
-          ${homeSibling}
+          and (sib.did <> ${config.botDid} or sib.reply_parent_uri is null)${siblingVisibility}
           and ${activeAuthorVisibility(sql`sib.did`)}
           and (
             sib.indexed_at > ${nagiPosts.indexedAt}

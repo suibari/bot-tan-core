@@ -46,6 +46,7 @@ async function post(
     minute?: number;
     embedding?: number | string;
     reply?: string;
+    parent?: string;
     kossori?: boolean;
   },
 ): Promise<string> {
@@ -55,7 +56,7 @@ async function post(
   await client`insert into nagi.posts (uri, cid, rkey, did, text, moderation_labels, moderation_version,
       self_labels, kossori, reply_root_uri, reply_parent_uri, record_created_at, indexed_at, embedding)
     values (${uri}, 'cid', ${rkey}, ${did}, ${"text " + rkey}, '{}', 'v1', '{}', ${opts.kossori ?? false},
-      ${opts.reply ?? null}, ${opts.reply ?? null}, ${when}, ${when},
+      ${opts.reply ?? null}, ${opts.parent ?? opts.reply ?? null}, ${when}, ${when},
       ${opts.embedding === undefined ? null : typeof opts.embedding === "string" ? opts.embedding : axis(opts.embedding)}::vector)`;
   return uri;
 }
@@ -82,7 +83,8 @@ const uris = async (viewerDid?: string, limit = 50) =>
 
 beforeEach(async () => {
   if (!testUrl) return;
-  await client`truncate nagi.posts, nagi.reactions, nagi.actor_interest_probes, nagi.actors, nagi.profiles`;
+  await client`truncate nagi.posts, nagi.reactions, nagi.actor_interest_probes, nagi.actors, nagi.profiles,
+    nagi.mutes, nagi.bot_reply_jobs, nagi.operator_actions`;
   for (const did of [VIEWER, A, B, C, D, BOT])
     await client`insert into nagi.actors (did, handle, pds_url, status, resolved_at)
       values (${did}, ${did.slice(8) + ".test"}, 'x', 'active', now())`;
@@ -107,6 +109,45 @@ test("未サインインでは、本人とbotたん以外の5人以上が反応�
   await fans(bot, 5);
 
   assert.deepEqual(await uris(), [later, five]);
+});
+
+test("おすすめは他人の返信と著者の追記を含む末尾3バブルを返し、bot返信は1回だけ含む", { skip }, async () => {
+  const root = await post(A, { day: 10 });
+  await post(C, { day: 10, minute: 1, reply: root });
+  const botReply = await post(BOT, { day: 10, minute: 2, reply: root });
+  const reply = await post(B, { day: 10, minute: 3, reply: root });
+  const followup = await post(A, { day: 10, minute: 4, reply: root, parent: reply });
+  await post(D, { day: 10, minute: 5, reply: root });
+  const hidden = await post(VIEWER, { day: 10, minute: 6, reply: root });
+  await fans(root, 5);
+  await client`insert into nagi.bot_reply_jobs (source_uri, source_cid, author_did, record_json, state, reply_uri)
+    values (${root}, 'cid', ${A}, '{}', 'posted', ${botReply})`;
+  await client`insert into nagi.mutes (muter_did, subject_type, subject)
+    values (${VIEWER}, 'actor', ${D}), (${VIEWER}, 'tag', 'sky')`;
+  await client`update nagi.posts set tags = '{sky}' where uri = ${followup}`;
+  await client`insert into nagi.operator_actions (target_type, target_key, action, actor)
+    values ('post', ${hidden}, 'hide', 'test')`;
+  const { items } = await getRecommended({ limit: 10, viewerDid: VIEWER });
+  assert.deepEqual(items.map(({ uri }) => uri), [root]);
+  const [item] = items;
+  assert.equal(item.conversation?.root.uri, root);
+  assert.deepEqual(item.conversation?.bubbles.map(({ post, depth }) => [post.uri, depth]), [
+    [botReply, 1], [reply, 1], [followup, 2],
+  ]);
+  assert.equal(item.conversation?.hiddenCount, 1);
+  assert.equal(item.conversation?.totalCount, 5);
+  assert.equal(item.conversation?.awaitingBotReply, undefined);
+  assert.equal(item.botReply, undefined);
+});
+
+test("おすすめは返信が候補条件を満たしても対象外のルートを出さない", { skip }, async () => {
+  const eligible = await post(A, { day: 10 });
+  const ineligible = await post(B, { day: 11 });
+  const reply = await post(C, { day: 12, reply: ineligible });
+  await fans(eligible, 5);
+  await fans(ineligible, 4);
+  await fans(reply, 6);
+  assert.deepEqual(await uris(VIEWER), [eligible]);
 });
 
 test("Nagi 投稿が足りる人には、反応が無くても興味に近い投稿を出す", { skip }, async () => {

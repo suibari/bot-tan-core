@@ -28,7 +28,7 @@ import { viewerIsAdult } from "../services/ageAssurance.js";
 import { loadMutes } from "./mutes.js";
 import { hasEnoughProbePosts } from "./personalizedFeed.js";
 import {
-  buildFeedItems,
+  buildConversationItems,
   decodeCursor,
   encodeCursor,
   getBotActor,
@@ -248,7 +248,7 @@ export async function getRecommended(opts: {
     tags: muteTags ? mutes.tags : [],
   };
   const [items, botActor] = await Promise.all([
-    buildFeedItems(page, opts.viewerDid, true, false, appliedMutes),
+    buildConversationItems(page, opts.viewerDid, appliedMutes, { isAdult }),
     getBotActor(),
   ]);
   const last = page.at(-1)?.post;
