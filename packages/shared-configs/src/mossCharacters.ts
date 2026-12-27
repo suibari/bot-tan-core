@@ -42,7 +42,9 @@ export const MOSS_CHARACTERS = {
   },
   // ことみちゃんは平日は制服（botたんと同じ制服でセーターの代わりにブレザー）、署名の1着はアイドル衣装
   "kotomi-chan": {
-    look: "Kotomi-chan, another girl with short orange hair, a single ahoge strand, green eyes, freckles and a red bow",
+    look:
+      "Kotomi-chan, another girl with short orange hair, green eyes and a pair of big ears on top of her head, " +
+      "wide triangles with rounded tips, plain solid orange all over, exactly the same color as her hair",
     outfits: {
       uniform: { wear: "a navy-blue blazer over a white collared shirt with a blue neck ribbon, and a blue pleated skirt" },
       casual: { wear: "an idol outfit: a pink shirt with puffy frilled short sleeves, a corset and a black frilled skirt" },
