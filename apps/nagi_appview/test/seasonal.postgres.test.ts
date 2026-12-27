@@ -163,6 +163,37 @@ test("シェアしていなければ他人には NotFound、シェア中は回�
   assert.equal(await getSharedWrappedYear("did:plc:a"), undefined);
 });
 
+test("流行語大賞の代表ポストは本人の投稿の AT-URI のときだけ返し、無い・形の正しくないものはリンクなしで返す", { skip }, async () => {
+  const own = (rkey: string) => `at://did:plc:a/com.suibari.nagi.post/${rkey}`;
+  await actor("did:plc:a");
+  await actor("did:plc:bot");
+  await wrapped("did:plc:a", "ready", true, [
+    { term: "カレー", comment: "休みの日に作ってたね。", postUri: own("curry") },
+    // 代表ポストを持つ前の結果。
+    { term: "散歩", comment: "朝の散歩が気持ちよさそうだったよ。" },
+    // 壊れた保存値は落とす：他人の投稿・別のコレクション・スキームが違う・形が足りない・文字列でない。
+    { term: "ねこ", comment: "ねこの写真がいっぱい。", postUri: "at://did:plc:b/com.suibari.nagi.post/cat" },
+    { term: "おちゃ", comment: "おちゃの時間。", postUri: "at://did:plc:a/app.bsky.feed.post/tea" },
+    { term: "パン", comment: "パンを焼いてた。", postUri: "https://nagi.example/did:plc:a/bread" },
+    { term: "うた", comment: "うたってた。", postUri: "at://did:plc:a/com.suibari.nagi.post" },
+    { term: "ほし", comment: "ほしを見てた。", postUri: 42 },
+  ]);
+  const expected = [
+    { term: "カレー", comment: "休みの日に作ってたね。", postUri: own("curry") },
+    { term: "散歩", comment: "朝の散歩が気持ちよさそうだったよ。" },
+    { term: "ねこ", comment: "ねこの写真がいっぱい。" },
+    { term: "おちゃ", comment: "おちゃの時間。" },
+    { term: "パン", comment: "パンを焼いてた。" },
+    { term: "うた", comment: "うたってた。" },
+    { term: "ほし", comment: "ほしを見てた。" },
+  ];
+  const owner = await getWrapped({ did: "did:plc:a", year: 2026, viewerDid: "did:plc:a", now: afterSnapshot });
+  assert.deepEqual(owner.buzzwords, expected);
+  // シェア向けにも同じものを返す（材料は公開投稿だけなので、こっそり投稿の URI は入らない）。
+  const shared = await getWrapped({ did: "did:plc:a", year: 2026, now: afterSnapshot });
+  assert.deepEqual(shared.buzzwords, expected);
+});
+
 test("流行語大賞が無い・まだ選んでいない結果には欄を付けない（SEASON-25）", { skip }, async () => {
   await wrapped("did:plc:a", "ready", false, []);
   await wrapped("did:plc:z", "ready", false, null);

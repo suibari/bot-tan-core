@@ -113,6 +113,9 @@ export const NAGI = {
   getRadioTrack: "com.suibari.nagi.getRadioTrack",
   getRadioHistory: "com.suibari.nagi.getRadioHistory",
   markRadioSeen: "com.suibari.nagi.markRadioSeen",
+  /** おるすばんbotたん（#423）。本人だけが読む。 */
+  getHomeDigest: "com.suibari.nagi.getHomeDigest",
+  ackHomeDigest: "com.suibari.nagi.ackHomeDigest",
   /** アドベントカレンダー（12/1〜25）。公開済みのカードだけを返す。未認証でも読める。 */
   getAdventCalendar: "com.suibari.nagi.getAdventCalendar",
   getAdventPresent: "com.suibari.nagi.getAdventPresent",
@@ -281,7 +284,8 @@ export const NAGI = {
   putWrappedShare: "com.suibari.nagi.putWrappedShare",
   /**
    * 初凪のおみくじ。内容は AppView が引いたときに決めて固定し、本人の repo の
-   * com.suibari.nagi.omikuji は「結んだ」という控え（cardGet と同じく権威ではない）。
+   * com.suibari.nagi.omikuji は「結んだ」記録と紙の写し（#439）。写しは表示に使わない
+   * （cardGet と同じく権威ではない。照合は年と結び目だけ）。
    */
   omikuji: "com.suibari.nagi.omikuji",
   getOmikujiBoard: "com.suibari.nagi.getOmikujiBoard",

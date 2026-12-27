@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import anniversaryCards from "../src/json/anniversary_cards.json" with { type: "json" };
 import holidays from "../src/json/holidays.json" with { type: "json" };
 import {
   anniversaryArtName,
@@ -77,10 +78,9 @@ test("art はパスになりうる文字を含まない（そのまま URL に�
   }
 });
 
-test("art は記念日 id から決まり、クライアントに画像を置くだけで出る", () => {
+test("年指定のない art は記念日 id と既存の上書きから決まる", () => {
   // 画像の有無は AppView が知らない。全記念日に名前を配り、無ければクライアントが文字だけにする。
   assert.equal(anniversaryArtName("christmas"), "anniv-christmas");
-  assert.equal(anniversaryArtName("new_years_eve"), "anniv-new-years-eve");
   assert.equal(anniversaryArtName("user_anniversary"), "anniv-user-anniversary");
   // 規則より前に配った名前は JSON の上書きで保つ。
   assert.equal(anniversaryArtName("birthday"), "anniv-hbd");
@@ -90,6 +90,44 @@ test("art は記念日 id から決まり、クライアントに画像を置く
   );
   const [christmas] = resolveTodayAnniversaries("2026-12-25");
   assert.equal(christmas?.art, "anniv-christmas");
+});
+
+test("2027年の新年カードの配布候補と所持カードは同じ年指定の art を使う", () => {
+  const [pending] = resolveTodayAnniversaries("2027-01-01");
+  assert.equal(pending?.art, "anniv-new-year-2027");
+  assert.equal(resolveCardDef(0, 202701)?.art, pending.art);
+  assert.equal(resolveCardDef(0, 202601)?.art, "anniv-new-year");
+  assert.equal(resolveCardDef(0, 202801)?.art, "anniv-new-year");
+});
+
+test("大晦日の配布候補と所持カードは各年で共通の art を使う", () => {
+  for (const year of [2026, 2027]) {
+    const [pending] = resolveTodayAnniversaries(`${year}-12-31`);
+    assert.equal(pending?.art, "anniv-new-years-eve");
+    const number = anniversaryCardNumber(year, ANNIVERSARY_SLOTS.new_years_eve);
+    assert.equal(resolveCardDef(0, number)?.art, pending.art);
+  }
+});
+
+test("不正な artByYear はモジュール読み込み時に拒否する", async () => {
+  const definitions: { id: string; artByYear?: unknown }[] = anniversaryCards;
+  const newYear = definitions.find(({ id }) => id === "new_year");
+  assert.ok(newYear);
+  const original = newYear.artByYear;
+  try {
+    newYear.artByYear = { "2027.5": "anniv-new-year-2027" };
+    await assert.rejects(
+      import("../src/anniversaryCards.js?invalid-year"),
+      /invalid artByYear year "2027\.5"/,
+    );
+    newYear.artByYear = { "2027": "../new-year" };
+    await assert.rejects(
+      import("../src/anniversaryCards.js?invalid-art"),
+      /invalid artByYear art/,
+    );
+  } finally {
+    newYear.artByYear = original;
+  }
 });
 
 test("resolveCardDef は通常段と記念日段のどちらも引ける", () => {

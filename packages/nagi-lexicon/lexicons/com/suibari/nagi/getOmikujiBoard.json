@@ -10,6 +10,10 @@
         "properties": {
           "year": {
             "type": "integer"
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "運営者の公開前プレビュー。AppView が運営者と認めた閲覧者が、始まる前の回を見るときだけ効く。それ以外は無視して通常どおり返す。"
           }
         }
       },
@@ -53,6 +57,14 @@
             },
             "mine": {
               "type": "unknown"
+            },
+            "preview": {
+              "type": "boolean",
+              "description": "公開前プレビュー。knots はダミー（dummy・paper 付き）で、引く・結ぶ・控えの保存はできない。通常の応答には付かない。"
+            },
+            "previewPaper": {
+              "type": "unknown",
+              "description": "プレビューで引いたら出る紙の見本（ダミー）。preview のときだけ返す。"
             }
           }
         }

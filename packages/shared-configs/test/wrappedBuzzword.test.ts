@@ -202,3 +202,64 @@ test("汎用語と強調・決まり文句だけの言い回しを判定する",
   for (const term of ["and not", "again", "so good", "I really like", "Stuff"]) assert.equal(isGenericExpression(term), true, term);
   for (const term of ["anki", "bluemoji", "star wars"]) assert.equal(isGenericExpression(term), false, term);
 });
+
+test("材料の投稿は uri を持っていれば残す。選び方・並び・本文は uri の有無で変わらない", () => {
+  const uri = (i: number) => `at://did:plc:alice/com.suibari.nagi.post/${i}`;
+  const posts = [
+    post("二番目", 2, "2026-03-01T00:30:00+09:00"),
+    post("一番目", 3, "2026-01-31T23:30:00+09:00"),
+    post("マイナス", -2, "2026-02-01T12:00:00+09:00"),
+    ...positives(4),
+  ];
+  const withUri = posts.map((p, i) => ({ ...p, uri: uri(i) }));
+  const plain = selectBuzzwordPosts({ ...base, posts });
+  const linked = selectBuzzwordPosts({ ...base, posts: withUri });
+  assert.deepEqual(linked.posts.map(({ text, month }) => ({ text, month })), plain.posts);
+  assert.ok(plain.posts.every((p) => !("uri" in p)));
+  assert.deepEqual(linked.posts.slice(0, 2), [
+    { text: "一番目", month: 1, uri: uri(1) },
+    { text: "二番目", month: 3, uri: uri(0) },
+  ]);
+  // 上限で間引くときも、間引き方は uri の有無で変わらない。
+  const many = Array.from({ length: BUZZWORD_MAX_POSTS + 37 }, (_, i) => ({
+    ...post(`投稿${i}`, 2, new Date(Date.UTC(2026, 0, 1) + i * 3_600_000).toISOString()),
+    uri: uri(i),
+  }));
+  const spreadLinked = selectBuzzwordPosts({ ...base, posts: many }).posts;
+  const spreadPlain = selectBuzzwordPosts({ ...base, posts: many.map(({ uri: _uri, ...rest }) => rest) }).posts;
+  assert.equal(spreadLinked.length, BUZZWORD_MAX_POSTS);
+  assert.deepEqual(spreadLinked.map(({ text, month }) => ({ text, month })), spreadPlain);
+  assert.ok(spreadLinked.every((p) => p.uri === uri(Number(p.text.slice(2)))));
+});
+
+test("代表ポストは、その言葉が出てくる材料の投稿のうちいちばん古いもの。uri の無い材料からは付けない", () => {
+  const uri = (rkey: string) => `at://did:plc:alice/com.suibari.nagi.post/${rkey}`;
+  const posts: BuzzwordPost[] = [
+    // 材料の並びが崩れていても、月で古いほうを選ぶ。
+    { text: "おはしゅけ〜", month: 5, uri: uri("may") },
+    { text: "おはしゅけ！今日もいい天気", month: 1, uri: uri("jan-1") },
+    { text: "おはしゅけ。二回目", month: 1, uri: uri("jan-2") },
+    { text: "チンアナゴハットをかぶった", month: 2 },
+    { text: "カセットフーフー", month: 3 },
+    { text: "またカセットフーフー", month: 4, uri: uri("apr") },
+  ];
+  const candidates = collectBuzzwordCandidates(
+    [
+      { expression: "おはしゅけ", kind: "あいさつ" },
+      { expression: "チンアナゴハット", kind: "変な名前・呼び方" },
+      { expression: "カセットフーフー", kind: "口ぐせ・語尾" },
+    ],
+    posts,
+  );
+  const byTerm = Object.fromEntries(candidates.map((c) => [c.term, c]));
+  assert.equal(byTerm["おはしゅけ"].postUri, uri("jan-1"));
+  assert.equal("postUri" in byTerm["チンアナゴハット"], false);
+  // uri を持たない古い材料は飛ばし、uri を持ついちばん古いものにする。
+  assert.equal(byTerm["カセットフーフー"].postUri, uri("apr"));
+  // 選考の並べ替えに使う値は変わらない。
+  assert.deepEqual(candidates.map((c) => [c.term, c.posts, c.months]), [
+    ["おはしゅけ", 3, [1, 5]],
+    ["カセットフーフー", 2, [3, 4]],
+    ["チンアナゴハット", 1, [2]],
+  ]);
+});

@@ -596,8 +596,7 @@ export type PostView = {
 };
 export type BotReplyState = "pending" | "processing" | "posted" | "failed";
 /**
- * 会話グループ化ビュー。group モードのタイムラインで付き、1スレッドを
- * 「ルート + 最新数件のバブル」に畳んで表示する。bot返信もバブルとして時刻順に含む。
+ * 会話グループ化ビュー。ルートに続けて、bot返信を含むバブルを枝ごとの順で表示する。
  */
 /** 会話グループ内の1バブル。depth はルートからの返信ホップ数(root=0, 直リプ=1, ...)。 */
 export type ConversationBubble = { post: PostView; depth: number };
@@ -606,20 +605,20 @@ export type ConversationView = {
   threadRootUri: string;
   /** スレッドの起点。常に先頭に表示する。 */
   root: PostView;
-  /** ルート以降の共有可視バブル（時刻昇順・bot返信含む・最大3件・深さ付き）。 */
+  /** 枝順の末尾3件の返信（bot返信を含む・深さ付き）。 */
   bubbles: ConversationBubble[];
   /** ルートと最新群の間に畳まれた件数。0 なら区切りを出さない。 */
   hiddenCount: number;
   /** 共有可視バブルの総数（root 含む）。1 なら単独投稿。 */
   totalCount: number;
-  /** 代表(最新の人間投稿)が botたんの返信を待っている状態。返信 indexed 済みなら付かない。 */
+  /** 代表投稿が botたんの返信を待っている状態。返信 indexed 済みなら付かない。 */
   awaitingBotReply?: "pending" | "processing" | "failed";
 };
 export type FeedItem = PostView & {
   replyParent?: PostView;
   botReply?: PostView;
   botReplyState?: BotReplyState;
-  /** group モード時のみ。会話ブロックとして描画するためのデータ。 */
+  /** 会話ブロックとして描画するためのデータ。 */
   conversation?: ConversationView;
 };
 export type Page<T> = {
@@ -1078,6 +1077,11 @@ export const NOTIFICATION_PREFERENCE_CATEGORIES = [
   "seasonal",
   /** Nagiからのお知らせ（NOTIFY-13）。Push だけで、通知欄に行を持たない。list は使わない。 */
   "announcement",
+  /**
+   * おるすばんbotたん（#423）ができたときの Push。通知欄に行を持たない。list は使わない。
+   * 1日1回まで、深夜（1:00〜6:59）は朝7時へ回す。文面に投稿の内容を含めない。
+   */
+  "homeDigest",
   ...BLUESKY_PUSH_CATEGORIES,
 ] as const;
 
@@ -1116,6 +1120,7 @@ export type DiaryDayPreferences = {
  * - videoSelection: 夜の動画の紹介候補。DID 単位で Nagi と Bluesky の両方の投稿に効く。
  * - businessCard: 名刺（#406）。止めると候補を作らず、今の名刺（プロフィールの名刺・ひとこと・ホバー）も
  *   出さない。再開しても前の名刺は戻らず、新しい候補を選ぶまで空のまま。
+ * - homeDigest: おるすばんbotたん（#423）。止めると要約を作らず、今の要約も消す。Push も止まる。
  *
  * activityAnalysis 以外の保存先は affirmative_bot.feature_opt_outs（database の botFeatureSwitches.ts）。
  */
@@ -1128,6 +1133,7 @@ export const NAGI_FEATURE_SWITCHES = [
   "spacesBadge",
   "videoSelection",
   "businessCard",
+  "homeDigest",
 ] as const;
 export type NagiFeatureSwitch = (typeof NAGI_FEATURE_SWITCHES)[number];
 /** getPreferences は全キーを返す。旧 AppView は featureSwitches 自体を返さない（すべて ON として扱う）。 */
@@ -1997,8 +2003,12 @@ export type WrappedWeekView = { start: string; median?: number; q1?: number; q3?
 export type WrappedEmojiView = { emoji: string; emojiUri?: string; weight: number; count?: number };
 /** よく関わった人。本人にだけ返す（SEASON-13）。weight はアバターの大きさの段階（1〜5）。 */
 export type WrappedPersonView = { actor: ActorView; weight: number; count: number };
-/** 全肯定流行語大賞の1語と botたんの一言（SEASON-25）。回数は誰にも返さない。 */
-export type WrappedBuzzwordView = { term: string; comment: string };
+/**
+ * 全肯定流行語大賞の1語と botたんの一言（SEASON-25）。回数は誰にも返さない。
+ * postUri は代表ポスト（その言葉が出てくる材料の公開投稿のうち、いちばん古いもの）の AT-URI。
+ * 代表ポストを持つ前に作った結果には付かない（リンクなしで出す）。
+ */
+export type WrappedBuzzwordView = { term: string; comment: string; postUri?: string };
 export type WrappedView = {
   year: number;
   actor: ActorView;
@@ -2022,6 +2032,20 @@ export type WrappedView = {
   people?: WrappedPersonView[];
   review?: string;
   reviewLang?: "ja" | "en";
+  /** 運営者の公開前プレビュー（保存していない仮の集計）。シェアはできない。通常の応答には付かない。 */
+  preview?: boolean;
+  /**
+   * プレビューで仮に書く総評・流行語大賞の状態。プレビューの応答で、まだ結果の行が無いときだけ付く。
+   * 書けたものは review / buzzwords に入る（作り直し中は前の結果）。
+   */
+  previewGeneration?: WrappedPreviewGenerationView;
+};
+
+/** generating: 書いている（作り直し中を含む） / ready: 書けた / failed: 書けなかった（集計だけ出す。refresh まで書き直さない）。 */
+export type WrappedPreviewGenerationView = {
+  state: "generating" | "ready" | "failed";
+  /** 書き終えた時刻（ISO 8601）。作り直し中は前の結果の時刻。 */
+  generatedAt?: string;
 };
 
 /** 項目と、その欄に書く botたんの一言（SEASON-10）。一言は書けたあとに付く。 */
@@ -2035,6 +2059,22 @@ export type OmikujiPaperView = {
   /** writing: botたんが解説を書いている / failed: 書けなかった（タイトルと項目だけ出す）。 */
   commentStatus: "writing" | "ready" | "failed";
 };
+/**
+ * 本人の repo の com.suibari.nagi.omikuji（#439）。照合に使うのは year と slot だけ。
+ * 紙のフィールドは結んだ紙の写しで optional。表示・照合の正本は AppView の omikuji_draws で、
+ * ここの値は読まない（書き換えても盤面は変わらない）。結んでいない紙はこのレコードに置かない。
+ */
+export type NagiOmikujiRecordItem = { key: string; labelJa: string; labelEn: string; commentJa?: string; commentEn?: string };
+export type NagiOmikuji = {
+  $type?: "com.suibari.nagi.omikuji";
+  year: number;
+  slot: number;
+  title?: string;
+  items?: NagiOmikujiRecordItem[];
+  commentJa?: string;
+  commentEn?: string;
+  createdAt: string;
+};
 export type OmikujiView = OmikujiPaperView & {
   actor: ActorView;
   slot: number;
@@ -2042,7 +2082,15 @@ export type OmikujiView = OmikujiPaperView & {
 };
 /** 結び目。閲覧者がミュートした相手なら actor を付けず muted を立てる（SEASON-11）。 */
 /** muted は閲覧者がミュートした相手、unavailable は書いた人のアカウントが使えない（どちらも actor を付けない）。 */
-export type OmikujiKnotView = { slot: number; actor?: ActorView; muted?: boolean; unavailable?: boolean };
+/** dummy は運営者の公開前プレビューのダミーの結び目（実在の人も draw の行も無い）。中身は paper に入れて返す。 */
+export type OmikujiKnotView = {
+  slot: number;
+  actor?: ActorView;
+  muted?: boolean;
+  unavailable?: boolean;
+  dummy?: boolean;
+  paper?: OmikujiPaperView;
+};
 export type OmikujiMineView = {
   paper: OmikujiPaperView;
   /** 結んだ場所。まだ結んでいなければ付かない。 */
@@ -2061,6 +2109,10 @@ export type OmikujiBoardView = {
   /** 場所を取ったがまだ並んでいない結び目。選べないようにだけ使う。 */
   reservedSlots: number[];
   mine?: OmikujiMineView;
+  /** 運営者の公開前プレビュー。knots はダミーで、引く・結ぶ・控えの保存はできない。通常の応答には付かない。 */
+  preview?: boolean;
+  /** プレビューで「引いたら出る紙」の見本（ダミー）。mine ではないので、控えを書きに行かないこと。 */
+  previewPaper?: OmikujiPaperView;
 };
 
 /** Nagi の通常の投稿・返信へのbotたんの返事の長さ（PROFILE-02）。未設定は normal。 */

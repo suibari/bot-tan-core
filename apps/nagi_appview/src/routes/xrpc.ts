@@ -42,6 +42,7 @@ import {
   startBlueskyMoodImport,
 } from "../services/blueskyMoodImport.js";
 import { getRadioHistory, getRadioTrack, markRadioSeen } from "../queries/radio.js";
+import { ackHomeDigest, getHomeDigestView, recordHomeView } from "../services/homeDigest/store.js";
 import { getChronicle } from "../queries/chronicle.js";
 import {
   getAdventCalendar,
@@ -53,11 +54,12 @@ import { getWrapped, parseWrappedYear, putWrappedShare } from "../queries/wrappe
 import {
   drawOmikuji,
   getOmikuji,
-  getOmikujiBoard,
+  getOmikujiBoardForRequest,
   parseOmikujiYear,
   tieOmikuji,
 } from "../queries/omikuji.js";
 import { startOmikujiComment } from "../services/omikujiComment.js";
+import { parsePreviewFlag } from "../services/seasonPreview.js";
 import {
   getNewsByDay,
   getNewsItemByRkey,
@@ -380,6 +382,12 @@ xrpc.get(
         homeDid: req.viewerDid!,
         group: true,
       });
+      // ホームの先頭（または「前回の続きへ」）を読んだら、おるすばんbotたんの「見た」位置を進める（#423）。
+      // 続きのページ（cursor）は先頭を読んだ後なので数えない。記録の失敗で TL を落とさない。
+      if (!req.query.cursor)
+        void recordHomeView(req.viewerDid!).catch((error) =>
+          console.warn("[WARN][HOME_DIGEST] failed to record home view", error instanceof Error ? error.message : error),
+        );
       res.set("Cache-Control", "private, no-store").json(data);
     } catch (e) {
       next(e);
@@ -1038,6 +1046,33 @@ xrpc.post(
       res.set("Cache-Control", "private, no-store").json(
         await markRadioSeen(req.viewerDid!, String(req.body?.slotKey ?? "")),
       );
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+// おるすばんbotたん（#423）。ホームと同じく本人だけが読む。
+xrpc.get(
+  `/${NAGI.getHomeDigest}`,
+  requiredServiceAuth(NAGI.getHomeDigest),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await getHomeDigestView(req.viewerDid!));
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.ackHomeDigest}`,
+  requiredServiceAuth(NAGI.ackHomeDigest),
+  async (req, res, next) => {
+    try {
+      await ackHomeDigest(req.viewerDid!, {
+        digestId: String(req.body?.digestId ?? ""),
+        coveredUntil: String(req.body?.coveredUntil ?? ""),
+      });
+      res.set("Cache-Control", "private, no-store").json({});
     } catch (error) {
       next(error);
     }
@@ -1742,9 +1777,21 @@ xrpc.get(
         throw new ApiError(400, "invalid_request", "actor is required");
       const did = await resolveActorDid(req.query.actor);
       const year = parseWrappedYear(req.query.year);
+      // preview=1 は運営者の公開前プレビュー（services/seasonPreview.ts）。それ以外の人・公開後は無視される。
+      const preview = parsePreviewFlag(req.query.preview);
+      // refresh=1 はプレビューの総評・流行語大賞の作り直し。プレビューとして扱えるときだけ効く。
+      const refresh = preview && parsePreviewFlag(req.query.refresh);
       res
         .set("Cache-Control", "private, no-store")
-        .json(await getWrapped({ did, year, ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}) }));
+        .json(
+          await getWrapped({
+            did,
+            year,
+            ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+            ...(preview ? { preview } : {}),
+            ...(refresh ? { refresh } : {}),
+          }),
+        );
     } catch (e) {
       next(e);
     }
@@ -1771,10 +1818,15 @@ xrpc.get(
   optionalServiceAuth(NAGI.getOmikujiBoard),
   async (req, res, next) => {
     try {
-      const year = parseOmikujiYear(req.query.year);
+      // preview=1 は運営者の公開前プレビュー（services/seasonPreview.ts）。それ以外の人・公開後は無視される。
+      const board = await getOmikujiBoardForRequest({
+        year: req.query.year,
+        preview: parsePreviewFlag(req.query.preview),
+        ...(req.viewerDid ? { viewerDid: req.viewerDid } : {}),
+      });
       res
         .set("Cache-Control", req.viewerDid ? "private, no-store" : "public, max-age=30")
-        .json(await getOmikujiBoard(year, req.viewerDid));
+        .json(board);
     } catch (e) {
       next(e);
     }

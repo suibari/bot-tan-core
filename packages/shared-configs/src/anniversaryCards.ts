@@ -60,7 +60,7 @@ export const SLOT_USER_ANNIVERSARY = ANNIVERSARY_SLOTS.user_anniversary;
 export const SLOT_BIRTHDAY = ANNIVERSARY_SLOTS.birthday;
 export const SLOT_NAGI_REGISTERED_DAY = ANNIVERSARY_SLOTS.nagi_registered_day;
 
-/** 記念日カードのカード面のうち、年に依らない静的な部分。 */
+/** 記念日カードのカード面の設定。 */
 export interface AnniversaryCardArt {
   id: string;
   attribute: CardAttribute;
@@ -69,20 +69,22 @@ export interface AnniversaryCardArt {
   textJa: string;
   textEn: string;
   /**
-   * 背景画像名の上書き。省略時は anniversaryArtName(id)（`anniv-{id の _ を - に}`）。
+   * 年共通の背景画像名の上書き。省略時は `anniv-{id の _ を - に}`。
    * 既に配った画像の名前が規則と違うもの（誕生日 = anniv-hbd）だけに書く。
    */
   art?: string;
+  /** 西暦ごとの背景画像名。指定のない年には年共通の画像名を使う。 */
+  artByYear?: Record<number, string>;
 }
 
 /**
  * 記念日カードの背景画像名。画像の有無はクライアントの static/card-art だけが知っていて、
- * 無ければクライアントが文字だけのカードに戻す。新しいイラストはクライアントへ
- * `anniv-{id}.webp` を置くだけで出る（AppView の変更もデプロイも要らず、
- * どの記念日に絵が付くかもこのリポジトリからは読めない）。
+ * 選んだ画像名のファイルが無ければクライアントが文字だけのカードを表示する。
  */
-export function anniversaryArtName(id: string): string {
-  return ART_BY_ID.get(id)?.art ?? `anniv-${id.replaceAll("_", "-")}`;
+export function anniversaryArtName(id: string, year?: number): string {
+  const art = ART_BY_ID.get(id);
+  const yearArt = year === undefined ? undefined : art?.artByYear?.[year];
+  return yearArt ?? art?.art ?? `anniv-${id.replaceAll("_", "-")}`;
 }
 
 /** 合成された記念日カード。CardDefinition として通常カードの経路に流せる。 */
@@ -117,8 +119,24 @@ function assertAnniversaryDefs(): Map<number, string> {
     const art = ART_BY_ID.get(id);
     if (!art)
       throw new Error(`anniversary: ${id} has no entry in anniversary_cards.json`);
-    if (!CARD_ART_PATTERN.test(anniversaryArtName(id)))
-      throw new Error(`anniversary: invalid art "${anniversaryArtName(id)}" (${id})`);
+    const defaultArt = anniversaryArtName(id);
+    if (!CARD_ART_PATTERN.test(defaultArt))
+      throw new Error(`anniversary: invalid art "${defaultArt}" (${id})`);
+    if (art.artByYear !== undefined) {
+      if (
+        !art.artByYear ||
+        typeof art.artByYear !== "object" ||
+        Array.isArray(art.artByYear)
+      )
+        throw new Error(`anniversary: artByYear must be an object (${id})`);
+      for (const [year, name] of Object.entries(art.artByYear)) {
+        const numericYear = Number(year);
+        if (!Number.isInteger(numericYear) || String(numericYear) !== year)
+          throw new Error(`anniversary: invalid artByYear year "${year}" (${id})`);
+        if (typeof name !== "string" || !CARD_ART_PATTERN.test(name))
+          throw new Error(`anniversary: invalid artByYear art "${name}" (${id}, ${year})`);
+      }
+    }
     for (const field of ["textJa", "textEn"] as const) {
       if (!art[field]?.trim())
         throw new Error(`anniversary: empty ${field} (${id})`);
@@ -209,7 +227,7 @@ export function buildAnniversaryCardDef(
     raceEn: "Anniversary",
     textJa: art.textJa,
     textEn: art.textEn,
-    art: anniversaryArtName(id),
+    art: anniversaryArtName(id, year),
     anniversary: true,
     year,
     slot,
@@ -301,7 +319,7 @@ export function resolveTodayAnniversaries(
       nameJa: names.ja,
       nameEn: names.en,
       ...(label ? { label } : {}),
-      art: anniversaryArtName(id),
+      art: anniversaryArtName(id, cardYear),
     });
   };
 

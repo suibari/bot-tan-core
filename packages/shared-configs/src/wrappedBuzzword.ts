@@ -120,8 +120,12 @@ export function containsNegativeWord(text: string): boolean {
   return NEGATIVE_ENGLISH_IN_TEXT.test(text) || NEGATIVE_FRAGMENTS.some((fragment) => notNegative(text).includes(fragment));
 }
 
-/** 材料にする投稿1件。month は本人のタイムゾーンでの月（1〜12）。 */
-export type BuzzwordPost = { text: string; month: number };
+/**
+ * 材料にする投稿1件。month は本人のタイムゾーンでの月（1〜12）。
+ * uri は元の投稿の AT-URI で、言葉から代表ポストへリンクするためだけに持つ（LLM には読ませない）。
+ * uri を持つ前に固定した材料（review_input）には無い。
+ */
+export type BuzzwordPost = { text: string; month: number; uri?: string };
 
 /** 流行語大賞の材料。集計と同じ時点で固定する（SEASON-04）。 */
 export type WrappedBuzzwordInput = {
@@ -142,10 +146,19 @@ export type BuzzwordCandidate = {
   posts: number;
   /** 拾ったときの種類（口ぐせ・顔文字など）。 */
   kinds: string[];
+  /**
+   * 代表ポストの AT-URI。その言葉が出てくる材料の投稿のうち、いちばん古いもの。
+   * uri を持たない材料（旧い review_input）からは付かない。LLM には読ませない。
+   */
+  postUri?: string;
 };
 
-/** 保存・応答する流行語大賞の1語。先頭が大賞。 */
-export type WrappedBuzzword = { term: string; comment: string };
+/**
+ * 保存・応答する流行語大賞の1語。先頭が大賞。
+ * postUri は代表ポスト（その言葉が出てくる材料の投稿のうち、いちばん古いもの）の AT-URI。
+ * 材料が uri を持つ前の結果には無い（リンクなしで出す）。
+ */
+export type WrappedBuzzword = { term: string; comment: string; postUri?: string };
 
 /** 材料にする形。URL・メンション・カスタム絵文字の記法を外す。ハッシュタグはその人の言葉なので残す。 */
 export function cleanBuzzwordText(text: string): string {
@@ -170,7 +183,8 @@ function spread<T>(items: T[], count: number): T[] {
  * 読める投稿が少なく、材料がほとんど残らなかったため。2026-12-15、オーナー判定）。
  */
 export function selectBuzzwordPosts(input: {
-  posts: WrappedPostInput[];
+  /** uri は任意。持っていれば材料に残し、代表ポストのリンクに使う。 */
+  posts: Array<WrappedPostInput & { uri?: string }>;
   weeks: WrappedWeek[];
   timeZone: string;
   japanese: boolean;
@@ -189,7 +203,7 @@ export function selectBuzzwordPosts(input: {
     const local = localParts(post.createdAt, input.timeZone);
     if (toughWeeks.has(weekStartOf(local.date))) continue;
     const text = [...cleanBuzzwordText(post.text)].slice(0, BUZZWORD_POST_MAX_CHARS).join("");
-    if (text) posts.push({ text, month: Number(local.date.slice(5, 7)) });
+    if (text) posts.push({ text, month: Number(local.date.slice(5, 7)), ...(post.uri ? { uri: post.uri } : {}) });
   }
   return { japanese: input.japanese, posts: spread(posts, BUZZWORD_MAX_POSTS) };
 }
@@ -259,8 +273,22 @@ export function buzzwordExcerpt(text: string, term: string): string {
 }
 
 /**
+ * 言葉の代表ポスト：出てくる材料の投稿のうち、uri を持ついちばん古いもの。
+ * 材料は古い順に並べて固定している（selectBuzzwordPosts）が、それに頼らず月で先に比べ、
+ * 同じ月の中は材料の並び（作成時刻の古い順）で決める。uri を持つものが無ければ undefined。
+ */
+function representativeUri(hits: BuzzwordPost[]): string | undefined {
+  let best: BuzzwordPost | undefined;
+  for (const hit of hits) {
+    if (!hit.uri) continue;
+    if (!best || hit.month < best.month) best = hit;
+  }
+  return best?.uri;
+}
+
+/**
  * 拾った言葉を、材料の全投稿と突き合わせてまとめる。同じ言葉（大文字・小文字の違いだけのもの）は1つにし、
- * 出てくる投稿の数・月・抜粋を付ける。選考に回せない言葉（isUnfitBuzzword）は外す。出てくる投稿の多い順。
+ * 出てくる投稿の数・月・抜粋・代表ポストを付ける。選考に回せない言葉（isUnfitBuzzword）は外す。出てくる投稿の多い順。
  */
 export function collectBuzzwordCandidates(
   finds: Array<{ expression: string; kind: string }>,
@@ -278,6 +306,7 @@ export function collectBuzzwordCandidates(
     if (isUnfitBuzzword(term)) continue;
     const hits = posts.filter((p) => p.text.toLowerCase().includes(key));
     if (!hits.length) continue;
+    const postUri = representativeUri(hits);
     const excerpts: string[] = [];
     for (const hit of spread(hits, EXCERPTS_PER_TERM)) {
       const excerpt = buzzwordExcerpt(hit.text, key);
@@ -289,6 +318,7 @@ export function collectBuzzwordCandidates(
       months: [...new Set(hits.map((h) => h.month))].sort((a, b) => a - b),
       posts: hits.length,
       kinds: [...kinds],
+      ...(postUri ? { postUri } : {}),
     });
   }
   return candidates.sort((a, b) => b.posts - a.posts || a.term.localeCompare(b.term));

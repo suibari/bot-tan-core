@@ -18,6 +18,14 @@
           "year": {
             "type": "integer",
             "description": "省略すると直近のふりかえりの年。"
+          },
+          "preview": {
+            "type": "boolean",
+            "description": "運営者の公開前プレビュー。AppView が運営者と認めた本人が、公開前に自分の分を見るときだけ効く。それ以外は無視して通常どおり返す。プレビューでは何も保存しない（総評・流行語大賞はサーバーのメモリにだけ仮に置く）。"
+          },
+          "refresh": {
+            "type": "boolean",
+            "description": "プレビューの総評・流行語大賞を作り直す。preview が効いているときだけ効き、それ以外は無視する。作り直しているあいだも前の結果か集計を返す。"
           }
         }
       },
@@ -74,7 +82,7 @@
               "items": {
                 "type": "unknown"
               },
-              "description": "全肯定流行語大賞（言葉と botたんの一言）。先頭が大賞、続く最大2語がノミネート。回数は含めない。"
+              "description": "全肯定流行語大賞。1語ずつ、言葉（term）・botたんの一言（comment）・代表ポストの AT-URI（postUri。その言葉が出てくる公開投稿のうち、いちばん古いもの）を持つ。先頭が大賞、続く最大2語がノミネート。回数は含めない。代表ポストを持つ前に作った結果には postUri が無い。"
             },
             "botActor": {
               "type": "unknown",
@@ -105,6 +113,15 @@
                 "type": "unknown"
               },
               "description": "よく関わった人（アカウント・大きさの段階・回数）。本人にだけ返す。"
+            },
+            "preview": {
+              "type": "boolean",
+              "description": "公開前プレビュー（保存していない仮の集計）。シェアはできない。通常の応答には付かない。"
+            },
+            "previewGeneration": {
+              "type": "ref",
+              "ref": "#previewGeneration",
+              "description": "プレビューで仮に書く総評・流行語大賞の状態。プレビューで、まだ結果の行が無いときだけ付く。書けたものは review / buzzwords に入る（作り直し中は前の結果）。"
             }
           }
         }
@@ -117,6 +134,28 @@
           "name": "InvalidRequest"
         }
       ]
+    },
+    "previewGeneration": {
+      "type": "object",
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "knownValues": [
+            "generating",
+            "ready",
+            "failed"
+          ],
+          "description": "generating: 書いている（作り直し中を含む）。ready: 書けた。failed: 書けなかった（集計だけ。refresh まで書き直さない）。"
+        },
+        "generatedAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "書き終えた時刻。作り直し中は前の結果の時刻。"
+        }
+      }
     }
   }
 }

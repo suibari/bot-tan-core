@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildBlueskyPushPayload,
+  buildHomeDigestPushPayload,
   buildPushPayload,
   cardSubjectPushBody,
   postPushBody,
@@ -233,4 +234,17 @@ test("Bluesky の通知も購読の言語で出す", () => {
     buildBlueskyPushPayload({ ...base, type: "blueskyLike", body: "" }).title,
     "NagiさんがBlueskyでいいねしました",
   );
+});
+
+test("おるすばんbotたんの Push は機能名と固定の1文だけで、要約ごとに tag が変わる", () => {
+  const ja = buildHomeDigestPushPayload("d1", "ja");
+  assert.deepEqual(ja, {
+    title: "おるすばんbotたん",
+    body: "ホームの新しい投稿をまとめました",
+    type: "homeDigest",
+    tag: "homeDigest-d1",
+    url: "/",
+  });
+  assert.equal(buildHomeDigestPushPayload("d1", "en").title, "Bot-tan");
+  assert.notEqual(buildHomeDigestPushPayload("d2").tag, ja.tag);
 });
