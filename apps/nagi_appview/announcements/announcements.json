@@ -10,8 +10,8 @@
         "en": "Bot-tan home summary is here"
       },
       "body": {
-        "ja": "ホームを見ていないあいだに流れた投稿の中から、気になりそうなものをbotたんが選んで、まとめてお伝えする「おるすばんbotたん」を始めました。\n\n毎日開かなくても大丈夫です。久しぶりに開いたときに、botたんが教えてくれます。全部の投稿を拾うわけではありませんが、見逃しを減らすための機能です。\n\n通知は初期設定ではオフです。必要な方だけ、下のリンクから準備とあわせてオンにできます。機能自体も設定で止めることができます。",
-        "en": "We have started “Bot-tan home summary”, which picks out posts you might be interested in from those that went by while you were not looking at your home timeline, and tells you about them together.\n\nYou do not need to open Nagi every day. When you open it after a while, Bot-tan will let you know. It does not pick up every post, but it is there to reduce the ones you miss.\n\nNotifications are off by default. Only those who want them can turn them on from the link below, together with the setup. You can also stop the feature itself in the settings."
+        "ja": "ホームを見ていないあいだに流れた投稿の中から、あなたが気になりそうなものをbotたんが選んで、まとめてお伝えする「おるすばんbotたん」を始めました。\n\n久しぶりにホームタブを開いたときに、botたんがダイジェスト形式で教えてくれます（全部の投稿を拾うわけではありません）。リストに入れたユーザーの見逃しを減らすための機能です。\n\n通知は初期設定ではオフです。必要な方だけ、下のリンクからオンにできます。機能自体も設定ページで止めることができます。",
+        "en": "We have started “Bot-tan home summary”, which picks out posts you might be interested in from those that went by while you were not looking at your home timeline, and tells you about them together.\n\nWhen you open the home tab after a while, Bot-tan will let you know in digest form (it does not pick up every post). It is there to reduce the posts you miss from people on your list.\n\nNotifications are off by default. Only those who want them can turn them on from the link below. You can also stop the feature itself on the settings page."
       },
       "links": [
         {
