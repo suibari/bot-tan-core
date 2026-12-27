@@ -578,6 +578,20 @@ video.bsky.app は、Bluesky の投稿（`app.bsky.feed.post`）から参照さ�
 fMP4 の HLS（`-c copy`、再エンコードなし）とサムネイルを作って返す（`services/videoFallback.ts`）。
 置き場所は `NAGI_VIDEO_CACHE_DIR`（既定は tmp）。消えても次の再生で作り直すだけ。
 
+### botたんの動画（nagi-video、#446）
+
+**botたん（`NAGI_BOT_DID`）の動画だけは、`NAGI_VIDEO_SERVICE_URL` があれば `/api/video` から自前の
+nagi-video（suibari/nagi-video）へ 302 で回す。** video.bsky.app は見ない。未設定なら、botたんも
+ほかの利用者と同じ配信のまま。ほかの利用者は nagi-video へ回さない（2026-12-27 オーナー決定）。
+
+- ビューは全員 `/api/video` のまま変えない。nagi-video の URL を直接入れると、止まったときに手元の HLS へ戻れない。
+- nagi-video の確認は手元のキャッシュより先に行う。後にすると、変換済みの動画が移らない。
+- 404・タイムアウト・壊れたプレイリストなら、手元の HLS とサムネイルに戻る。確認結果は有っても無くても1分だけ覚え、
+  応答の `Cache-Control` も1分にする。長くすると、止まった後も戻った後も切り替わらない。
+- 返信の文脈に使うサムネイル（`blobVideoToImageRefs`、bot-runtime）も同じ変数で切り替わる。
+- 反映の順序：nagi-video の公開 → nagi_client の共有画像の許可リスト → core を変数なしで main へ → 本番の `.env` に設定して
+  AppView の API 2本と nagi-bot を再起動 → bot-tan.com のタイル。戻すときは変数を外して同じものを再起動する。
+
 ## 本番環境への接続
 
 本番は `ssh 192.168.1.200` で確認できる（2026-09-24 ユーザー指定）。

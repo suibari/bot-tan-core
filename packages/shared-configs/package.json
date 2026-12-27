@@ -18,6 +18,10 @@
       "types": "./dist/blueskyVideo.d.ts",
       "import": "./dist/blueskyVideo.js"
     },
+    "./nagiVideoService": {
+      "types": "./dist/nagiVideoService.d.ts",
+      "import": "./dist/nagiVideoService.js"
+    },
     "./ssrf": {
       "types": "./dist/util/ssrf.d.ts",
       "import": "./dist/util/ssrf.js"

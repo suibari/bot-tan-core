@@ -145,6 +145,128 @@ test("video.bsky.app から消えた動画は、PDS の mp4 から HLS とサム
   assert.equal(env.ffmpegRuns(), 2);
 });
 
+const BOT = "did:plc:bot";
+const SERVICE = `https://nagi-video.example/watch/did%3Aplc%3Abot/${CID}`;
+const SERVICE_PLAYLIST = "#EXTM3U\n#EXTINF:6,\nseg000.ts\n";
+
+type ServiceReply = { status?: number; body?: string; type?: string } | "timeout";
+
+/** nagi-video の応答を途中で変えられる環境。video.bsky.app は常に 200 を返す。 */
+async function serviceSetup(options: { did?: string; enabled?: boolean } = {}) {
+  const cacheDir = await mkdtemp(join(tmpdir(), "nagi-video-test-"));
+  const did = options.did ?? BOT;
+  const requests: string[] = [];
+  const replies: Record<string, ServiceReply> = {};
+  let time = 1_000_000;
+  const fallback = createVideoFallback({
+    cacheDir,
+    postExists: async () => true,
+    resolvePdsUrl: async () => new URL("https://pds.example"),
+    ...(options.enabled === false
+      ? {}
+      : { videoService: { baseUrl: "https://nagi-video.example/", did: BOT } }),
+    now: () => time,
+    fetch: (async (input: string | URL) => {
+      const url = input.toString();
+      requests.push(url);
+      if (url.startsWith("https://pds.example/"))
+        return new Response(new Uint8Array([1]), { headers: { "content-type": "video/mp4" } });
+      const file = url.slice(url.lastIndexOf("/") + 1);
+      const reply = url.startsWith(`${SERVICE}/`) ? replies[file] ?? {} : {};
+      if (reply === "timeout") throw new DOMException("timed out", "TimeoutError");
+      return new Response(reply.body ?? (file === "playlist.m3u8" ? SERVICE_PLAYLIST : "data"), {
+        status: reply.status ?? 200,
+        headers: { "content-type": reply.type ?? (file === "thumbnail.jpg" ? "image/jpeg" : "video/mp2t") },
+      });
+    }) as typeof fetch,
+    runFfmpeg: fakeFfmpeg,
+  });
+  return {
+    requests,
+    replies,
+    advance: (ms: number) => { time += ms; },
+    resolve: (file: string) => fallback.resolve(did, CID, file),
+    [Symbol.asyncDispose]: () => rm(cacheDir, { recursive: true, force: true }),
+  };
+}
+
+test("botたんの動画は nagi-video へ回し、video.bsky.app も PDS も見ない", async () => {
+  await using env = await serviceSetup();
+  for (const file of ["playlist.m3u8", "thumbnail.jpg"])
+    assert.deepEqual(await env.resolve(file), {
+      kind: "upstream", url: `${SERVICE}/${file}`, maxAgeSeconds: 60,
+    });
+  assert.ok(env.requests.every((url) => url.startsWith(SERVICE)));
+});
+
+test("nagi-video を設定しても、ほかの利用者は現行どおり video.bsky.app へ回す", async () => {
+  await using env = await serviceSetup({ did: DID });
+  for (const file of ["playlist.m3u8", "thumbnail.jpg"])
+    assert.deepEqual(await env.resolve(file), { kind: "upstream", url: `${UPSTREAM}/${file}` });
+  assert.ok(env.requests.every((url) => url.startsWith(UPSTREAM)));
+});
+
+test("nagi-video が未設定なら、botたんの動画も現行どおり", async () => {
+  await using env = await serviceSetup({ enabled: false });
+  assert.deepEqual(await env.resolve("playlist.m3u8"), {
+    kind: "upstream", url: `https://video.bsky.app/watch/did%3Aplc%3Abot/${CID}/playlist.m3u8`,
+  });
+  assert.ok(env.requests.every((url) => url.startsWith("https://video.bsky.app/")));
+});
+
+test("nagi-video が404・タイムアウト・壊れたプレイリストなら手元の HLS に戻る", async () => {
+  const cases: Record<string, ServiceReply>[] = [
+    { "playlist.m3u8": { status: 404 } },
+    { "playlist.m3u8": "timeout" },
+    { "playlist.m3u8": { body: "<html>error</html>" } },
+    { "playlist.m3u8": { body: "#EXTM3U" } },
+    { "seg000.ts": { status: 404 } },
+  ];
+  for (const replies of cases) {
+    await using env = await serviceSetup();
+    Object.assign(env.replies, replies);
+    const source = await env.resolve("playlist.m3u8");
+    assert.equal(source.kind, "local", JSON.stringify(replies));
+    assert.equal(source.maxAgeSeconds, 60, "nagi-video が戻ったら切り替わるよう長く覚えさせない");
+    assert.equal((await env.resolve("seg000.m4s")).kind, "local");
+    assert.ok(env.requests.every((url) => !url.startsWith("https://video.bsky.app/")));
+  }
+});
+
+test("nagi-video のサムネイルだけ取れなければ、サムネイルだけ手元に戻る", async () => {
+  for (const reply of [{ status: 404 }, "timeout", { type: "text/html" }] as ServiceReply[]) {
+    await using env = await serviceSetup();
+    env.replies["thumbnail.jpg"] = reply;
+    assert.equal((await env.resolve("thumbnail.jpg")).kind, "local");
+    assert.equal((await env.resolve("playlist.m3u8")).kind, "upstream");
+  }
+});
+
+test("nagi-video の失敗は1分覚え、過ぎたら手元にキャッシュがあっても nagi-video を優先する", async () => {
+  await using env = await serviceSetup();
+  env.replies["playlist.m3u8"] = "timeout";
+  assert.equal((await env.resolve("playlist.m3u8")).kind, "local");
+  env.replies["playlist.m3u8"] = {};
+  const before = env.requests.length;
+  env.advance(59_999);
+  assert.equal((await env.resolve("playlist.m3u8")).kind, "local");
+  assert.equal(env.requests.length, before, "覚えている間は確認しに行かない");
+  env.advance(1);
+  assert.equal((await env.resolve("playlist.m3u8")).kind, "upstream");
+});
+
+test("nagi-video に有ると分かった結果も1分で確認し直す", async () => {
+  await using env = await serviceSetup();
+  assert.equal((await env.resolve("playlist.m3u8")).kind, "upstream");
+  env.replies["playlist.m3u8"] = "timeout";
+  const before = env.requests.length;
+  env.advance(59_999);
+  assert.equal((await env.resolve("playlist.m3u8")).kind, "upstream");
+  assert.equal(env.requests.length, before);
+  env.advance(1);
+  assert.equal((await env.resolve("playlist.m3u8")).kind, "local");
+});
+
 test("PDS の動画は300MB まで取得でき、1バイトでも超えたら処理せず片付ける", async () => {
   for (const size of [100_000_001, 300_000_000, 300_000_001]) {
     let remaining = size;

@@ -1,5 +1,6 @@
 import { safeFetch } from "@bsky-affirmative-bot/shared-configs/ssrf";
 import { blueskyVideoUrls } from "@bsky-affirmative-bot/shared-configs/blueskyVideo";
+import { nagiVideoServiceUrls } from "@bsky-affirmative-bot/shared-configs/nagiVideoService";
 import { DEFAULT_PLC_DIRECTORY_URL, fetchPlcDocument } from "@bsky-affirmative-bot/shared-configs/plcDirectory";
 
 export type BlobImage = {
@@ -92,6 +93,7 @@ export type BlobVideo = {
  * 動画はモデルへ渡せないので、video.bsky.app のサムネイルを1枚の画像として扱う。
  * Nagi の動画は uploadVideo を通って変換済みなので、PDS ではなくこちらから取る。
  * Bluesky から参照されていない動画は数日で消えるが、返信の文脈は投稿直後に作るので足りる。
+ * botたんの動画は、NAGI_VIDEO_SERVICE_URL があれば nagi-video から取る（#446。AppView と同じ変数）。
  */
 export function blobVideoToImageRefs(
   did: string,
@@ -100,5 +102,10 @@ export function blobVideoToImageRefs(
   const ref = video?.video?.ref;
   const cid = (ref as { $link?: string } | undefined)?.$link ?? ref?.toString();
   if (!cid || video?.video?.mimeType !== "video/mp4") return [];
-  return [{ image_url: blueskyVideoUrls(did, cid).thumbnail, mimeType: "image/jpeg" }];
+  const serviceUrl = process.env.NAGI_VIDEO_SERVICE_URL?.trim();
+  const urls =
+    serviceUrl && did === process.env.NAGI_BOT_DID
+      ? nagiVideoServiceUrls(serviceUrl, did, cid)
+      : blueskyVideoUrls(did, cid);
+  return [{ image_url: urls.thumbnail, mimeType: "image/jpeg" }];
 }
