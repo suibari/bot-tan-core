@@ -5,7 +5,7 @@
     "main": {
       "type": "record",
       "key": "any",
-      "description": "初凪のおみくじを紐に結んだことの控え。**権威ではない。** 内容（タイトル・項目・botたんの解説）は AppView が引いたときに決めて固定し、このレコードの値は表示に使わない。rkey は年（\"2027\"）。消すと紐から外れる。",
+      "description": "初凪のおみくじを紐に結んだ記録と、結んだ紙の内容の控え。rkey は年（\"2027\"）。紙の内容（タイトル・項目・botたんの解説）は引いた人のものとして本人の repo にも残すが、**表示・照合の正本ではない。** 内容は AppView が引いたときに決めて固定し、盤面・紙の表示は AppView の値を使う。このレコードの title / items / comment* を書き換えても表示は変わらず、AppView の値と食い違っても紐から外れない。照合に使うのは年と結び目（slot）だけ。紙のフィールドは optional で、紙の無い古いレコードも有効。解説は引いた後に非同期で書かれるので、結んだ時点では無いことがあり、後から同じ rkey のまま更新されうる。結んでいない（引いただけの）紙は公開レコードに置かない。消すと紐から外れ、紙の控えも一緒に消える。",
       "record": {
         "type": "object",
         "required": [
@@ -23,10 +23,74 @@
             "minimum": 0,
             "description": "結んだ結び目（0 始まり）。AppView が先着で割り当てた値と照合する。"
           },
+          "title": {
+            "type": "string",
+            "maxLength": 640,
+            "maxGraphemes": 64,
+            "description": "紙のタイトル（AppView が引いたときに決めた値の写し）。"
+          },
+          "items": {
+            "type": "array",
+            "maxLength": 3,
+            "items": {
+              "type": "ref",
+              "ref": "#item"
+            },
+            "description": "特によかった項目と、その欄に書く botたんの一言（AppView の値の写し。紙と同じ順）。"
+          },
+          "commentJa": {
+            "type": "string",
+            "maxLength": 6000,
+            "maxGraphemes": 600,
+            "description": "botたんの締めの一言（日本語）。解説が書けるまでは付かない。"
+          },
+          "commentEn": {
+            "type": "string",
+            "maxLength": 6000,
+            "maxGraphemes": 600,
+            "description": "botたんの締めの一言（英語）。解説が書けるまでは付かない。"
+          },
           "createdAt": {
             "type": "string",
             "format": "datetime"
           }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "key",
+        "labelJa",
+        "labelEn"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "項目のキー（\"wish\" など）。"
+        },
+        "labelJa": {
+          "type": "string",
+          "maxLength": 200,
+          "maxGraphemes": 20,
+          "description": "紙に書く見出し（「願望」など）。"
+        },
+        "labelEn": {
+          "type": "string",
+          "maxLength": 640,
+          "maxGraphemes": 64
+        },
+        "commentJa": {
+          "type": "string",
+          "maxLength": 3000,
+          "maxGraphemes": 300,
+          "description": "その欄の botたんの一言（日本語）。解説が書けるまでは付かない。"
+        },
+        "commentEn": {
+          "type": "string",
+          "maxLength": 3000,
+          "maxGraphemes": 300
         }
       }
     }
