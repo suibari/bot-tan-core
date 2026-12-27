@@ -13,6 +13,8 @@
     "backfill": "tsx --env-file=../../.env scripts/backfill-from-repos.ts",
     "moderation:reprocess-invalid": "tsx --env-file=../../.env scripts/reprocessRejectedInput.ts",
     "api-catalog": "tsx scripts/apiCatalog.ts",
+    "oauth-client:key": "tsx scripts/generateOAuthClientKey.ts",
+    "oauth-client:public-jwks": "tsx --env-file=../../.env scripts/generateOAuthClientKey.ts --public",
     "test:push": "tsx --env-file=../../.env scripts/testPush.ts",
     "announcement:check": "tsx scripts/checkAnnouncements.ts",
     "announcement:record": "tsx --env-file=../../.env scripts/placeAnnouncementRecords.ts",

@@ -5,6 +5,7 @@ import { xrpc } from "./routes/xrpc.js";
 import { internal } from "./routes/internal.js";
 import { wellKnownDid } from "./routes/wellKnownDid.js";
 import { passportJwks } from "./routes/passportJwks.js";
+import { postOAuthClientAssertion } from "./routes/oauthClientAssertion.js";
 import { getBlob } from "./routes/blob.js";
 import { getStandardSitePublication } from "./routes/standardSitePublication.js";
 import { getVideo } from "./routes/video.js";
@@ -73,6 +74,12 @@ export function createPublicApp() {
       onLimited: (request) => xrpcRateLimitStats.record(request),
     }),
     xrpc,
+  );
+  // confidential client の署名（API-49）。Origin と送り先の確認（API-50）はサービスが行う。
+  app.post(
+    "/api/oauth/client-assertion",
+    limit({ windowMs: 60_000, limit: config.oauthClientAssertionRateLimit }),
+    postOAuthClientAssertion,
   );
   app.get(
     "/api/standard-site/publication/:did",
