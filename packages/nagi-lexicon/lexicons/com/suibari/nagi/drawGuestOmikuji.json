@@ -1,0 +1,38 @@
+{
+  "lexicon": 1,
+  "id": "com.suibari.nagi.drawGuestOmikuji",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "未サインイン端末が初凪のおみくじを引く。同じ端末秘密・同じ年では同じ題と項目を返す。サーバーは紙を保存しないので、端末に保存すること。解説はあとから書かれるので、commentStatus が writing の間は同じ入力で呼び直す。紐には結べない。",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["deviceToken"],
+          "properties": {
+            "deviceToken": {
+              "type": "string",
+              "minLength": 32,
+              "maxLength": 128
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": ["paper"],
+          "properties": {
+            "paper": {
+              "type": "unknown",
+              "description": "おみくじの紙（年・タイトル・項目・botたんの解説）。drawOmikuji の paper と同じ形。"
+            }
+          }
+        }
+      },
+      "errors": [{ "name": "Closed" }, { "name": "RateLimitExceeded" }]
+    }
+  }
+}

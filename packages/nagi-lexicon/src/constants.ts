@@ -291,6 +291,8 @@ export const NAGI = {
   getOmikujiBoard: "com.suibari.nagi.getOmikujiBoard",
   getOmikuji: "com.suibari.nagi.getOmikuji",
   drawOmikuji: "com.suibari.nagi.drawOmikuji",
+  /** 未サインイン端末が引く。DB にも PDS にも残さず、紙は端末に置く。 */
+  drawGuestOmikuji: "com.suibari.nagi.drawGuestOmikuji",
   tieOmikuji: "com.suibari.nagi.tieOmikuji",
   createReport: "com.suibari.nagi.createReport",
   /** リアクションの通報で選ぶ送り手の全件。投稿の所有者にだけ返す。 */

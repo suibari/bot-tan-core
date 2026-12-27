@@ -52,6 +52,7 @@ import {
 } from "../queries/advent.js";
 import { getWrapped, parseWrappedYear, putWrappedShare } from "../queries/wrapped.js";
 import {
+  drawGuestOmikuji,
   drawOmikuji,
   getOmikuji,
   getOmikujiBoardForRequest,
@@ -82,7 +83,7 @@ import { translatePost, translatePosts } from "../services/translation.js";
 import { generatePostAssist } from "../services/postAssist.js";
 import { suggestEmojis } from "../services/emojiSuggest.js";
 import { generateTrilinesAssist } from "../services/trilinesAssist.js";
-import { ApiError } from "../middleware/errors.js";
+import { ApiError, rateLimitedError } from "../middleware/errors.js";
 import { deleteAccountData } from "../services/deleteAccountData.js";
 import { registerViewer } from "../services/registration.js";
 import {
@@ -175,7 +176,7 @@ import {
 } from "../queries/drafts.js";
 import { getProfileWebsiteCard } from "../services/profileWebsite.js";
 import { getProfileApps } from "../services/profileApps.js";
-import { config } from "../config.js";
+import { config, perApiInstance } from "../config.js";
 import {
   getMyNewsSubmissions,
   getNewsSubmissionPreview,
@@ -246,6 +247,27 @@ const guestAffirmationLimiter = createRateLimit(config.rateLimitEnabled, {
 const guestCardLimiter = createRateLimit(config.rateLimitEnabled, {
   windowMs: 10 * 60_000,
   limit: 30,
+});
+const GUEST_OMIKUJI_WINDOW_MS = 10 * 60_000;
+// express-rate-limit が持つ express の型と、アプリ側の型の版がずれるので構造で受ける（middleware/rateLimit.ts）。
+const guestOmikujiLocals = (res: unknown) =>
+  (res as { locals: { guestOmikujiStarted?: boolean; guestOmikujiLimitedMs?: number } }).locals;
+// ゲストのおみくじ。1回引くと解説を待つポーリングが続くので、リクエストではなく「新しく書き始めた回数」を
+// IP ごとに数える。枠を超えても弾かずに印だけ付け、書き始めてある紙は受け取れるようにする。
+const guestOmikujiLimiter = createRateLimit(config.rateLimitEnabled, {
+  windowMs: GUEST_OMIKUJI_WINDOW_MS,
+  limit: perApiInstance(20),
+  // 印を付けて通すだけなので、枠のヘッダーと Retry-After を 200 の応答に載せない。
+  standardHeaders: false,
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (_req, res) => !guestOmikujiLocals(res).guestOmikujiStarted,
+  handler: (req, res, next) => {
+    const resetTime = (req as unknown as { rateLimit?: { resetTime?: Date } }).rateLimit?.resetTime;
+    guestOmikujiLocals(res).guestOmikujiLimitedMs = resetTime
+      ? resetTime.getTime() - Date.now()
+      : GUEST_OMIKUJI_WINDOW_MS;
+    (next as () => void)();
+  },
 });
 xrpc.post(
   `/${NAGI.createGuestAffirmation}`,
@@ -1859,6 +1881,24 @@ xrpc.post(
       // 解説は botたんのサーバへ即時に頼む。落ちてもワーカーが回収する。
       if (created || mine.paper.commentStatus === "writing") void startOmikujiComment(req.viewerDid!, mine.paper.year);
       res.set("Cache-Control", "private, no-store").json(mine);
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+// ゲストが引く。認証も DB への書き込みも無い（紙は端末に置く）。引けるのは期間中だけで、公開前プレビューの
+// 指定は見ない（運営者のプレビューは getOmikujiBoard の previewPaper だけ）。
+xrpc.post(
+  `/${NAGI.drawGuestOmikuji}`,
+  guestOmikujiLimiter,
+  async (req, res, next) => {
+    try {
+      const locals = guestOmikujiLocals(res);
+      const result = await drawGuestOmikuji(req.body, { mayStart: locals.guestOmikujiLimitedMs === undefined });
+      if ("limited" in result)
+        throw rateLimitedError("RateLimitExceeded", "Too many guest omikuji draws", locals.guestOmikujiLimitedMs ?? 0);
+      locals.guestOmikujiStarted = result.started;
+      res.set("Cache-Control", "private, no-store").json(result.view);
     } catch (e) {
       next(e);
     }

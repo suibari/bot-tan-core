@@ -44,6 +44,7 @@ import { scheduleUserNewsReviews } from "./userNewsReviewWorker.js";
 import { logAiRouteTable } from "@bsky-affirmative-bot/shared-configs";
 import { startGuestAffirmationWorker } from "./GuestAffirmationWorker.js";
 import { startNagiRadioWorker } from "./NagiRadioWorker.js";
+import { guestOmikujiComments, parseGuestOmikujiRequest } from "./guestOmikuji.js";
 import { WrappedPreviewClosedError, requestWrappedPreview } from "./wrappedPreviewCache.js";
 
 /**
@@ -177,6 +178,15 @@ async function start() {
     }
     void processOmikujiComment({ did, year }).catch(console.error);
     res.status(202).json({ ok: true });
+  });
+  // ゲストのおみくじの解説。状態を返すだけで、生成は待たせない。結果はメモリにだけ置く（guestOmikuji.ts）。
+  app.post("/omikuji/guest", (req, res) => {
+    const request = parseGuestOmikujiRequest(req.body);
+    if (!request) {
+      res.status(400).json({ error: "key, title and items are required" });
+      return;
+    }
+    res.status(200).json(guestOmikujiComments.request(request.key, request.input, request.mayStart));
   });
   // 運営者のふりかえりの公開前プレビュー（docs/seasonal-preview.md）。運営者の判定は AppView が済ませてから呼ぶ。
   // 生成は待たずに状態を返す。結果はこのプロセスのメモリにだけ置き、何も書かない（wrappedPreviewCache.ts）。
