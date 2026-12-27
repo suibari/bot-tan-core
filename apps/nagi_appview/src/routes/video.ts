@@ -32,6 +32,9 @@ const videos = createVideoFallback({
   cacheDir: config.videoCacheDir,
   postExists,
   resolvePdsUrl,
+  ...(config.videoServiceUrl
+    ? { videoService: { baseUrl: config.videoServiceUrl, did: config.botDid } }
+    : {}),
 });
 
 export const getVideo: RequestHandler = async (req, res, next) => {
@@ -42,10 +45,13 @@ export const getVideo: RequestHandler = async (req, res, next) => {
     const source = await videos.resolve(did, cid, file);
     if (source.kind === "upstream") {
       // 消えたら手元の HLS へ切り替えるので、リダイレクトは短くしか覚えさせない。
-      res.set("Cache-Control", "public, max-age=600");
+      res.set("Cache-Control", `public, max-age=${source.maxAgeSeconds ?? 600}`);
       return res.redirect(302, source.url);
     }
-    res.set("Cache-Control", IMMUTABLE);
+    res.set(
+      "Cache-Control",
+      source.maxAgeSeconds === undefined ? IMMUTABLE : `public, max-age=${source.maxAgeSeconds}`,
+    );
     if (file.endsWith(".m3u8")) res.type("application/vnd.apple.mpegurl");
     else if (file.endsWith(".m4s")) res.type("video/iso.segment");
     res.sendFile(source.path, { dotfiles: "allow" }, (error) => {

@@ -327,6 +327,10 @@ export const config = {
   // 消えても次の再生で作り直すだけなので、tmp でよい。
   videoCacheDir:
     process.env.NAGI_VIDEO_CACHE_DIR || join(tmpdir(), "nagi-appview-video"),
+  // botたんの動画の配信元（suibari/nagi-video）。未設定なら、ほかの利用者と同じ配信のまま（#446）。
+  videoServiceUrl: process.env.NAGI_VIDEO_SERVICE_URL?.trim()
+    ? url("NAGI_VIDEO_SERVICE_URL")
+    : undefined,
   moderation: moderationConfig(),
   // ユーザーからの通報・フィードバックの送り先。専用の Webhook が無ければモデレーション通知と同じ
   // チャンネルへ送る。開発用 AppView からは（明示しない限り）送らない。

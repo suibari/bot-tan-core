@@ -4,6 +4,7 @@ import { appviewPublicUrl } from "../util/publicUrl.js";
 /**
  * 動画の配信先は AppView の /api/video。video.bsky.app に変換結果があればそちらへ
  * リダイレクトし、消えていれば PDS の mp4 から作った HLS を返す（routes/video.ts）。
+ * botたんの動画は、NAGI_VIDEO_SERVICE_URL があれば nagi-video へリダイレクトする。
  * クライアントは他の添付と違い相対パスを前置しないので、絶対 URL で渡す。
  */
 export function nagiVideoUrls(did: string, cid: string) {

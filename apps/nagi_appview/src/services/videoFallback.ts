@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { blueskyVideoUrls } from "@bsky-affirmative-bot/shared-configs/blueskyVideo";
+import { nagiVideoServiceUrls } from "@bsky-affirmative-bot/shared-configs/nagiVideoService";
 
 /**
  * Nagi の動画の配信元を決める。
@@ -17,6 +18,9 @@ import { blueskyVideoUrls } from "@bsky-affirmative-bot/shared-configs/blueskyVi
  * そこで video.bsky.app にまだあればそちらへ回し（CDN と画質の切り替えが使える）、
  * 消えていれば PDS の mp4 を取ってきて、ここで HLS（fMP4 1本、再エンコードなし）と
  * サムネイルを作って返す。クライアントは今までどおり HLS を再生するだけでよい。
+ *
+ * botたんの動画だけは、設定があれば自前の nagi-video へ回す（#446）。video.bsky.app は見ない。
+ * nagi-video が返せないときは、ほかの動画と同じく手元の HLS に戻る。
  */
 
 /** app.bsky.embed.video と Nagi の lexicon の上限に揃える。 */
@@ -26,18 +30,28 @@ const FFMPEG_TIMEOUT_MS = 120_000;
 const UPSTREAM_CHECK_TIMEOUT_MS = 5_000;
 /** video.bsky.app に有ると分かった結果を覚えておく時間。消えたら次の確認で手元へ切り替わる。 */
 const UPSTREAM_OK_TTL_MS = 10 * 60_000;
+/**
+ * nagi-video の確認結果を、有っても無くても覚えておく時間。止まったときに早く手元へ戻し、
+ * 止まっている間は毎回タイムアウトまで待たせないため。
+ */
+const VIDEO_SERVICE_TTL_MS = 60_000;
+/** 確認結果を覚えておく件数。存在しない CID を大量に聞かれてもメモリが増え続けないようにする。 */
+const VIDEO_SERVICE_CACHE_MAX = 1_000;
 
 export const VIDEO_FILE = /^(playlist\.m3u8|thumbnail\.jpg|init\.mp4|seg\d{3,5}\.m4s)$/;
 
+/** maxAgeSeconds は、配信元が短い間に変わりうるとき（nagi-video の対象）だけ付く。 */
 export type VideoSource =
-  | { kind: "upstream"; url: string }
-  | { kind: "local"; path: string };
+  | { kind: "upstream"; url: string; maxAgeSeconds?: number }
+  | { kind: "local"; path: string; maxAgeSeconds?: number };
 
 export type VideoFallbackDeps = {
   cacheDir: string;
   /** その DID の、削除されていない Nagi 投稿がこの動画を参照しているか。 */
   postExists(did: string, cid: string): Promise<boolean>;
   resolvePdsUrl(did: string): Promise<URL>;
+  /** nagi-video の URL と、そこへ回す DID（botたん）。無ければ全員を同じ扱いにする。 */
+  videoService?: { baseUrl: string; did: string };
   fetch?: typeof fetch;
   runFfmpeg?: (args: string[], cwd: string) => Promise<void>;
   now?: () => number;
@@ -118,17 +132,16 @@ export function createVideoFallback(deps: VideoFallbackDeps) {
   const ffmpeg = deps.runFfmpeg ?? runFfmpeg;
   const now = deps.now ?? Date.now;
   const upstreamOkUntil = new Map<string, number>();
+  const videoServiceChecks = new Map<string, { ok: boolean; until: number }>();
   const building = new Map<string, Promise<string>>();
 
   const keyOf = (did: string, cid: string) => `${did}/${cid}`;
   const dirOf = (did: string, cid: string) =>
     join(deps.cacheDir, encodeURIComponent(did), encodeURIComponent(cid));
 
-  async function upstreamAvailable(did: string, cid: string) {
-    const key = keyOf(did, cid);
-    if ((upstreamOkUntil.get(key) ?? 0) > now()) return true;
+  async function playlistPlayable(playlistUrl: string) {
     try {
-      const playlist = new URL(blueskyVideoUrls(did, cid).playlist);
+      const playlist = new URL(playlistUrl);
       // 親だけが CDN に残り、子プレイリストや動画本体が消えていることがある。
       // 全画質の子と先頭セグメント（fMP4 なら init も）まで確認してから転送する。
       const signal = AbortSignal.timeout(UPSTREAM_CHECK_TIMEOUT_MS);
@@ -166,15 +179,48 @@ export function createVideoFallback(deps: VideoFallbackDeps) {
         }
         return true;
       }
-      if (await check(playlist, 0)) {
-        upstreamOkUntil.set(key, now() + UPSTREAM_OK_TTL_MS);
-        return true;
-      }
+      return await check(playlist, 0);
     } catch {
-      // video.bsky.app が落ちているときも、手元の HLS で再生できるようにする。
+      // 配信元が落ちているときも、手元の HLS で再生できるようにする。
+      return false;
+    }
+  }
+
+  async function upstreamAvailable(did: string, cid: string) {
+    const key = keyOf(did, cid);
+    if ((upstreamOkUntil.get(key) ?? 0) > now()) return true;
+    if (await playlistPlayable(blueskyVideoUrls(did, cid).playlist)) {
+      upstreamOkUntil.set(key, now() + UPSTREAM_OK_TTL_MS);
+      return true;
     }
     upstreamOkUntil.delete(key);
     return false;
+  }
+
+  async function thumbnailAvailable(url: string) {
+    try {
+      const response = await fetcher(url, {
+        signal: AbortSignal.timeout(UPSTREAM_CHECK_TIMEOUT_MS),
+        redirect: "error",
+        headers: { Range: "bytes=0-0" },
+      });
+      await response.body?.cancel();
+      return response.ok && !!response.headers.get("content-type")?.startsWith("image/");
+    } catch {
+      return false;
+    }
+  }
+
+  /** 一覧はサムネイルだけを取りに来るので、プレイリストとは別に、求められたファイルそのものを確かめる。 */
+  async function videoServiceAvailable(url: string, file: string) {
+    const cached = videoServiceChecks.get(url);
+    if (cached && cached.until > now()) return cached.ok;
+    const ok = await (file === "playlist.m3u8" ? playlistPlayable(url) : thumbnailAvailable(url));
+    videoServiceChecks.delete(url);
+    if (videoServiceChecks.size >= VIDEO_SERVICE_CACHE_MAX)
+      videoServiceChecks.delete(videoServiceChecks.keys().next().value!);
+    videoServiceChecks.set(url, { ok, until: now() + VIDEO_SERVICE_TTL_MS });
+    return ok;
   }
 
   async function download(did: string, cid: string, target: string) {
@@ -241,10 +287,22 @@ export function createVideoFallback(deps: VideoFallbackDeps) {
   return {
     async resolve(did: string, cid: string, file: string): Promise<VideoSource> {
       if (!VIDEO_FILE.test(file)) throw new VideoUnavailableError("Unknown video file", 404);
+      const entry = file === "playlist.m3u8" || file === "thumbnail.jpg";
+      const service = deps.videoService?.did === did ? deps.videoService : undefined;
+      // 以前に手元で作った動画も移すので、手元のキャッシュより先に確認する。
+      if (service && entry) {
+        const urls = nagiVideoServiceUrls(service.baseUrl, did, cid);
+        const url = file === "playlist.m3u8" ? urls.playlist : urls.thumbnail;
+        const maxAgeSeconds = VIDEO_SERVICE_TTL_MS / 1_000;
+        if (await videoServiceAvailable(url, file)) return { kind: "upstream", url, maxAgeSeconds };
+        // 手元のものを長く覚えさせると、nagi-video が戻っても切り替わらない。
+        const path = join(await ensureLocal(did, cid), file);
+        if (!(await exists(path))) throw new VideoUnavailableError("Unknown video file", 404);
+        return { kind: "local", path, maxAgeSeconds };
+      }
       const local = join(dirOf(did, cid), file);
       // いちど手元で作った動画は、video.bsky.app から消えたもの。戻ってこないので確認しない。
       if (await exists(local)) return { kind: "local", path: local };
-      const entry = file === "playlist.m3u8" || file === "thumbnail.jpg";
       if (entry && (await upstreamAvailable(did, cid))) {
         const urls = blueskyVideoUrls(did, cid);
         return { kind: "upstream", url: file === "playlist.m3u8" ? urls.playlist : urls.thumbnail };
