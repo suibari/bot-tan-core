@@ -42,6 +42,7 @@ import {
   startBlueskyMoodImport,
 } from "../services/blueskyMoodImport.js";
 import { getRadioHistory, getRadioTrack, markRadioSeen } from "../queries/radio.js";
+import { ackHomeDigest, getHomeDigestView, recordHomeView } from "../services/homeDigest/store.js";
 import { getChronicle } from "../queries/chronicle.js";
 import {
   getAdventCalendar,
@@ -381,6 +382,12 @@ xrpc.get(
         homeDid: req.viewerDid!,
         group: true,
       });
+      // ホームの先頭（または「前回の続きへ」）を読んだら、おるすばんbotたんの「見た」位置を進める（#423）。
+      // 続きのページ（cursor）は先頭を読んだ後なので数えない。記録の失敗で TL を落とさない。
+      if (!req.query.cursor)
+        void recordHomeView(req.viewerDid!).catch((error) =>
+          console.warn("[WARN][HOME_DIGEST] failed to record home view", error instanceof Error ? error.message : error),
+        );
       res.set("Cache-Control", "private, no-store").json(data);
     } catch (e) {
       next(e);
@@ -1039,6 +1046,33 @@ xrpc.post(
       res.set("Cache-Control", "private, no-store").json(
         await markRadioSeen(req.viewerDid!, String(req.body?.slotKey ?? "")),
       );
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+// おるすばんbotたん（#423）。ホームと同じく本人だけが読む。
+xrpc.get(
+  `/${NAGI.getHomeDigest}`,
+  requiredServiceAuth(NAGI.getHomeDigest),
+  async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "private, no-store").json(await getHomeDigestView(req.viewerDid!));
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+xrpc.post(
+  `/${NAGI.ackHomeDigest}`,
+  requiredServiceAuth(NAGI.ackHomeDigest),
+  async (req, res, next) => {
+    try {
+      await ackHomeDigest(req.viewerDid!, {
+        digestId: String(req.body?.digestId ?? ""),
+        coveredUntil: String(req.body?.coveredUntil ?? ""),
+      });
+      res.set("Cache-Control", "private, no-store").json({});
     } catch (error) {
       next(error);
     }

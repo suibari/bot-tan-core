@@ -41,6 +41,7 @@ import { xrpcRateLimitStats } from "./middleware/rateLimitStats.js";
 import { closeDidLocks } from "./ingest/didLock.js";
 import { closeHttpServer } from "./util/closeHttpServer.js";
 import { settleWithin } from "./util/settleWithin.js";
+import { startHomeDigestWorker } from "./services/homeDigest/worker.js";
 
 /**
  * 役割（config.role、#274）ごとに起動するもの:
@@ -196,6 +197,8 @@ const startIndexerWorkers = () => {
       tick: () => emojiGenerationTick(),
     }),
   );
+  // おるすばんbotたん（#423）。Push を送るので indexer だけ。
+  timers.push(startHomeDigestWorker());
   // API プロセスが積んだクライアント再ビルドの依頼。間引きは indexer だけが持つ。
   timers.push(
     startWorkerLoop({

@@ -35,6 +35,7 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
 
   // ── 利用者の投稿を材料に、本人のことを書く ──
   COMMON_USER_DIARY: required("ユーザー日記"),
+  NAGI_HOME_DIGEST_SUMMARY: required("おるすばんbotたんの1文。フォローしている人の投稿を材料に、その人のことを書く"),
   COMMON_DIARY_ATTEMPT_EARLY: required("ユーザー日記の再試行"),
   COMMON_DIARY_ATTEMPT_MID: required("ユーザー日記の再試行"),
   COMMON_DIARY_ATTEMPT_LATE: required("ユーザー日記の再試行"),
@@ -86,6 +87,7 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
   NAGI_AUTO_REACTION: exempt("絵文字の選択"),
   NAGI_MONOLOGUE_EMOJI: exempt("botたん自身のひとりごとへの絵文字の差し込み。本文は変えない"),
   NAGI_EMOJI_CAPTION: exempt("絵文字の読み取り"),
+  NAGI_HOME_DIGEST_IMAGE: exempt("画像の種類の判定。答えは種類だけで文章を書かない"),
   NAGI_EMOJI_EXPLAIN: exempt("絵文字の解説。利用者の投稿を材料にしない"),
   NEWS_POSITIVE_GATE: exempt("ニュースの判定"),
   NEWS_POSITIVE_COMMENT: exempt("ニュースへのコメント。利用者の投稿を材料にしない"),

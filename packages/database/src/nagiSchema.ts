@@ -2033,6 +2033,53 @@ export const nagiCardCommentJobs = nagiSchema.table(
   ],
 );
 
+/**
+ * おるすばんbotたん（#423）。閲覧者1人につき、まだ「わかった」を押していない要約を最大1件だけ持つ。
+ *
+ * 置き場所はサーバー DB（公開レコードにも Spaces にも置かない）。理由:
+ * - 中身は、AppView がその閲覧者のために読める範囲（ホームTLと同じ可視性）から作った他人の投稿の URI で、
+ *   公開すると「誰が誰をホームに入れているか」と、閲覧者だけが見られる投稿の存在が漏れる。
+ * - 投稿の削除・公開範囲の変更・ホームからの除外を、表示のたびに AppView 側で当て直す必要がある。
+ * - いつでも作り直せる一時的なもので、本人のデータの正本ではない。「わかった」で行ごと消す。
+ *
+ * items は選ばれたグループの一覧（services/homeDigest の HomeDigestStoredItem）。本文は持たない。
+ */
+export const nagiHomeDigests = nagiSchema.table(
+  "home_digests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    viewerDid: text("viewer_did").notNull(),
+    /** この要約が覆う範囲（coveredFrom < indexed_at <= coveredUntil）。 */
+    coveredFrom: timestamp("covered_from", { withTimezone: true }).notNull(),
+    coveredUntil: timestamp("covered_until", { withTimezone: true }).notNull(),
+    items: jsonb("items").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+    /** Push を送った時刻。送らないと決めた（設定で止めている・端末が無い）ときも入れる。 */
+    pushedAt: timestamp("pushed_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("nagi_home_digests_viewer_idx").on(t.viewerDid)],
+);
+
+/**
+ * おるすばんbotたんの「どこまで見たか」と Push の記録。次の要約の範囲と条件はここから数える。
+ * 置き場所がサーバー DB なのは、条件の判定を AppView のワーカーが行うため（本人がいないときに読む）。
+ *
+ * 「見た」は、ホームTLを開いた（getHomeTimeline の先頭を読んだ）か、要約の「わかった」を押したこと。
+ * 行が無い人（機能を入れてからまだホームを開いていない人）には要約を作らない。
+ */
+export const nagiHomeDigestStates = nagiSchema.table("home_digest_states", {
+  viewerDid: text("viewer_did").primaryKey(),
+  /** ここまでの投稿は見た。次の要約はこれより後の投稿だけから選ぶ（範囲に上限は置かない）。 */
+  seenUntil: timestamp("seen_until", { withTimezone: true }).notNull(),
+  /** 最後に見た時刻。「3時間以上」の起点で、Push を続けて送らない判定にも使う。 */
+  seenAt: timestamp("seen_at", { withTimezone: true }).notNull(),
+  /** 最後に Push を送った時刻。これより後に見ていなければ、次の Push は送らない。 */
+  lastPushedAt: timestamp("last_pushed_at", { withTimezone: true }),
+  /** 最後に Push を送った日（閲覧者のタイムゾーンでの YYYY-MM-DD）。1日1回の判定に使う。 */
+  lastPushDate: text("last_push_date"),
+});
+
 /** 年表の既読は年ごとの内容ハッシュを上書きする。過去の版は蓄積しない。 */
 export const nagiChronicleReadYears = nagiSchema.table(
   "chronicle_read_years",

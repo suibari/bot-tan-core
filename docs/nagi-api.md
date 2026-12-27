@@ -9,11 +9,12 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（112件）
+## エンドポイント（114件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
 | `abortPrivateSpaceMigration` | POST | 必須 | ○ | 移行をやめて AppView 保存に戻す。 |
+| `ackHomeDigest` | POST | 必須 |  | 本人がおるすばんbotたん（ホームの要約）を見て「わかった」を押した。 |
 | `beginPrivateSpaceMigration` | POST | 必須 | ○ | 非公開データを本人の PDS の space へ移し始める。 |
 | `cancelBlueskyMoodImport` | POST | 必須 | ○ | 取得待ち・採点中の Bluesky 過去投稿の取り込みを止める。 |
 | `completePrivateSpaceMigration` | POST | 必須 | ○ | 移行の仕上げ。 |
@@ -60,6 +61,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `getEmojiExplanations` | GET | 任意 |  | Return bot-tan's explanations (Japanese and English) of the given blue.moji.collection.item URIs, in a short version (for hover and long-press) and a long version (for the emoji guide). Both versions are written from the same sources. Only emojis that currently pass moderation and have an explanation for their current content are answered; others are omitted. |
 | `getEmojiGenerations` | GET | 必須 | ○ | 自分の絵文字生成を新しい順に返す。 |
 | `getEmojiGuide` | GET | 任意 |  | Return custom emojis that currently pass moderation for the emoji guide: recently registered emojis (newest first, emojis with an explanation preferred) and often-used emojis (chosen by how many people used them as reactions recently, returned in random order). No usage counts or rankings are returned. An emoji appears in at most one list. |
+| `getHomeDigest` | GET | 必須 |  | 認証した本人のおるすばんbotたん（ホームの要約）。 |
 | `getHomeTimeline` | GET | 必須 | ○ |  |
 | `getLinkMetadata` | GET | 必須 | ○ |  |
 | `getLinkThumbnail` | GET | 必須 | ○ |  |
