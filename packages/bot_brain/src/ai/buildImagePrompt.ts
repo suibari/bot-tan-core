@@ -77,16 +77,18 @@ const LATTE_CHAN: Character = {
  * 同じ「署名的な1着」の作法で、制服にすると botたんとの差が髪色だけになり、領域を割っても
  * 2人の見分けが弱くなる。
  *
- * **メンダコのヒレ耳とタコ目は入れない。** `tentacle` 系のタグは booru 空間で意味が汚れて
- * いて狙うと事故る（`head fins` も安定しない）。横長の瞳孔も `rectangular pupils` の効きが
+ * **メンダコのヒレ耳とタコ目は、このタグ（SDXL、予備の経路）には入れない。** `tentacle` 系の
+ * タグは booru 空間で意味が汚れていて狙うと事故る（`head fins` も安定しない）。
+ * ヒレ耳は本番の MOSS 側にだけ、自然文で入れてある（shared-configs の mossCharacters.ts。
+ * 2026-12-27、同一シードの比較で決めた）。横長の瞳孔も `rectangular pupils` の効きが
  * 薄い。必要になったら `slit pupils` を同一シードで比較してから足すこと。
  * 赤いメンダコのぬいぐるみはシーン依存の小物なので、固定の accessory には置かない。
  */
 const KOTOMI_CHAN: Character = {
-  core: "orange hair, short hair, ahoge, green eyes, freckles",
+  core: "orange hair, short hair, green eyes",
   outfit:
     "pink shirt, puffy short sleeves, frilled sleeves, black skirt, frilled skirt, black footwear",
-  accessory: "red bow, corset",
+  accessory: "corset",
 };
 
 /**
