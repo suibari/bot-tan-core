@@ -9,7 +9,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 - PS：permission set `com.suibari.nagi.appviewAccess` に含まれるものです。含まれないRPCをOAuthで呼ぶには、`rpc:<NSID>?aud=*` を個別に要求してください。
 - 引数と応答の型は、各lexiconを正とします。
 
-## エンドポイント（114件）
+## エンドポイント（115件）
 
 | NSID（`com.suibari.nagi.` 省略） | メソッド | 認証 | PS | 説明 |
 | --- | --- | --- | --- | --- |
@@ -33,6 +33,7 @@ Nagi AppView が提供する `com.suibari.nagi.*` のXRPCの一覧です。外�
 | `donateCards` | POST | 必須 | ○ | カードをおすそわけボードに置き、Ƶ を受け取る。 |
 | `drawCard` | POST | 必須 | ○ | 全肯定カードを1枚引く。 |
 | `drawGuestCard` | POST | 不要 |  | 未サインイン端末が今日の全肯定カードを1枚引く。 |
+| `drawGuestOmikuji` | POST | 不要 |  | 未サインイン端末が初凪のおみくじを引く。 |
 | `drawOmikuji` | POST | 必須 | ○ | おみくじを引く。 |
 | `ensureRecord` | POST | 必須 | ○ | 本人のPDSにある現在レコードを取得し、Nagi AppViewへ即時反映する。 |
 | `exportPrivateData` | GET | 必須 | ○ | AppView が持つ本人の非公開データを、space にそのまま書けるレコードの形で返す。 |

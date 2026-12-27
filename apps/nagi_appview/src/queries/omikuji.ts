@@ -1,14 +1,17 @@
 import { db, nagiActors, nagiOmikujiDraws, nagiProfiles } from "@bsky-affirmative-bot/database";
 import type {
   ActorView,
+  GuestOmikujiView,
   OmikujiBoardView,
   OmikujiMineView,
   OmikujiPaperView,
   OmikujiView,
 } from "@bsky-affirmative-bot/nagi-lexicon";
+import { createHash } from "node:crypto";
 import {
   OMIKUJI_KNOTS_PER_ROW,
   OMIKUJI_MIN_YEAR,
+  isHatsunagiMenuSeason,
   isOmikujiDrawSeason,
   omikujiItemByKey,
   omikujiRowCount,
@@ -17,6 +20,7 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { ApiError } from "../middleware/errors.js";
+import { requestGuestOmikujiComment } from "../services/guestOmikujiComment.js";
 import { seasonPreviewYear } from "../services/seasonPreview.js";
 import { loadMutes } from "./mutes.js";
 import type { DbLike } from "./zenkatsu.js";
@@ -32,7 +36,9 @@ export function parseOmikujiYear(value: unknown, now = new Date()): number {
   return year;
 }
 
-export function toPaper(row: DrawRow): OmikujiPaperView {
+type PaperRow = Pick<DrawRow, "year" | "title" | "items" | "itemComments" | "commentJa" | "commentEn" | "commentState">;
+
+export function toPaper(row: PaperRow): OmikujiPaperView {
   const lines = Array.isArray(row.itemComments)
     ? (row.itemComments as Array<{ key?: unknown; ja?: unknown; en?: unknown }>)
     : [];
@@ -132,7 +138,7 @@ export async function getOmikujiBoard(year: number, viewerDid?: string, now = ne
 /** プレビューのダミーの結び目を置く場所（最初の3段に散らす）。 */
 const PREVIEW_DUMMY_SLOTS = [0, 2, 3, 5, 8, 9, 11, 14, 17, 18, 20, 22];
 
-/** 毎回同じダミーになるよう、場所ごとに決まる乱数（mulberry32）。 */
+/** 種が同じなら毎回同じになる乱数（mulberry32）。プレビューのダミーと、ゲストの紙に使う。 */
 function seededRandom(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -271,6 +277,53 @@ export async function drawOmikuji(
     .where(and(eq(nagiOmikujiDraws.did, did), eq(nagiOmikujiDraws.year, year)))
     .limit(1);
   return { mine: toMine(row!), created: false };
+}
+
+/**
+ * ゲスト（未サインイン）が引く（docs/hatsunagi-omikuji-records.md「ゲスト」）。
+ *
+ * **DB に何も書かない。** 紙の置き場所は端末で、ここは端末トークンから題と3項目を決めて返すだけ。同じ
+ * トークン・同じ年なら、いつ・どの API プロセスで引いても同じ紙になる。解説は bot server がメモリの中で
+ * 書くので（サインイン済みの人と同じ生成）、クライアントは commentStatus が writing の間、同じ入力で呼び直す。
+ *
+ * - 新しく書き始めるのは引ける期間だけ。期間の終わり際に引いた人が解説を受け取れるよう、書き始めた分は
+ *   メニューに出ている間（〜1/15）は返す。
+ * - mayStart は IP ごとの回数制限（routes/xrpc.ts）の結果。書き始めた分のポーリングは止めない。
+ */
+export async function drawGuestOmikuji(
+  input: unknown,
+  options: { mayStart: boolean; now?: Date },
+): Promise<{ view: GuestOmikujiView; started: boolean } | { limited: true }> {
+  const deviceToken = (input as { deviceToken?: unknown } | undefined)?.deviceToken;
+  if (typeof deviceToken !== "string" || deviceToken.length < 32 || deviceToken.length > 128)
+    throw new ApiError(400, "invalid_request", "Invalid deviceToken");
+  const now = options.now ?? new Date();
+  if (!isHatsunagiMenuSeason(now)) throw closed();
+  const open = isOmikujiDrawSeason(now);
+  const year = omikujiYear(now);
+  const digest = createHash("sha256").update(`${year}\u0000${deviceToken}`, "utf8").digest();
+  const picked = pickOmikuji(seededRandom(digest.readUInt32BE(0)));
+  const result = await requestGuestOmikujiComment({
+    key: digest.toString("hex"),
+    ...picked,
+    mayStart: open && options.mayStart,
+  });
+  if (!open && (result.state === "limited" || result.state === "unavailable")) throw closed();
+  if (result.state === "limited") return { limited: true };
+  return {
+    view: {
+      paper: toPaper({
+        year,
+        ...picked,
+        // 届かないとき（再起動中など）も writing にして、次のポーリングで頼み直す。
+        commentState: result.state,
+        commentJa: result.comment?.commentJa ?? null,
+        commentEn: result.comment?.commentEn ?? null,
+        itemComments: result.comment?.items ?? null,
+      }),
+    },
+    started: result.started,
+  };
 }
 
 /** 結ぶ場所を取る。先着で、取られていれば SlotTaken。結んだら変えられない。 */

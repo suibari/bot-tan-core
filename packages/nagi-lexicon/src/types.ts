@@ -2100,6 +2100,8 @@ export type OmikujiMineView = {
   /** 結んだあとに本人が控えを消した。紐には並ばず、結び直しもできない。 */
   removed?: boolean;
 };
+/** ゲスト（未サインイン）が引いた紙。サーバーは保存しないので、端末に置くこと。紐には並ばず、公開 URL も無い。 */
+export type GuestOmikujiView = { paper: OmikujiPaperView };
 export type OmikujiBoardView = {
   year: number;
   rows: number;
