@@ -27,7 +27,7 @@ import {
   nagiDiaries,
   nagiNotifications,
 } from "@bsky-affirmative-bot/database";
-import { trackedDeleteRecord } from "@bsky-affirmative-bot/clients";
+import { trackedDeleteRecord, withoutAppViewProxy } from "@bsky-affirmative-bot/clients";
 import {
   NAGI,
   appviewRecordUri,
@@ -57,10 +57,11 @@ const rkeyOf = (uri: string) => uri.slice(uri.lastIndexOf("/") + 1);
 type PdsDiary = { rkey: string; cid: string; value: NagiDiary };
 
 async function listPdsDiaries(): Promise<PdsDiary[]> {
+  const reader = withoutAppViewProxy(agent);
   const records: PdsDiary[] = [];
   let cursor: string | undefined;
   do {
-    const { data } = await agent.com.atproto.repo.listRecords({
+    const { data } = await reader.com.atproto.repo.listRecords({
       repo: botDid!,
       collection: NAGI.diary,
       limit: 100,

@@ -6,7 +6,7 @@ import type {
   ScheduledPostResult,
 } from "@bsky-affirmative-bot/clients";
 import { NAGI, type NagiImage, type NagiPost, type NagiVideo } from "@bsky-affirmative-bot/nagi-lexicon";
-import { resolveNightVideoBlob } from "@bsky-affirmative-bot/bot-runtime";
+import { resolveNightVideoFromPds } from "@bsky-affirmative-bot/bot-runtime";
 import retry from "async-retry";
 import { agent } from "./agent.js";
 import { publishNagiPost } from "./nagiPost.js";
@@ -51,7 +51,8 @@ export async function uploadScheduledImage(image: ScheduledPostImage): Promise<N
  * **動画は上げ直さない。** Bluesky と Nagi の botたんは同じアカウントなので、mp4 はすでに
  * 同じ PDS にあり、video.bsky.app での変換も済んでいる。Nagi のレコードから同じ blob を
  * 参照すれば、再生も同じ HLS になる。別アカウントの投稿だと blob が自分の PDS に無いので
- * 使わない。blob の取り出しは Fediverse と共通（bot-runtime の resolveNightVideoBlob）。
+ * 使わない。blob の取り出しは Fediverse と共通（bot-runtime の resolveNightVideoFromPds）。
+ * agent では読まない。AppView の中継になり、テイクダウン中に読めなくなる（#448）。
  *
  * 失敗しても投稿自体は通す（絵と同じく飾りの扱い）。
  */
@@ -59,10 +60,8 @@ export async function resolveNightVideo(
   nightVideo: ScheduledPostNightVideo,
 ): Promise<NagiVideo | null> {
   try {
-    const blob = await resolveNightVideoBlob(nightVideo, {
+    const { blob } = await resolveNightVideoFromPds(nightVideo, {
       botDid: agent.session?.did ?? process.env.NAGI_BOT_DID,
-      getRecord: async ({ repo, rkey }) =>
-        (await agent.com.atproto.repo.getRecord({ repo, collection: "app.bsky.feed.post", rkey })).data.value,
     });
     return {
       video: {

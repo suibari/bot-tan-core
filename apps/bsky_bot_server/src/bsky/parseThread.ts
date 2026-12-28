@@ -1,6 +1,7 @@
 import { AppBskyFeedPost } from "@atproto/api"; type Record = AppBskyFeedPost.Record;
 import { agent } from "./agent.js"; // agentをインポートし、設定を仮定
 import { splitUri } from "./util.js";
+import { withoutAppViewProxy } from "@bsky-affirmative-bot/clients";
 
 // 新しい戻り値の型を定義
 export interface ParsedThreadResult {
@@ -37,7 +38,9 @@ export async function parseThread(
     if (!uri) return undefined;
     try {
       const {did, nsid, rkey} = splitUri(uri);
-      const response = await agent.getPost({ repo: did, rkey: rkey });
+      // bot 自身の投稿は PDS から直接読む（テイクダウン中は AppView から見えない、#448）。
+      const reader = did === process.env.BSKY_DID ? withoutAppViewProxy(agent) : agent;
+      const response = await reader.getPost({ repo: did, rkey: rkey });
       return { record: response?.value as Record, uri: response?.uri };
     } catch (error) {
       console.error(`URI ${uri}の投稿の取得に失敗しました:`, error);

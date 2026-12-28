@@ -1,6 +1,6 @@
 import { NAGI } from "@bsky-affirmative-bot/nagi-lexicon";
 import { agent } from "./agent.js";
-import { trackedPutRecord } from "@bsky-affirmative-bot/clients";
+import { trackedPutRecord, withoutAppViewProxy } from "@bsky-affirmative-bot/clients";
 
 function getLoggedInBotDid() {
   const loggedInDid = agent.session?.did;
@@ -27,11 +27,18 @@ export function assertNagiBotIdentity() {
 
 export async function syncNagiBotProfile() {
   const botDid = getLoggedInBotDid();
-  const profileView = await agent.api.app.bsky.actor.getProfile({ actor: botDid });
+  // ビューは表示名と自己紹介の控え。テイクダウン中は取れないが、レコードがあれば同期できる（#448）。
+  const profileView = await agent.api.app.bsky.actor
+    .getProfile({ actor: botDid })
+    .then((response) => response.data)
+    .catch((error) => {
+      console.warn("[WARN][NAGI] Could not read the Bluesky profile view:", error);
+      return undefined;
+    });
 
   let bskyProfileRecord: any = {};
   try {
-    const response = await agent.api.com.atproto.repo.getRecord({
+    const response = await withoutAppViewProxy(agent).com.atproto.repo.getRecord({
       repo: botDid,
       collection: "app.bsky.actor.profile",
       rkey: "self",
@@ -44,13 +51,15 @@ export async function syncNagiBotProfile() {
     );
   }
 
+  const displayName =
+    bskyProfileRecord.displayName ?? profileView?.displayName ?? profileView?.handle;
+  // どちらも読めなければ、いまの Nagi のプロフィールを空で上書きしない。
+  if (!displayName) throw new Error("Could not read the bot's Bluesky profile");
+
   const record = {
     $type: NAGI.profile,
-    displayName:
-      bskyProfileRecord.displayName ??
-      profileView.data.displayName ??
-      profileView.data.handle,
-    description: bskyProfileRecord.description ?? profileView.data.description,
+    displayName,
+    description: bskyProfileRecord.description ?? profileView?.description,
     avatar: bskyProfileRecord.avatar,
     createdAt: new Date().toISOString(),
   };

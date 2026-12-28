@@ -1,5 +1,5 @@
 import type { AtpAgent } from '@atproto/api';
-import { trackedPutRecord } from './RepoWritePointService.js';
+import { trackedPutRecord, withoutAppViewProxy } from './RepoWritePointService.js';
 
 export const STANDARD_SITE_PUBLICATION = 'site.standard.publication';
 export const STANDARD_SITE_DOCUMENT = 'site.standard.document';
@@ -76,11 +76,12 @@ async function listAllRecords(
   did: string,
   collection: string,
 ): Promise<RepoRecord[]> {
+  const reader = withoutAppViewProxy(agent);
   const records: RepoRecord[] = [];
   let cursor: string | undefined;
 
   do {
-    const response = await agent.api.com.atproto.repo.listRecords({
+    const response = await reader.api.com.atproto.repo.listRecords({
       repo: did,
       collection,
       limit: 100,

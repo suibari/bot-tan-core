@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { and, count, eq, gte, isNull, lte } from "drizzle-orm";
 import { db, nagiPosts } from "@bsky-affirmative-bot/database";
-import { trackedPutRecord } from "@bsky-affirmative-bot/clients";
+import { trackedPutRecord, withoutAppViewProxy } from "@bsky-affirmative-bot/clients";
 import { NAGI, type NagiDiary } from "@bsky-affirmative-bot/nagi-lexicon";
 import { agent, initAgent } from "../src/agent.js";
 
@@ -68,11 +68,12 @@ if (!botDid) {
 }
 
 await initAgent();
+const reader = withoutAppViewProxy(agent);
 
 const records: DiaryRecordRow[] = [];
 let cursor: string | undefined;
 do {
-  const response = await agent.api.com.atproto.repo.listRecords({
+  const response = await reader.com.atproto.repo.listRecords({
     repo: botDid,
     collection: NAGI.diary,
     limit: 100,
@@ -145,7 +146,7 @@ for (const [index, row] of records.entries()) {
         swapRecord: row.cid,
         record: { ...row.value, postCount },
       } as any, "nagi.diary.activity-backfill");
-      const persisted = await agent.api.com.atproto.repo.getRecord({
+      const persisted = await reader.com.atproto.repo.getRecord({
         repo: botDid,
         collection: NAGI.diary,
         rkey,

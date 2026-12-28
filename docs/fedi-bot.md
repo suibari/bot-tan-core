@@ -184,7 +184,7 @@ Misskey は絵文字の文化なので、定型文リプライにあわせて io
   `bot-runtime` の `fetchNightVideoFile` で、DID ドキュメントから botたんの PDS を引き、`com.atproto.repo.getRecord` で
   動画ポストのレコードから mp4 の blob の CID を取り、`com.atproto.sync.getBlob` で取ってくる（どちらも公開の XRPC で、ログインしない）。
   botたん自身の repo の投稿・mp4（記録の mimeType と実バイトの `ftyp`）・100MB 以下のものだけを扱う。
-  blob の見つけ方は Nagi の `resolveNightVideo` と共通（`resolveNightVideoBlob`）。
+  blob の見つけ方は Nagi の `resolveNightVideo` と共通（`resolveNightVideoFromPds`。どちらも AppView を通さず PDS を直接読む、#448）。
   夜の動画は Bluesky の投稿が参照しているので、Tranquil の未参照 blob の GC（6時間）には掛からない。
 - アップロードもノートと同じ送信の列に並べる（429 は列が送り直す）。動画のアップロードは5分まで待つ。
 - おやすみの絵は、おはよう・気まぐれと同じ「いまのbotたん」の1枚絵（`buildScheduledSpriteImage`）。その step で積んだ

@@ -4,6 +4,7 @@ import {
   fetchNightVideoFile,
   nightVideoBlobFromRecord,
   resolveNightVideoBlob,
+  resolveNightVideoFromPds,
 } from "../src/nightVideo.js";
 
 const BOT = "did:plc:bot";
@@ -85,6 +86,37 @@ function fakePds(responses: { record?: unknown; blob?: Response }) {
   }) as typeof fetch;
   return { fetchImpl, urls };
 }
+
+test("動画ポストは AppView を通さず、DID ドキュメントの PDS から直接読む（#448）", async () => {
+  const requests: Request[] = [];
+  const result = await resolveNightVideoFromPds(video, {
+    botDid: BOT,
+    resolvePds: async (did) => {
+      assert.equal(did, BOT);
+      return "https://pds.example";
+    },
+    fetch: (async (input: URL, init?: RequestInit) => {
+      requests.push(new Request(input, init));
+      return Response.json({ value: videoRecord });
+    }) as typeof fetch,
+  });
+  assert.deepEqual(result, {
+    pdsOrigin: "https://pds.example",
+    blob: nightVideoBlobFromRecord(BOT, videoRecord),
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(new URL(requests[0]!.url).origin, "https://pds.example");
+  assert.equal(new URL(requests[0]!.url).pathname, "/xrpc/com.atproto.repo.getRecord");
+  assert.equal(requests[0]!.headers.get("atproto-proxy"), null);
+
+  await assert.rejects(
+    resolveNightVideoFromPds(
+      { uri: "at://did:plc:other/app.bsky.feed.post/3x", cid: "c" },
+      { botDid: BOT, resolvePds: async () => assert.fail("他人の repo の PDS は引かない") },
+    ),
+    /not in the bot's repo/,
+  );
+});
 
 test("PDS から mp4 を取ってくる（getRecord → getBlob）", async () => {
   const { fetchImpl, urls } = fakePds({});

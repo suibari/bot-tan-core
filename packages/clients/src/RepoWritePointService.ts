@@ -11,6 +11,21 @@ type RepoWriteParams = {
   [key: string]: unknown;
 };
 
+/**
+ * bot 自身の repo を読むときの agent。同じセッションのまま AppView への中継だけを外し、
+ * bot の PDS に直接答えさせる（#448）。
+ *
+ * createBotAgent は atproto-proxy を付けるので、そのまま com.atproto.repo.* を読むと Bluesky AppView が
+ * 答える。AppView は getRecord で Nagi などのレコードを知らず、listRecords は持たず（501）、
+ * テイクダウン中は repo ごと見えない。app.bsky.* のビューと他人の投稿は元の agent で読む。
+ */
+export function withoutAppViewProxy(agent: AtpAgent): AtpAgent {
+  if (!agent.proxy) return agent;
+  const direct = agent.clone();
+  direct.configureProxy(null);
+  return direct;
+}
+
 function isRecordNotFound(error: any): boolean {
   return (
     error?.status === 404 ||
@@ -59,7 +74,7 @@ export async function trackedPutRecord(
   const shouldTrack = agent.session?.did === params.repo;
   if (shouldTrack) {
     try {
-      await agent.api.com.atproto.repo.getRecord({
+      await withoutAppViewProxy(agent).com.atproto.repo.getRecord({
         repo: params.repo,
         collection: params.collection,
         rkey: params.rkey,
