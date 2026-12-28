@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { agent } from "../src/agent.js";
 import { publishScheduledPost } from "../src/ScheduledPostFeature.js";
 
@@ -57,7 +57,7 @@ for (const network of ["bsky", "nagi"] as const) {
 
 const BOT_DID = "did:plc:bot";
 const nightVideo = { uri: `at://${BOT_DID}/app.bsky.feed.post/video`, cid: "video-post-cid" };
-// getRecord は blob を BlobRef（ref は CID オブジェクト）に復元して返す。
+// PDS が返す生の JSON。
 const videoPostRecord = {
   $type: "app.bsky.feed.post",
   text: "今夜の動画",
@@ -65,7 +65,7 @@ const videoPostRecord = {
     $type: "app.bsky.embed.video",
     alt: "全肯定botたんの動画",
     aspectRatio: { width: 1080, height: 1920 },
-    video: { ref: { toString: () => "bafyvideo" }, mimeType: "video/mp4", size: 13_490_288 },
+    video: { $type: "blob", ref: { $link: "bafyvideo" }, mimeType: "video/mp4", size: 13_490_288 },
   },
 };
 const expectedVideo = {
@@ -74,19 +74,52 @@ const expectedVideo = {
   aspectRatio: { width: 1080, height: 1920 },
 };
 
+/**
+ * テイクダウン中の状態：agent（AppView の中継）からは repo が見えず、PDS は答える（#448）。
+ * PLC_DIRECTORY_URL を立てると DID の解決も素の fetch を通るので、DNS にも出ない。
+ */
+function mockTakendownBot(t: TestContext, recordResponse: () => Response) {
+  const oldEnv = { did: process.env.NAGI_BOT_DID, plc: process.env.PLC_DIRECTORY_URL };
+  process.env.NAGI_BOT_DID = BOT_DID;
+  process.env.PLC_DIRECTORY_URL = "http://plc.test";
+  t.after(() => {
+    for (const [key, value] of [["NAGI_BOT_DID", oldEnv.did], ["PLC_DIRECTORY_URL", oldEnv.plc]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const pdsReads: Request[] = [];
+  t.mock.method(globalThis, "fetch", async (input: any, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const target = new URL(request.url);
+    if (target.origin === "http://plc.test") {
+      assert.equal(target.pathname, `/${BOT_DID}`);
+      return Response.json({
+        id: BOT_DID,
+        service: [{ id: "#atproto_pds", type: "AtprotoPersonalDataServer", serviceEndpoint: "https://pds.example" }],
+      });
+    }
+    if (target.origin === "https://pds.example") {
+      pdsReads.push(request);
+      return recordResponse();
+    }
+    assert.ok(target.pathname.startsWith("/internal/"), `想定外の接続先: ${target.href}`);
+    return Response.json({});
+  });
+  const agentRead = t.mock.method(agent.com.atproto.repo, "getRecord", async () => {
+    throw new Error(`Could not find repo: ${BOT_DID}`);
+  });
+  return { pdsReads, agentRead };
+}
+
 for (const withImage of [false, true]) {
-  test(`おやすみ：夜の動画を同じ blob で埋め込む（絵=${withImage}）`, async (t) => {
-    process.env.NAGI_BOT_DID = BOT_DID;
+  test(`おやすみ：テイクダウン中でも夜の動画を同じ blob で埋め込む（絵=${withImage}）`, async (t) => {
+    const { pdsReads, agentRead } = mockTakendownBot(t, () => Response.json({ value: videoPostRecord }));
     let record: any;
     let uploads = 0;
-    t.mock.method(globalThis, "fetch", async () => new Response("{}", { headers: { "content-type": "application/json" } }));
     t.mock.method(agent, "uploadBlob", async () => {
       uploads++;
       return { data: { blob } };
-    });
-    t.mock.method(agent.com.atproto.repo, "getRecord", async (params: any) => {
-      assert.deepEqual(params, { repo: BOT_DID, collection: "app.bsky.feed.post", rkey: "video" });
-      return { data: { uri: nightVideo.uri, value: videoPostRecord } };
     });
     t.mock.method(agent.api.com.atproto.repo, "createRecord", async (params: any) => {
       record = params.record;
@@ -96,6 +129,14 @@ for (const withImage of [false, true]) {
       kind: "good-night", text: "おやすみ！", langs: ["ja"], nightVideo,
       ...(withImage ? { image: { dataBase64: "c3R1Yg==", mimeType: "image/png", width: 1, height: 1, alt: "今日の絵" } } : {}),
     });
+    assert.equal(agentRead.mock.callCount(), 0, "agent（AppView の中継）では読まない");
+    assert.equal(pdsReads.length, 1);
+    const read = new URL(pdsReads[0]!.url);
+    assert.equal(read.pathname, "/xrpc/com.atproto.repo.getRecord");
+    assert.deepEqual(Object.fromEntries(read.searchParams), {
+      repo: BOT_DID, collection: "app.bsky.feed.post", rkey: "video",
+    });
+    assert.equal(pdsReads[0]!.headers.get("atproto-proxy"), null);
     assert.equal(uploads, withImage ? 1 : 0, "動画は上げ直さない");
     if (withImage) {
       assert.equal(record.embed.$type, "com.suibari.nagi.post#gallery");
@@ -115,13 +156,10 @@ for (const withImage of [false, true]) {
 }
 
 test("おやすみ：動画を取れない・他人の投稿なら絵だけで出す", async (t) => {
-  process.env.NAGI_BOT_DID = BOT_DID;
   t.mock.method(console, "warn", () => {});
-  t.mock.method(globalThis, "fetch", async () => new Response("{}", { headers: { "content-type": "application/json" } }));
+  const { pdsReads, agentRead } = mockTakendownBot(t, () =>
+    Response.json({ error: "RecordNotFound" }, { status: 400 }));
   t.mock.method(agent, "uploadBlob", async () => ({ data: { blob } }));
-  const getRecord = t.mock.method(agent.com.atproto.repo, "getRecord", async () => {
-    throw new Error("RecordNotFound");
-  });
   const records: any[] = [];
   t.mock.method(agent.api.com.atproto.repo, "createRecord", async (params: any) => {
     records.push(params.record);
@@ -133,7 +171,9 @@ test("おやすみ：動画を取れない・他人の投稿なら絵だけで�
     kind: "good-night", text: "おやすみ！", image,
     nightVideo: { uri: "at://did:plc:someone/app.bsky.feed.post/video", cid: "x" },
   });
-  assert.equal(getRecord.mock.callCount(), 1, "他人の投稿は取りに行かない");
+  assert.equal(pdsReads.length, 1, "他人の投稿は取りに行かない");
+  assert.equal(agentRead.mock.callCount(), 0);
+  assert.equal(records.length, 2, "動画が無くても投稿は出す");
   for (const record of records) assert.equal(record.embed.$type, "com.suibari.nagi.post#images");
 });
 

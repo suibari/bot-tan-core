@@ -69,7 +69,7 @@ export function nightVideoBlobFromRecord(repo: string, value: unknown): NightVid
   };
 }
 
-/** レコードの取得方法。Nagi はログイン済みの agent、Fediverse は PDS への素の XRPC。 */
+/** レコードの取得方法。本番は Nagi・Fediverse とも PDS への素の XRPC（resolveNightVideoFromPds）。 */
 export type GetPostRecord = (params: { repo: string; rkey: string }) => Promise<unknown>;
 
 /**
@@ -95,11 +95,14 @@ export interface NightVideoFile {
   blob: NightVideoBlob;
 }
 
-export interface FetchNightVideoOptions {
+export interface ResolveNightVideoOptions {
   botDid: string | undefined;
   fetch?: typeof fetch;
   /** DID ドキュメントから PDS を引く。テストで差し替える。 */
   resolvePds?: (did: string) => Promise<string>;
+}
+
+export interface FetchNightVideoOptions extends ResolveNightVideoOptions {
   maxBytes?: number;
   timeoutMs?: number;
 }
@@ -134,10 +137,43 @@ async function readLimited(response: Response, limit: number): Promise<Buffer> {
 }
 
 /**
+ * 動画ポストを botたんの PDS から直接読み、mp4 の blob と PDS の origin を返す。
+ *
+ * PDS は DID ドキュメントから引く（PDS を移しても追従する）。getRecord は公開の XRPC なので
+ * ログインしない。**bot の agent で読まないこと。** agent は atproto-proxy を付けるので
+ * Bluesky AppView の中継になり、テイクダウン中は Could not find repo で落ちる（#448）。
+ */
+export async function resolveNightVideoFromPds(
+  nightVideo: NightVideoRef,
+  options: ResolveNightVideoOptions,
+): Promise<{ blob: NightVideoBlob; pdsOrigin: string }> {
+  const fetchImpl = options.fetch ?? fetch;
+  let pdsOrigin = "";
+  const blob = await resolveNightVideoBlob(nightVideo, {
+    botDid: options.botDid,
+    getRecord: async ({ repo, rkey }) => {
+      const pds = new URL(await (options.resolvePds ?? resolvePdsUrl)(repo));
+      if (pds.protocol !== "https:") throw new Error(`PDS must be https: ${pds.origin}`);
+      pdsOrigin = pds.origin;
+      const url = new URL("/xrpc/com.atproto.repo.getRecord", pdsOrigin);
+      url.searchParams.set("repo", repo);
+      url.searchParams.set("collection", "app.bsky.feed.post");
+      url.searchParams.set("rkey", rkey);
+      const response = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`getRecord HTTP ${response.status}`);
+      }
+      return ((await response.json()) as { value?: unknown }).value;
+    },
+  });
+  return { blob, pdsOrigin };
+}
+
+/**
  * 夜の動画の mp4 を、botたんの PDS から取ってくる（Fediverse へ上げ直すため）。
  *
- * PDS は DID ドキュメントから引く（PDS を移しても追従する）。getRecord と getBlob は
- * 公開の XRPC なのでログインしない。**Tranquil は参照されていない blob を6時間で消す**が、
+ * getBlob も公開の XRPC なのでログインしない。**Tranquil は参照されていない blob を6時間で消す**が、
  * 夜の動画は Bluesky の投稿が参照しているので残っている（docs/fedi-bot.md「おやすみの動画」）。
  */
 export async function fetchNightVideoFile(
@@ -147,31 +183,13 @@ export async function fetchNightVideoFile(
   const fetchImpl = options.fetch ?? fetch;
   const timeoutMs = options.timeoutMs ?? 120_000;
   const maxBytes = options.maxBytes ?? NIGHT_VIDEO_MAX_BYTES;
-  const { repo } = parseNightVideoUri(nightVideo.uri);
-  if (!options.botDid || repo !== options.botDid) {
-    throw new Error(`Night video is not in the bot's repo: ${repo}`);
-  }
-  const pds = new URL(await (options.resolvePds ?? resolvePdsUrl)(repo));
-  if (pds.protocol !== "https:") throw new Error(`PDS must be https: ${pds.origin}`);
-
-  const blob = await resolveNightVideoBlob(nightVideo, {
-    botDid: options.botDid,
-    getRecord: async ({ repo: did, rkey }) => {
-      const url = new URL("/xrpc/com.atproto.repo.getRecord", pds.origin);
-      url.searchParams.set("repo", did);
-      url.searchParams.set("collection", "app.bsky.feed.post");
-      url.searchParams.set("rkey", rkey);
-      const response = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
-      if (!response.ok) throw new Error(`getRecord HTTP ${response.status}`);
-      return ((await response.json()) as { value?: unknown }).value;
-    },
-  });
+  const { blob, pdsOrigin } = await resolveNightVideoFromPds(nightVideo, options);
   if (blob.size > maxBytes) {
     throw new Error(`night video exceeds ${maxBytes} bytes (${blob.size})`);
   }
 
-  const url = new URL("/xrpc/com.atproto.sync.getBlob", pds.origin);
-  url.searchParams.set("did", repo);
+  const url = new URL("/xrpc/com.atproto.sync.getBlob", pdsOrigin);
+  url.searchParams.set("did", blob.repo);
   url.searchParams.set("cid", blob.cid);
   const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) {

@@ -2,7 +2,7 @@ import { CommitCreateEvent } from "@skyware/jetstream";
 import { AppBskyFeedPost, AtpAgent } from "@atproto/api";
 import { agent } from "./agent.js";
 import { features } from "../features/index.js";
-import { MemoryService, botBiothythmManager } from "@bsky-affirmative-bot/clients";
+import { MemoryService, botBiothythmManager, withoutAppViewProxy } from "@bsky-affirmative-bot/clients";
 import { followerMap, updateFollowers } from "./followerManagement.js";
 import { getLangStr, splitUri, isIgnoreTarget, hasNGWord, isIgnorePost, isReplyOrMentionToMe, hasAffiliateDomainLink, hasAnyLink, getLatestPostOf, isReplyInThirdPartyThread, isNagiCrosspost } from "./util.js";
 import { follow } from "./follow.js";
@@ -254,7 +254,8 @@ export async function onLike(event: any) {
 
       console.log(`[INFO] Detected like from: ${did}`);
 
-      const response = await agent.com.atproto.repo.getRecord({
+      // いいねされたのは bot 自身の投稿なので、PDS から直接読む（#448）。
+      const response = await withoutAppViewProxy(agent).com.atproto.repo.getRecord({
         repo: subjectDid,
         collection: nsid,
         rkey,
