@@ -120,7 +120,9 @@
             "com.suibari.nagi.getOmikujiBoard",
             "com.suibari.nagi.getOmikuji",
             "com.suibari.nagi.drawOmikuji",
-            "com.suibari.nagi.tieOmikuji"
+            "com.suibari.nagi.tieOmikuji",
+            "com.suibari.nagi.getHomeDigest",
+            "com.suibari.nagi.ackHomeDigest"
           ]
         }
       ]

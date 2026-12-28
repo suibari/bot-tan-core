@@ -458,6 +458,10 @@ DB を変えるだけにし、PDS を直に触らない（#384、`docs/emoji-exp
 - デプロイ（`scripts/deploy.sh`）は、変更のあったワークスペースとそれに依存するアプリだけを
   再起動する。テスト・文書・`scripts/` だけの変更では再起動しない。
 
+## 認証必須 XRPC の権限
+
+- 認証必須 XRPC 追加時は、appviewAccess（`packages/nagi-lexicon/lexicons/com/suibari/nagi/appviewAccess.json` の `lxm`）と nagi_client の baseScopes の両方へ追加すること（片方だけだと PDS で拒否される。nagi_client #566）。
+
 ## デプロイ（deploy.sh）
 
 `scripts/deploy.sh` は main への push を受けた呼び出し側が実行する。TTY も stdin も無い前提で動く（#347）。
