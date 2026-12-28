@@ -125,7 +125,17 @@ export const collectCatalog = () => {
   endpoints.sort((a, b) => a.nsid.localeCompare(b.nsid));
   routeWithoutLexicon.sort();
   lexiconWithoutRoute.sort();
-  return { endpoints, routeWithoutLexicon, lexiconWithoutRoute };
+  // lexicon の無いルート（getDiaries など）も含めた全ルート。認証必須 XRPC が
+  // permission set から漏れていないかのテスト（apiCatalog.test.ts）が使う。
+  const allRoutes = [...routes]
+    .map(([nsid, route]) => ({
+      nsid,
+      method: route.method,
+      auth: route.auth,
+      inPermissionSet: permissionSet.has(nsid),
+    }))
+    .sort((a, b) => a.nsid.localeCompare(b.nsid));
+  return { endpoints, routes: allRoutes, routeWithoutLexicon, lexiconWithoutRoute };
 };
 
 const AUTH_LABEL: Record<Auth, string> = {
