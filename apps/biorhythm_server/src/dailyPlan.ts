@@ -218,6 +218,8 @@ export function outingWeight(style: OutingStyle, energy: number, withCompanion: 
 const OUTING_PLACES_PER_DAY = 2;
 
 const EVENTS_PER_STATUS = 5;
+/** 夕方〜夜の自宅の Relax の最低件数。入浴・食事は1日1回なので、少ないとすぐに候補が尽きる。 */
+const RELAX_EVENING_HOME_MIN = 4;
 const MIN_DURATION = 5;
 const MAX_DURATION = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -408,6 +410,80 @@ export function isBadWeather(weather: string | undefined): boolean {
   return Boolean(weather && /雨|雪/.test(weather));
 }
 
+/**
+ * 1日に1回しかしない行動の種類。
+ *
+ * 自宅の予定は使い回せるので、候補が少ない夕方〜夜にお風呂が何度も引かれていた
+ * （2026-12-29 は 17:08〜20:48 に5回入浴した。#452）。
+ *
+ * - bath / breakfast / lunch / dinner: 別の予定でも、同じ種類なら1日1回。
+ * - grooming（着替え・歯みがき）: 朝と夜にするものなので、同じ予定だけを使い回さない。
+ */
+export type OnceADayKind = "bath" | "breakfast" | "lunch" | "dinner" | "grooming";
+
+const ONCE_A_DAY_PATTERNS: ReadonlyArray<readonly [OnceADayKind, RegExp]> = [
+  ["bath", /風呂(?!敷)|入浴(?!剤)|シャワー|湯船|湯舟|銭湯|温泉/],
+  ["breakfast", /朝(ごはん|ご飯|御飯|食|飯)/],
+  ["dinner", /(晩|夕|夜)(ごはん|ご飯|御飯)|夕食|夕飯|夕餉|晩飯|晩餐|ディナー/],
+  // 「クランチ」「フランチャイズ」を昼食にしない。
+  ["lunch", /昼(ごはん|ご飯|御飯|食(?!べ)|飯)|お昼を?食べ|(?<![ァ-ヴー])ランチ(?!ャ)|ブランチ|弁当|給食|学食/],
+  ["grooming", /着替え|着がえ|歯みがき|歯磨き|歯を(みが|磨)/],
+];
+
+/**
+ * 「お風呂上がりに」「夕食後に」のような、済ませたあと（前）を指す言い方。その行動自体ではないので、
+ * 判定の前に取り除く。残すと「お風呂上がりにドラマ鑑賞」まで1日1回になる。
+ */
+const AROUND_ONCE_A_DAY_PATTERN =
+  /(お?風呂|入浴|シャワー|湯|銭湯|温泉|(朝|昼|晩|夕|夜)(ごはん|ご飯|御飯|食|飯)|ディナー|ランチ|お?弁当|給食|着替え|歯みがき|歯磨き)(から|を|に|で)?(浴びた|浴びる|入った|入る|食べた|食べる|済ませた|終えた|出た|上がった)?の?(上がり|上がって|あがり|あがって|出て|後|あと|前に|まえに)/g;
+
+/** 予定が「1日に1回」の行動なら、その種類を返す。Sleep は夢の中なので対象外。 */
+export function onceADayKind(
+  event: Pick<PlannedEvent, "status" | "place" | "activity">,
+): OnceADayKind | undefined {
+  if (event.status === "Sleep") return undefined;
+  const text = normalizeForMatch(`${event.place}／${event.activity}`).replace(
+    AROUND_ONCE_A_DAY_PATTERN,
+    "",
+  );
+  return ONCE_A_DAY_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0];
+}
+
+/** 今日すでに引いた予定の種類。保存形式を増やさず、usedEventIds から毎回求める。 */
+function usedOnceADayKinds(plan: Pick<DailyPlan, "events" | "usedEventIds">): Set<OnceADayKind> {
+  const kinds = new Set<OnceADayKind>();
+  for (const index of plan.usedEventIds) {
+    const event = plan.events[index];
+    const kind = event && onceADayKind(event);
+    if (kind) kinds.add(kind);
+  }
+  return kinds;
+}
+
+/**
+ * 予定なしの描写に渡す行動例から、1日1回の行動を除く。
+ * 残すと、お風呂の予定を引かなくなっても、例を写してまた入浴の場面を描いてしまう（#452）。
+ */
+export function withoutOnceADaySamples(samples: readonly string[], status: Status): string[] {
+  return samples.filter((activity) => !onceADayKind({ status, place: "", activity }));
+}
+
+const DONE_TODAY_LABELS: ReadonlyArray<readonly [OnceADayKind, string]> = [
+  ["bath", "入浴"],
+  ["breakfast", "朝食"],
+  ["lunch", "昼食"],
+  ["dinner", "夕食"],
+];
+
+/** 予定なしの描写へ渡す「今日すでに済ませたこと」の1行。無ければ空文字。夢の中（Sleep）には渡さない。 */
+export function buildDoneTodayLine(plan: DailyPlan | undefined, status: Status): string {
+  if (!plan || status === "Sleep") return "";
+  const kinds = usedOnceADayKinds(plan);
+  const labels = DONE_TODAY_LABELS.filter(([kind]) => kinds.has(kind)).map(([, label]) => label);
+  if (labels.length === 0) return "";
+  return `- 重要: 今日すでに済ませたこと: ${labels.join("・")}。これらをもう一度している場面にしないこと。`;
+}
+
 const clampDuration = (value: unknown): number => {
   const numeric = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(numeric)) return 30;
@@ -490,7 +566,8 @@ export function isPlanFresh(
  * 語尾も語彙も変わっているため。文字列一致では当たらないので、インデックスで持つ。
  *
  * 居場所は placeProgress より前の段階へ戻さない（朝は 家 → 学校、放課後は 学校 → おでかけ → 家）。
- * おでかけの予定は使い回さない。雨や雪の日は屋外の予定を引かない。
+ * おでかけの予定は使い回さない。入浴・食事は種類ごとに1日1回だけ引く（onceADayKind 参照）。
+ * 雨や雪の日は屋外の予定を引かない。
  *
  * 時間帯と場所は使い回しのときも外さない。今に合う予定が1件も無ければ undefined を返し、
  * 呼び出し側は予定なしのプロンプト（時間帯ごとの行動例つき）で描写する。
@@ -512,6 +589,13 @@ export function takePlannedEvent(
     phase && plan.placeProgress?.phase === phase ? plan.placeProgress.stage : 0;
   const avoidOutdoor = isBadWeather(context.weather);
   const used = new Set(plan.usedEventIds);
+  const doneKinds = usedOnceADayKinds(plan);
+  // 着替え・歯みがきは朝と夜にするので、同じ予定だけを外す。入浴・食事は別の予定でも外す。
+  const isAlreadyDone = (entry: { event: PlannedEvent; index: number }) => {
+    const kind = onceADayKind(entry.event);
+    if (!kind) return false;
+    return kind === "grooming" ? used.has(entry.index) : doneKinds.has(kind);
+  };
   const matching = plan.events
     .map((event, index) => ({ event, index }))
     .filter(
@@ -522,6 +606,7 @@ export function takePlannedEvent(
         (!phase || placeStage(entry.event, phase) >= minStage) &&
         // 同じおでかけ先へ1日に2回行くことになるので、おでかけだけは使い回さない。
         !(used.has(entry.index) && entry.event.placeKind === "outing" && entry.event.status !== "Sleep") &&
+        !isAlreadyDone(entry) &&
         // 帰宅後の家に友だちを出さない。予定表のルールを破った予定はここで捨てる。
         !(isHomeAfterReturn(entry.event, slot) && involvesVisitingFriend(entry.event, plan.companion)) &&
         !(avoidOutdoor && isOutdoorEvent(entry.event, plan.outingPlaces)),
@@ -736,6 +821,7 @@ export function buildDailyPlanPrompt(input: {
 - どのステータスがいつ選ばれるかは決まっていない。botたんは夜更かしなので、FreeTime は夕方から深夜0時過ぎまで続くことがある。
 - お店・カフェ・買い物・公園・外出・友達と会う行動は、その時間に実際にできる時間帯だけを選ぶこと（夜遅くや深夜のカフェ・買い物は不可）。
 - FreeTime と Relax には、night と midnight を含む「自宅でひとりでもできる行動」をそれぞれ2件以上入れること。
+- Relax には、placeKind が home で evening か night を含む行動を${RELAX_EVENING_HOME_MIN}件以上入れること。片方の時間帯に寄せず、evening を含む行動と night を含む行動の両方を用意すること。この${RELAX_EVENING_HOME_MIN}件のうち、入浴と食事は合わせて1件までにし、残りは音楽・読書・飲み物・ストレッチのような何度でもできる行動にすること。${input.isWeekend ? "" : `平日の Relax ${EVENTS_PER_STATUS}件の内訳は、学校（school・daytime）の休み時間を1件と、この自宅の${RELAX_EVENING_HOME_MIN}件にすること。`}
 - WakeUp は寝坊して昼に起きることもあるので、daytime を含む行動も1件以上入れること。
 - Sleep は夢の中なので、原則すべての時間帯を選んでよい。
 
@@ -848,6 +934,7 @@ export async function markPlannedEventUsed(
  *   takePlannedEvent は平日の日中に学校以外を引かないので、無ければその時間は予定なしの
  *   描写に落ち、予定表の筋書き（服装・同行者）から外れる。
  * - コードで振ったおでかけ先が、どの予定の場所にも出てこない。
+ * - 夕方〜夜の自宅の Relax が足りない、または evening と night の片方にしか無い。
  */
 export function findPlanPlaceShortfalls(
   events: readonly PlannedEvent[],
@@ -886,6 +973,20 @@ export function findPlanPlaceShortfalls(
     );
     if (nightHome.length < 2) {
       shortfalls.push(`${status} に、placeKind が home で night か midnight を含む行動が2件ありません`);
+    }
+  }
+  const relaxHome = events.filter((event) => event.status === "Relax" && event.placeKind === "home");
+  const relaxEvening = relaxHome.filter((event) => event.timeSlots.includes("evening"));
+  const relaxNight = relaxHome.filter((event) => event.timeSlots.includes("night"));
+  const relaxCount = new Set([...relaxEvening, ...relaxNight]).size;
+  if (relaxCount < RELAX_EVENING_HOME_MIN) {
+    shortfalls.push(
+      `Relax に、placeKind が home で evening か night を含む行動が${RELAX_EVENING_HOME_MIN}件ありません（いま${relaxCount}件）`,
+    );
+  }
+  for (const [slot, items] of [["evening", relaxEvening], ["night", relaxNight]] as const) {
+    if (items.length === 0) {
+      shortfalls.push(`Relax に、placeKind が home で ${slot} を含む行動がありません`);
     }
   }
   // おでかけの時間帯に「出かけない」選択肢が無いと、元気が無くても必ず外出してしまう。
