@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import eventsNight from "@bsky-affirmative-bot/shared-configs/json/event_night.json" with { type: "json" };
 import {
   buildDailyPlanPrompt,
+  buildDoneTodayLine,
   buildPlannedEventSection,
   DAILY_COMPANION_OPTIONS,
   DAILY_OUTING_PLACE_STYLES,
@@ -14,6 +16,7 @@ import {
   isOutdoorEvent,
   isPlaceAllowed,
   isPlanFresh,
+  onceADayKind,
   OUTING_STYLES,
   outingStyleOf,
   outingWeight,
@@ -25,8 +28,10 @@ import {
   timeSlotForHour,
   TIME_SLOTS,
   type DailyPlan,
+  withoutOnceADaySamples,
   type PlannedEvent,
 } from "../src/dailyPlan.js";
+import { BiorhythmManager } from "../src/manager.js";
 
 const plan = (overrides: Partial<DailyPlan> = {}): DailyPlan => ({
   botDate: "2026-08-10",
@@ -606,6 +611,8 @@ const nightHome = [
   event({ status: "FreeTime", placeKind: "home", timeSlots: ["midnight"] }),
   event({ status: "Relax", placeKind: "home", timeSlots: ["night"] }),
   event({ status: "Relax", placeKind: "home", timeSlots: ["night", "midnight"] }),
+  event({ status: "Relax", placeKind: "home", timeSlots: ["evening"] }),
+  event({ status: "Relax", placeKind: "home", timeSlots: ["evening", "night"] }),
 ];
 
 test("平日の学校の予定とおでかけ先の不足を指摘する", () => {
@@ -884,4 +891,174 @@ test("予定表のプロンプトで、夕方以降の家に友だちを出さ�
     worksSection: "",
   });
   assert.match(prompt, /夕方以降（evening・night・midnight）の自宅（home）の行動には登場させない/);
+});
+
+// --- 1日に1回の行動（#452） ---
+
+const relaxHome = (activity: string, overrides: Partial<PlannedEvent> = {}) =>
+  event({ status: "Relax", activity, place: "自室", timeSlots: ["evening", "night"], ...overrides });
+
+/** 予定を引いて消化する、を繰り返す。引けなかった回は undefined。 */
+const drawRepeatedly = (target: DailyPlan, status: PlannedEvent["status"], hours: number[]) =>
+  hours.map((hour, i) => {
+    const picked = takePlannedEvent(target, status, { hour, isDayOff: true, energy: 35 }, () => (i * 0.37) % 1);
+    if (picked) recordPlannedEventUsed(target, picked.index, hour);
+    return picked?.event.activity;
+  });
+const EVENING_TO_NIGHT = [17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 23];
+
+test("1日に1回の行動を種類で見分ける", () => {
+  const kind = (activity: string, place = "") => onceADayKind({ status: "Relax", activity, place });
+  for (const text of ["お風呂で歌う", "ゆっくり入浴する", "シャワーを浴びる", "湯船でぽかぽか", "近所の銭湯でひと息", "温泉につかる"]) {
+    assert.equal(kind(text), "bath", text);
+  }
+  assert.equal(kind("鼻歌を歌ってリラックスする", "お風呂場"), "bath");
+  for (const text of ["朝ごはんを食べる", "朝食のトーストを焼く"]) assert.equal(kind(text), "breakfast", text);
+  for (const text of ["昼ごはんを食べる", "昼食のパスタ", "カフェでひとりランチ", "お弁当を広げる", "給食のカレー"]) {
+    assert.equal(kind(text), "lunch", text);
+  }
+  for (const text of ["晩ごはんはハンバーグ", "家族で夕食", "夕飯のカレー", "晩ご飯を食べる"]) assert.equal(kind(text), "dinner", text);
+  for (const text of ["パジャマに着替える", "歯みがきをする", "歯磨きしながら鼻歌", "歯を磨く"]) assert.equal(kind(text), "grooming", text);
+});
+
+test("済ませたあとの行動や、似た語は1日1回にしない", () => {
+  for (const activity of [
+    "お風呂上がりにドラマ鑑賞", "お風呂あがりのアイス", "風呂上がりに牛乳を飲む", "湯上がりにストレッチ",
+    "入浴後に髪を乾かす", "お風呂に入ったあとで音楽を聴く", "シャワーを浴びた後にひと休み", "お風呂から上がって漫画を読む",
+    "夕食後に家族でテレビを観る", "晩ごはんのあとに読書", "昼食後にうとうとする",
+    "好きな音楽を聴く", "漫画を読む", "ココアを飲む", "クランチチョコをつまむ", "新しい入浴剤を眺める",
+  ]) {
+    assert.equal(onceADayKind({ status: "Relax", activity, place: "自室" }), undefined, activity);
+  }
+  // あとの行動そのものが1日1回なら、そちらで数える。
+  assert.equal(onceADayKind({ status: "Relax", activity: "夕食後にお風呂に入る", place: "" }), "bath");
+  assert.equal(onceADayKind({ status: "Relax", activity: "お風呂上がりに晩ごはん", place: "" }), "dinner");
+});
+
+test("夕夜の候補がお風呂とココアだけでも、お風呂は1日1回まで", () => {
+  // 2026-12-29 はこの2件が交互に引かれ、17:08〜20:48 に5回入浴した。
+  const drawn = drawRepeatedly(
+    plan({ events: [relaxHome("お風呂で好きな歌を歌う", { place: "お風呂" }), relaxHome("椅子でココアを飲む")] }),
+    "Relax",
+    EVENING_TO_NIGHT,
+  );
+  assert.equal(drawn.filter((activity) => activity === "お風呂で好きな歌を歌う").length, 1);
+  assert.equal(drawn.filter((activity) => activity === "椅子でココアを飲む").length, EVENING_TO_NIGHT.length - 1);
+});
+
+test("別の入浴の予定が2件あっても、ステータスをまたいでも合計1回", () => {
+  const events = [
+    relaxHome("お風呂で歌う"),
+    relaxHome("シャワーを浴びてさっぱりする"),
+    event({ status: "FreeTime", activity: "湯船でラジオを聴く" }),
+  ];
+  const target = plan({ events });
+  assert.equal(drawRepeatedly(target, "Relax", EVENING_TO_NIGHT).filter(Boolean).length, 1);
+  assert.equal(takePlannedEvent(target, "FreeTime", { hour: 22, isDayOff: true, energy: 35 }), undefined);
+});
+
+test("お風呂の予定しか無ければ、消化したあとは undefined（予定なしの描写へ落ちる）", () => {
+  const drawn = drawRepeatedly(plan({ events: [relaxHome("お風呂で歌う")] }), "Relax", [18, 19, 22]);
+  assert.deepEqual(drawn, ["お風呂で歌う", undefined, undefined]);
+});
+
+test("食事は種類ごとに1日1回で、朝食のあとに夕食は引ける", () => {
+  const target = plan({
+    events: [
+      relaxHome("朝ごはんを食べる", { timeSlots: ["morning"] }),
+      relaxHome("朝食のヨーグルトを食べる", { timeSlots: ["morning"] }),
+      relaxHome("晩ごはんのハンバーグを食べる"),
+      relaxHome("家族で夕食の鍋を囲む"),
+    ],
+  });
+  assert.equal(drawRepeatedly(target, "Relax", [6, 7, 8]).filter(Boolean).length, 1);
+  assert.equal(drawRepeatedly(target, "Relax", [18, 19, 20, 21]).filter(Boolean).length, 1);
+});
+
+test("着替え・歯みがきは同じ予定だけを使い回さず、別の予定は引ける", () => {
+  const target = plan({
+    events: [
+      relaxHome("朝の歯みがきをする", { timeSlots: ["morning"] }),
+      relaxHome("寝る前の歯みがきをする", { timeSlots: ["night"] }),
+    ],
+  });
+  assert.deepEqual(drawRepeatedly(target, "Relax", [6, 7, 22, 23]), [
+    "朝の歯みがきをする", undefined, "寝る前の歯みがきをする", undefined,
+  ]);
+});
+
+test("音楽・読書・お風呂上がりの予定と、夢の中の入浴は使い回せる", () => {
+  for (const activity of ["好きな音楽を聴く", "漫画を読む", "お風呂上がりにアイスを食べる"]) {
+    assert.deepEqual(drawRepeatedly(plan({ events: [relaxHome(activity)] }), "Relax", [18, 20, 22]), [activity, activity, activity]);
+  }
+  // 夢の入浴は、起きている間の入浴の回数にも数えない。
+  const dream = "夢の中で雲の温泉に入る";
+  const target = plan({ events: [event({ status: "Sleep", activity: dream, place: "夢の中" }), relaxHome("お風呂で歌う")] });
+  assert.deepEqual(drawRepeatedly(target, "Sleep", [21, 22, 23]), [dream, dream, dream]);
+  assert.equal(takePlannedEvent(target, "Relax", { hour: 23, isDayOff: true, energy: 35 })?.index, 1);
+});
+
+test("平日・休日とも、夕夜の自宅の Relax を4件以上求める", () => {
+  for (const isWeekend of [true, false]) {
+    const prompt = buildDailyPlanPrompt({
+      botDate: "2026-08-20", isWeekend, companion: "ひとり", outingPlaces: ["水族館"],
+      whatDay: [], eventSamples: {}, worksSection: "",
+    });
+    assert.match(prompt, /Relax には、placeKind が home で evening か night を含む行動を4件以上/);
+    assert.match(prompt, /evening を含む行動と night を含む行動の両方/);
+    assert.match(prompt, /入浴と食事は合わせて1件まで/);
+    // 5件のうち4件を自宅に取るので、平日は学校の1件が押し出されないよう内訳を書く。
+    assert.equal(/平日の Relax 5件の内訳は、学校（school・daytime）の休み時間を1件/.test(prompt), !isWeekend);
+  }
+});
+
+test("夕夜の自宅の Relax が3件だけ、または片方の時間帯だけなら不足と出す", () => {
+  const issues = (slots: PlannedEvent["timeSlots"][]) =>
+    findPlanPlaceShortfalls(slots.map((timeSlots) => relaxHome("音楽を聴く", { timeSlots })), true, [])
+      .filter((line) => line.startsWith("Relax") && !line.includes("midnight"));
+  assert.deepEqual(issues([["evening"], ["evening", "night"], ["night"], ["night"]]), []);
+  assert.deepEqual(issues([["evening"], ["evening", "night"], ["night"]]), [
+    "Relax に、placeKind が home で evening か night を含む行動が4件ありません（いま3件）",
+  ]);
+  assert.deepEqual(issues([["night"], ["night"], ["night"], ["night"]]), [
+    "Relax に、placeKind が home で evening を含む行動がありません",
+  ]);
+  assert.deepEqual(issues([["evening"], ["evening"], ["evening"], ["evening", "midnight"]]), [
+    "Relax に、placeKind が home で night を含む行動がありません",
+  ]);
+});
+
+test("予定なしの描写の参考例に、入浴・食事を残さない", () => {
+  const kept = withoutOnceADaySamples(eventsNight, "Relax");
+  assert.ok(kept.length >= 15);
+  assert.equal(kept.some((text) => /お風呂で|晩ごはん/.test(text)), false);
+
+  for (const status of ["WakeUp", "Study", "FreeTime", "Relax"]) {
+    for (const isWeekend of [true, false]) {
+      const prompt: string = (BiorhythmManager.prototype as any).buildPrompt.call({ status }, "いま", isWeekend, "晴れ", []);
+      const samples: string[] = JSON.parse(prompt.match(/行動例です。\n(\[.*\])/)![1]);
+      assert.ok(samples.length >= 5, status);
+      for (const activity of samples) {
+        assert.equal(onceADayKind({ status: "Relax", place: "", activity }), undefined, activity);
+      }
+    }
+  }
+});
+
+test("予定なしの描写にだけ、今日すでに済ませた入浴・食事を1行で渡す", () => {
+  const target = plan({
+    events: [relaxHome("お風呂で歌う"), relaxHome("晩ごはんを食べる"), relaxHome("歯みがきをする"), relaxHome("朝ごはんを食べる")],
+    usedEventIds: [0, 1, 2],
+  });
+  const line = buildDoneTodayLine(target, "Relax");
+  assert.match(line, /今日すでに済ませたこと: 入浴・夕食。/);
+  assert.doesNotMatch(line, /朝食|\n/);
+  assert.equal(buildDoneTodayLine(target, "Sleep"), "");
+  assert.equal(buildDoneTodayLine(undefined, "Relax"), "");
+  assert.equal(buildDoneTodayLine(plan(), "Relax"), "");
+
+  const prompt = (hasPlannedEvent: boolean): string =>
+    (BiorhythmManager.prototype as any).buildPrompt.call({ status: "Relax" }, "いま", true, "晴れ", [], undefined, [], hasPlannedEvent, line);
+  assert.ok(prompt(false).includes(line));
+  assert.ok(!prompt(true).includes(line));
 });

@@ -30,12 +30,14 @@ import { UtilityAI } from "./utilityAI.js";
 import { buildBiorhythmBotContext } from "./botMemory.js";
 import { loadSelfPostMemory, rememberOwnPost, tomorrowHookFor } from "./selfPostMemory.js";
 import {
+  buildDoneTodayLine,
   buildPlannedEventSection,
   dailyPlanEventSamples,
   ensureDailyPlan,
   markPlannedEventUsed,
   outingStyleOf,
   takePlannedEvent,
+  withoutOnceADaySamples,
   type DailyPlan,
 } from "./dailyPlan.js";
 import { fetchDisplayName } from "./displayName.js";
@@ -815,6 +817,7 @@ export class BiorhythmManager extends EventEmitter {
         input.utilities,
         input.roomEvents,
         Boolean(picked),
+        buildDoneTodayLine(input.plan, this.status),
       ) + buildPlannedEventSection(input.plan, picked?.event, input.hour),
     );
     if (input.plan && picked) {
@@ -825,7 +828,9 @@ export class BiorhythmManager extends EventEmitter {
     return result;
   }
 
-  private buildPrompt(timeNow: string, isWeekend: Boolean, weather: string, unreadReply?: string[], utilities?: Record<Status, number>, roomEvents: RoomEventForPrompt[] = [], hasPlannedEvent = false): string {
+  private buildPrompt(timeNow: string, isWeekend: Boolean, weather: string, unreadReply?: string[], utilities?: Record<Status, number>, roomEvents: RoomEventForPrompt[] = [], hasPlannedEvent = false, doneToday = ""): string {
+    // 予定なしの描写に渡す行動例。入浴・食事などの1日1回の行動は除く。
+    const samples = (events: string[]) => JSON.stringify(withoutOnceADaySamples(events, this.status));
     const outfitInstruction = (this.status === "WakeUp" || !this.moodPrev)
       ? `今日の服装を自由に選んでください（ミント色のカーディガン以外のものも積極的に選ぶこと）。`
       : `服装は前回から変わっていないため、服装の描写は不要です。`;
@@ -858,13 +863,13 @@ ${isWeekend ? "" : "- 重要: 今日は平日。9〜17時は学校にいる時�
   * ハロウィン (10月31日)
   * クリスマス (12月25日)
   * 大晦日 (12月31日)
-${hasPlannedEvent ? "" : `-----行動参考例-----
+${hasPlannedEvent ? "" : `${doneToday ? `${doneToday}\n` : ""}-----行動参考例-----
 * 以下がキャラクターの行動例です。
-${this.status === "WakeUp" ? isWeekend ? `${JSON.stringify(eventsMorningDayoff)}` : `${JSON.stringify(eventsMorningWorkday)}` :
-        this.status === "Study" ? isWeekend ? `${JSON.stringify(eventsNoonDayoff)}` : `${JSON.stringify(eventsNoonWorkday)}` :
-          this.status === "FreeTime" ? isWeekend ? `${JSON.stringify(eventsEveningDayoff)}` : `${JSON.stringify(eventsEveningWorkday)}` :
-            this.status === "Relax" ? `${JSON.stringify(eventsNight)}` :
-              this.status === "Sleep" ? `${JSON.stringify(eventsMidnight)}` : ""
+${this.status === "WakeUp" ? isWeekend ? samples(eventsMorningDayoff) : samples(eventsMorningWorkday) :
+        this.status === "Study" ? isWeekend ? samples(eventsNoonDayoff) : samples(eventsNoonWorkday) :
+          this.status === "FreeTime" ? isWeekend ? samples(eventsEveningDayoff) : samples(eventsEveningWorkday) :
+            this.status === "Relax" ? samples(eventsNight) :
+              this.status === "Sleep" ? samples(eventsMidnight) : ""
       }`}
 * 以下がユーザーからもらったコメントです。次の行動を考える際に参考にすること。
 ${JSON.stringify(unreadReply)}
