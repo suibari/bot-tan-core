@@ -385,6 +385,20 @@ startWorkerLoop({ name: "ZENKATSU", intervalMs: WORKER_INTERVAL_MS, tick: run })
   ワーカーなら、その本数がそのまま Ollama への同時リクエストになる。
 - `setTimeout` チェーンで次を予約する形（`NagiThemeWorker`）は元から重ならないので対象外。
 
+## Bluesky の自動返信の上限（#454）
+
+**頼まれていない全肯定の返信は `createAutoReplyPost`（`apps/bsky_bot_server/src/bsky/autoReply.ts`）で投稿し、
+5件/分（`BSKY_AUTO_REPLY_PER_MINUTE`）を超えないこと。** 1分間の返信数が多いことが 2026-12-26 の凍結の原因だった。
+
+- 対象は `NormalReply` だけ。botたん宛メンションを含む投稿への返信と、会話・占いなど相手が待っている返信には
+  上限をかけない（2026-12-30 オーナー決定）。Nagi は対象外。
+- 投稿の呼び出しを足すと `replyRouteInventory.test.ts` が落ちる。対象かどうかを考えて分類すること。
+- 待ちが10分（`BSKY_AUTO_REPLY_MAX_WAIT_SECONDS`）を超えたら `ReplyExpiredError` で捨てる。再試行や定型文への
+  切り替えをせず、返信済みとしても記録しない。
+- 投稿は必ず `post()`（`bsky/post.ts`）を通す。1分ごとの実績（`[INFO][REPLY_RATE]`）をここで数えている。
+  このログに本文・DID を出さない。
+- 列はメモリだけにある。再起動すると待っていた返信は出ず、直後の1分は上限を超えることがある。
+
 ## Nagi AppView への取り込み経路
 
 **botたんが PDS へ書く Nagi の投稿は `publishNagiPost`（`apps/nagi_bot_server/src/nagiPost.ts`）、

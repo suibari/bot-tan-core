@@ -3,6 +3,7 @@ import { AppBskyActorDefs } from "@atproto/api";
 import { AppBskyFeedPost } from "@atproto/api";
 import { getLangStr, uniteDidNsidRkey } from "../bsky/util.js";
 import { postContinuous } from "../bsky/postContinuous.js";
+import type { post } from "../bsky/post.js";
 import { loadPreferredName } from "@bsky-affirmative-bot/clients";
 import {
   THREE_WAY_LABEL_VERSION,
@@ -17,6 +18,8 @@ type Record = AppBskyFeedPost.Record;
 export async function replyRandom(
   follower: ProfileView,
   event: CommitCreateEvent<"app.bsky.feed.post">,
+  /** 自動返信なら上限つき、呼びかけへの返信なら即時の投稿関数。 */
+  postImpl: typeof post,
 ) {
   const record = event.commit.record as Record;
   const uri = uniteDidNsidRkey(
@@ -54,6 +57,6 @@ export async function replyRandom(
       },
     },
   );
-  await postContinuous(reply, { uri, cid, record });
+  await postContinuous(reply, { uri, cid, record }, undefined, undefined, undefined, postImpl);
   return null;
 }

@@ -7,6 +7,7 @@ import { scheduleSubscriberLabelSync } from "./features/SubscriberLabelFeature.j
 import { scheduleRegularBadgeSync } from "./features/RoomVisitBadgeFeature.js";
 import { updateFollowers, loadFollowersFromCache } from "./bsky/followerManagement.js";
 import { onPost, onFollow, onLike, onLikeDelete, onPostUpdate, onPostDelete } from "./bsky/callbacks.js";
+import { startReplyRateLog } from "./bsky/autoReply.js";
 import { router } from "./routes.js";
 import { logAiRouteTable } from "@bsky-affirmative-bot/shared-configs";
 import axios from "axios";
@@ -63,6 +64,7 @@ app.listen(PORT, "127.0.0.1", async () => {
       console.error("[ERROR] Failed to schedule regular badges:", e);
     });
 
+    startReplyRateLog();
     startWebSocket(onPost, onFollow, onLike, undefined, onPostUpdate, onPostDelete, onLikeDelete);
 
     // このプロセス自体の死活。bot-tan.com のダッシュボードが「botたんサーバー」

@@ -2,6 +2,7 @@ import { AppBskyFeedPost } from "@atproto/api"; type Record = AppBskyFeedPost.Re
 import { recordRepoWritePoint } from '@bsky-affirmative-bot/clients';
 import { agent } from './agent.js';
 import { AppBskyRichtextFacet, BlobRef, RichText } from "@atproto/api";
+import { replyRateLog } from './replyRateLog.js';
 import ogs from 'open-graph-scraper'; // ← これを使ってOGP取得
 import { assertPublicUrl, safeFetch, sanitizeBotPostFacets } from "@bsky-affirmative-bot/shared-configs";
 
@@ -14,6 +15,8 @@ export interface PostOptions {
    * 生成文から作ったリンクをここへ渡してはいけない。
    */
   linkFacets?: readonly AppBskyRichtextFacet.Main[];
+  /** 上限の対象になる全肯定の自動返信（autoReply.ts が付ける）。実績のログで分けて数える。 */
+  autoReply?: boolean;
 }
 
 /**
@@ -93,6 +96,7 @@ export async function post(record: Record, embedRecord?: Record, options: PostOp
 
     // 投稿
     const response = await agent.post(record);
+    if (record.reply) replyRateLog.recordPosted(options.autoReply === true);
     await recordRepoWritePoint(agent.did, "create", "bsky.post");
     return {
       uri: response.uri,
