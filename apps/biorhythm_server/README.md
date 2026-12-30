@@ -94,6 +94,8 @@ G(hour; peak, sigma) = exp(-(d^2) / (2 * sigma^2))
 
 ### Status別Utility
 
+「休日」は学校が休みの日で、土日・祝日と長期休暇（冬休み 12/25〜1/7、春休み 3/26〜4/6、夏休み 7/21〜8/31）です。「平日」はそれ以外の登校日です。判定は`isSchoolDayOff`（`packages/shared-configs/src/util/jpHolidays.ts`）の1か所で、予定表・時刻の判定・服装が共有します。長期休暇中は、予定表のプロンプトに休暇の名前も渡します。
+
 | Status | 主な要素 |
 | --- | --- |
 | Sleep | 2時ピーク×100、7時の二度寝×70、14時の日中ペナルティ−50、低energyほど加点（`(100-energy)×0.8`） |

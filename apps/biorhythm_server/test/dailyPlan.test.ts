@@ -370,7 +370,7 @@ test("日次予定プロンプトはbotDateから曜日を確定する", () => {
     worksSection: "",
   });
 
-  assert.match(prompt, /2026-08-29（土曜日・休日）/);
+  assert.match(prompt, /2026-08-29（土曜日・休日・夏休み中）/);
   assert.doesNotMatch(prompt, /金曜日/);
 });
 
@@ -779,6 +779,27 @@ test("予定生成で場所の区分・平日の学校・今日のおでかけ�
   assert.doesNotMatch(weekday, /school の行動は作らないこと/);
   assert.match(dayOff, /school の行動は作らないこと/);
   assert.doesNotMatch(dayOff, /daytime（9〜17時）は学校にいる/);
+});
+
+test("予定表のプロンプトに長期休暇の名前を渡し、期間外の休日には出さない", () => {
+  const prompt = (botDate: string) =>
+    buildDailyPlanPrompt({
+      botDate, isWeekend: true, companion: "ひとり", outingPlaces: ["水族館"],
+      whatDay: [], eventSamples: {}, worksSection: "",
+    });
+  for (const [botDate, name, example] of [
+    ["2026-12-29", "冬休み", "冬休みの宿題"],
+    ["2027-01-07", "冬休み", "帰省"],
+    ["2026-03-26", "春休み", "新学期の準備"],
+    ["2026-08-31", "夏休み", "自由研究"],
+  ]) {
+    const text = prompt(botDate);
+    assert.match(text, new RegExp(`曜日・休日・${name}中）`), botDate);
+    assert.match(text, new RegExp(`今日は${name}中なので`), botDate);
+    assert.ok(text.includes(example), botDate);
+    assert.match(text, /school の行動は作らないこと/);
+  }
+  assert.doesNotMatch(prompt("2026-10-25"), /冬休み|春休み|夏休み/);
 });
 
 test("描写プロンプトに予定の場所を渡し、場所が無ければ行を出さない", () => {

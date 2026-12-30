@@ -16,9 +16,11 @@ import {
   BOT_TASTE_BRIEF_JA,
   SYSTEM_INSTRUCTION,
   botDayRange,
+  getSchoolBreakName,
   getWhatDayForCalendarDate,
   getWeekdayJaForCalendarDate,
-  isJapaneseDayOff,
+  isSchoolDayOff,
+  type SchoolBreakName,
   type Status,
 } from "@bsky-affirmative-bot/shared-configs";
 import { Type } from "@google/genai";
@@ -783,6 +785,13 @@ export function dailyPlanEventSamples(isWeekend: boolean): Record<string, unknow
   };
 }
 
+/** 長期休暇らしい行動の例。予定表のプロンプトに、休暇の名前と一緒に渡す。 */
+const SCHOOL_BREAK_EXAMPLES: Record<SchoolBreakName, string> = {
+  冬休み: "冬休みの宿題・帰省",
+  春休み: "新学期の準備・春の帰省",
+  夏休み: "夏休みの宿題・自由研究・帰省",
+};
+
 export function buildDailyPlanPrompt(input: {
   botDate: string;
   isWeekend: boolean;
@@ -797,10 +806,11 @@ export function buildDailyPlanPrompt(input: {
 }): string {
   const [year, month, date] = input.botDate.split("-").map(Number);
   const weekday = getWeekdayJaForCalendarDate(year, month, date);
+  const schoolBreak = getSchoolBreakName(month, date);
   return `全肯定botたんの「今日1日の予定」を立ててください。
 各 step の細かい描写はこのあと別のAIが担当します。あなたはその素材になる骨組みだけを作ります。
 
-今日: ${input.botDate}（${weekday}・${input.isWeekend ? "休日" : "平日"}）
+今日: ${input.botDate}（${weekday}・${input.isWeekend ? `休日${schoolBreak ? `・${schoolBreak}中` : ""}` : "平日"}）
 今日はなんの日: ${JSON.stringify(input.whatDay)}
 
 # 出力するもの
@@ -827,7 +837,8 @@ export function buildDailyPlanPrompt(input: {
 
 # 場所のルール
 ${input.isWeekend
-  ? `- 今日は学校が休み。school の行動は作らないこと。`
+  ? `- 今日は学校が休み。school の行動は作らないこと。${schoolBreak ? `
+- 今日は${schoolBreak}中なので、曜日に関係なく授業も登校もない。${SCHOOL_BREAK_EXAMPLES[schoolBreak]}のような、${schoolBreak}らしい行動を1〜2件入れること（例にこだわらず、毎日同じにしない）。` : ""}`
   : `- 今日は平日なので、daytime（9〜17時）は学校にいる。Study・FreeTime・Relax にはそれぞれ、placeKind が school で daytime を含む行動を1件以上入れること。FreeTime と Relax の学校の行動は、休み時間・昼休みの過ごし方にすること。
 - school の行動の timeSlots は daytime を中心に、朝練なら morning、部活や放課後の教室なら evening だけを足すこと。
 - Study・FreeTime・Relax の home と outing の行動に daytime を付けないこと（平日の昼は学校にいるため）。寝坊の WakeUp と夢の中の Sleep はこの限りではない。`}
@@ -1106,7 +1117,7 @@ export async function ensureDailyPlan(
     const memoryImpressions = selectDailyMemoryImpressions(memoryCandidates, botDate);
     const [year, month, date] = botDate.split("-").map(Number);
     // 平日か休日かは step の時計ではなく bot 日から決める。予定表は bot 日の1日分なので。
-    const isDayOff = isJapaneseDayOff(year, month, date);
+    const isDayOff = isSchoolDayOff(year, month, date);
     const basePrompt = buildDailyPlanPrompt({
       botDate,
       isWeekend: isDayOff,

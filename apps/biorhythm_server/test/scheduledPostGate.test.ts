@@ -226,6 +226,14 @@ test("祝日は平日でも休日として扱う", () => {
   assert.equal(stepClock(new Date("2026-09-29T12:00:00+09:00")).isWeekend, false);
 });
 
+test("長期休暇の平日は休日として扱い、JST の日付で切り替わる", () => {
+  // 2026-12-25（金）0:00 JST から冬休み。2027-01-08（金）0:00 JST から登校日。
+  assert.equal(stepClock(new Date("2026-12-24T23:59:59+09:00")).isWeekend, false);
+  assert.equal(stepClock(new Date("2026-12-25T00:00:00+09:00")).isWeekend, true);
+  assert.equal(stepClock(new Date("2027-01-07T23:59:59+09:00")).isWeekend, true);
+  assert.equal(stepClock(new Date("2027-01-08T00:00:00+09:00")).isWeekend, false);
+});
+
 test("hour と曜日は JST で決まる", () => {
   // UTC では土曜 15:30、JST では日曜 0:30。
   const clock = stepClock(new Date("2026-09-26T15:30:00Z"));
