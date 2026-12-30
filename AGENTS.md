@@ -561,6 +561,11 @@ PDS のレコードは誰でも直接書ける。2026-12-01 には Nagi を使�
   導入前から消えていたアカウントは、棚卸し（`account-status:audit`、既定は表示だけ）の一覧を
   オーナーが確認してから消す。本番 DB で `--apply` をエージェントが勝手に実行しないこと。
 
+PDS に repo が無い（listRecords が「Could not find repo」）DID は、照合の巡回を止める
+（`ingest/missingRepos.ts`、#456）。1時間に1回、1コレクションだけ確かめ、戻っていれば通常の巡回に戻す。
+ここを退会や削除の根拠にしない（行も登録も消さない）。1コレクションだけの 400（Bridgy Fed）は、
+これまでどおりそのコレクションだけ飛ばす。照合の列を足すときは `claim` を通すこと。
+
 投稿を一覧で返す新しい経路を足すときは `activeAuthorVisibility()`（`queries/postVisibility.ts`）を
 条件に入れること。スレッドの中は `hydratePostViews` が `unavailableReason: "account-inactive"` の印にする。
 会話の代表選出（`latestThreadActivity`）の兄弟にも同じ条件を入れてあり、外すと停止した人が最後に

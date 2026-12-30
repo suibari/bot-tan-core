@@ -29,6 +29,11 @@ import {
   isNormalizedBluemojiFormats,
   validateRecord,
 } from "./validateRecord.js";
+import {
+  isPermanentListFailure,
+  isRepoMissing,
+  XrpcError,
+} from "./xrpcError.js";
 
 type RepoRecord = {
   uri: string;
@@ -61,28 +66,6 @@ export type BluemojiAudit = {
 };
 
 class RecordNotFound extends Error {}
-
-/** PDS が返した XRPC エラー。状態コードで「待てば直るか」を見分けるために持つ。 */
-export class XrpcError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-  }
-}
-
-/**
- * 1コレクションの一覧取得が 400 で失敗したら、その DID の照合全体は止めずに
- * そのコレクションだけ飛ばす。
- *
- * Bridgy Fed の PDS は、規格外の site.standard.document（tags が128書記素超）を1件でも
- * 含むページを listRecords で返せず 400 InvalidRequest になる。何度やり直しても同じなので、
- * 全体を失敗にすると Nagi の投稿まで永久に照合されない（2026-10-01 は1日に1,759回失敗）。
- * 5xx・タイムアウトは一時的なので、これまでどおり失敗として再試行に回す。
- */
-export const isPermanentListFailure = (error: unknown): boolean =>
-  error instanceof XrpcError && error.status === 400;
 
 const USER_COLLECTIONS = [
   NAGI.profile,
@@ -135,22 +118,29 @@ async function xrpc<T>(
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as {
-      error?: string;
-      message?: string;
+    const body = ((await response.json().catch(() => null)) ?? {}) as {
+      error?: unknown;
+      message?: unknown;
     };
+    const name = typeof body.error === "string" ? body.error : undefined;
+    const detail = typeof body.message === "string" ? body.message : undefined;
+    const error = new XrpcError(
+      `${method} failed (${response.status}): ${[name, detail?.slice(0, 300)].filter(Boolean).join(": ") || "unknown error"}`,
+      response.status,
+      name,
+      detail,
+    );
+    // repo ごと無いのを「レコードが無い」と取り違えると、凍結された人の行を削除してしまう。
     if (
       method === "com.atproto.repo.getRecord" &&
+      !isRepoMissing(error) &&
       (response.status === 404 ||
-        body.error === "RecordNotFound" ||
-        /record not found/i.test(body.message ?? ""))
+        name === "RecordNotFound" ||
+        /record not found/i.test(detail ?? ""))
     ) {
       throw new RecordNotFound();
     }
-    throw new XrpcError(
-      `${method} failed (${response.status}): ${body.error ?? body.message ?? "unknown error"}`,
-      response.status,
-    );
+    throw error;
   }
   return response.json() as Promise<T>;
 }
@@ -523,13 +513,21 @@ async function removeUnregisteredRepo(
 /**
  * `signal` は停止時の中断用。レコード1件の反映（applyMutation）の切れ目でだけ確かめるので、
  * 中断しても行が半端に書かれることはない。残りは次の巡回が拾う。
+ *
+ * PDS に repo が無いときは、残りのコレクションを叩かず、行にも触らずに投げる（isRepoMissing）。
+ * `onRepoAvailable` は、repo があると分かった時点（最初のコレクションの応答）で1回呼ぶ。
  */
 export async function reconcileRepo(
   did: string,
   onlyCollection?: string,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; onRepoAvailable?: () => void } = {},
 ): Promise<ReconcileStats> {
   const { signal } = options;
+  let onRepoAvailable = options.onRepoAvailable;
+  const repoAvailable = () => {
+    onRepoAvailable?.();
+    onRepoAvailable = undefined;
+  };
   const startedAt = Date.now();
   if (did !== config.botDid && !(await isNagiRegistered(did)))
     return removeUnregisteredRepo(did, onlyCollection, startedAt, signal);
@@ -561,8 +559,10 @@ export async function reconcileRepo(
         listRecords(pds, did, collection),
         localRecords(did, collection),
       ]);
+      repoAvailable();
     } catch (error) {
       if (!isPermanentListFailure(error)) throw error;
+      repoAvailable();
       stats.skipped++;
       console.warn("[WARN][reconcile] Skipping collection the PDS cannot list", {
         did,

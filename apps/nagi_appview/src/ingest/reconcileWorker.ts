@@ -7,6 +7,7 @@ import {
   listIndexerRequests,
 } from "../indexerRequests.js";
 import { settleWithin } from "../util/settleWithin.js";
+import { MissingRepoWatch } from "./missingRepos.js";
 import { reconcileRepo } from "./reconcileRepo.js";
 
 const PRIORITY_THROTTLE_MS = 15 * 60_000;
@@ -18,6 +19,8 @@ const priority = new Set<string>();
 const lastSuccess = new Map<string, number>();
 const retries = new Map<string, { attempts: number; retryAt: number }>();
 const inFlight = new Map<string, Promise<void>>();
+/** PDS に repo が無く、巡回を止めている DID（#456）。 */
+const missingRepos = new MissingRepoWatch();
 let fullQueue: string[] = [];
 let nextSweepAt = Number.POSITIVE_INFINITY;
 let timer: NodeJS.Timeout | undefined;
@@ -160,7 +163,14 @@ async function runDid(did: string): Promise<void> {
   const signal = abort.signal;
   const startedAt = new Date();
   try {
-    await reconcileRepo(did, undefined, { signal });
+    const outcome = await missingRepos.run(did, (onRepoAvailable) =>
+      reconcileRepo(did, undefined, { signal, onRepoAvailable }),
+    );
+    if (outcome === "halted") {
+      // 失敗の再試行には回さない。積まれた依頼は残し、戻ったときの照合で消す。
+      retries.delete(did);
+      return;
+    }
     lastSuccess.set(did, Date.now());
     retries.delete(did);
     // 照合を始めた後に積まれた依頼は残す。その書き込みを今回の照合が見ていないかもしれない。
@@ -222,13 +232,17 @@ async function tick(): Promise<void> {
   const priorityReady = [...priority].filter(
     (did) => now - (lastSuccess.get(did) ?? 0) >= PRIORITY_THROTTLE_MS,
   );
-
+  const missingReady = missingRepos.due(now);
   while (inFlight.size < concurrency()) {
     const did =
-      retryReady.shift() ?? priorityReady.shift() ?? fullQueue.shift();
+      missingReady.shift() ??
+      retryReady.shift() ??
+      priorityReady.shift() ??
+      fullQueue.shift();
     if (!did) break;
     priority.delete(did);
     if (inFlight.has(did)) continue;
+    if (!missingRepos.claim(did, now)) continue;
     const job = runDid(did).finally(() => inFlight.delete(did));
     inFlight.set(did, job);
   }

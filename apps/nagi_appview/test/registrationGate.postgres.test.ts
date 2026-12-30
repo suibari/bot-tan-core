@@ -272,3 +272,123 @@ test("取り込み済みの絵文字は、活動が無くなっても更新に�
   await applyMutation({ ...update, commit: { ...update.commit, operation: "update" } });
   assert.equal(await emojiCid(emojiUri(author, "kept")), `bafyemojikept2${run}`);
 });
+
+// PDS に repo が無い DID（凍結など）の照合（#456）。PLC と PDS の応答だけを差し替え、
+// 実際の reconcileRepo と DB で、叩く回数と行が残ることを確かめる。
+type PdsReply = { status: number; body: unknown };
+const POST = "com.suibari.nagi.post";
+const repoMissing = (author: string): PdsReply => ({
+  status: 400,
+  body: { error: "InvalidRequest", message: `Could not find repo: ${author}` },
+});
+
+async function withPds<T>(
+  reply: (method: string, collection: string) => PdsReply,
+  action: (listed: string[]) => Promise<T>,
+): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  const listed: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const method = url.pathname.split("/xrpc/")[1];
+    if (!method) {
+      const id = decodeURIComponent(url.pathname.slice(1));
+      return Response.json({
+        id,
+        // IP で書くと名前解決をせずに済む。ここへの fetch も差し替わるので外へは出ない。
+        service: [{ id: "#atproto_pds", type: "AtprotoPersonalDataServer", serviceEndpoint: "https://8.8.8.8" }],
+      });
+    }
+    const collection = url.searchParams.get("collection") ?? "";
+    if (method === "com.atproto.repo.listRecords") listed.push(collection);
+    const { status, body } = reply(method, collection);
+    return Response.json(body, { status });
+  }) as typeof fetch;
+  try {
+    return await action(listed);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+/** did:plc に使える文字（a-z2-7）だけの DID。 */
+async function plcUserWithPost(name: string) {
+  const author = `did:plc:${name}${run.replace(/\d/g, (d) => "abcdefghij"[Number(d)])}`;
+  await registerViewer(author, noReconcile);
+  await applyMutation(postEvent(author, "kept"));
+  return author;
+}
+
+test("repo が無ければ listRecords 1回で打ち切り、行も登録も残し、戻れば最後まで照合する", { skip: !testUrl }, async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { MissingRepoWatch } = await import("../src/ingest/missingRepos.js");
+  const author = await plcUserWithPost("gone");
+  const uri = postUri(author, "kept");
+  const watch = new MissingRepoWatch();
+  const pass = () =>
+    watch.run(author, (onRepoAvailable) =>
+      reconcileRepo(author, undefined, { onRepoAvailable }),
+    );
+
+  await withPds(() => repoMissing(author), async (listed) => {
+    assert.equal(await pass(), "halted");
+    assert.equal(listed.length, 1);
+    // 停止中の確認も1コレクションだけ。
+    assert.equal(await pass(), "halted");
+    assert.equal(listed.length, 2);
+  });
+  assert.equal(await indexed(uri), true);
+  assert.equal(await isNagiRegistered(author), true);
+
+  const [{ cid }] = await client`select cid from nagi.posts where uri = ${uri}`;
+  await withPds(
+    (_method, collection) => ({
+      status: 200,
+      body: {
+        records:
+          collection === POST
+            ? [{ uri, cid, value: { $type: POST, text: "hello", createdAt: new Date().toISOString() } }]
+            : [],
+      },
+    }),
+    async (listed) => {
+      assert.equal(await pass(), "reconciled");
+      assert.equal(new Set(listed).size, 13);
+    },
+  );
+  assert.equal(watch.isHalted(author), false);
+  assert.equal(await indexed(uri), true);
+});
+
+test("1コレクションだけの 400 はそこだけ飛ばし、残りは照合する", { skip: !testUrl }, async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const author = await plcUserWithPost("bridgy");
+  await withPds(
+    (method, collection) =>
+      collection === "site.standard.document"
+        ? { status: 400, body: { error: "InvalidRequest", message: "tags must not be longer than 128 graphemes" } }
+        : method === "com.atproto.repo.getRecord"
+          ? { status: 400, body: { error: "RecordNotFound", message: "Could not locate record" } }
+          : { status: 200, body: { records: [] } },
+    async (listed) => {
+      const stats = await reconcileRepo(author);
+      assert.equal(listed.length, 13);
+      assert.equal(stats.skipped, 1);
+      assert.equal(stats.deleted, 1);
+    },
+  );
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(await indexed(postUri(author, "kept")), false);
+});
+
+test("照合の途中で repo が無くなっても、レコードの削除とは取り違えない", { skip: !testUrl }, async () => {
+  const author = await plcUserWithPost("midway");
+  await withPds(
+    (method) =>
+      method === "com.atproto.repo.getRecord"
+        ? { status: 404, body: { error: "RepoNotFound" } }
+        : { status: 200, body: { records: [] } },
+    () => assert.rejects(reconcileRepo(author), /RepoNotFound/),
+  );
+  assert.equal(await indexed(postUri(author, "kept")), true);
+});
