@@ -13,6 +13,8 @@ import {
 } from "@bsky-affirmative-bot/shared-configs";
 import { MemoryService, awardSuperPositiveLevel, loadPreferredName } from "@bsky-affirmative-bot/clients";
 import { postContinuous } from "../bsky/postContinuous.js";
+import type { post } from "../bsky/post.js";
+import { ReplyExpiredError } from "../bsky/replyRateLimiter.js";
 import { checkAndSendRoomInvitation } from "../bsky/roomInvitation.js";
 import { getConcatProfiles } from "../bsky/getConcatProfiles.js";
 import { parseEmbedPost } from "../bsky/parseEmbedPost.js";
@@ -29,7 +31,9 @@ import {
 export async function replyAI(
     follower: ProfileView,
     event: CommitCreateEvent<"app.bsky.feed.post">,
-    isSubscriber?: boolean,
+    isSubscriber: boolean | undefined,
+    /** 自動返信なら上限つき、呼びかけへの返信なら即時の投稿関数。 */
+    postImpl: typeof post,
 ) {
     const record = event.commit.record as Record;
     const uri = uniteDidNsidRkey(follower.did, event.commit.collection, event.commit.rkey);
@@ -178,7 +182,7 @@ export async function replyAI(
 
         // ポスト
         const text_bot = result?.comment || "";
-        await postContinuous(text_bot, { uri, cid, record }, undefined);
+        await postContinuous(text_bot, { uri, cid, record }, undefined, undefined, undefined, postImpl);
 
         // Lv. MAX 到達時の祝福リプライ
         if (isNewMaxPositivityLevel) {
@@ -186,7 +190,7 @@ export async function replyAI(
             const maxText = langStr === "日本語"
                 ? `${displayName}ちゃん、超ポジティブ Lv. MAXに到達したよ！🎉\n心からおめでとう！これからもよろしくね💖`
                 : `Dear ${displayName}, you've reached Super-Positive Lv. MAX! 🎉\nCongratulations from the bottom of my heart! Let's keep going together💖`;
-            await postContinuous(maxText, { uri, cid, record }, undefined);
+            await postContinuous(maxText, { uri, cid, record }, undefined, undefined, undefined, postImpl);
         }
 
         // AIリプライ送信完了後、お部屋お誘い条件の判定と処理を非同期（バックグラウンド）で実行
@@ -198,8 +202,10 @@ export async function replyAI(
     } catch (e: any) {
         if (e.message === "HighMatchNum") {
             console.log(`[INFO][${follower.did}] Switched to replyRandom due to HighMatchNum (>= 10)`);
-            await replyRandom(follower, event);
+            await replyRandom(follower, event, postImpl);
             return null;
+        } else if (e instanceof ReplyExpiredError) {
+            throw e;
         } else {
             console.warn(`[WARN][${follower.did}] replyAI failed, throwing to upper handler. Error:`, e.message);
             throw e;

@@ -6,6 +6,9 @@ import { isMention, mentionsDid, getLangStr, hasNGWord } from "../bsky/util.js";
 import { EXEC_PER_COUNTS } from "@bsky-affirmative-bot/shared-configs";
 import { replyAI } from "./replyai.js";
 import { replyRandom } from "./replyrandom.js";
+import { post } from "../bsky/post.js";
+import { createAutoReplyPost } from "../bsky/autoReply.js";
+import { ReplyExpiredError } from "../bsky/replyRateLimiter.js";
 import { MemoryService } from "@bsky-affirmative-bot/clients";
 import retry from 'async-retry';
 import { shouldRememberAffirmedPost, tryUpsertBotMemoryDocument } from "@bsky-affirmative-bot/database";
@@ -15,9 +18,38 @@ const MINUTES_THRD_RESPONSE = 10 * 60 * 1000;
 
 let globalNonSubPostCount = 0;
 
+/**
+ * 頼まれていない全肯定の返信か。1分あたりの上限（#454）がかかるのはこれだけ。
+ * botたん宛メンションを含むトップレベル投稿も NormalReply が受けるが、相手が待っているので対象外。
+ */
+export function isAutomaticAffirmation(record: Parameters<typeof mentionsDid>[0]): boolean {
+    return !(process.env.BSKY_DID && mentionsDid(record, process.env.BSKY_DID));
+}
+
+/** テストで生成・投稿・記憶への保存を差し替えるための口。 */
+export interface NormalReplyDeps {
+    replyAI: typeof replyAI;
+    replyRandom: typeof replyRandom;
+    post: typeof post;
+    createAutoReplyPost: (event: object) => typeof post;
+    remember: typeof tryUpsertBotMemoryDocument;
+}
+
+const defaultDeps: NormalReplyDeps = {
+    replyAI,
+    replyRandom,
+    post,
+    createAutoReplyPost,
+    remember: tryUpsertBotMemoryDocument,
+};
+
 export class NormalReplyFeature implements BotFeature {
     name = "NormalReply";
     handlesOwnLogging = true;
+    /** 自動返信を生成中・順番待ちの、サブスクでない人。 */
+    private readonly pendingAutoReplies = new Set<string>();
+
+    constructor(private readonly deps: NormalReplyDeps = defaultDeps) {}
 
     async shouldHandle(event: CommitCreateEvent<"app.bsky.feed.post">, follower: ProfileView, context: FeatureContext): Promise<boolean> {
         const record = event.commit.record as any;
@@ -33,6 +65,9 @@ export class NormalReplyFeature implements BotFeature {
         const record = event.commit.record as any;
         const did = follower.did;
         const isSubscriber = context.isSubscriber;
+        const isAutomatic = isAutomaticAffirmation(record);
+        // 試行ごとに作る（createAutoReplyPost の説明を参照）。
+        const postImpl = () => isAutomatic ? this.deps.createAutoReplyPost(event) : this.deps.post;
         const row = await MemoryService.getFollower(did);
 
         let replyType: "ai" | "random" | null = null;
@@ -72,6 +107,12 @@ export class NormalReplyFeature implements BotFeature {
                 console.log(`[INFO][${did}] Ignored post, REASON: past 10min`);
                 return;
             }
+            // 上の判定は投稿し終えた時刻を見るので、順番待ちのあいだは効かない。
+            // 待っている返信がある人の次の投稿は、返信済みと同じに扱う。
+            if (isAutomatic && this.pendingAutoReplies.has(did)) {
+                console.log(`[INFO][${did}] Ignored post, REASON: auto reply pending`);
+                return;
+            }
 
             if (isBlacklisted) {
                 // ブラックリスト入り: 強制的に定型文（ランダム）
@@ -107,12 +148,30 @@ export class NormalReplyFeature implements BotFeature {
         let score: number | undefined;
         let aiReplyPosted = false;
 
-        if (replyType === "ai") {
-            if (await MemoryService.checkRPD()) {
+        if (replyType === null) {
+            console.log(`[INFO][${did}] Ignored post, REASON: AI-Only-mode`);
+            return;
+        }
+
+        const holdsPending = isAutomatic && !isSubscriber;
+        if (holdsPending) this.pendingAutoReplies.add(did);
+        try {
+            if (replyType === "ai") {
+                if (!(await MemoryService.checkRPD())) {
+                    console.log(`[INFO][${did}] Ignored post, REASON: rpd over`);
+                    return;
+                }
                 try {
                     const result = await retry(
-                        async () => {
-                            return await replyAI(follower, event, isSubscriber);
+                        async (bail) => {
+                            try {
+                                return await this.deps.replyAI(follower, event, isSubscriber, postImpl());
+                            } catch (err: any) {
+                                // 待ちすぎて捨てた返信は、作り直しても古いまま。
+                                if (!(err instanceof ReplyExpiredError)) throw err;
+                                bail(err);
+                                return null;
+                            }
                         },
                         {
                             retries: 2, // 計3回 (初回 + 2回リトライ)
@@ -126,18 +185,20 @@ export class NormalReplyFeature implements BotFeature {
                     score = result?.score ?? undefined;
                     aiReplyPosted = true;
                 } catch (err: any) {
+                    if (err instanceof ReplyExpiredError) throw err;
                     console.error(`[ERROR][${did}] Gemini reply failed after all retries. Falling back to replyRandom. Error:`, err.message);
-                    await replyRandom(follower, event);
+                    await this.deps.replyRandom(follower, event, postImpl());
                 }
             } else {
-                console.log(`[INFO][${did}] Ignored post, REASON: rpd over`);
-                return;
+                await this.deps.replyRandom(follower, event, postImpl());
             }
-        } else if (replyType === "random") {
-            await replyRandom(follower, event);
-        } else {
-            console.log(`[INFO][${did}] Ignored post, REASON: AI-Only-mode`);
+        } catch (err) {
+            if (!(err instanceof ReplyExpiredError)) throw err;
+            // 返信していないので、全肯定の回数・返信間隔・記憶には残さない。
+            console.log(`[INFO][${did}] Dropped auto reply, REASON: waited too long`);
             return;
+        } finally {
+            if (holdsPending) this.pendingAutoReplies.delete(did);
         }
 
         await MemoryService.addAffirmation({ did });
@@ -156,7 +217,7 @@ export class NormalReplyFeature implements BotFeature {
             isSubscriber,
         })) {
             const uri = uniteDidNsidRkey(did, event.commit.collection, event.commit.rkey);
-            await tryUpsertBotMemoryDocument({
+            await this.deps.remember({
                 sourceType: "bsky_affirmed_post",
                 sourceId: uri,
                 sourceUri: uri,

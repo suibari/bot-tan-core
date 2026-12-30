@@ -78,6 +78,9 @@ The reply frequency applies to **both** the Bluesky bot and the Nagi bot.
 
 On Nagi, the decision is derived from each post, so the same post always gets the same result however many times it is evaluated (`decideNagiReplyJob`, #284).
 
+### When Replies Are Late or Missing
+Affirmative replies to your normal posts are limited to a certain number per minute so they do not go out in bursts. When it is busy they arrive late, and replies that would wait more than 10 minutes are not sent. Mentions of or replies to Bot-tan, and feature replies such as fortune and conversation, are not limited.
+
 ### Conversation Mode
 *(※Subscriber Member Only)*
 1. Make sure you are followed back by the bot.
