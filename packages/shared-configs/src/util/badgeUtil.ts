@@ -3,8 +3,15 @@
 // Bluesky側のラベルは MAX_LEVEL にクリップして登録する（Nagiは実値を表示する）。
 export const MAX_LEVEL = 100;
 
-/** 超ポジティブLvが加算されるスコアの閾値。 */
-export const SUPER_POSITIVE_SCORE_THRESHOLD = 95;
+/**
+ * 超ポジティブLvが加算されるスコアの閾値。Bluesky / Nagi 共通。
+ *
+ * Gemma の採点は 88・82・78 など決まった値に寄り、Gemini 時代の 95 にはほぼ届かない。
+ * Nagi の post_scores では、2026年12月は88点が326件、92点が6件、100点が6件だった。
+ * 88 まで下げると月300件以上 Lv が上がるので、88 の山を含めない 90 にした
+ * （2026-12-31 オーナー決定、#458）。モデルを替えたら分布を測り直すこと。
+ */
+export const SUPER_POSITIVE_SCORE_THRESHOLD = 90;
 
 /**
  * 全肯定返信の採点結果を1行で残すログ。閾値を決め直すときの分布の材料にする（#458）。
