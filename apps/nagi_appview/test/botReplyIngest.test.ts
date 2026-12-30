@@ -7,7 +7,7 @@ const { selectUnindexedBotReplies } = await import(
   "../src/ingest/botReplyIndexWorker.js"
 );
 const { isPermanentListFailure, XrpcError } = await import(
-  "../src/ingest/reconcileRepo.js"
+  "../src/ingest/xrpcError.js"
 );
 
 const base = {
