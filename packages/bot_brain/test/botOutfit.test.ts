@@ -56,6 +56,17 @@ test("おでかけは平日なら制服のまま、休日は私服", () => {
   assert.equal(chooseBotOutfit({ cues: cues({ place: "outing" }), now: sunday("13:30") }), "casual");
 });
 
+test("長期休暇の平日のおでかけは私服。朝4時までは前の日の扱い", () => {
+  const outing = (at: string) => chooseBotOutfit({ cues: cues({ place: "outing" }), now: new Date(`${at}:00+09:00`) });
+  assert.equal(outing("2026-12-24T17:20"), "uniform");
+  assert.equal(outing("2026-12-25T03:59"), "uniform");
+  assert.equal(outing("2026-12-25T04:00"), "casual");
+  assert.equal(outing("2027-01-07T17:20"), "casual");
+  assert.equal(outing("2027-01-08T17:20"), "uniform");
+  assert.equal(outing("2026-04-06T17:20"), "casual");
+  assert.equal(outing("2026-08-31T17:20"), "casual");
+});
+
 test("本文が明記した服と、泳いでいる場面が優先される", () => {
   // 「飛び起きて制服に着替えている」の WakeUp。
   assert.equal(chooseBotOutfit({ cues: cues({ stated: "uniform" }), status: "WakeUp", now: weekday("08:05") }), "uniform");

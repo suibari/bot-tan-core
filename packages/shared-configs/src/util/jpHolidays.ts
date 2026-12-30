@@ -89,8 +89,34 @@ export function getJapaneseHolidayName(
   return undefined;
 }
 
-/** 土日または祝日。 */
+/** 土日または祝日。学校の長期休暇は含まない（登校日かどうかは isSchoolDayOff）。 */
 export function isJapaneseDayOff(year: number, month: number, date: number): boolean {
   const weekday = new Date(Date.UTC(year, month - 1, date)).getUTCDay();
   return weekday === 0 || weekday === 6 || getJapaneseHolidayName(year, month, date) !== undefined;
+}
+
+export type SchoolBreakName = "冬休み" | "春休み" | "夏休み";
+
+/** 学校の長期休暇。[名前, 開始, 終了]（両端を含む、月*100+日）。学校でばらつくので標準的な目安（#459）。 */
+const SCHOOL_BREAKS: [SchoolBreakName, number, number][] = [
+  ["冬休み", 1225, 107],
+  ["春休み", 326, 406],
+  ["夏休み", 721, 831],
+];
+
+/** その日を含む長期休暇の名前。期間内なら土日・祝日でも返す。期間外は undefined。 */
+export function getSchoolBreakName(month: number, date: number): SchoolBreakName | undefined {
+  const day = month * 100 + date;
+  return SCHOOL_BREAKS.find(([, start, end]) =>
+    // 冬休みは年をまたぐので、開始が終了より後ろになる。
+    start <= end ? day >= start && day <= end : day >= start || day <= end,
+  )?.[0];
+}
+
+/**
+ * 学校が休みの日（土日・祝日・長期休暇）。
+ * botたんが登校するかどうかは、isJapaneseDayOff ではなくこちらで判定する。
+ */
+export function isSchoolDayOff(year: number, month: number, date: number): boolean {
+  return isJapaneseDayOff(year, month, date) || getSchoolBreakName(month, date) !== undefined;
 }

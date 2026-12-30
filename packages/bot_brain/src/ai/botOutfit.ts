@@ -1,4 +1,4 @@
-import { isJapaneseDayOff } from "@bsky-affirmative-bot/shared-configs";
+import { isSchoolDayOff } from "@bsky-affirmative-bot/shared-configs";
 import { ollamaChat } from "../ollamaChat.js";
 
 /**
@@ -81,9 +81,10 @@ export function isPajamaHour(now: Date): boolean {
   return hour >= PAJAMA_START_HOUR || hour < PAJAMA_END_HOUR;
 }
 
+/** 学校が休みの日か（土日・祝日・長期休暇）。 */
 export function isBotDayOff(now: Date): boolean {
   const day = new Date(now.getTime() + JST_OFFSET_MS - BOT_DAY_START_HOUR * 60 * 60 * 1000);
-  return isJapaneseDayOff(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate());
+  return isSchoolDayOff(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate());
 }
 
 /**
