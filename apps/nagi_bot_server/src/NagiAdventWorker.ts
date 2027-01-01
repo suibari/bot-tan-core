@@ -26,6 +26,14 @@ const MAX_BACKOFF_MS = 30 * 60_000;
 /** 12/25 の公開からこれだけ過ぎたら、その年はもう何もしない。 */
 const SEASON_TAIL_MS = 7 * 24 * 60 * 60_000;
 
+/**
+ * ワーカーが動く時期か。adventYear は1月も前年を返すので、年明けはここで止める
+ * （止めないと、前年の選出・飾り・プレゼントの文面が1月も走り続ける）。
+ */
+export function isAdventWorkerSeason(year: number, now: Date): boolean {
+  return now.getTime() < adventPublishAt(year, ADVENT_DAYS).getTime() + SEASON_TAIL_MS;
+}
+
 let running = false;
 let lastOrnamentsSync = 0;
 
@@ -43,7 +51,7 @@ export function startNagiAdventWorker() {
   const run = async () => {
     const now = new Date();
     const year = adventYear(now);
-    if (now.getTime() > adventPublishAt(year, ADVENT_DAYS).getTime() + SEASON_TAIL_MS) return;
+    if (!isAdventWorkerSeason(year, now)) return;
     await syncOrnaments(year, now);
     await writePresents(year, now);
     const due = adventDueDays(year, now);

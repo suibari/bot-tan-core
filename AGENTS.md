@@ -314,6 +314,19 @@ Nagi の `detectNagiFacets` の両方がこれを通る。
 - 公開後・運営者以外・ゲストは `preview` を無視し、通常の経路と同じ応答にする。
 - プレビューのデータは本番の読み取り・集計の関数を共有して作る（ふりかえりは `packages/database/src/wrappedMaterial.ts`）。
 
+## 季節イベントの参照年（#462）
+
+**「いまどの年の回か」を `getUTCFullYear()` などの暦年で直に求めない。** 12月に開いて年明けまで見せるイベント
+（アドカレ・ふりかえり）は、1月のうち前年を指す。`packages/shared-configs/src/seasonalEvents.ts` の
+`decemberEventYear` を使う。ずれると、年が明けた瞬間に既読が空に見え、演出が再発し、保存も拒否される。
+
+- 定義はクライアント（nagi_client の `src/lib/advent/advent.ts`・`src/lib/seasonal/calendar.ts`）と同じにする。仕様は SEASON 系。
+- イベントを足す・期間を変えるときは、次の2つの境界表に行か列を足す。12/31・1/1・表示の最終日と翌日・1/31・2/1 を並べ、
+  期待値は仕様から書き写す（サーバーの関数で作ると、ずれても気づけない）。
+  - 参照年：`packages/shared-configs/test/seasonalEvents.test.ts`
+  - API がクライアントの送る年を受けるか：`apps/nagi_appview/test/seasonalYearBoundary.test.ts`
+- 参照年で動くワーカーは、終わりの時刻を別に持つ（1月も前年を指すので、止めないと前年の処理が走り続ける）。
+
 ## 初凪のおみくじの紙（#439）
 
 **本人の repo の `com.suibari.nagi.omikuji` に載る紙の写し（title / items / comment*）を、表示にも照合にも使わない。**
