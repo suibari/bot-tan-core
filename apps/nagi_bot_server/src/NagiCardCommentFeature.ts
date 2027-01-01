@@ -11,6 +11,7 @@ import {
 import {
   aiModel,
   anniversaryNames,
+  cardDrawDate,
   isAnniversaryCard,
   parseAnniversaryCardNumber,
   resolveCardDef,
@@ -31,7 +32,7 @@ import { eq } from "drizzle-orm";
  * 記念日カードのプロンプト材料。カード名は「ハロウィン2026」だが、話題にさせたいのは
  * 年を含まない記念日そのものなので、slot から名前を引き直して渡す。
  */
-function buildAnniversaryInput(
+export function buildAnniversaryInput(
   cardNumber: number,
   label: string | null,
   joinedAt?: Date,
@@ -45,7 +46,9 @@ function buildAnniversaryInput(
     year,
     isUserAnniversary: slot === SLOT_USER_ANNIVERSARY,
     ...(slot === SLOT_NAGI_REGISTERED_DAY && joinedAt
-      ? { yearsSinceJoined: year - joinedAt.getUTCFullYear() }
+      ? // 記念日の判定（resolveTodayAnniversaries）と同じ 4:00 始まりの日付で数える。
+        // UTC の年だと、元日の朝に登録した人だけ1年多くなる。
+        { yearsSinceJoined: year - Number(cardDrawDate(joinedAt).slice(0, 4)) }
       : {}),
   };
 }

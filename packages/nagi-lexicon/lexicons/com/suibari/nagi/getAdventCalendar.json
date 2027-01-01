@@ -10,7 +10,7 @@
         "properties": {
           "year": {
             "type": "integer",
-            "description": "省略すると今年（JST）。"
+            "description": "省略すると直近の回（JST。1月のうちは前年）。"
           }
         }
       },

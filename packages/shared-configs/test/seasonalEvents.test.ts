@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { adventYear } from "../src/adventCalendar.js";
 import {
   isHatsunagiMenuSeason,
   isOmikujiDrawSeason,
   isWrappedTabSeason,
   omikujiRowCount,
+  omikujiYear,
   wrappedSnapshotAt,
   wrappedYear,
 } from "../src/seasonalEvents.js";
@@ -33,6 +35,25 @@ test("初凪は 1/1〜1/7 に引けて、メニューは 1/15 まで", () => {
   assert.equal(isOmikujiDrawSeason(jst("2027-01-08T00:00:00")), false);
   assert.equal(isHatsunagiMenuSeason(jst("2027-01-15T23:59:59")), true);
   assert.equal(isHatsunagiMenuSeason(jst("2027-01-16T00:00:00")), false);
+});
+
+// 季節イベントを足したら列を足す（AGENTS.md「季節イベントの参照年」）。境界の直前と直後を必ず並べる。
+test("参照年の境界：12月のイベントは1月のうち前年、初凪は暦年（SEASON-01・06・08、#462）", () => {
+  const table: Array<[at: string, advent: number, wrapped: number, hatsunagi: number]> = [
+    ["2026-11-30T23:59:59", 2026, 2026, 2026],
+    ["2026-12-01T00:00:00", 2026, 2026, 2026],
+    ["2026-12-31T23:59:59", 2026, 2026, 2026],
+    ["2027-01-01T00:00:00", 2026, 2026, 2027],
+    // UTC でも年が明ける時刻。
+    ["2027-01-01T09:00:00", 2026, 2026, 2027],
+    ["2027-01-07T23:59:59", 2026, 2026, 2027],
+    ["2027-01-08T00:00:00", 2026, 2026, 2027],
+    ["2027-01-31T23:59:59", 2026, 2026, 2027],
+    ["2027-02-01T00:00:00", 2027, 2027, 2027],
+    ["2027-12-01T00:00:00", 2027, 2027, 2027],
+  ];
+  for (const [at, ...years] of table)
+    assert.deepEqual([adventYear(jst(at)), wrappedYear(jst(at)), omikujiYear(jst(at))], years, at);
 });
 
 test("紐は3段から始まり、すべて埋まると1段足す", () => {

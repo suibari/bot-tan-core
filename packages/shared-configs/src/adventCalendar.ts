@@ -9,6 +9,8 @@
  * 暦どおりに開くもので、公開の少し前にサーバが選んでおき、0:00 にだけ見せる。
  */
 
+import { decemberEventYear } from "./seasonalEvents.js";
+
 export const ADVENT_DAYS = 25;
 /** カードを選ぶ最後の日。25日は選ばない。 */
 export const ADVENT_CARD_DAYS = 24;
@@ -28,9 +30,9 @@ export function adventSelectAt(year: number, day: number): Date {
   return new Date(adventPublishAt(year, day).getTime() - ADVENT_SELECT_LEAD_MS);
 }
 
-/** いまの JST の年。 */
+/** いま見るべきアドカレの年。1月のうちは前年（nagi_client SEASON-01。メニューは 1/7 まで出る）。 */
 export function adventYear(now: Date = new Date()): number {
-  return new Date(now.getTime() + JST_OFFSET_MS).getUTCFullYear();
+  return decemberEventYear(now);
 }
 
 /** 公開済みの最新の日（0 = まだ1日も開いていない）。12/26 以降は 25 のまま。 */

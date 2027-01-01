@@ -38,10 +38,18 @@ export function wrappedTabEndsAt(year: number): Date {
   return jstMidnight(year + 1, 2, 1);
 }
 
-/** いま見るべきふりかえりの年。1月のうちは前年。 */
-export function wrappedYear(now: Date = new Date()): number {
+/**
+ * 12月に開いて年明けまで見せるイベントの参照年（JST）。1月のうちは前年、2月からはその年。
+ * 暦年をそのまま使うと、年が明けた瞬間に既読や結果が空になる（#462）。
+ */
+export function decemberEventYear(now: Date = new Date()): number {
   const { year, month } = jst(now);
   return month === 1 ? year - 1 : year;
+}
+
+/** いま見るべきふりかえりの年。1月のうちは前年。 */
+export function wrappedYear(now: Date = new Date()): number {
+  return decemberEventYear(now);
 }
 
 /** アクティビティにふりかえりのタブを出す期間か（12/26〜1/31 JST）。 */

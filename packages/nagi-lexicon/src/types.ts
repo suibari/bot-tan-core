@@ -1161,7 +1161,7 @@ export type BusinessCardCandidateView = {
 export type PreferencesView = {
   /** 年ごとに最後に読んだ内容ハッシュ。1アカウント・1年につき1件。 */
   chronicleReadYears?: ChronicleReadYear[];
-  /** 今年のアドカレの既読。まだ一度も見ていなければ付かない。旧 AppView も返さない。 */
+  /** 直近の回（1月のうちは前年）のアドカレの既読。まだ一度も見ていなければ付かない。旧 AppView も返さない。 */
   adventRead?: AdventReadState;
   /** ふりかえり・初凪の既読（見た年）。旧 AppView は返さない。 */
   seasonalSeen?: SeasonalSeen[];

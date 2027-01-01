@@ -186,6 +186,24 @@ test("既読は前にしか進まず、開封済みの日は足すだけ", { ski
   assert.throws(() => parseAdventReadInput({ year: 2025, lastSeenDay: 1 }, now));
 });
 
+test("年が明けても1月のうちは、前年の既読・開封済みを返して保存もできる（SEASON-01、#462）", { skip }, async () => {
+  const did = "did:plc:a";
+  const put = (input: unknown, now: Date) => putAdventReadState(did, parseAdventReadInput(input, now)!);
+  await put({ year: 2026, lastSeenDay: 24, openedDay: 3 }, new Date("2026-12-31T23:59:59+09:00"));
+
+  const newYear = new Date("2027-01-01T00:00:00+09:00");
+  assert.deepEqual(await getAdventReadState(did, newYear), { year: 2026, lastSeenDay: 24, openedDays: [3] });
+
+  const lastMenuDay = new Date("2027-01-07T23:59:59+09:00");
+  await put({ year: 2026, lastSeenDay: 25, openedDay: 25 }, lastMenuDay);
+  const saved = { year: 2026, lastSeenDay: 25, openedDays: [3, 25] };
+  assert.deepEqual(await getAdventReadState(did, lastMenuDay), saved);
+  assert.deepEqual(await getAdventReadState(did, new Date("2027-01-31T23:59:59+09:00")), saved);
+  assert.equal(await getAdventReadState(did, new Date("2027-02-01T00:00:00+09:00")), undefined);
+  // 年の違う行は増えない。
+  assert.equal((await client`select 1 from nagi.advent_read_states`).length, 1);
+});
+
 test("閲覧者がミュートした相手のカードは中身を返さず伏せた日にする（SEASON-03）", { skip }, async () => {
   await actor("did:plc:a");
   await actor("did:plc:muted");
