@@ -226,7 +226,7 @@ const notableMemoryLine = (userinfo: UserInfoGemini, ja: boolean, now = new Date
     : `\nSomething you remember: ${memoryAgeLabel(memory.occurredAt, now, false)}, they said "${memory.content}". You may refer to it briefly, but only if it connects naturally to what they are saying now.`;
 };
 
-/** 指示（材料を含む）と、今回のメッセージ。メッセージは必ずプロンプトのいちばん後ろに置く。 */
+/** 指示（材料を含む）と、今回のメッセージ。メッセージはプロンプトのいちばん後ろに置く。 */
 export const buildConversationPromptParts = (
   userinfo: UserInfoGemini,
   careCorrection?: string,
@@ -326,26 +326,29 @@ ${correction}`;
     ? `\n\n${noPraiseReminder(ja)}`
     : '';
   const repliedTo = repliedBotText(userinfo.threadHistory);
-  const memories = `${notableMemoryLine(userinfo, ja)}${followUpLine(userinfo, ja)}`.trim();
+  const memory = notableMemoryLine(userinfo, ja);
+  const beforeMessage = `${memory && `\n${memory}`}${reminder}`;
+  // 予定の結果を聞く1行だけは、メッセージの後ろに置く（並び順の唯一の例外）。「最後に聞く」指示なので、
+  // 前に置くと、直前でも聞かなくなる（評価で 10件中10件 → 1件）。followUp は一度しか取り出せない。
+  const followUp = followUpLine(userinfo, ja);
   return {
     instructions:
       base +
-      (memories ? `\n${memories}\n` : '') +
       formatBotContext(userinfo.botContext, userinfo.langStr, {
         conversationHistoryAware: true,
       }),
     message: ja
-      ? `${reminder}\n\n-----ここからユーザの最新のメッセージ-----
+      ? `${beforeMessage}\n\n-----ここからユーザの最新のメッセージ-----
 ユーザが引用したポスト: ${quoted ?? 'なし'}
 ユーザが共有したリンク: ${link ?? 'なし'}${repliedTo ? `\nこのメッセージの返信先（あなたの発言）: ${repliedTo}` : ''}
 ユーザ名: ${addressName(userinfo)}
-メッセージ: ${userinfo.posts?.[0] || ''}
+メッセージ: ${userinfo.posts?.[0] || ''}${followUp}
 `
-      : `${reminder}\n\n-----Below is the user's latest message-----
+      : `${beforeMessage}\n\n-----Below is the user's latest message-----
 Posts quoted by this user: ${quoted ?? 'None'}
 Links shared by this user: ${link ?? 'None'}${repliedTo ? `\nYour message they are replying to: ${repliedTo}` : ''}
 Username: ${addressName(userinfo)}
-Message: ${userinfo.posts?.[0] || ''}
+Message: ${userinfo.posts?.[0] || ''}${followUp}
 `,
   };
 };

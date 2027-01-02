@@ -84,6 +84,18 @@ test("事実の質問の決まりとスレッドの優先は日英の両方に�
   assert.match(en.message, /replying to: 返信先の発言\nUsername: テスト\nMessage: average\?\n$/);
 });
 
+test("メッセージの後ろに置くのは、予定の結果を聞く1行だけ", () => {
+  const occurredAt = new Date(Date.now() - 3 * 86_400_000);
+  for (const langStr of ["日本語", "English"] as const) {
+    const { message } = buildConversationPromptParts({
+      follower, posts: ["POST"], langStr,
+      notableMemory: { content: "MEMORY", occurredAt }, followUp: { text: "PLAN", occurredAt },
+    } as any);
+    assert.ok(message.indexOf("MEMORY") < message.indexOf("POST"));
+    assert.ok(message.indexOf("POST") < message.indexOf("PLAN"));
+  }
+});
+
 test("褒め言葉なしの指定を見分ける", () => {
   for (const text of ["全肯定目線抜きで、どうなのかな", "全肯定目線は抜きで教えて", "お世辞なしで言うと？", "褒めないで評価して", "厳しめに見てほしい",
     "No cheerleading please", "without the flattery, how is it?", "Don't sugarcoat it", "skip the praise"])
