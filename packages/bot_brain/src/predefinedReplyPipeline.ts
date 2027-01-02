@@ -51,15 +51,14 @@ type SpecialRule = {
  * THREE_WAY_PROMPT の版。教師データ（polarity_samples）のラベルの出どころを区別するので、
  * プロンプトの文言を変えたら上げること。
  */
-export const THREE_WAY_LABEL_VERSION = "three-way-v2";
+export const THREE_WAY_LABEL_VERSION = "three-way-v1";
 
 const THREE_WAY_PROMPT = `Classify the emotional sentiment of the user's text into exactly one category.
 Reply with only one word: negative, neutral, or positive.
 - negative: distress, disappointment, anger, complaints, or an overall negative experience
 - positive: joy, gratitude, satisfaction, hope, or an overall positive experience
 - neutral: factual statements, unclear/mixed sentiment, or content whose sentiment belongs to someone else
-Understand negation, double negation, quotation, and sarcasm from the whole sentence.
-The text may be in any language. The death of a person or pet, a loss, or swearing out of anger or grief is negative even when the words say "happy" or "great". 💀 or swearing in a post that is clearly laughing or celebrating is not negative by itself.`;
+Understand negation, double negation, quotation, and sarcasm from the whole sentence.`;
 
 const parsePolarity = (raw: string): PolarityLabel => {
   const normalized = raw.trim().toLowerCase();
