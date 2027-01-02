@@ -1,4 +1,5 @@
 import { db, nagiPosts, MemoryService } from "@bsky-affirmative-bot/database";
+import { buildThreadHistory } from "@bsky-affirmative-bot/bot-brain";
 import { and, eq, isNull } from "drizzle-orm";
 
 // @google/genai の Content 互換の最小型。この app に SDK を直接依存させないための定義。
@@ -45,26 +46,14 @@ async function fetchAncestorChain(parentUri: string): Promise<Ancestor[]> {
   return chain.reverse();
 }
 
-const turnText = (turn: ConversationTurn) =>
-  turn.parts?.map((part: any) => part.text ?? "").join("") ?? "";
-
 /**
- * 履歴のどこかに同一本文の model ターンがあるか。
- * 末尾だけを見ないのは、Bluesky やお部屋の会話が間に挟まると
- * 末尾が別サーフェスの発話になり、同じスレッドを二重に継ぎ足してしまうため。
+ * 会話モードへ渡す記憶（conv_history。Bluesky・Nagi・お部屋をまたぐ）と、いまのスレッドの流れ。
+ * 両方に同じ発言があってもここでは気にしない。重複を除き、スレッドを優先して並べるのは
+ * bot_brain の conversationThread.ts（Bluesky と共通）。
  */
-function hasModelTurn(history: ConversationTurn[], text: string) {
-  return history.some((turn) => turn.role === "model" && turnText(turn) === text);
-}
-
-/**
- * conv_history（Bluesky・Nagi・お部屋をまたぐ共有記憶）に、
- * 必要なら今回のスレッドの流れを継ぎ足した会話履歴を組み立てる。
- */
-export async function buildNagiConversationHistory(job: any): Promise<ConversationTurn[]> {
-  const record: any = job.recordJson;
-  const botDid = process.env.NAGI_BOT_DID!;
-
+export async function buildNagiConversationHistory(
+  job: any,
+): Promise<{ history: ConversationTurn[]; threadHistory: ConversationTurn[] }> {
   const follower = await MemoryService.getFollower(job.authorDid);
   let history: ConversationTurn[] = [];
   if (follower?.conv_history) {
@@ -74,27 +63,14 @@ export async function buildNagiConversationHistory(job: any): Promise<Conversati
         : follower.conv_history;
   }
 
-  const parentUri = record.reply?.parent?.uri;
-  if (typeof parentUri !== "string") return history;
+  const parentUri = job.recordJson.reply?.parent?.uri;
+  if (typeof parentUri !== "string") return { history, threadHistory: [] };
 
-  const chain = await fetchAncestorChain(parentUri);
-  if (!chain.length) return history;
-
-  // 直前の bot ポスト本文が既に履歴にあれば、このスレッドは記録済みなので継ぎ足さない。
-  // Bluesky 側の conv_root_cid（継ぎ足し済みフラグ）に相当する判定を、
-  // nagi.posts からスレッドを復元できる利点を使ってカラム無しで行う。
-  const parentText = chain[chain.length - 1]?.text ?? "";
-  if (parentText && hasModelTurn(history, parentText)) {
-    return history;
-  }
-
-  for (const post of chain) {
-    if (!post.text) continue;
-    history.push({
-      role: post.did === botDid ? "model" : "user",
-      parts: [{ text: post.text }],
-    });
-  }
-
-  return history;
+  return {
+    history,
+    threadHistory: buildThreadHistory(await fetchAncestorChain(parentUri), {
+      authorDid: job.authorDid,
+      botDid: process.env.NAGI_BOT_DID!,
+    }),
+  };
 }

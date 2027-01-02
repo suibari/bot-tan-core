@@ -1,6 +1,7 @@
 export { gemini } from './googleClient.js';
 
 export * from './conversation.js';
+export { buildThreadHistory } from './conversationThread.js';
 export * from './generateAffirmativeWord.js';
 export * from './generateAnalyzeResult.js';
 export * from './generateNagiAnalysis.js';

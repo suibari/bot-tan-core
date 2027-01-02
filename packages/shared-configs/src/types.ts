@@ -215,7 +215,13 @@ export type UserInfoGemini = {
     /** 前回の返信までにもらった最後のリアクションと同じ絵文字。毎回触れると定型になる。 */
     repeated?: boolean;
   };
+  /** 共有の会話履歴（conv_history）。Bluesky・Nagi・お部屋をまたぐ、別の話も混ざった記憶。 */
   history?: Content[];
+  /**
+   * いま返信しているスレッドの、今回の投稿より前のやりとり（古い順）。会話モード専用。
+   * history と重なっていてよい（conversationThread.ts が重複を除き、こちらを優先する）。
+   */
+  threadHistory?: Content[];
   image?: ImageRef[];
   anniversary?: Holiday[];
   followersFriend?: {

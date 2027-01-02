@@ -143,6 +143,13 @@ function appendNote(params: any, note: string, anchor: GroundingAnchor = "last")
 const DEFERRED_RESEARCH_NOTE = `No outside facts are available for this reply. Do not invent facts, titles, numbers, or dates. If the user mentions something you cannot describe accurately, do not explain it or add facts about it — respond to what the user actually wrote and how they feel. Do not say that you do not know it, and do not say you will look it up.
 投稿に出てくる語について確かなことが分からなくても、知ったかぶりで説明したり事実を足したりしないこと。「知らない」「調べておく」とも言わず、投稿に書かれていることと相手の気持ちに寄り添って返すこと。`;
 
+/**
+ * 会話モード用。会話では「平均はいくつ？」のように事実を直に聞かれるので、「知らない」と言うことを
+ * 禁じると、それらしい数字を作るか、質問をかわすかしかなくなる（#466）。計算で出せるものは答えさせる。
+ */
+const CONVERSATION_RESEARCH_NOTE = `No outside facts are available for this reply. Do not invent facts, titles, numbers, or dates. If the user asks a factual question, answer with what you can calculate or know for certain, and plainly say you don't know the rest. If they only mention something you cannot describe accurately, do not explain it or point out that you don't know it — respond to what they actually wrote and how they feel. Never say you will look it up.
+質問されたことは、計算で出せるものと確かに知っていることだけで答え、残りは「分からない」と正直に言うこと。質問ではなく話に出てきただけの語は、知ったかぶりで説明せず、知らないともわざわざ言わないこと。「調べておく」とは言わないこと。`;
+
 export function groundingPolicyForFeature(feature?: AiFeatureKey): GroundingPolicy {
   if (!feature) return "off";
   if (REQUIRED_FEATURES.has(feature)) return "required";
@@ -1080,7 +1087,11 @@ export async function prepareOllamaGrounding(
     // 何も根拠が無ければ「知らないことは知らないと言う」だけを渡す。
     return blocks.length
       ? appendResearch(stripped, blocks.join("\n\n"), "reply", anchor)
-      : appendNote(stripped, DEFERRED_RESEARCH_NOTE, anchor);
+      : appendNote(
+          stripped,
+          feature === "BSKY_CONVERSATION" ? CONVERSATION_RESEARCH_NOTE : DEFERRED_RESEARCH_NOTE,
+          anchor,
+        );
   }
 
   // AI_GROUNDING_PROVIDER=off でも、実在確認が要る機能には「調べられなかった」ことを

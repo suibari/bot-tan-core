@@ -9,10 +9,10 @@ import { AppBskyFeedPost } from "@atproto/api"; type Record = AppBskyFeedPost.Re
 import { Content } from "@google/genai";
 import { Embed, GeminiResponseResult, UserInfoGemini, BADGE_DEF, addressName } from "@bsky-affirmative-bot/shared-configs";
 import { parseEmbedPost } from '../bsky/parseEmbedPost.js';
-import { parseThread, ParsedThreadResult } from "../bsky/parseThread.js";
+import { parseThread } from "../bsky/parseThread.js";
 import { handleMode } from "./utils.js";
 import retry from 'async-retry';
-import { assertUsableReply, conversation } from "@bsky-affirmative-bot/bot-brain";
+import { assertUsableReply, buildThreadHistory, conversation } from "@bsky-affirmative-bot/bot-brain";
 import { agent } from "../bsky/agent.js";
 import { generateQuestionsAnswer } from "@bsky-affirmative-bot/bot-brain";
 import { postContinuous } from "../bsky/postContinuous.js";
@@ -155,41 +155,16 @@ export class ConversationFeature implements BotFeature {
                 ? JSON.parse(row.conv_history)
                 : row.conv_history;
         }
-        const conv_root_cid = row?.conv_root_cid;
 
-        // ユーザからbotへのリプライ時、botの定期ポストでなければ、
-        // 1ユーザの元ポスト、2botのリプライ、3ユーザのさらなるリプライ となっているはず
-        // conv_root_cidがスレッドのrootと等しくないなら、historyに会話履歴を追加する必要あり
+        // いまのスレッドの流れ。共有履歴との重複は bot_brain（conversationThread.ts）が除く。
+        // conv_root_cid が同じでも省かない。同じスレッドの続きでも、間に Nagi やお部屋の会話が
+        // 挟まると、履歴の末尾は別の話になっている（#466）。
+        let threadHistory: Content[];
         try {
-            if (conv_root_cid !== record.reply?.root.cid) {
-                const thread: ParsedThreadResult = await parseThread(record);
-                // 親の親ポスト
-                // 会話履歴は user/model のペアで追加する。botトップ投稿へ最初に直接
-                // 返信したケースでは userPostText が無いため、model 始まりの不正な
-                // 履歴を作らず、今回のユーザー入力だけで会話を開始する。
-                if (thread.userPostText) {
-                    const gpContent: Content = {
-                        role: "user",
-                        parts: [
-                            {
-                                text: thread.userPostText
-                            },
-                        ],
-                    }
-                    history.push(gpContent)
-                    if (thread.botPostText) {
-                        const parentContent: Content = {
-                            role: "model",
-                            parts: [
-                                {
-                                    text: thread.botPostText
-                                }
-                            ]
-                        }
-                        history.push(parentContent);
-                    }
-                }
-            }
+            threadHistory = buildThreadHistory(await parseThread(record), {
+                authorDid: follower.did,
+                botDid: process.env.BSKY_DID!,
+            });
         } catch (error) {
             console.error(`[ERROR][${did}] Failed to parse thread:`, error);
             return false; // スレッド解析に失敗した場合は処理を中止
@@ -201,6 +176,7 @@ export class ConversationFeature implements BotFeature {
             langStr: getLangStr(record.langs),
             image,
             history,
+            threadHistory,
             embed,
             isSubscriber: true,
         });

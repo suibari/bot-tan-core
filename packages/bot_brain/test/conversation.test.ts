@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Content } from "@google/genai";
-import {
-  buildConversationPrompt,
-  prepareConversationHistory,
-} from "../src/ai/conversation.js";
+import { buildConversationPrompt } from "../src/ai/conversation.js";
+import { prepareConversationHistory } from "../src/ai/conversationThread.js";
 import { formatBotContext } from "../src/ai/util.js";
 
 const turn = (role: "user" | "model", text: string): Content => ({

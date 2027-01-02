@@ -81,7 +81,7 @@ function logReplyUsage(
   did: string,
   mode: "conversation" | "affirmative",
   usage: GeminiUsage,
-  extra: { historyTurns?: number } = {},
+  extra: { historyTurns?: number; threadTurns?: number } = {},
 ) {
   console.log(
     `[INFO][NAGI][${did}] ${mode} usage: model=${usage.model} tier=${usage.serviceTier ?? "-"}` +
@@ -89,6 +89,7 @@ function logReplyUsage(
       ` out=${usage.outputTokens}/${usage.outputLimit ?? "-"}` +
       ` truncated=${usage.truncated ?? false} trimmedTurns=${usage.trimmedTurns ?? 0}` +
       (extra.historyTurns === undefined ? "" : ` historyTurns=${extra.historyTurns}`) +
+      (extra.threadTurns === undefined ? "" : ` threadTurns=${extra.threadTurns}`) +
       ` ms=${usage.latencyMs}`,
   );
 }
@@ -118,7 +119,7 @@ async function generateConversationReply(
 ) {
   const did = job.authorDid;
   const userText = context.posts[0] ?? "";
-  const history = await buildNagiConversationHistory(job);
+  const { history, threadHistory } = await buildNagiConversationHistory(job);
 
   let truncated = false;
   const result = await conversation(
@@ -130,6 +131,7 @@ async function generateConversationReply(
       embed: context.embed,
       receivedNagiReaction: context.receivedNagiReaction,
       history,
+      threadHistory,
       isSubscriber: true,
       urlContextEnabled: context.urlContextEnabled,
       // botMemoryResearchWorker が先に調べておいた事実。同期パスでは検索しないので、
@@ -150,7 +152,10 @@ async function generateConversationReply(
       serviceTier: aiRoute.serviceTier,
       onUsage: (usage) => {
         truncated = usage.truncated === true;
-        logReplyUsage(did, "conversation", usage, { historyTurns: history.length });
+        logReplyUsage(did, "conversation", usage, {
+          historyTurns: history.length,
+          threadTurns: threadHistory.length,
+        });
       },
     },
   );
