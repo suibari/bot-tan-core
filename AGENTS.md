@@ -153,6 +153,10 @@ gemma4 の視覚エンコーダは**実効896px相当で頭打ち**になる。2
 プロンプトへ材料を足すときは**指示側**へ入れること。ユーザ投稿より後ろに置いてよいのは
 画像パートだけ（画像は投稿の一部）。
 
+会話モードも同じ（#466、[docs/conversation-context.md](docs/conversation-context.md)）。今回のメッセージは
+`prepareOllamaGrounding` の**後**に足す。後ろに置いてよいのは、予定の結果を聞く1行（`followUp`）だけ。いま返信しているスレッドは共有履歴（`history`）へ混ぜず `threadHistory` で渡し、
+重複の除去と並べ方は `conversationThread.ts` に任せる。混ぜると、別の会話の数字で答える。
+
 実際に何がどの順で送られたかは `AI_PROMPT_DUMP_DIR` を設定すると JSON で確認できる。
 
 ### レビューとテスト

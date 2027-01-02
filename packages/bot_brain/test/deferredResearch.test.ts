@@ -72,6 +72,20 @@ test("調べた事実が無ければ、知ったかぶりを禁じるが「知�
   }
 });
 
+test("会話では、聞かれたことが分からなければ「分からない」と言わせる（#466）", async () => {
+  const result = await prepareOllamaGrounding(
+    "BSKY_CONVERSATION",
+    replyParams("平均はいくつ？"),
+    forbidResearch,
+  );
+  const contents = JSON.stringify(result.contents);
+  assert.match(contents, /Do not invent facts/);
+  assert.match(contents, /plainly say you don't know the rest/);
+  assert.match(contents, /残りは「分からない」と正直に言うこと/);
+  assert.doesNotMatch(contents, /Do not say that you do not know it/);
+  assert.match(contents, /「調べておく」とは言わない/);
+});
+
 test("会話機能でも同期パスでは検索しない", async () => {
   const result = await prepareOllamaGrounding(
     "BSKY_CONVERSATION",

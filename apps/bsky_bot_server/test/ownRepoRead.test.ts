@@ -39,7 +39,7 @@ test("会話の文脈：bot の投稿は PDS から直接、他人の投稿は A
   const result = await parseThread({
     $type: "app.bsky.feed.post", text: "ありがとう", createdAt: "2026-12-28T00:00:00Z", reply: reply(BOT),
   });
-  assert.deepEqual(result, { botPostText: "botの返信", userPostText: "ユーザの投稿" });
+  assert.deepEqual(result, [{ did: USER, text: "ユーザの投稿" }, { did: BOT, text: "botの返信" }]);
   assert.deepEqual(reads, [{ repo: BOT, proxied: false }, { repo: USER, proxied: true }]);
 });
 

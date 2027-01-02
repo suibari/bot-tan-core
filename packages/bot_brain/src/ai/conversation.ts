@@ -1,5 +1,5 @@
 import { nagiReactionInstruction } from './nagiReactionPrompt.js';
-import { PartListUnion } from '@google/genai';
+import type { Part } from '@google/genai';
 import {
   SYSTEM_INSTRUCTION,
   TONE_RULES_JA,
@@ -16,6 +16,20 @@ import { formatBotContext, memoryAgeLabel, ollamaUsageFields } from './util.js';
 import { assertSourcedUrls, createUrlAllowance } from './urlGuard.js';
 import { withCareGuard } from './careGuard.js';
 import { careTopicRules } from './careRules.js';
+import {
+  lastOwnThreadText,
+  markThreadStart,
+  repliedBotText,
+  splitConversationHistory,
+  threadFocusRules,
+} from './conversationThread.js';
+import {
+  asksForNoPraise,
+  FACT_MEMO_FIELD,
+  FACT_MEMO_INSTRUCTION,
+  factQuestionRules,
+  noPraiseReminder,
+} from './factRules.js';
 import { conversationLengthRule } from './replyLength.js';
 import { nagiHomeKnowledge } from './nagiHomeKnowledge.js';
 import type { GeminiRequestOptions } from './util.js';
@@ -32,22 +46,14 @@ import {
   unwrapReplyWithTerms,
 } from './unknownTerms.js';
 
-const MAX_GEMINI_TURNS = 50;
-
-export function prepareConversationHistory(
-  history: UserInfoGemini['history'],
-): NonNullable<UserInfoGemini['history']> {
-  let historyForGemini = history ? [...history] : [];
-  while (historyForGemini.length > 0 && historyForGemini[historyForGemini.length - 1].role !== 'model') {
-    historyForGemini.pop();
-  }
-  if (historyForGemini.length > MAX_GEMINI_TURNS * 2) {
-    historyForGemini = historyForGemini.slice(-MAX_GEMINI_TURNS * 2);
-  }
-  while (historyForGemini.length > 0 && historyForGemini[0].role !== 'user') {
-    historyForGemini.shift();
-  }
-  return historyForGemini;
+/** `{factMemo, reply, unknownTerms}`。factMemo を先に書かせるため、必ず先頭に置く。 */
+function replyWithFactMemoSchema() {
+  const schema = replyWithUnknownTermsSchema() as { properties: object; required: string[] };
+  return {
+    ...schema,
+    properties: { [FACT_MEMO_FIELD]: { type: 'string' }, ...schema.properties },
+    required: [FACT_MEMO_FIELD, ...schema.required],
+  };
 }
 
 type ConversationResult = { text_bot: string | undefined; new_history: any[] };
@@ -77,8 +83,8 @@ async function generateConversation(
   requestOptions: GeminiRequestOptions,
   careCorrection?: string,
 ): Promise<ConversationResult> {
-  const prompt = buildConversationPrompt(userinfo, careCorrection);
-  const historyForGemini = prepareConversationHistory(userinfo.history);
+  const prompt = buildConversationPromptParts(userinfo, careCorrection);
+  const { earlier, thread } = splitConversationHistory(userinfo);
 
   // chats.create は generateContentWithRetry を通らないので、ここでルートを自前で解決する。
   // 優先順位は他と同じく「明示 requestOptions（Nagi の再試行ラダー） > BSKY_CONVERSATION のルート」。
@@ -90,7 +96,7 @@ async function generateConversation(
   // いまは Content を自前で組むので Part にしておく必要がある。生の string を parts に
   // 入れると @google/genai の _isContent() が Array.isArray(parts) だけ見て素通しし、
   // AI_TEXT_PROVIDER=gemini へ切り戻した瞬間に会話が 400 になる。
-  const message: PartListUnion = [{ text: prompt }];
+  const message: Part[] = [{ text: prompt.message }];
   if (userinfo.image) {
     for (const [offset, img] of userinfo.image.entries()) {
       const index = offset + 1;
@@ -125,15 +131,19 @@ async function generateConversation(
   const collectsTerms = route.provider === 'ollama';
   let request: any = {
     model: requestOptions.model ?? route.model,
-    contents: [...historyForGemini, { role: 'user', parts: message }],
+    contents: [
+      ...earlier,
+      ...markThreadStart(thread, userinfo.langStr === '日本語'),
+      { role: 'user', parts: [{ text: prompt.instructions }] as Part[] },
+    ],
     config: {
       systemInstruction: collectsTerms
-        ? `${SYSTEM_INSTRUCTION}\n${UNKNOWN_TERMS_INSTRUCTION}`
+        ? `${SYSTEM_INSTRUCTION}\n${UNKNOWN_TERMS_INSTRUCTION}\n${FACT_MEMO_INSTRUCTION}`
         : SYSTEM_INSTRUCTION,
       ...(collectsTerms
         ? {
             responseMimeType: 'application/json',
-            responseSchema: replyWithUnknownTermsSchema(),
+            responseSchema: replyWithFactMemoSchema(),
           }
         : {}),
       ...(serviceTier ? { serviceTier } : {}),
@@ -148,6 +158,9 @@ async function generateConversation(
   } else {
     await requestOptions.beforeRequest?.();
   }
+  // 今回のメッセージは、調査結果や注意書きを積み終えた**後**に足す。数千字の材料より前に置くと、
+  // ローカルモデルが「それ」「平均は？」の指す先や、頼まれた答え方を取り違える。
+  request.contents.at(-1).parts.push(...message);
   const startedAt = Date.now();
   const response = await generateContentForProvider(route.provider, request);
   let text_bot = response.text;
@@ -159,7 +172,8 @@ async function generateConversation(
   // 会話履歴も userinfo に入っているので、過去のやりとりに出た URL は書いてよい。
   assertSourcedUrls(text_bot ?? '', createUrlAllowance({ materials: [userinfo] }), 'conversation');
   const new_history = [
-    ...historyForGemini,
+    ...earlier,
+    ...thread,
     { role: 'user', parts: message },
     { role: 'model', parts: [{ text: text_bot ?? '' }] },
   ];
@@ -212,13 +226,18 @@ const notableMemoryLine = (userinfo: UserInfoGemini, ja: boolean, now = new Date
     : `\nSomething you remember: ${memoryAgeLabel(memory.occurredAt, now, false)}, they said "${memory.content}". You may refer to it briefly, but only if it connects naturally to what they are saying now.`;
 };
 
-export const buildConversationPrompt = (userinfo: UserInfoGemini, careCorrection?: string) => {
+/** 指示（材料を含む）と、今回のメッセージ。メッセージはプロンプトのいちばん後ろに置く。 */
+export const buildConversationPromptParts = (
+  userinfo: UserInfoGemini,
+  careCorrection?: string,
+): { instructions: string; message: string } => {
   // 書き直しの指示も、ユーザの発言より前（指示側）に置く。
   const correction = careCorrection ? `\n${careCorrection}\n` : '';
+  const threadRules = (ja: boolean) => (userinfo.threadHistory?.length ? `${threadFocusRules(ja)}\n` : '');
   const reactionInstructionJa = nagiReactionInstruction(userinfo, true);
   const reactionInstructionEn = nagiReactionInstruction(userinfo, false);
-  const base =
-    userinfo.langStr === '日本語'
+  const ja = userinfo.langStr === '日本語';
+  const base = ja
       ? `以下のユーザからメッセージが来ているので、会話してください。
 あなたが知らないことを質問されたら、グラウンディングを使って調べて回答してあげてください。（「後で調べるね」はNG）
 
@@ -237,6 +256,8 @@ ${conversationLengthRule(userinfo.replyLength, true) ?? '- 日常会話は原則
 - 直近の会話ですでに話した近況を繰り返してはいけません。
 - 自分の過去について話す場合、下の行動履歴と会話履歴を優先してください。現在の状況を過去にも続いていたことにしたり、履歴の間を想像で補ったりしてはいけません。
 ${reactionInstructionJa}
+
+${threadRules(true)}${factQuestionRules(true)}
 
 # 自分の話をするとき
 ${SELF_DISCLOSURE_RULES_JA}
@@ -257,12 +278,7 @@ ${NAME_RULES_JA(addressName(userinfo))}
 # 口調
 ユーザのメッセージや引用・リンク先がどんな文体でも、返答は必ずあなた自身の口調にしてください。
 ${TONE_RULES_JA}
-${correction}-----
-ユーザ名: ${addressName(userinfo)}
-メッセージ: ${userinfo.posts?.[0] || ''}
-ユーザが引用したポスト: ${userinfo.embed?.text_embed ? userinfo.embed.text_embed + ' by ' + userinfo.embed.profile_embed?.displayName : 'なし'}
-ユーザが共有したリンク: ${userinfo.embed?.uri_embed ? `${userinfo.embed.title_embed} (${userinfo.embed.uri_embed}) ${userinfo.embed.description_embed || ''}` : 'なし'}${notableMemoryLine(userinfo, true)}${followUpLine(userinfo, true)}
-`
+${correction}`
       : `Please respond to the latest message from the following user.
 
 # Conversation style
@@ -281,6 +297,8 @@ ${conversationLengthRule(userinfo.replyLength, false) ?? '- For casual conversat
 - When mentioning your past, follow the recorded activity and conversation histories. Do not project the current situation backward or fill gaps with invented events.
 ${reactionInstructionEn}
 
+${threadRules(false)}${factQuestionRules(false)}
+
 # Talking about yourself
 ${SELF_DISCLOSURE_RULES_EN}
 
@@ -297,16 +315,46 @@ The output must be in plain text (not in object or JSON format).
 ${NAME_RULES_EN(addressName(userinfo))}
 - If the user corrects how you address them, follow the correction. But never invent a name by
   guessing from the wording of the correction itself.
-${correction}-----Below is the user's message-----
+${correction}`;
+  const quoted = userinfo.embed?.text_embed
+    ? `${userinfo.embed.text_embed} by ${userinfo.embed.profile_embed?.displayName}`
+    : undefined;
+  const link = userinfo.embed?.uri_embed
+    ? `${userinfo.embed.title_embed} (${userinfo.embed.uri_embed}) ${userinfo.embed.description_embed || ''}`
+    : undefined;
+  const reminder = asksForNoPraise([userinfo.posts?.[0], lastOwnThreadText(userinfo.threadHistory)])
+    ? `\n\n${noPraiseReminder(ja)}`
+    : '';
+  const repliedTo = repliedBotText(userinfo.threadHistory);
+  const memory = notableMemoryLine(userinfo, ja);
+  const beforeMessage = `${memory && `\n${memory}`}${reminder}`;
+  // 予定の結果を聞く1行だけは、メッセージの後ろに置く（並び順の唯一の例外）。「最後に聞く」指示なので、
+  // 前に置くと、直前でも聞かなくなる（評価で 10件中10件 → 1件）。followUp は一度しか取り出せない。
+  const followUp = followUpLine(userinfo, ja);
+  return {
+    instructions:
+      base +
+      formatBotContext(userinfo.botContext, userinfo.langStr, {
+        conversationHistoryAware: true,
+      }),
+    message: ja
+      ? `${beforeMessage}\n\n-----ここからユーザの最新のメッセージ-----
+ユーザが引用したポスト: ${quoted ?? 'なし'}
+ユーザが共有したリンク: ${link ?? 'なし'}${repliedTo ? `\nこのメッセージの返信先（あなたの発言）: ${repliedTo}` : ''}
+ユーザ名: ${addressName(userinfo)}
+メッセージ: ${userinfo.posts?.[0] || ''}${followUp}
+`
+      : `${beforeMessage}\n\n-----Below is the user's latest message-----
+Posts quoted by this user: ${quoted ?? 'None'}
+Links shared by this user: ${link ?? 'None'}${repliedTo ? `\nYour message they are replying to: ${repliedTo}` : ''}
 Username: ${addressName(userinfo)}
-Message: ${userinfo.posts?.[0] || ''}
-Posts quoted by this user: ${userinfo.embed?.text_embed ? userinfo.embed.text_embed + ' by ' + userinfo.embed.profile_embed?.displayName : 'None'}
-Links shared by this user: ${userinfo.embed?.uri_embed ? `${userinfo.embed.title_embed} (${userinfo.embed.uri_embed}) ${userinfo.embed.description_embed || ''}` : 'None'}${notableMemoryLine(userinfo, false)}${followUpLine(userinfo, false)}
-`;
-  return (
-    base +
-    formatBotContext(userinfo.botContext, userinfo.langStr, {
-      conversationHistoryAware: true,
-    })
-  );
+Message: ${userinfo.posts?.[0] || ''}${followUp}
+`,
+  };
+};
+
+/** プロンプト全文。 */
+export const buildConversationPrompt = (userinfo: UserInfoGemini, careCorrection?: string) => {
+  const { instructions, message } = buildConversationPromptParts(userinfo, careCorrection);
+  return instructions + message;
 };

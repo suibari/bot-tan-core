@@ -1,6 +1,7 @@
 import { addressName, type UserInfoGemini } from '@bsky-affirmative-bot/shared-configs';
 import { chaosSeedHash } from './chaosDirectives.js';
 import type { CareRoute } from './careRules.js';
+import { isOtherPersonTurn } from './conversationThread.js';
 import { hasLaugh, isLaughing, isLaughOnly, isLossOrRage, mentionsLoss } from './replyCareContext.js';
 import { containsHealthInfo } from './validateTitle.js';
 
@@ -171,8 +172,8 @@ export function findLaughRisks(userinfo: UserInfoGemini, reply: string): string[
 const CONTEXT_USER_TURNS = 3;
 
 const recentUserTurns = (userinfo: UserInfoGemini): string[] =>
-  (userinfo.history ?? [])
-    .filter((turn) => turn.role === 'user')
+  [...(userinfo.history ?? []), ...(userinfo.threadHistory ?? [])]
+    .filter((turn) => turn.role === 'user' && !isOtherPersonTurn(turn))
     .slice(-CONTEXT_USER_TURNS)
     .map((turn) => (turn.parts ?? []).map((part) => part.text ?? '').join('\n'));
 
