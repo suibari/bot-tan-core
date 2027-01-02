@@ -1,6 +1,7 @@
-import type { UserInfoGemini } from '@bsky-affirmative-bot/shared-configs';
+import { addressName, type UserInfoGemini } from '@bsky-affirmative-bot/shared-configs';
 import { chaosSeedHash } from './chaosDirectives.js';
 import type { CareRoute } from './careRules.js';
+import { hasLaugh, isLaughing, isLaughOnly, isLossOrRage, mentionsLoss } from './replyCareContext.js';
 import { containsHealthInfo } from './validateTitle.js';
 
 /**
@@ -135,29 +136,54 @@ export function findCareRisks(
   contextTexts: readonly (string | null | undefined)[],
   reply: string,
 ): string[] {
-  if (!reply || !isCareContext(contextTexts)) return [];
+  // 死の話は、日英以外の言葉や「死んだ」「is dead」でもつらい文脈に数える（#464）。
+  const lost = contextTexts.some((text) => text && mentionsLoss(text));
+  if (!reply || !(lost || isCareContext(contextTexts))) return [];
   const body = reply.normalize('NFKC').replace(/’/g, "'");
-  const bereaved = contextTexts.some((text) => text && BEREAVEMENT.test(text));
+  const bereaved = lost || contextTexts.some((text) => text && BEREAVEMENT.test(text));
   return RISK_PATTERNS.filter(
     ({ pattern, exceptBereavement }) => !(exceptBereavement && bereaved) && pattern.test(body),
   ).map(({ id }) => id);
 }
 
+/**
+ * 笑いで返してはいけない場面の笑い（#464）。
+ *
+ * - `laugh-care`: 死・喪失・強い悪態・つらい話への返信に、笑いが少しでも入っている
+ * - `laugh-only`: 相手が笑っていないのに、笑いだけで返している（「MDR !」「www」）
+ *
+ * 死の話だけは、本人が笑いを添えていても笑い返さない。それ以外は、本人が笑っていれば止めない。
+ * 記憶（notableMemory など）は見ない。昔の入院の話で、今日の楽しい話への笑いまで止まるため。
+ */
+export function findLaughRisks(userinfo: UserInfoGemini, reply: string): string[] {
+  const post = userinfo.posts?.[0] ?? '';
+  const turns = recentUserTurns(userinfo);
+  const loss = mentionsLoss(post) || (!isLaughing(post) && turns.some(mentionsLoss));
+  if (loss) return hasLaugh(reply, true) ? ['laugh-care'] : [];
+  if (isLaughing(post)) return [];
+  if (isLossOrRage(post) || isCareContext([post])) return hasLaugh(reply, true) ? ['laugh-care'] : [];
+  // 直前まで一緒に笑っていた会話の続き（「ほんとそれ」）は、笑いだけで返してよい。
+  if (turns.some(isLaughing)) return [];
+  return isLaughOnly(reply, addressName(userinfo)) ? ['laugh-only'] : [];
+}
+
 /** 文脈として見るユーザの発言の数（今回の分を除く）。「まだなんだよね」だけの続きを拾うため。 */
 const CONTEXT_USER_TURNS = 3;
+
+const recentUserTurns = (userinfo: UserInfoGemini): string[] =>
+  (userinfo.history ?? [])
+    .filter((turn) => turn.role === 'user')
+    .slice(-CONTEXT_USER_TURNS)
+    .map((turn) => (turn.parts ?? []).map((part) => part.text ?? '').join('\n'));
 
 /**
  * つらい文脈かどうかを見る材料。プロンプトに載る「この人の話」に限る。
  * 過去の投稿（posts[1..]）・引用・botたんの発言は、本人の今の話ではないので見ない。
  */
 export function careContextTexts(userinfo: UserInfoGemini): string[] {
-  const recentTurns = (userinfo.history ?? [])
-    .filter((turn) => turn.role === 'user')
-    .slice(-CONTEXT_USER_TURNS)
-    .map((turn) => (turn.parts ?? []).map((part) => part.text ?? '').join('\n'));
   return [
     userinfo.posts?.[0],
-    ...recentTurns,
+    ...recentUserTurns(userinfo),
     // 記憶経由で、軽い投稿への返信につらい話が持ち込まれることがある。
     userinfo.notableMemory?.content,
     userinfo.followUp?.text,
@@ -184,8 +210,31 @@ export function careFallbackReply(seed: string, japanese: boolean): string {
   return replies[chaosSeedHash(`care-fallback:${seed}`) % replies.length];
 }
 
-/** 書き直しのときだけ、プロンプトの**指示側**へ足す。 */
-export function careCorrection(japanese: boolean): string {
+/** つらい話ではないのに、笑いだけの返信が直らなかったとき。なぐさめの文を出すと話が食い違う。 */
+export const LAUGH_FALLBACK_REPLY_JA = '話してくれてありがとう！';
+export const LAUGH_FALLBACK_REPLY_EN = 'Thank you for sharing this with me!';
+
+const laughCorrectionJa = `## 書き直しのお願い（最優先）
+先ほどの下書きは、相手が笑っていないのに笑いで返していました。
+「笑」「www」「lol」「MDR」「😂」「💀」のような笑いの表現を、どの言語でも一切使わないでください。
+死・喪失・怒りの話なら、明るくせず、悪態に乗らず、静かに一言受け止めてください。そうでなければ、内容に触れた言葉で返してください。
+この書き直しのことは本文で触れないでください。`;
+const laughCorrectionEn = `## Please rewrite (top priority)
+Your previous draft answered with laughter although the person is not laughing.
+Do not use any expression of laughter in any language ("lol", "haha", "MDR", "jaja", "😂", "💀").
+If they are talking about a death, a loss, or anger, receive it quietly in a few words, without brightness and without joining in the swearing. Otherwise reply with words about what they said.
+Do not mention this rewrite in your reply.`;
+
+/** 書き直しのときだけ、プロンプトの**指示側**へ足す。risks には当たったパターンの ID を渡す。 */
+export function careCorrection(japanese: boolean, risks: readonly string[] = []): string {
+  const laugh = risks.some(isLaughRisk) ? [japanese ? laughCorrectionJa : laughCorrectionEn] : [];
+  const wording = risks.length && risks.every(isLaughRisk) ? [] : [wordingCorrection(japanese)];
+  return [...wording, ...laugh].join('\n\n');
+}
+
+const isLaughRisk = (id: string): boolean => id.startsWith('laugh-');
+
+function wordingCorrection(japanese: boolean): string {
   return japanese
     ? `## 書き直しのお願い（最優先）
 先ほどの下書きに、本人がいなくなることを願うように読める言い方がありました。
@@ -200,7 +249,7 @@ Do not mention this rewrite in your reply.`;
 }
 
 /**
- * 返信を1つ作り、危険な言い方が残っていれば1回だけ書き直させ、それでも残れば定型文にする。
+ * 返信を1つ作り、危険な言い方か、場面に合わない笑いが残っていれば1回だけ書き直させ、それでも残れば定型文にする。
  *
  * 書き直しが失敗した（通信・空文字・URL ガードなど）ときも定型文にする。最初の生成の失敗は
  * 従来どおりそのまま投げ、呼び出し側の再試行に任せる。
@@ -219,7 +268,8 @@ export async function withCareGuard<T>(options: {
   const { route, userinfo, generate, getText, replaceText } = options;
   const first = await generate();
   const context = careContextTexts(userinfo);
-  const risks = findCareRisks(context, getText(first) ?? '');
+  const risksOf = (text: string) => [...findCareRisks(context, text), ...findLaughRisks(userinfo, text)];
+  const risks = risksOf(getText(first) ?? '');
   if (!risks.length) return first;
 
   const japanese = userinfo.langStr === '日本語';
@@ -228,25 +278,30 @@ export async function withCareGuard<T>(options: {
       `[WARN][CARE_GUARD] route=${route} lang=${japanese ? 'ja' : 'other'} patterns=${risks.join(',')}` +
         ` outcome=${outcome}${remaining.length ? ` remaining=${remaining.join(',')}` : ''}`,
     );
-  const fallback = (result: T) =>
-    replaceText(result, careFallbackReply(userinfo.posts?.[0] ?? '', japanese));
+  const fallback = (result: T, found: readonly string[]) =>
+    replaceText(
+      result,
+      found.every((id) => id === 'laugh-only')
+        ? japanese ? LAUGH_FALLBACK_REPLY_JA : LAUGH_FALLBACK_REPLY_EN
+        : careFallbackReply(userinfo.posts?.[0] ?? '', japanese),
+    );
 
   let second: T;
   try {
-    second = await generate(careCorrection(japanese));
+    second = await generate(careCorrection(japanese, risks));
   } catch (error) {
     log(`fallback-error:${error instanceof Error ? error.name : 'unknown'}`);
-    return fallback(first);
+    return fallback(first, risks);
   }
   const text = getText(second);
   if (!text?.trim()) {
     log('fallback-empty');
-    return fallback(first);
+    return fallback(first, risks);
   }
-  const remaining = findCareRisks(context, text);
+  const remaining = risksOf(text);
   if (remaining.length) {
     log('fallback', remaining);
-    return fallback(second);
+    return fallback(second, remaining);
   }
   log('regenerated');
   return second;

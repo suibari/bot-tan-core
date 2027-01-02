@@ -28,6 +28,8 @@
 
 採用後の共通本番経路はカテゴリ内ランダム選択を既定に変更しました。`PREDEFINED_REPLY_SELECTOR=llm` を指定すると、BlueskyとNagiの両方を評価時と同じLLM選択へ戻せます。旧 `BSKY_PREDEFINED_SELECTOR` は共通設定が未指定の場合だけ互換利用します。挨拶表記は `packages/bot_brain/src/predefinedReplySpecialRules.json` で版管理し、追加時は直接発話と伝聞・別義の両方をテストします。
 
+死・喪失・強い悪態の投稿は、挨拶ルールより先に `isLossOrRage` で拾い、LLM を呼ばずに `negative`（`specialRule: "care"`）とします。このとき候補は静かな文だけになり、笑いの文（`LOL!` など）は相手が笑っている投稿でだけ候補に残ります（#464）。確認は `pnpm care:evaluate --only=pre-` で行います。
+
 返信言語は各サービスが解決して共通パイプラインへ渡します。BlueskyもNagiと同様に `langs[0]` の基本言語コードを採用し、地域サブタグを除いて判定します。未指定・未知コードは英語へ戻します。
 
 ## 実行方法

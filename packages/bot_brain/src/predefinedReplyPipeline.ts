@@ -1,4 +1,5 @@
 import { ollamaChat } from "./ollamaChat.js";
+import { isLossOrRage } from "./ai/replyCareContext.js";
 import {
   predefinedAffirmation,
   type PredefinedAffirmationDependencies,
@@ -23,7 +24,8 @@ export type ProductionPredefinedReplyClassification = {
   label: SentimentLabel;
   latencyMs: number;
   llmCalls: number;
-  specialRule: "direct" | null;
+  /** LLM を使わずに決めた理由。care は死・喪失・強い悪態（#464）。 */
+  specialRule: "direct" | "care" | null;
   error?: string;
 };
 
@@ -199,6 +201,10 @@ export async function classifyProductionPredefinedReply(
     ...result,
     latencyMs: Math.max(0, now() - startedAt),
   });
+  // あいさつより先に見る。「おはよう。昨日、祖母が亡くなった」に朝の定型文を返さないため。
+  if (isLossOrRage(input.text)) {
+    return finish({ label: "negative", llmCalls: 0, specialRule: "care" });
+  }
   const special = detectDirectSpecialLabel(input.text);
   if (special) {
     return finish({

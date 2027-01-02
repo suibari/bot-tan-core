@@ -1,4 +1,6 @@
 import { ollamaChat as sharedOllamaChat } from "./ollamaChat.js";
+import { CARE_FALLBACK_REPLIES_EN, CARE_FALLBACK_REPLIES_JA } from "./ai/careGuard.js";
+import { hasLaugh, isLaughing, isLossOrRage } from "./ai/replyCareContext.js";
 import wordNeg from "@bsky-affirmative-bot/shared-configs/json/affirmativeword_negative.json" with { type: "json" };
 import wordNrm from "@bsky-affirmative-bot/shared-configs/json/affirmativeword_normal.json" with { type: "json" };
 import wordPos from "@bsky-affirmative-bot/shared-configs/json/affirmativeword_positive.json" with { type: "json" };
@@ -140,6 +142,19 @@ export async function translatePredefinedAffirmation(
   }
 }
 
+/**
+ * 投稿に合わせて候補を絞る（#464）。感情の分類が外れても、笑いで返さないための層。
+ *
+ * - 死・喪失・強い悪態には、分類によらず静かな受け止めだけ（negative の定型文にも「可能性は∞！」のような
+ *   明るいものがあるので、つらい話用の定型文を使う）
+ * - 笑いの定型文（「LOL!」）は、本人が笑っているときだけ
+ */
+export function templatesForPost(label: SentimentLabel, text: string, japanese: boolean): string[] {
+  if (isLossOrRage(text)) return [...(japanese ? CARE_FALLBACK_REPLIES_JA : CARE_FALLBACK_REPLIES_EN)];
+  const templates = candidateTemplates(label, japanese);
+  return isLaughing(text) ? templates : templates.filter((template) => !hasLaugh(template));
+}
+
 function candidateTemplates(
   label: SentimentLabel,
   japanese: boolean,
@@ -175,12 +190,16 @@ export async function predefinedAffirmation(
   const translate = dependencies.translate ?? translatePredefinedAffirmation;
   const japanese = input.languageName === "日本語";
   const label = await classify(input.text);
-  const templates = candidateTemplates(label, japanese);
+  const templates = templatesForPost(label, input.text, japanese);
   const index = await select(templates, input.text);
   const selected = templates[index] ?? templates[0];
   const localized =
     japanese || input.languageName === "English"
       ? selected
       : await translate(selected, input.languageName);
+  // 訳したら笑いになった、という場合は原文のまま返す。候補の絞り込みは訳す前の文しか見ていない。
+  if (localized !== selected && hasLaugh(localized) && (isLossOrRage(input.text) || !isLaughing(input.text))) {
+    return selected.replaceAll("${name}", input.displayName);
+  }
   return localized.replaceAll("${name}", input.displayName);
 }
