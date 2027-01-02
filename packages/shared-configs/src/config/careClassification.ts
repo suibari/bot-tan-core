@@ -31,7 +31,7 @@ export const CARE_CLASSIFICATION: Record<AiFeatureKey, CareClassification> = {
   NAGI_REPLY_ATTEMPT_EARLY: required("Nagi の返信（全肯定・会話と同じ生成関数）"),
   NAGI_REPLY_ATTEMPT_MID: required("Nagi の返信（全肯定・会話と同じ生成関数）"),
   NAGI_REPLY_ATTEMPT_LATE: required("Nagi の返信（全肯定・会話と同じ生成関数）"),
-  OLLAMA_PREDEFINED_AFFIRMATION: partial("定型文から選ぶだけ。negative の文面に回復の約束を置かない（テストで固定）"),
+  OLLAMA_PREDEFINED_AFFIRMATION: partial("定型文から選ぶだけ。死・喪失・強い悪態には静かな文面だけ、笑いの文面は相手が笑っているときだけ（#464）。negative の文面に回復の約束を置かない（テストで固定）"),
 
   // ── 利用者の投稿を材料に、本人のことを書く ──
   COMMON_USER_DIARY: required("ユーザー日記"),

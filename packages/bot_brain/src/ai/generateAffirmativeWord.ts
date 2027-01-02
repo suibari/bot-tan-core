@@ -4,6 +4,7 @@ import { isLiveResearchEnabled, runLiveResearch } from './liveResearch.js';
 import { generateSingleResponseWithScore, memoryAgeLabel } from './util.js';
 import { assertSourcedUrls, createUrlAllowance } from './urlGuard.js';
 import { withCareGuard } from './careGuard.js';
+import { isLossOrRage } from './replyCareContext.js';
 import { careTopicRules } from './careRules.js';
 import { selectReplyNetaDirective, type ReplyNetaDirective } from './chaosDirectives.js';
 import { scorePostMood, type PostMood } from './scorePostMood.js';
@@ -96,6 +97,7 @@ export type ReplyDirectives = { neta?: ReplyNetaDirective; careAngle?: CareAngle
  * - 沈んでいる（valence <= -1）… 寄り添いの角度札を必ず1枚。-1〜-2 は light、-3 以下は heavy。
  *   演出札は入れない。プロンプト側にも「つらい話なら無視」と書いてあるが、モデルが空気を
  *   読み違えたときに落ち込んだ人へボケを返すのがいちばん困るので、コード側で止める。
+ * - 死・喪失・強い悪態（どの言語でも）… 採点せずに heavy の角度札
  * - 採点できない（本文が空・出力が壊れた・Ollama に届かない）… どちらも入れない。
  *   札が無くても返信は成立するので、迷ったら外す側へ倒す。
  *
@@ -114,6 +116,9 @@ export async function resolveReplyDirectives(
   const postText = userinfo.posts?.[0]?.trim() ?? '';
   if (!postText) return {};
   const seed = `${userinfo.follower.did}:${postText}`;
+  // 死・喪失・強い悪態は採点を待たずに重い話として扱う。皮肉や 💀 を明るい気分と採点すると、
+  // 演出札（ボケ）が入ってしまう（#464）。
+  if (isLossOrRage(postText)) return { careAngle: (deps.selectAngle ?? selectCareAngle)(seed, 'heavy') };
   let mood: PostMood | null;
   try {
     mood = await (deps.scoreMood ?? scorePostMood)(postText);

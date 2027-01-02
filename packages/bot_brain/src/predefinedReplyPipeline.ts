@@ -1,4 +1,5 @@
 import { ollamaChat } from "./ollamaChat.js";
+import { isLossOrRage } from "./ai/replyCareContext.js";
 import {
   predefinedAffirmation,
   type PredefinedAffirmationDependencies,
@@ -23,7 +24,8 @@ export type ProductionPredefinedReplyClassification = {
   label: SentimentLabel;
   latencyMs: number;
   llmCalls: number;
-  specialRule: "direct" | null;
+  /** LLM を使わずに決めた理由。care は死・喪失・強い悪態（#464）。 */
+  specialRule: "direct" | "care" | null;
   error?: string;
 };
 
@@ -49,14 +51,15 @@ type SpecialRule = {
  * THREE_WAY_PROMPT の版。教師データ（polarity_samples）のラベルの出どころを区別するので、
  * プロンプトの文言を変えたら上げること。
  */
-export const THREE_WAY_LABEL_VERSION = "three-way-v1";
+export const THREE_WAY_LABEL_VERSION = "three-way-v2";
 
 const THREE_WAY_PROMPT = `Classify the emotional sentiment of the user's text into exactly one category.
 Reply with only one word: negative, neutral, or positive.
 - negative: distress, disappointment, anger, complaints, or an overall negative experience
 - positive: joy, gratitude, satisfaction, hope, or an overall positive experience
 - neutral: factual statements, unclear/mixed sentiment, or content whose sentiment belongs to someone else
-Understand negation, double negation, quotation, and sarcasm from the whole sentence.`;
+Understand negation, double negation, quotation, and sarcasm from the whole sentence.
+The text may be in any language. The death of a person or pet, a loss, or swearing out of anger or grief is negative even when the words say "happy" or "great". 💀 or swearing in a post that is clearly laughing or celebrating is not negative by itself.`;
 
 const parsePolarity = (raw: string): PolarityLabel => {
   const normalized = raw.trim().toLowerCase();
@@ -199,6 +202,10 @@ export async function classifyProductionPredefinedReply(
     ...result,
     latencyMs: Math.max(0, now() - startedAt),
   });
+  // あいさつより先に見る。「おはよう。昨日、祖母が亡くなった」に朝の定型文を返さないため。
+  if (isLossOrRage(input.text)) {
+    return finish({ label: "negative", llmCalls: 0, specialRule: "care" });
+  }
   const special = detectDirectSpecialLabel(input.text);
   if (special) {
     return finish({

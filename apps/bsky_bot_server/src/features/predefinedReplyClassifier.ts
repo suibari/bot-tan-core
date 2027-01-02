@@ -45,7 +45,7 @@ export type PredefinedReplyClassification = {
   latencyMs: number;
   dictionaryScore?: number;
   llmCalls: number;
-  specialRule: "legacy" | "direct" | "llm" | null;
+  specialRule: "legacy" | "direct" | "care" | "llm" | null;
   consensusDisagreement?: boolean;
   error?: string;
 };
@@ -137,7 +137,7 @@ export async function classifyPredefinedReply(
     method: input.method,
     latencyMs: 0,
     llmCalls: 0,
-    specialRule: null as "legacy" | "direct" | "llm" | null,
+    specialRule: null as "legacy" | "direct" | "care" | "llm" | null,
   };
   const finish = (
     result: Omit<PredefinedReplyClassification, keyof typeof base>,
