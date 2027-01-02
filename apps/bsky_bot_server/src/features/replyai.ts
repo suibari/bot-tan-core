@@ -9,6 +9,7 @@ import {
     GeminiScore,
     SUPER_POSITIVE_SCORE_THRESHOLD,
     botDayRange,
+    formatPositivityScoreLog,
     isInBotDayRange,
 } from "@bsky-affirmative-bot/shared-configs";
 import { MemoryService, awardSuperPositiveLevel, loadPreferredName } from "@bsky-affirmative-bot/clients";
@@ -169,6 +170,7 @@ export async function replyAI(
         }
 
         // 超ポジティブバッジ適用判定（Nagi側と共通のカウンタを加算する）
+        console.log(formatPositivityScoreLog("bsky", result?.score));
         let isNewMaxPositivityLevel = false;
         if (result && result.score && result.score >= SUPER_POSITIVE_SCORE_THRESHOLD) {
             try {

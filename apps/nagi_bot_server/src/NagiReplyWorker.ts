@@ -13,7 +13,7 @@ import {
   awardSuperPositiveLevel,
 } from "@bsky-affirmative-bot/clients";
 import { blobImagesToImageRefs, resolvePdsUrl } from "@bsky-affirmative-bot/bot-runtime";
-import { hasDrawingHint } from "@bsky-affirmative-bot/shared-configs";
+import { formatPositivityScoreLog, hasDrawingHint } from "@bsky-affirmative-bot/shared-configs";
 import { createNagiReply } from "./createNagiReply.js";
 import { buildNagiReplyContext } from "./nagiReplyContext.js";
 import {
@@ -361,6 +361,10 @@ export function startNagiReplyWorker() {
 
       // 超ポジティブLvはBlueskyと共通のカウンタ（followers.positivity_level）。
       // ジョブは既に posted なので、ここでの失敗はログのみ（リトライで二重加算させない）。
+      // 会話モード・定型文・お絵描きの返事は採点が無いので、分布のログにも出さない。
+      if (result.score !== undefined) {
+        console.log(formatPositivityScoreLog("nagi", result.score));
+      }
       if (
         result.score !== undefined &&
         result.score >= SUPER_POSITIVE_SCORE_THRESHOLD
